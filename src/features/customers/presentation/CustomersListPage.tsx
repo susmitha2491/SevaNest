@@ -2,7 +2,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { useInfiniteQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
-import { Ban, RefreshCw, CheckCircle, X, ChevronLeft } from 'lucide-react';
+import { Ban, RefreshCw, CheckCircle, X, ChevronLeft, Eye } from 'lucide-react';
 import { customerRepository } from '../data/customerRepository';
 import { Customer } from '../domain/types';
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
@@ -27,8 +27,7 @@ type CustomerSortField = 'registeredDate' | 'name' | 'id' | 'totalBookings';
 
 function formatShortCustomerId(id: string): string {
   if (!id) return '';
-  if (id.length <= 12) return id;
-  return `…${id.slice(-8)}`;
+  return id;
 }
 
 function parseRegisteredTimestamp(raw: string | undefined): number {
@@ -950,13 +949,21 @@ export const CustomersListPage: React.FC = () => {
                       color: 'var(--color-accent)',
                       fontFamily: 'monospace',
                       whiteSpace: 'nowrap',
-                      width: '130px',
-                      minWidth: '130px',
-                      maxWidth: '130px',
+                      maxWidth: '160px',
                     }}
                     title={`Full Customer ID: ${customer.id}`}
                   >
-                    <span data-testid="customer-short-id" data-full-id={customer.id}>
+                    <span
+                      data-testid="customer-short-id"
+                      data-full-id={customer.id}
+                      style={{
+                        display: 'inline-block',
+                        maxWidth: '140px',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        verticalAlign: 'middle',
+                      }}
+                    >
                       {formatShortCustomerId(customer.id)}
                     </span>
                   </td>
@@ -1013,6 +1020,33 @@ export const CustomersListPage: React.FC = () => {
                       style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end', whiteSpace: 'nowrap' }}
                       onClick={(e) => e.stopPropagation()}
                     >
+                      <button
+                        type="button"
+                        data-testid="customer-view-profile-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenDetailModal(customer.id);
+                        }}
+                        aria-label={`View profile for ${customer.name}`}
+                        style={{
+                          padding: '4px 8px',
+                          borderRadius: 'var(--radius-sm)',
+                          border: '1px solid var(--color-border)',
+                          backgroundColor: 'var(--color-surface)',
+                          color: 'var(--color-text-primary)',
+                          fontSize: 'var(--font-size-xs, 12px)',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        <Eye size={12} />
+                        <span>View Profile</span>
+                      </button>
+
                       <PermissionGate permission={PERMISSIONS.CUSTOMERS_MANAGE_STATUS}>
                         {customer.status === 'ACTIVE' ? (
                           <button

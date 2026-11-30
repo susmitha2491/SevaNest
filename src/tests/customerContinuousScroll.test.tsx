@@ -299,10 +299,9 @@ describe('Customer Management — Continuous Scrollable Table & Infinite Loading
 
     renderComponent();
 
-    // 1. Shortened readable ID displayed in table cell
-    expect(await screen.findByText('…1388599b')).toBeInTheDocument();
-    // Full UUID should not be raw text in table cell
-    expect(screen.queryByText('01a1e0bf-f8d8-742e-af03-49cf1388599b')).not.toBeInTheDocument();
+    // 1. Customer ID displayed cleanly in table cell without leading ellipsis
+    expect(await screen.findByText('01a1e0bf-f8d8-742e-af03-49cf1388599b')).toBeInTheDocument();
+    expect(screen.queryByText('…1388599b')).not.toBeInTheDocument();
 
     // 2. Full ID is in title/tooltip and data attribute
     const idCell = screen.getByTestId('customer-short-id');

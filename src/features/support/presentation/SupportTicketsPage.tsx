@@ -199,6 +199,9 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
   };
 
   const handleOpenResolveFromDetail = (tkt: SupportTicketDetail) => {
+    if (tkt.status === 'ESCALATED' || tkt.status === 'REPLACEMENT_INITIATED') {
+      return;
+    }
     setIsDetailOpen(false);
     setSelectedTicket(tkt);
     setResolveError(null);
@@ -214,6 +217,9 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
   };
 
   const handleOpenEscalateFromDetail = (tkt: SupportTicketDetail) => {
+    if (tkt.status === 'ESCALATED' || tkt.status === 'REPLACEMENT_INITIATED') {
+      return;
+    }
     setIsDetailOpen(false);
     setSelectedTicket(tkt);
     setEscalateError(null);
@@ -565,7 +571,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
             placeholder="Search by complainant, worker, ticket ID, booking ref..."
             ariaLabel="Search support tickets"
             isLoading={isFetching && debouncedSearchTerm.trim().length > 0}
-            containerStyle={{ flex: '1 1 320px', minWidth: 'min(100%, 240px)' }}
+            containerStyle={{ flex: '1 1 440px', minWidth: 'min(100%, 380px)' }}
           />
 
           <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -674,7 +680,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
                 <th style={{ padding: '8px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
                   Ticket Status
                 </th>
-                <th style={{ padding: '8px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase', textAlign: 'right', whiteSpace: 'nowrap', width: '1%' }}>
+                <th style={{ padding: '8px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase', textAlign: 'center', whiteSpace: 'nowrap', width: '1%' }}>
                   Actions
                 </th>
               </tr>
@@ -846,8 +852,8 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
 
                     {/* Ticket Owner */}
                     {/* Actions */}
-                    <td style={{ padding: 'var(--space-4)', textAlign: 'right' }}>
-                      <div style={{ display: 'inline-flex', gap: 'var(--space-2)', alignItems: 'center' }}>
+                    <td style={{ padding: 'var(--space-4)', textAlign: 'center' }}>
+                      <div style={{ display: 'inline-flex', gap: 'var(--space-2)', alignItems: 'center', justifyContent: 'center' }}>
                         <button
                           onClick={() => {
                             setSelectedTicket(tkt);
@@ -872,7 +878,11 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
                           <span>View Chat</span>
                         </button>
 
-                        {canManage && tkt.status !== 'RESOLVED' && tkt.status !== 'CLOSED' && (
+                        {canManage &&
+                          tkt.status !== 'RESOLVED' &&
+                          tkt.status !== 'CLOSED' &&
+                          tkt.status !== 'ESCALATED' &&
+                          tkt.status !== 'REPLACEMENT_INITIATED' && (
                           <>
                             <button
                               onClick={() => {
@@ -1008,6 +1018,10 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
         onConfirm={(remarks) => {
           const trimmedRemarks = remarks?.trim();
           const targetTicket = activeSelectedTicket || selectedTicket;
+          if (targetTicket?.status === 'ESCALATED' || targetTicket?.status === 'REPLACEMENT_INITIATED') {
+            setResolveError('Tickets in Escalated status cannot be resolved directly from the support queue.');
+            return;
+          }
           if (targetTicket && trimmedRemarks) {
             setResolveError(null);
             resolveMutation.mutate({
@@ -1038,6 +1052,10 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
         onConfirm={(remarks) => {
           const trimmedRemarks = remarks?.trim();
           const targetTicket = activeSelectedTicket || selectedTicket;
+          if (targetTicket?.status === 'ESCALATED' || targetTicket?.status === 'REPLACEMENT_INITIATED') {
+            setEscalateError('This ticket has already been escalated to Operations and cannot be escalated again.');
+            return;
+          }
           if (targetTicket && trimmedRemarks) {
             setEscalateError(null);
             escalateMutation.mutate({

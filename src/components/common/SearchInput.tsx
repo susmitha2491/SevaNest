@@ -105,7 +105,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
             width: '100%',
             height: '38px',
             minHeight: '38px',
-            padding: '0 38px 0 38px',
+            padding: value || isLoading ? '0 36px 0 36px' : '0 14px 0 36px',
             borderRadius: 'var(--radius-md, 8px)',
             border: '1px solid var(--color-border, #cbd5e1)',
             fontSize: 'var(--font-size-sm, 13px)',

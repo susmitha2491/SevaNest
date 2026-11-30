@@ -286,9 +286,9 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
         >
           {[
             { key: 'profile', label: '1. Profile & Household' },
-            { key: 'bookings', label: `2. Bookings & History (${customer.bookings.length})` },
+            { key: 'bookings', label: `2. Bookings & History (${customer.bookings?.length || 0})` },
             { key: 'complaints', label: `3. Support & Complaints (${customer.complaints?.length || customer.openGrievances || 0})` },
-            { key: 'notes', label: `4. Operational Notes (${customer.notes.length})` },
+            { key: 'notes', label: `4. Operational Notes (${customer.notes?.length || 0})` },
           ].map((tab) => {
             const isActive = activeTab === tab.key;
             return (

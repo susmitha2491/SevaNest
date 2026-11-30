@@ -32,6 +32,7 @@ export const WorkersDirectoryPage: React.FC = () => {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const canView = hasPermission(user?.permissions, PERMISSIONS.WORKER_VIEW);
+  const canAccessVerification = hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_REVIEW);
   const [searchTerm, setSearchTerm] = useState('');
   const debouncedSearchTerm = useDebounce(searchTerm, 400);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -334,30 +335,9 @@ export const WorkersDirectoryPage: React.FC = () => {
                   return (
                     <tr
                       key={worker.id}
-                      tabIndex={0}
-                      role="button"
-                      aria-label={`View profile for ${worker.name} (${worker.id})`}
-                      className="worker-directory-row clickable-table-row"
-                      onClick={(e) => {
-                        const target = e.target as { closest?: (selector: string) => unknown };
-                        if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                          return;
-                        }
-                        handleSelectWorker(worker.id);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          const target = e.target as { closest?: (selector: string) => unknown };
-                          if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                            return;
-                          }
-                          e.preventDefault();
-                          handleSelectWorker(worker.id);
-                        }
-                      }}
+                      className="worker-directory-row"
                       style={{
                         borderBottom: '1px solid var(--color-border-subtle)',
-                        cursor: 'pointer',
                         transition: 'background-color 0.15s ease',
                       }}
                     >
@@ -459,31 +439,33 @@ export const WorkersDirectoryPage: React.FC = () => {
 
                       <td style={{ padding: '6px 8px', verticalAlign: 'middle', textAlign: 'right', whiteSpace: 'nowrap' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              navigate(`/verification?workerId=${encodeURIComponent(worker.id)}`);
-                            }}
-                            style={{
-                              padding: '4px 6px',
-                              borderRadius: 'var(--radius-md)',
-                              border: '1px solid var(--color-primary-subtle)',
-                              backgroundColor: 'var(--color-primary-subtle)',
-                              color: 'var(--color-primary)',
-                              fontSize: '11px',
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '3px',
-                              whiteSpace: 'nowrap',
-                            }}
-                            title="Inspect verification dossier"
-                          >
-                            <ShieldCheck size={12} />
-                            <span>Dossier</span>
-                          </button>
+                          {canAccessVerification && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                navigate(`/verification?workerId=${encodeURIComponent(worker.id)}`);
+                              }}
+                              style={{
+                                padding: '4px 6px',
+                                borderRadius: 'var(--radius-md)',
+                                border: '1px solid var(--color-primary-subtle)',
+                                backgroundColor: 'var(--color-primary-subtle)',
+                                color: 'var(--color-primary)',
+                                fontSize: '11px',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '3px',
+                                whiteSpace: 'nowrap',
+                              }}
+                              title="Inspect verification dossier"
+                            >
+                              <ShieldCheck size={12} />
+                              <span>Dossier</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={(e) => {
@@ -557,14 +539,14 @@ export const WorkersDirectoryPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setPage((p) => p + 1)}
-                disabled={page >= totalPages || pageResult?.hasMore === false}
+                disabled={page >= totalPages}
                 style={{
                   padding: '4px 10px',
                   borderRadius: 'var(--radius-sm)',
                   border: '1px solid var(--color-border)',
                   backgroundColor: 'var(--color-surface)',
-                  cursor: page >= totalPages || pageResult?.hasMore === false ? 'not-allowed' : 'pointer',
-                  opacity: page >= totalPages || pageResult?.hasMore === false ? 0.5 : 1,
+                  cursor: page >= totalPages ? 'not-allowed' : 'pointer',
+                  opacity: page >= totalPages ? 0.5 : 1,
                 }}
               >
                 Next

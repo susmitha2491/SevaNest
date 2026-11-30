@@ -550,30 +550,9 @@ export const DirectoryPage: React.FC = () => {
                       return (
                         <tr
                           key={worker.id}
-                          tabIndex={0}
-                          role="button"
-                          aria-label={`View profile for ${worker.name} (${worker.id})`}
-                          className="worker-directory-row clickable-table-row"
-                          onClick={(e) => {
-                            const target = e.target as { closest?: (selector: string) => unknown };
-                            if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                              return;
-                            }
-                            handleSelectWorker(worker.id);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              const target = e.target as { closest?: (selector: string) => unknown };
-                              if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                                return;
-                              }
-                              e.preventDefault();
-                              handleSelectWorker(worker.id);
-                            }
-                          }}
+                          className="worker-directory-row"
                           style={{
                             borderBottom: '1px solid var(--color-border-subtle)',
-                            cursor: 'pointer',
                             transition: 'background-color 0.15s ease',
                           }}
                         >
@@ -754,14 +733,14 @@ export const DirectoryPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setWorkerPage((p) => p + 1)}
-                    disabled={workerPage >= totalWorkerPages || workerPageResult?.hasMore === false}
+                    disabled={workerPage >= totalWorkerPages}
                     style={{
                       padding: '4px 10px',
                       borderRadius: 'var(--radius-sm)',
                       border: '1px solid var(--color-border)',
                       backgroundColor: 'var(--color-surface)',
-                      cursor: workerPage >= totalWorkerPages || workerPageResult?.hasMore === false ? 'not-allowed' : 'pointer',
-                      opacity: workerPage >= totalWorkerPages || workerPageResult?.hasMore === false ? 0.5 : 1,
+                      cursor: workerPage >= totalWorkerPages ? 'not-allowed' : 'pointer',
+                      opacity: workerPage >= totalWorkerPages ? 0.5 : 1,
                     }}
                   >
                     Next
@@ -902,30 +881,9 @@ export const DirectoryPage: React.FC = () => {
                     {customers.map((customer: Customer) => (
                       <tr
                         key={customer.id}
-                        tabIndex={0}
-                        role="button"
-                        aria-label={`View profile for ${customer.name} (${customer.id})`}
-                        className="customer-directory-row clickable-table-row"
-                        onClick={(e) => {
-                          const target = e.target as { closest?: (selector: string) => unknown };
-                          if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                            return;
-                          }
-                          setSelectedCustomerId(customer.id);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            const target = e.target as { closest?: (selector: string) => unknown };
-                            if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                              return;
-                            }
-                            e.preventDefault();
-                            setSelectedCustomerId(customer.id);
-                          }
-                        }}
+                        className="customer-directory-row"
                         style={{
                           borderBottom: '1px solid var(--color-border-subtle)',
-                          cursor: 'pointer',
                           transition: 'background-color 0.15s ease',
                         }}
                       >

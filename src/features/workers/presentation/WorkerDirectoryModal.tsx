@@ -29,6 +29,8 @@ import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/Loadin
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 import { getDocumentTypeDisplayName } from '../../verification/domain/documentUtils';
+import { useAuthStore } from '../../../core/auth/authStore';
+import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
 
 
 interface WorkerDirectoryModalProps {
@@ -38,6 +40,8 @@ interface WorkerDirectoryModalProps {
 
 export const WorkerDirectoryModal: React.FC<WorkerDirectoryModalProps> = ({ workerId, onClose }) => {
   const navigate = useNavigate();
+  const user = useAuthStore((s) => s.user);
+  const canAccessVerification = hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_REVIEW);
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<'details' | 'work' | 'documents'>(() => {
     const tab = searchParams.get('workerTab');
@@ -343,50 +347,52 @@ export const WorkerDirectoryModal: React.FC<WorkerDirectoryModalProps> = ({ work
               </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', marginTop: '4px', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                data-testid="open-verification-dossier-btn"
-                onClick={() => {
-                  const currentPath = window.location.pathname;
-                  const currentSearch = window.location.search;
-                  const targetReturnTo = currentSearch && currentSearch.includes('workerId')
-                    ? `${currentPath}${currentSearch}`
-                    : `${currentPath}?workerId=${encodeURIComponent(workerId)}&workerTab=${encodeURIComponent(activeTab)}${inspectingDoc ? `&docId=${encodeURIComponent(inspectingDoc.id)}` : ''}`;
+            {canAccessVerification && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', marginTop: '4px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  data-testid="open-verification-dossier-btn"
+                  onClick={() => {
+                    const currentPath = window.location.pathname;
+                    const currentSearch = window.location.search;
+                    const targetReturnTo = currentSearch && currentSearch.includes('workerId')
+                      ? `${currentPath}${currentSearch}`
+                      : `${currentPath}?workerId=${encodeURIComponent(workerId)}&workerTab=${encodeURIComponent(activeTab)}${inspectingDoc ? `&docId=${encodeURIComponent(inspectingDoc.id)}` : ''}`;
 
-                  navigate(
-                    `/verification?workerId=${encodeURIComponent(workerId)}&returnTo=${encodeURIComponent(targetReturnTo)}`,
-                    {
-                      state: {
-                        fromWorkerProfile: true,
-                        returnTo: targetReturnTo,
-                        workerId,
-                        workerTab: activeTab,
-                        docId: inspectingDoc?.id,
-                      },
-                    }
-                  );
-                }}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '4px 10px',
-                  borderRadius: 'var(--radius-md, 6px)',
-                  backgroundColor: 'var(--color-primary-subtle, #eff6ff)',
-                  border: '1px solid var(--color-primary, #2563eb)',
-                  color: 'var(--color-primary, #2563eb)',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-                title="Open worker verification dossier"
-              >
-                <ShieldCheck size={14} />
-                <span>Verification Dossier</span>
-                <ExternalLink size={12} />
-              </button>
-            </div>
+                    navigate(
+                      `/verification?workerId=${encodeURIComponent(workerId)}&returnTo=${encodeURIComponent(targetReturnTo)}`,
+                      {
+                        state: {
+                          fromWorkerProfile: true,
+                          returnTo: targetReturnTo,
+                          workerId,
+                          workerTab: activeTab,
+                          docId: inspectingDoc?.id,
+                        },
+                      }
+                    );
+                  }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '4px 10px',
+                    borderRadius: 'var(--radius-md, 6px)',
+                    backgroundColor: 'var(--color-primary-subtle, #eff6ff)',
+                    border: '1px solid var(--color-primary, #2563eb)',
+                    color: 'var(--color-primary, #2563eb)',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                  title="Open worker verification dossier"
+                >
+                  <ShieldCheck size={14} />
+                  <span>Verification Dossier</span>
+                  <ExternalLink size={12} />
+                </button>
+              </div>
+            )}
           </div>
 
           <button

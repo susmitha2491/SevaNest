@@ -300,6 +300,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
   if (!isOpen || !ticket) return null;
 
   const isClosed = ticket.status === 'RESOLVED' || ticket.status === 'CLOSED';
+  const isEscalated = ticket.status === 'ESCALATED' || ticket.status === 'REPLACEMENT_INITIATED';
 
   // SLA visual tokens
   const slaTheme =
@@ -540,7 +541,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
             )}
 
             {/* Resolve Conversation Button */}
-            {!isClosed && canManage && onOpenResolve && (
+            {!isClosed && !isEscalated && canManage && onOpenResolve && (
               <button
                 type="button"
                 aria-label="Mark Resolved"
@@ -573,7 +574,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
             )}
 
             {/* Escalate to Operations */}
-            {!isClosed && canManage && onOpenEscalate && (
+            {!isClosed && !isEscalated && canManage && onOpenEscalate && (
               <button
                 type="button"
                 aria-label="Escalate Ops"

@@ -137,7 +137,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
     hasPermission(user?.permissions, PERMISSIONS.WORKER_VIEW);
   const canReview = hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_REVIEW);
   const canDecide = !readOnly && hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_DECIDE);
-  const canSignOff = hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_SIGNOFF);
+  const canSignOff = !readOnly && hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_SIGNOFF);
   const canActivate = hasPermission(user?.permissions, PERMISSIONS.WORKER_ACTIVATE);
   const canManageWorker = hasPermission(user?.permissions, PERMISSIONS.WORKER_MANAGE);
   const canViewRatings = hasPermission(user?.permissions, PERMISSIONS.RATING_VIEW);
@@ -241,6 +241,13 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
     title: string,
     docMetadata?: { docNumberMasked?: string; referenceNumber?: string; expiryDate?: string; expiresOn?: string }
   ) => {
+    if (!canDecide) {
+      setActionFeedback({
+        type: 'error',
+        message: 'Unauthorized: KYC verification decisions require verification.decide permission.',
+      });
+      return;
+    }
     setApproveCheckId(checkId);
     setApproveCheckType(checkType);
     setApproveCheckTitle(title);
@@ -267,6 +274,13 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
   };
 
   const openRejectDialog = (checkId: string, checkType: VerificationCheckType) => {
+    if (!canDecide) {
+      setActionFeedback({
+        type: 'error',
+        message: 'Unauthorized: Rejecting verification checks requires verification.decide permission.',
+      });
+      return;
+    }
     setRejectCheckId(checkId);
     setRejectCheckType(checkType);
     setRejectRemarks('');
@@ -275,6 +289,13 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
   };
 
   const openRecheckDialog = (checkId: string, checkType: VerificationCheckType, title?: string) => {
+    if (!canDecide) {
+      setActionFeedback({
+        type: 'error',
+        message: 'Unauthorized: Requesting re-verification requires verification.decide permission.',
+      });
+      return;
+    }
     setRecheckCheckId(checkId);
     setRecheckCheckType(checkType);
     setRecheckDocTitle(title || formatCheckTypeLabel(checkType));
@@ -1290,9 +1311,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       type: 'IDENTITY',
       title: 'Identity Proof',
       status:
-        worker.verification.identityProofStatus === 'VERIFIED'
+        worker.verification?.identityProofStatus === 'VERIFIED'
           ? 'APPROVED'
-          : worker.verification.identityProofStatus === 'REJECTED'
+          : worker.verification?.identityProofStatus === 'REJECTED'
           ? 'REJECTED'
           : 'PENDING',
       evaluationMethod: 'DOCUMENT_INSPECTION',
@@ -1300,16 +1321,16 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
         docNumberMasked:
           worker.documents?.find((d) => d.documentType === 'IDENTITY')?.docNumberMasked ||
           'XXXX-XXXX-MASKED',
-        documentTypeName: worker.verification.identityDocName || 'Aadhaar Card (National ID)',
+        documentTypeName: worker.verification?.identityDocName || 'Aadhaar Card (National ID)',
       },
     },
     ADDRESS: {
       type: 'ADDRESS',
       title: 'Address Proof',
       status:
-        worker.verification.addressProofStatus === 'VERIFIED'
+        worker.verification?.addressProofStatus === 'VERIFIED'
           ? 'APPROVED'
-          : worker.verification.addressProofStatus === 'REJECTED'
+          : worker.verification?.addressProofStatus === 'REJECTED'
           ? 'REJECTED'
           : 'PENDING',
       evaluationMethod: 'DOCUMENT_INSPECTION',
@@ -1335,9 +1356,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       type: 'REFERENCE',
       title: 'Previous Employer Reference',
       status:
-        worker.verification.referenceCheckStatus === 'VERIFIED'
+        worker.verification?.referenceCheckStatus === 'VERIFIED'
           ? 'APPROVED'
-          : worker.verification.referenceCheckStatus === 'FAILED'
+          : worker.verification?.referenceCheckStatus === 'FAILED'
           ? 'REJECTED'
           : 'PENDING',
       evaluationMethod: 'TELEPHONIC_VETTING',
@@ -1345,16 +1366,16 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
         contactName: 'Prior Household Employer',
         relationshipOrRole: 'Domestic Employer',
         phoneMasked: '+91 ••••• •••••',
-        callNotes: worker.verification.overallRemarks,
+        callNotes: worker.verification?.overallRemarks,
       },
     },
     POLICE_CLEARANCE: {
       type: 'POLICE_CLEARANCE',
       title: 'Police Clearance Certificate',
       status:
-        worker.verification.criminalRecordStatus === 'VERIFIED'
+        worker.verification?.criminalRecordStatus === 'VERIFIED'
           ? 'APPROVED'
-          : worker.verification.criminalRecordStatus === 'REJECTED'
+          : worker.verification?.criminalRecordStatus === 'REJECTED'
           ? 'REJECTED'
           : 'PENDING',
       evaluationMethod: 'DOCUMENT_INSPECTION',
@@ -1369,9 +1390,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       type: 'PREVIOUS_EMPLOYMENT',
       title: 'Previous Employer Reference',
       status:
-        worker.verification.referenceCheckStatus === 'VERIFIED'
+        worker.verification?.referenceCheckStatus === 'VERIFIED'
           ? 'APPROVED'
-          : worker.verification.referenceCheckStatus === 'FAILED'
+          : worker.verification?.referenceCheckStatus === 'FAILED'
           ? 'REJECTED'
           : 'PENDING',
       evaluationMethod: 'TELEPHONIC_VETTING',
@@ -1380,9 +1401,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       type: 'POLICE_VERIFICATION',
       title: 'Police Clearance Certificate',
       status:
-        worker.verification.criminalRecordStatus === 'VERIFIED'
+        worker.verification?.criminalRecordStatus === 'VERIFIED'
           ? 'APPROVED'
-          : worker.verification.criminalRecordStatus === 'REJECTED'
+          : worker.verification?.criminalRecordStatus === 'REJECTED'
           ? 'REJECTED'
           : 'PENDING',
       evaluationMethod: 'DOCUMENT_INSPECTION',
@@ -1407,7 +1428,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
   };
 
   // Authoritative Prerequisite & Required Checks Calculations
-  const otpPassed = Boolean(dossier?.preCheckOtpVerified ?? worker.verification.phoneOtpVerified ?? true);
+  const otpPassed = Boolean(dossier?.preCheckOtpVerified ?? worker.verification?.phoneOtpVerified ?? true);
   const workflow = evaluateVerificationWorkflow(checksRecord, otpPassed);
 
   // Dynamic Operational Checks List reflecting actual checks configured for this worker
@@ -4333,7 +4354,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                                       <CheckCircle2 size={13} />
                                       <span>Verified & Accepted</span>
                                     </span>
-                                    {inspInfo.canRecheck && inspInfo.targetCheckId && (
+                                    {inspInfo.canRecheck && inspInfo.targetCheckId && canDecide && (
                                       <button
                                         type="button"
                                         data-testid={`inspect-request-reverification-${inspInfo.checkType}`}
@@ -4398,92 +4419,100 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                                       </button>
                                     )}
 
-                                    <button
-                                      disabled={approveCheckMutation.isPending || rejectCheckMutation.isPending || !inspInfo.hasValidCheckId}
-                                      title={!inspInfo.hasValidCheckId ? 'Check ID unavailable from backend data' : undefined}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        if (inspInfo.targetCheckId) {
-                                          openRejectDialog(inspInfo.targetCheckId, inspInfo.checkType);
-                                        }
-                                      }}
-                                      style={{
-                                        padding: '6px 12px',
-                                        borderRadius: 'var(--radius-sm)',
-                                        border: '1px solid var(--color-error-dark)',
-                                        backgroundColor: 'var(--color-error-bg)',
-                                        color: 'var(--color-error-dark)',
-                                        fontSize: '11px',
-                                        fontWeight: 600,
-                                        cursor:
-                                          approveCheckMutation.isPending || rejectCheckMutation.isPending || !inspInfo.hasValidCheckId
-                                            ? 'not-allowed'
-                                            : 'pointer',
-                                        opacity:
-                                          approveCheckMutation.isPending || rejectCheckMutation.isPending || !inspInfo.hasValidCheckId
-                                            ? 0.6
-                                            : 1,
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: '4px',
-                                      }}
-                                    >
-                                      <XCircle size={12} />
-                                      <span>Reject Document</span>
-                                    </button>
+                                    {canDecide ? (
+                                      <>
+                                        <button
+                                          disabled={approveCheckMutation.isPending || rejectCheckMutation.isPending || !inspInfo.hasValidCheckId}
+                                          title={!inspInfo.hasValidCheckId ? 'Check ID unavailable from backend data' : undefined}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (inspInfo.targetCheckId) {
+                                              openRejectDialog(inspInfo.targetCheckId, inspInfo.checkType);
+                                            }
+                                          }}
+                                          style={{
+                                            padding: '6px 12px',
+                                            borderRadius: 'var(--radius-sm)',
+                                            border: '1px solid var(--color-error-dark)',
+                                            backgroundColor: 'var(--color-error-bg)',
+                                            color: 'var(--color-error-dark)',
+                                            fontSize: '11px',
+                                            fontWeight: 600,
+                                            cursor:
+                                              approveCheckMutation.isPending || rejectCheckMutation.isPending || !inspInfo.hasValidCheckId
+                                                ? 'not-allowed'
+                                                : 'pointer',
+                                            opacity:
+                                              approveCheckMutation.isPending || rejectCheckMutation.isPending || !inspInfo.hasValidCheckId
+                                                ? 0.6
+                                                : 1,
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '4px',
+                                          }}
+                                        >
+                                          <XCircle size={12} />
+                                          <span>Reject Document</span>
+                                        </button>
 
-                                    <button
-                                      disabled={
-                                        approveCheckMutation.isPending ||
-                                        rejectCheckMutation.isPending ||
-                                        !inspInfo.hasValidCheckId
-                                      }
-                                      title={
-                                        !inspInfo.hasValidCheckId
-                                          ? 'Contract gap: Backend verification check ID missing for this document'
-                                          : undefined
-                                      }
-                                      aria-label="Accept"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        if (inspInfo.targetCheckId) {
-                                          const rawCheck = dossier?.checks?.[inspInfo.checkType];
-                                          const docMeta = {
-                                            referenceNumber: (rawCheck as unknown as { referenceNumber?: string })?.referenceNumber,
-                                            docNumberMasked: (rawCheck as unknown as { maskedDocumentNumber?: string })?.maskedDocumentNumber || rawCheck?.documentMetadata?.docNumberMasked || inspectingDoc.docNumber,
-                                            expiryDate: (rawCheck as unknown as { documentExpiresOn?: string })?.documentExpiresOn || (rawCheck?.documentMetadata as { expiryDate?: string } | undefined)?.expiryDate || rawCheck?.recheckDueDate || (inspectingDoc as unknown as { expiryDate?: string }).expiryDate,
-                                            expiresOn: (rawCheck as unknown as { documentExpiresOn?: string })?.documentExpiresOn || rawCheck?.recheckDueDate,
-                                          };
-                                          openApproveDialog(inspInfo.targetCheckId, inspInfo.checkType, inspectingDoc.title, docMeta);
-                                        }
-                                      }}
-                                      style={{
-                                        padding: '6px 16px',
-                                        borderRadius: 'var(--radius-sm)',
-                                        border: '1px solid var(--color-brand-600)',
-                                        backgroundColor: 'var(--color-brand-600)',
-                                        color: '#ffffff',
-                                        fontSize: '11px',
-                                        fontWeight: 600,
-                                        cursor: !inspInfo.hasValidCheckId ? 'not-allowed' : 'pointer',
-                                        opacity: !inspInfo.hasValidCheckId ? 0.6 : 1,
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: '4px',
-                                      }}
-                                    >
-                                      {approveCheckMutation.isPending && approveCheckId === inspInfo.targetCheckId ? (
-                                        <>
-                                          <Clock size={12} />
-                                          <span>Approving...</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <CheckCircle2 size={12} />
-                                          <span>Mark as Verified / Approve Document</span>
-                                        </>
-                                      )}
-                                    </button>
+                                        <button
+                                          disabled={
+                                            approveCheckMutation.isPending ||
+                                            rejectCheckMutation.isPending ||
+                                            !inspInfo.hasValidCheckId
+                                          }
+                                          title={
+                                            !inspInfo.hasValidCheckId
+                                              ? 'Contract gap: Backend verification check ID missing for this document'
+                                              : undefined
+                                          }
+                                          aria-label="Accept"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (inspInfo.targetCheckId) {
+                                              const rawCheck = dossier?.checks?.[inspInfo.checkType];
+                                              const docMeta = {
+                                                referenceNumber: (rawCheck as unknown as { referenceNumber?: string })?.referenceNumber,
+                                                docNumberMasked: (rawCheck as unknown as { maskedDocumentNumber?: string })?.maskedDocumentNumber || rawCheck?.documentMetadata?.docNumberMasked || inspectingDoc.docNumber,
+                                                expiryDate: (rawCheck as unknown as { documentExpiresOn?: string })?.documentExpiresOn || (rawCheck?.documentMetadata as { expiryDate?: string } | undefined)?.expiryDate || rawCheck?.recheckDueDate || (inspectingDoc as unknown as { expiryDate?: string }).expiryDate,
+                                                expiresOn: (rawCheck as unknown as { documentExpiresOn?: string })?.documentExpiresOn || rawCheck?.recheckDueDate,
+                                              };
+                                              openApproveDialog(inspInfo.targetCheckId, inspInfo.checkType, inspectingDoc.title, docMeta);
+                                            }
+                                          }}
+                                          style={{
+                                            padding: '6px 16px',
+                                            borderRadius: 'var(--radius-sm)',
+                                            border: '1px solid var(--color-brand-600)',
+                                            backgroundColor: 'var(--color-brand-600)',
+                                            color: '#ffffff',
+                                            fontSize: '11px',
+                                            fontWeight: 600,
+                                            cursor: !inspInfo.hasValidCheckId ? 'not-allowed' : 'pointer',
+                                            opacity: !inspInfo.hasValidCheckId ? 0.6 : 1,
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '4px',
+                                          }}
+                                        >
+                                          {approveCheckMutation.isPending && approveCheckId === inspInfo.targetCheckId ? (
+                                            <>
+                                              <Clock size={12} />
+                                              <span>Approving...</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <CheckCircle2 size={12} />
+                                              <span>Mark as Verified / Approve Document</span>
+                                            </>
+                                          )}
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <span style={{ fontSize: '11px', color: 'var(--color-text-muted)', fontStyle: 'italic' }}>
+                                        Verification Read-Only
+                                      </span>
+                                    )}
                                   </>
                                 )
                               )}
@@ -4985,7 +5014,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
               </div>
 
               {/* Reject Worker — compact inline, not a full card */}
-              {!isRejected && !isOnboarded && (
+              {!isRejected && !isOnboarded && canDecide && (
                 <div
                   style={{
                     display: 'flex',
