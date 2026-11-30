@@ -1,7 +1,4 @@
-import React, { useState, useEffect } from 'react';
-import { Eye, EyeOff, RefreshCw } from 'lucide-react';
-import { useAuthStore } from '../../core/auth/authStore';
-import { PERMISSIONS, hasPermission } from '../../core/rbac/permissions';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   formatPhoneNumber,
   getCustomerPhone,
@@ -12,11 +9,11 @@ import {
 
 export interface MaskedPhoneTextProps {
   /**
-   * Raw or formatted phone number (could be masked e.g. '+91******6655' or unmasked e.g. '+91 98765 43210')
+   * Raw or formatted phone number (e.g. '+91 98765 43210')
    */
   phone?: string | null;
   /**
-   * Explicit masked phone representation provided by the backend
+   * Phone representation provided by the backend
    */
   maskedPhone?: string | null;
   /**
@@ -28,15 +25,15 @@ export interface MaskedPhoneTextProps {
    */
   entityId?: string | null;
   /**
-   * Entity type to determine the appropriate resolution and default RBAC permission
+   * Entity type to determine the appropriate resolution
    */
   entityType?: 'customer' | 'worker' | 'general';
   /**
-   * Override RBAC permission required to reveal this number
+   * Retained for backward-compatibility with callers
    */
   permissionKey?: string;
   /**
-   * Explicit permission boolean override (e.g. calculated by parent view)
+   * Retained for backward-compatibility with callers
    */
   canReveal?: boolean;
   /**
@@ -52,7 +49,7 @@ export interface MaskedPhoneTextProps {
    */
   textStyle?: React.CSSProperties;
   /**
-   * Toggle button style
+   * Retained for backward-compatibility with callers
    */
   buttonStyle?: React.CSSProperties;
   /**
@@ -64,43 +61,32 @@ export interface MaskedPhoneTextProps {
    */
   testId?: string;
   /**
-   * Whether revealing the phone number is permitted in this module/context.
-   * STRICT SECURITY POLICY: Only Customer Management and Worker Management allow reveal.
-   * Defaults to false in all other modules.
+   * Retained for backward-compatibility with callers
    */
   allowReveal?: boolean;
   /**
-   * Initial revealed state (defaults to false; only respected if allowReveal is true)
+   * Retained for backward-compatibility with callers
    */
   initialRevealed?: boolean;
 }
 
 /**
- * Shared component for displaying masked phone numbers with an accessible reveal/hide eye toggle.
- * Strictly respects RBAC, avoids persistence (in-memory state only), and formats standard numbers cleanly.
- * Reveal functionality is strictly restricted to Customer Management and Worker Management modules.
+ * Shared component for displaying unmasked mobile numbers in standard format.
+ * Formats standard numbers cleanly and resolves unmasked numbers dynamically when needed.
  */
 export const MaskedPhoneText: React.FC<MaskedPhoneTextProps> = ({
   phone,
   maskedPhone,
   unmaskedPhone,
   entityId,
-  entityType,
-  permissionKey,
-  canReveal,
-  allowReveal = false,
+  entityType = 'general',
   fallbackText,
   style,
   textStyle,
-  buttonStyle,
   className,
   testId,
-  initialRevealed = false,
 }) => {
-  const effectiveInitialRevealed = allowReveal ? initialRevealed : false;
-  const [isRevealed, setIsRevealed] = useState<boolean>(effectiveInitialRevealed);
-
-  const [resolvedUnmasked, setResolvedUnmasked] = useState<string | undefined>(() => {
+  const getInitialClean = useCallback((): string | undefined => {
     if (unmaskedPhone && !unmaskedPhone.includes('*')) {
       return formatPhoneNumber(unmaskedPhone);
     }
@@ -114,63 +100,41 @@ export const MaskedPhoneText: React.FC<MaskedPhoneTextProps> = ({
       }
     }
     return undefined;
-  });
-  const [isFetching, setIsFetching] = useState<boolean>(false);
-  const [fetchFailed, setFetchFailed] = useState<boolean>(false);
-
-  // Sync if unmaskedPhone or phone prop changes
-  useEffect(() => {
-    if (unmaskedPhone && !unmaskedPhone.includes('*')) {
-      setResolvedUnmasked(formatPhoneNumber(unmaskedPhone));
-    } else if (phone && !phone.includes('*')) {
-      setResolvedUnmasked(formatPhoneNumber(phone));
-    } else if (entityId) {
-      const fromDir = entityType === 'worker' ? getWorkerPhone(entityId) : getCustomerPhone(entityId);
-      if (fromDir && !fromDir.includes('*')) {
-        setResolvedUnmasked(formatPhoneNumber(fromDir));
-      }
-    }
   }, [unmaskedPhone, phone, entityId, entityType]);
 
-  // Auth & RBAC check
-  const user = useAuthStore((state) => state.user);
-  const userPermissions = user?.permissions;
+  const [resolvedUnmasked, setResolvedUnmasked] = useState<string | undefined>(getInitialClean);
 
-  const defaultRequiredPermission = permissionKey || (
-    entityType === 'customer' ? PERMISSIONS.CUSTOMER_VIEW :
-    entityType === 'worker' ? PERMISSIONS.WORKER_VIEW :
-    undefined
-  );
-
-  const isAuthorized = canReveal !== undefined
-    ? canReveal
-    : (!defaultRequiredPermission || hasPermission(userPermissions, defaultRequiredPermission));
-
-  // Compute standard masked display text
-  const computeMaskedText = (): string => {
-    if (maskedPhone && maskedPhone.trim()) {
-      return maskedPhone.trim();
+  useEffect(() => {
+    const clean = getInitialClean();
+    if (clean) {
+      setResolvedUnmasked(clean);
+      return;
     }
-    const raw = phone || resolvedUnmasked;
-    if (!raw || !raw.trim()) {
-      return fallbackText !== undefined ? fallbackText : 'Phone not on file';
-    }
-    const trimmed = raw.trim();
-    if (trimmed.includes('*')) {
-      return trimmed;
-    }
-    const digits = trimmed.replace(/\D/g, '');
-    if (digits.length >= 10) {
-      return `+91******${digits.slice(-4)}`;
-    }
-    return '+91 ******';
-  };
 
-  const maskedText = computeMaskedText();
-  const isEmptyOrMissing = !phone && !maskedPhone && !unmaskedPhone && !resolvedUnmasked;
+    if (entityId && (entityType === 'customer' || entityType === 'worker')) {
+      let isCancelled = false;
+      const fetchPromise = entityType === 'worker'
+        ? fetchWorkerUnmaskedPhone(entityId)
+        : fetchCustomerUnmaskedPhone(entityId);
 
-  // If there is no phone information at all, display fallback text without toggle
-  if (isEmptyOrMissing) {
+      fetchPromise
+        .then((fetched) => {
+          if (!isCancelled && fetched && !fetched.includes('*')) {
+            setResolvedUnmasked(formatPhoneNumber(fetched));
+          }
+        })
+        .catch(() => {});
+
+      return () => {
+        isCancelled = true;
+      };
+    }
+  }, [getInitialClean, entityId, entityType]);
+
+  const rawFallback = phone || maskedPhone || '';
+  const displayText = resolvedUnmasked || (rawFallback ? formatPhoneNumber(rawFallback) : (fallbackText !== undefined ? fallbackText : 'Phone not on file'));
+
+  if (!resolvedUnmasked && !rawFallback && !unmaskedPhone) {
     return (
       <span
         data-testid={testId || 'masked-phone-container'}
@@ -182,51 +146,6 @@ export const MaskedPhoneText: React.FC<MaskedPhoneTextProps> = ({
     );
   }
 
-  // Determine whether unmasked number is available or fetchable
-  // Rule: reveal toggle is ONLY enabled if allowReveal === true, user is authorized, and unmasked data exists/is fetchable
-  const canFetchFromBackend = Boolean(allowReveal && entityId && !fetchFailed && (entityType === 'customer' || entityType === 'worker'));
-  const hasUnmaskedData = Boolean(resolvedUnmasked && !resolvedUnmasked.includes('*'));
-  const canToggle = Boolean(allowReveal && isAuthorized && (hasUnmaskedData || canFetchFromBackend));
-
-  const handleToggle = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    e.preventDefault();
-
-    if (!allowReveal || !isAuthorized) return;
-
-    if (isRevealed) {
-      setIsRevealed(false);
-      return;
-    }
-
-    if (resolvedUnmasked && !resolvedUnmasked.includes('*')) {
-      setIsRevealed(true);
-      return;
-    }
-
-    if (canFetchFromBackend && entityId) {
-      setIsFetching(true);
-      try {
-        const fetched = entityType === 'worker'
-          ? await fetchWorkerUnmaskedPhone(entityId)
-          : await fetchCustomerUnmaskedPhone(entityId);
-
-        if (fetched && !fetched.includes('*')) {
-          setResolvedUnmasked(formatPhoneNumber(fetched));
-          setIsRevealed(true);
-        } else {
-          setFetchFailed(true);
-        }
-      } catch {
-        setFetchFailed(true);
-      } finally {
-        setIsFetching(false);
-      }
-    }
-  };
-
-  const displayText = allowReveal && isRevealed && resolvedUnmasked ? resolvedUnmasked : maskedText;
-
   return (
     <span
       data-testid={testId || 'masked-phone-container'}
@@ -234,58 +153,11 @@ export const MaskedPhoneText: React.FC<MaskedPhoneTextProps> = ({
       style={{
         display: 'inline-flex',
         alignItems: 'center',
-        gap: '4px',
         verticalAlign: 'baseline',
         ...style,
       }}
     >
       <span style={textStyle}>{displayText}</span>
-
-      {canToggle && (
-        <button
-          type="button"
-          onClick={handleToggle}
-          disabled={isFetching}
-          data-testid={testId ? `${testId}-toggle` : 'phone-reveal-button'}
-          aria-label={isRevealed ? 'Hide phone number' : 'Show phone number'}
-          title={isRevealed ? 'Hide phone number' : 'Show phone number'}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            background: 'none',
-            border: 'none',
-            padding: '2px',
-            margin: 0,
-            cursor: isFetching ? 'wait' : 'pointer',
-            color: isRevealed ? 'var(--color-brand-600, #2563eb)' : 'var(--color-text-tertiary, #94a3b8)',
-            borderRadius: '4px',
-            lineHeight: 1,
-            verticalAlign: 'middle',
-            transition: 'color 150ms ease, background-color 150ms ease',
-            outline: 'none',
-            ...buttonStyle,
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.color = 'var(--color-brand-600, #2563eb)';
-            e.currentTarget.style.backgroundColor = 'var(--color-bg-hover, #f1f5f9)';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.color = isRevealed
-              ? 'var(--color-brand-600, #2563eb)'
-              : 'var(--color-text-tertiary, #94a3b8)';
-            e.currentTarget.style.backgroundColor = 'transparent';
-          }}
-        >
-          {isFetching ? (
-            <RefreshCw size={12} className="animate-spin" aria-hidden="true" />
-          ) : isRevealed ? (
-            <EyeOff size={13} aria-hidden="true" />
-          ) : (
-            <Eye size={13} aria-hidden="true" />
-          )}
-        </button>
-      )}
     </span>
   );
 };

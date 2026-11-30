@@ -150,6 +150,11 @@ export const MyAccountPage: React.FC = () => {
 
       const updatedUser = await authRepository.updateProfile(updatePayload);
       setUser(updatedUser);
+      setFormData({
+        name: updatedUser.name || '',
+        email: updatedUser.email || '',
+        phone: updatedUser.phone || updatedUser.mobile || '',
+      });
       setSaveSuccess('Profile details successfully updated.');
       setIsEditing(false);
       setSearchParams({}, { replace: true });
@@ -158,7 +163,14 @@ export const MyAccountPage: React.FC = () => {
       if (authRepository.getAdminProfile) {
         try {
           const freshProfile = await authRepository.getAdminProfile();
-          if (freshProfile) setUser(freshProfile);
+          if (freshProfile) {
+            setUser(freshProfile);
+            setFormData({
+              name: freshProfile.name || '',
+              email: freshProfile.email || '',
+              phone: freshProfile.phone || freshProfile.mobile || '',
+            });
+          }
         } catch {
           // Ignore refresh network error
         }

@@ -192,25 +192,30 @@ describe('Directory Navigation Item for Verification Executive', () => {
   });
 
   describe('1. Sidebar Navigation Ordering & Contract', () => {
-    it('places Directory strictly below Verification and above Workers Management in VE sidebar', () => {
+    it('places Directory strictly below Verification and above Workers Management, followed by Reviews History in VE sidebar', () => {
       const nav = getAccessibleNavigation(VE_USER);
       const navIds = nav.map((item) => item.id);
 
-      expect(navIds).toEqual(['dashboard', 'verification', 'directory', 'workers']);
+      expect(navIds).toEqual(['dashboard', 'verification', 'directory', 'workers', 'reviews-history']);
 
       const verificationIdx = nav.findIndex((item) => item.id === 'verification');
       const directoryIdx = nav.findIndex((item) => item.id === 'directory');
       const workersIdx = nav.findIndex((item) => item.id === 'workers');
+      const historyIdx = nav.findIndex((item) => item.id === 'reviews-history');
 
       expect(verificationIdx).toBe(1);
       expect(directoryIdx).toBe(2);
       expect(workersIdx).toBe(3);
+      expect(historyIdx).toBe(4);
 
       expect(directoryIdx).toBe(verificationIdx + 1);
       expect(workersIdx).toBe(directoryIdx + 1);
+      expect(historyIdx).toBe(workersIdx + 1);
 
       expect(nav[directoryIdx].name).toBe('Directory');
       expect(nav[directoryIdx].path).toBe('/directory');
+      expect(nav[historyIdx].name).toBe('Reviews History');
+      expect(nav[historyIdx].path).toBe('/verification/history');
     });
 
     it('preserves existing navigation items for other roles without unintended alterations', () => {
@@ -253,19 +258,23 @@ describe('Directory Navigation Item for Verification Executive', () => {
       useAuthStore.getState().setSession(VE_USER, 'test-ve-jwt-token');
     });
 
-    it('renders Directory in sidebar between Verification and Workers Management links', async () => {
+    it('renders Directory in sidebar between Verification and Workers Management links, followed by Reviews History', async () => {
       renderShellWithRoutes('/directory');
 
       const links = screen.getAllByRole('link');
       const navLinkLabels = links
         .map((link) => link.textContent?.trim())
-        .filter((text): text is string => Boolean(text && ['Dashboard', 'Verification', 'Directory', 'Workers Management'].includes(text)));
+        .filter((text): text is string => Boolean(text && ['Dashboard', 'Verification', 'Directory', 'Workers Management', 'Reviews History'].includes(text)));
 
-      expect(navLinkLabels).toEqual(['Dashboard', 'Verification', 'Directory', 'Workers Management']);
+      expect(navLinkLabels).toEqual(['Dashboard', 'Verification', 'Directory', 'Workers Management', 'Reviews History']);
 
       const directoryLink = screen.getByRole('link', { name: /^Directory$/i });
       expect(directoryLink).toBeInTheDocument();
       expect(directoryLink).toHaveAttribute('href', '/directory');
+
+      const reviewsHistoryLink = screen.getByRole('link', { name: /^Reviews History$/i });
+      expect(reviewsHistoryLink).toBeInTheDocument();
+      expect(reviewsHistoryLink).toHaveAttribute('href', '/verification/history');
     });
 
     it('successfully opens and displays Directory page for Verification Executive with verified workers roster', async () => {

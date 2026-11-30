@@ -378,9 +378,9 @@ export interface VerificationAttentionApplication {
 }
 
 export interface VerificationSLAOverview {
-  withinSla: number;
-  approachingSla: number;
-  slaExceeded: number;
+  withinSla: number | null;
+  approachingSla: number | null;
+  slaExceeded: number | null;
   notes?: string;
 }
 
@@ -392,10 +392,10 @@ export interface VerificationStatusDistributionItem {
 }
 
 export interface VerificationExecutiveDashboardOverview {
-  pendingApplications: number;
-  inReview: number;
-  correctionsRequired: number;
-  recheckDue: number;
+  pendingApplications: number | null;
+  inReview: number | null;
+  correctionsRequired: number | null;
+  recheckDue: number | null;
 }
 
 export interface VerificationExecutiveDashboardData {

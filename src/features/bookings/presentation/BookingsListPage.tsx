@@ -99,6 +99,19 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
   // Modals state
   const [selectedBooking, setSelectedBooking] = useState<BookingDetail | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
+
+  // Deep-link auto-open for bookingId parameter from notifications or search
+  useEffect(() => {
+    const bookingIdParam = searchParams.get('bookingId');
+    if (bookingIdParam && !selectedBooking && !isDetailOpen) {
+      bookingRepository.getBookingById(bookingIdParam).then((b) => {
+        if (b) {
+          setSelectedBooking(b);
+          setIsDetailOpen(true);
+        }
+      }).catch(() => {});
+    }
+  }, [searchParams, selectedBooking, isDetailOpen]);
   const [isMatchOpen, setIsMatchOpen] = useState(false);
   const [isTrialOutcomeOpen, setIsTrialOutcomeOpen] = useState(false);
   const [isReplacementOpen, setIsReplacementOpen] = useState(false);

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { MaskedPhoneText } from '../shared/components/MaskedPhoneText';
 import { useAuthStore } from '../core/auth/authStore';
 import { RealCustomerRepository } from '../features/customers/data/customerRepository';
@@ -390,8 +390,8 @@ describe('SevaNest Admin Portal - Mobile Number Visibility & Mobile Search Requi
     });
   });
 
-  describe('4. Mobile Reveal Feature Restriction to Customer and Worker Management', () => {
-    it('Customer Management (allowReveal={true}): Eye icon is displayed and clicking reveals genuine number', () => {
+  describe('4. Global Unmasked Mobile Number Display Across All Modules', () => {
+    it('Customer Management: displays unmasked mobile number directly without toggle buttons', () => {
       render(
         <MaskedPhoneText
           maskedPhone="+91******4321"
@@ -402,22 +402,11 @@ describe('SevaNest Admin Portal - Mobile Number Visibility & Mobile Search Requi
         />
       );
 
-      expect(screen.getByText('+91******4321')).toBeInTheDocument();
-
-      const eyeBtn = screen.getByRole('button', { name: /show phone number/i });
-      expect(eyeBtn).toBeInTheDocument();
-
-      fireEvent.click(eyeBtn);
       expect(screen.getByText('+91 98765 44321')).toBeInTheDocument();
-      expect(screen.queryByText('+91******4321')).not.toBeInTheDocument();
-
-      const hideBtn = screen.getByRole('button', { name: /hide phone number/i });
-      fireEvent.click(hideBtn);
-      expect(screen.getByText('+91******4321')).toBeInTheDocument();
-      expect(screen.queryByText('+91 98765 44321')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
     });
 
-    it('Worker Management (allowReveal={true}): Eye icon is displayed and clicking reveals genuine number', () => {
+    it('Worker Management: resolves and displays unmasked mobile directly without toggle buttons', () => {
       setWorkerPhone('w-101', '+91 98888 77777');
 
       render(
@@ -430,70 +419,56 @@ describe('SevaNest Admin Portal - Mobile Number Visibility & Mobile Search Requi
         />
       );
 
-      expect(screen.getByText('+91******7777')).toBeInTheDocument();
-
-      const eyeBtn = screen.getByRole('button', { name: /show phone number/i });
-      expect(eyeBtn).toBeInTheDocument();
-
-      fireEvent.click(eyeBtn);
       expect(screen.getByText('+91 98888 77777')).toBeInTheDocument();
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
     });
 
-    it('Booking Management (allowReveal={false}): Strictly masked with ZERO reveal controls', () => {
+    it('Booking Management: displays unmasked numbers directly with ZERO toggle controls', () => {
       render(
         <div data-testid="booking-modal-contacts">
           <MaskedPhoneText
-            maskedPhone="+91******6655"
             unmaskedPhone="+91 98765 46655"
-            allowReveal={false}
             testId="booking-cust-phone"
           />
           <MaskedPhoneText
-            maskedPhone="+91******8919"
             unmaskedPhone="+91 98765 48919"
-            allowReveal={false}
             testId="booking-worker-phone"
           />
         </div>
       );
 
-      expect(screen.getByText('+91******6655')).toBeInTheDocument();
-      expect(screen.getByText('+91******8919')).toBeInTheDocument();
+      expect(screen.getByText('+91 98765 46655')).toBeInTheDocument();
+      expect(screen.getByText('+91 98765 48919')).toBeInTheDocument();
       expect(screen.queryByRole('button')).not.toBeInTheDocument();
     });
 
-    it('Verification, Support, Payments, Directory, Attendance: Strictly masked with ZERO reveal controls by default', () => {
+    it('Verification, Support, Payments, Directory, Attendance: renders unmasked numbers directly with ZERO reveal controls', () => {
       render(
         <div>
-          <MaskedPhoneText maskedPhone="+91******1234" unmaskedPhone="+91 98765 41234" />
-          <MaskedPhoneText maskedPhone="+91******5678" unmaskedPhone="+91 98765 45678" />
-          <MaskedPhoneText maskedPhone="+91******9012" unmaskedPhone="+91 98765 49012" />
-          <MaskedPhoneText maskedPhone="+91******3456" unmaskedPhone="+91 98765 43456" />
-          <MaskedPhoneText maskedPhone="+91******7890" unmaskedPhone="+91 98765 47890" />
+          <MaskedPhoneText unmaskedPhone="+91 98765 41234" />
+          <MaskedPhoneText unmaskedPhone="+91 98765 45678" />
+          <MaskedPhoneText unmaskedPhone="+91 98765 49012" />
+          <MaskedPhoneText unmaskedPhone="+91 98765 43456" />
+          <MaskedPhoneText unmaskedPhone="+91 98765 47890" />
         </div>
       );
 
-      expect(screen.getByText('+91******1234')).toBeInTheDocument();
-      expect(screen.getByText('+91******5678')).toBeInTheDocument();
-      expect(screen.getByText('+91******9012')).toBeInTheDocument();
-      expect(screen.getByText('+91******3456')).toBeInTheDocument();
-      expect(screen.getByText('+91******7890')).toBeInTheDocument();
+      expect(screen.getByText('+91 98765 41234')).toBeInTheDocument();
+      expect(screen.getByText('+91 98765 45678')).toBeInTheDocument();
+      expect(screen.getByText('+91 98765 49012')).toBeInTheDocument();
+      expect(screen.getByText('+91 98765 43456')).toBeInTheDocument();
+      expect(screen.getByText('+91 98765 47890')).toBeInTheDocument();
       expect(screen.queryAllByRole('button')).toHaveLength(0);
     });
   });
 
   describe('5. In-Memory Privacy & Storage Protection', () => {
-    it('never writes revealed numbers to localStorage or sessionStorage', () => {
+    it('never writes numbers to localStorage or sessionStorage', () => {
       render(
         <MaskedPhoneText
-          maskedPhone="+91******9999"
           unmaskedPhone="+91 99999 88888"
-          allowReveal={true}
         />
       );
-
-      const eyeBtn = screen.getByRole('button', { name: /show phone number/i });
-      fireEvent.click(eyeBtn);
 
       expect(screen.getByText('+91 99999 88888')).toBeInTheDocument();
       expect(window.localStorage.length).toBe(0);

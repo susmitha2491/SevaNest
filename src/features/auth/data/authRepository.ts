@@ -699,6 +699,13 @@ export class RealAuthRepository implements IAuthRepository {
       const profileData = profileRes.status === 'fulfilled' ? (profileRes.value.data as Record<string, unknown>) : {};
       const meData = meRes.status === 'fulfilled' ? (meRes.value.data as Record<string, unknown>) : {};
       const merged: Record<string, unknown> = { ...meData, ...profileData };
+      if (profileData.fullName) {
+        merged.name = profileData.fullName;
+      }
+      if (profileData.phoneNumber) {
+        merged.phone = profileData.phoneNumber;
+        merged.mobile = profileData.phoneNumber;
+      }
       if (Array.isArray(meData.permissions) && meData.permissions.length > 0) {
         merged.permissions = meData.permissions;
       }
@@ -777,12 +784,45 @@ export class RealAuthRepository implements IAuthRepository {
     }
     try {
       const payload: Record<string, string> = {};
-      if (dto.name !== undefined && dto.name.trim()) payload.name = dto.name.trim();
-      if (dto.email !== undefined && dto.email.trim()) payload.email = dto.email.trim();
-      if (dto.phone !== undefined && dto.phone.trim()) payload.phone = dto.phone.trim();
+      const nameVal = (dto.fullName || dto.name || '').trim();
+      if (nameVal) {
+        payload.fullName = nameVal;
+        payload.name = nameVal;
+      }
+      if (dto.email !== undefined && dto.email.trim()) {
+        payload.email = dto.email.trim();
+      }
+      const rawPhone = (dto.phoneNumber || dto.phone || '').trim();
+      if (rawPhone) {
+        const cleanedPhone = rawPhone.replace(/[\s\-()]/g, '');
+        payload.phoneNumber = cleanedPhone;
+        payload.phone = cleanedPhone;
+      }
 
       const response = await httpClient.patch('/admin/me/profile', payload);
-      const updatedUser = mapBackendUserToAdminUser(response.data);
+
+      // Preserve existing in-memory permissions or fields if backend response omits them
+      const currentUser = useAuthStore.getState().user;
+      const backendData = (response.data && typeof response.data === 'object')
+        ? (response.data as Record<string, unknown>)
+        : {};
+
+      const merged: Record<string, unknown> = {
+        ...(currentUser || {}),
+        ...backendData,
+      };
+      if (backendData.fullName) {
+        merged.name = backendData.fullName;
+      }
+      if (backendData.phoneNumber) {
+        merged.phone = backendData.phoneNumber;
+        merged.mobile = backendData.phoneNumber;
+      }
+      if (currentUser?.permissions?.length && (!backendData.permissions || !Array.isArray(backendData.permissions))) {
+        merged.permissions = currentUser.permissions;
+      }
+
+      const updatedUser = mapBackendUserToAdminUser(merged);
       useAuthStore.getState().setUser(updatedUser);
       return updatedUser;
     } catch (err: unknown) {
@@ -964,7 +1004,13 @@ export class MockAuthRepository implements IAuthRepository {
         'Profile editing is not supported by the deployed backend.'
       );
     }
-    if (dto.email === 'duplicate@sevanest.in' || dto.phone === '+91 99999 99999') {
+    const phoneVal = (dto.phoneNumber || dto.phone || '').trim();
+    if (
+      dto.email === 'duplicate@sevanest.in' ||
+      phoneVal === '+91 99999 99999' ||
+      phoneVal === '+919999999999' ||
+      phoneVal === '9999999999'
+    ) {
       throw new ConcurrencyConflictError(
         'Email address or phone number is already registered to another account.',
         undefined,
@@ -976,11 +1022,12 @@ export class MockAuthRepository implements IAuthRepository {
     if (!currentUser) {
       throw new UnauthorizedError('No active authenticated session.');
     }
+    const nameVal = (dto.fullName || dto.name || '').trim();
     const updatedUser: AdminUser = {
       ...currentUser,
-      ...(dto.name ? { name: dto.name.trim() } : {}),
+      ...(nameVal ? { name: nameVal } : {}),
       ...(dto.email ? { email: dto.email.trim() } : {}),
-      ...(dto.phone ? { phone: dto.phone.trim(), mobile: dto.phone.trim() } : {}),
+      ...(phoneVal ? { phone: phoneVal, mobile: phoneVal } : {}),
       ...(dto.avatarUrl !== undefined ? { avatarUrl: dto.avatarUrl } : {}),
     };
     useAuthStore.getState().setUser(updatedUser);

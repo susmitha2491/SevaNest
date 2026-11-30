@@ -1349,6 +1349,22 @@ export const KNOWN_CATEGORY_UUIDS: Record<string, string> = {
   'cleaning_helper': '01a11eec-fcdb-72b3-9c37-891513fcab2c',
 };
 
+/**
+ * The six canonical domestic worker skill categories approved by SevaNest V1 PRD,
+ * plus the default "All Skill Categories" filter option.
+ */
+export const WORKER_CATEGORY_OPTIONS = [
+  { value: 'ALL', label: 'All Skill Categories' },
+  { value: 'HOUSE_MAID', label: 'House Maid' },
+  { value: 'DRIVER', label: 'Driver' },
+  { value: 'COOK', label: 'Cook' },
+  { value: 'BABYSITTER', label: 'Babysitter' },
+  { value: 'ELDERLY_CARE', label: 'Elderly Care Helper' },
+  { value: 'CLEANING', label: 'Cleaning Helper' },
+];
+
+export const CATEGORY_OPTIONS = WORKER_CATEGORY_OPTIONS;
+
 export const KNOWN_AREA_UUIDS: Record<string, string> = {
   'banjara hills': '01a11ef1-4256-7358-a4ec-d040ae023c55',
   'banjara_hills': '01a11ef1-4256-7358-a4ec-d040ae023c55',
@@ -1422,6 +1438,96 @@ export function resolveAreaId(input?: string): string | null | undefined {
     dynamicAreaMap[spaced] ||
     null
   );
+}
+
+/**
+ * Checks whether a worker matches a requested skill category filter.
+ * Supports canonical PRD category names, legacy aliases, code values, and UUIDs.
+ */
+export function workerMatchesCategory(
+  worker: { category?: string; categories?: string[] },
+  category?: string
+): boolean {
+  if (!category || category === 'ALL') return true;
+  const targetCategory = category.trim();
+  const targetUuid = resolveCategoryId(targetCategory);
+  const targetNormalized = targetCategory.toLowerCase().replace(/[-_]+/g, ' ').trim();
+
+  const singleCheck = (val?: string): boolean => {
+    if (!val) return false;
+    const trimmed = val.trim();
+    if (!trimmed) return false;
+    if (trimmed.toUpperCase() === targetCategory.toUpperCase()) return true;
+
+    const normalized = trimmed.toLowerCase().replace(/[-_]+/g, ' ').trim();
+    if (normalized === targetNormalized) return true;
+
+    // UUID equality check
+    if (targetUuid) {
+      const valUuid = resolveCategoryId(trimmed);
+      if (valUuid && valUuid === targetUuid) return true;
+    }
+
+    // Direct match against the 6 canonical PRD categories and known aliases
+    if (
+      (targetNormalized === 'cook' || targetNormalized === 'cooking') &&
+      (normalized === 'cook' || normalized === 'cooking' || normalized.includes('cook'))
+    ) {
+      return true;
+    }
+    if (
+      (targetNormalized === 'house maid' || targetNormalized === 'maid') &&
+      (normalized.includes('maid') || normalized.includes('house maid'))
+    ) {
+      return true;
+    }
+    if (
+      targetNormalized === 'driver' &&
+      normalized.includes('driver')
+    ) {
+      return true;
+    }
+    if (
+      (targetNormalized === 'babysitter' || targetNormalized === 'childcare') &&
+      (normalized.includes('babysitter') || normalized.includes('childcare'))
+    ) {
+      return true;
+    }
+    if (
+      (targetNormalized === 'elderly care helper' || targetNormalized === 'elderly care') &&
+      normalized.includes('elderly')
+    ) {
+      return true;
+    }
+    if (
+      (targetNormalized === 'cleaning helper' || targetNormalized === 'cleaning') &&
+      normalized.includes('clean')
+    ) {
+      return true;
+    }
+
+    return false;
+  };
+
+  const checkMatch = (val?: string): boolean => {
+    if (!val) return false;
+    const parts = val.split(',').map((p) => p.trim()).filter(Boolean);
+    return parts.some((p) => singleCheck(p));
+  };
+
+  if (worker.category && checkMatch(worker.category)) return true;
+  if (worker.categories && Array.isArray(worker.categories)) {
+    return worker.categories.some((c) => checkMatch(c));
+  }
+  return false;
+}
+
+/**
+ * Checks whether an individual skill name matches a requested category filter.
+ */
+export function skillMatchesCategory(skill: string, category?: string): boolean {
+  if (!category || category === 'ALL') return true;
+  return workerMatchesCategory({ category: skill }, category);
 }
 
 export class RealWorkerRepository implements IWorkerRepository {
@@ -1499,6 +1605,9 @@ export class RealWorkerRepository implements IWorkerRepository {
     ).filter(Boolean) as Record<string, unknown>[];
 
     let result = matchedList.map((item) => mapBackendWorkerToWorker(item));
+    if (filter?.category && filter.category !== 'ALL') {
+      result = result.filter((w) => workerMatchesCategory(w, filter.category));
+    }
     if (filter?.locality && filter.locality !== 'ALL') {
       result = result.filter((w) => w.locality.toLowerCase().includes(filter.locality!.toLowerCase()));
     }
@@ -1526,8 +1635,7 @@ export class RealWorkerRepository implements IWorkerRepository {
             const matchesCategory =
               !filter?.category ||
               filter.category === 'ALL' ||
-              single.category === filter.category ||
-              single.categories?.includes(filter.category);
+              workerMatchesCategory(single, filter.category);
             const matchesStatus =
               !filter?.status ||
               filter.status === 'ALL' ||
@@ -1657,6 +1765,9 @@ export class RealWorkerRepository implements IWorkerRepository {
       });
 
       let filteredResult = mapped;
+      if (filter?.category && filter.category !== 'ALL') {
+        filteredResult = filteredResult.filter((w) => workerMatchesCategory(w, filter.category));
+      }
       if (filter?.status === 'BLACKLISTED' || (filter?.accountStatus as string) === 'BLACKLISTED') {
         filteredResult = filteredResult.filter((w) => w.status === 'BLACKLISTED');
       }
@@ -1760,8 +1871,7 @@ export class RealWorkerRepository implements IWorkerRepository {
             const matchesCategory =
               !filter?.category ||
               filter.category === 'ALL' ||
-              single.category === filter.category ||
-              single.categories?.includes(filter.category);
+              workerMatchesCategory(single, filter.category);
             const matchesStatus =
               !filter?.status ||
               filter.status === 'ALL' ||
@@ -1801,9 +1911,10 @@ export class RealWorkerRepository implements IWorkerRepository {
         }
       }
 
+      const isVerifiedDirQuery = verifiedParam === true;
       const params: Record<string, unknown> = {
-        page,
-        limit,
+        page: isVerifiedDirQuery ? 1 : page,
+        limit: isVerifiedDirQuery ? 100 : limit,
         verified: verifiedParam,
       };
 
@@ -1904,6 +2015,27 @@ export class RealWorkerRepository implements IWorkerRepository {
         }
       }
 
+      if (isVerifiedDirQuery && meta?.total && Number(meta.total) > list.length) {
+        // shortcut: pagination fetches up to full verified list for accurate client-side filtering and slicing, upgrade to backend-level status filtering when backend endpoint supports applicationStatus filtering on verified workers
+        let nextPage = 2;
+        while (list.length < Number(meta.total)) {
+          const nextRes = await httpClient.get<{ items?: Array<Record<string, unknown>>; data?: unknown }>('/admin/workers', {
+            params: { ...params, page: nextPage, limit: 100 },
+          });
+          const nextData = nextRes.data as Record<string, unknown>;
+          const nextItems = Array.isArray(nextRes.data)
+            ? nextRes.data
+            : Array.isArray(nextData?.items)
+            ? (nextData.items as Record<string, unknown>[])
+            : Array.isArray(nextData?.data)
+            ? (nextData.data as Record<string, unknown>[])
+            : [];
+          if (nextItems.length === 0) break;
+          list = list.concat(nextItems);
+          nextPage++;
+        }
+      }
+
       const total = Number(
         meta?.total ??
         meta?.totalItems ??
@@ -1940,26 +2072,28 @@ export class RealWorkerRepository implements IWorkerRepository {
       }
 
       // Enrich any workers on the current page that don't have an unmasked phone cached yet
-      const uncachedWorkers = list.filter((item) => {
-        const id = String(item.id || item.workerId || '');
-        const phone = getWorkerPhone(id);
-        return id && (!phone || phone.includes('*'));
-      });
+      if (!isVerifiedDirQuery) {
+        const uncachedWorkers = list.filter((item) => {
+          const id = String(item.id || item.workerId || '');
+          const phone = getWorkerPhone(id);
+          return id && (!phone || phone.includes('*'));
+        });
 
-      if (uncachedWorkers.length > 0) {
-        const batchSize = 5;
-        for (let i = 0; i < uncachedWorkers.length; i += batchSize) {
-          const batch = uncachedWorkers.slice(i, i + batchSize);
-          await Promise.all(
-            batch.map(async (item) => {
-              const id = String(item.id || item.workerId || '');
-              try {
-                await fetchWorkerUnmaskedPhone(id);
-              } catch {
-                // Ignore individual failure
-              }
-            })
-          );
+        if (uncachedWorkers.length > 0) {
+          const batchSize = 5;
+          for (let i = 0; i < uncachedWorkers.length; i += batchSize) {
+            const batch = uncachedWorkers.slice(i, i + batchSize);
+            await Promise.all(
+              batch.map(async (item) => {
+                const id = String(item.id || item.workerId || '');
+                try {
+                  await fetchWorkerUnmaskedPhone(id);
+                } catch {
+                  // Ignore individual failure
+                }
+              })
+            );
+          }
         }
       }
 
@@ -1997,6 +2131,55 @@ export class RealWorkerRepository implements IWorkerRepository {
         : mappedItems.filter((w) => w.onboardingStatus !== 'DRAFT' && w.applicationStatus !== 'DRAFT');
 
       let pageItems = finalItems;
+      if (filter?.category && filter.category !== 'ALL') {
+        pageItems = pageItems.filter((w) => workerMatchesCategory(w, filter.category));
+      }
+
+      if (isVerifiedDirQuery && trimmedSearch) {
+        const searchLower = trimmedSearch.toLowerCase();
+        pageItems = pageItems.filter((w) => {
+          const nameMatch = w.name.toLowerCase().includes(searchLower);
+          const phoneMatch = w.phone?.replace(/\D/g, '').includes(trimmedSearch.replace(/\D/g, ''));
+          return nameMatch || phoneMatch;
+        });
+      }
+
+      if (isVerifiedDirQuery) {
+        const eligibleTotal = pageItems.length;
+        const startIndex = (page - 1) * limit;
+        const pagedItems = pageItems.slice(startIndex, startIndex + limit);
+        const totalPages = Math.max(1, Math.ceil(eligibleTotal / limit));
+        const hasMore = page < totalPages;
+
+        const uncachedPaged = pagedItems.filter((w) => {
+          const id = w.id;
+          const phone = getWorkerPhone(id);
+          return id && (!phone || phone.includes('*'));
+        });
+        if (uncachedPaged.length > 0) {
+          const batchSize = 5;
+          for (let i = 0; i < uncachedPaged.length; i += batchSize) {
+            const batch = uncachedPaged.slice(i, i + batchSize);
+            await Promise.all(
+              batch.map(async (w) => {
+                try {
+                  await fetchWorkerUnmaskedPhone(w.id);
+                } catch {
+                  // Ignore individual failure
+                }
+              })
+            );
+          }
+        }
+
+        return {
+          items: pagedItems,
+          total: eligibleTotal,
+          page,
+          limit,
+          hasMore,
+        };
+      }
       if (filter?.verificationStatus && filter.verificationStatus !== 'ALL') {
         const vStatus = filter.verificationStatus;
         if (vStatus === 'PENDING') {
@@ -2481,19 +2664,7 @@ export class MockWorkerRepository implements IWorkerRepository {
     }
 
     if (filter?.category && filter.category !== 'ALL') {
-      const targetCat = filter.category;
-      const targetUuid = resolveCategoryId(targetCat);
-      result = result.filter((w) => {
-        if (w.category === targetCat || (w.categories && w.categories.includes(targetCat))) {
-          return true;
-        }
-        if (targetUuid) {
-          const wUuid = resolveCategoryId(w.category);
-          if (wUuid && wUuid === targetUuid) return true;
-          if (w.categories?.some((c) => resolveCategoryId(c) === targetUuid)) return true;
-        }
-        return false;
-      });
+      result = result.filter((w) => workerMatchesCategory(w, filter.category));
     }
 
     if (filter?.locality && filter.locality !== 'ALL') {

@@ -347,8 +347,8 @@ describe('Support Executive Master Role & Operational Workflows', () => {
 
       expect(await screen.findByRole('heading', { name: /Customer Accounts & Households/i }, { timeout: 4000 })).toBeInTheDocument();
 
-      // Masked phone is rendered directly in table
-      expect(await screen.findByText(/\+91 98\*\*\*\* \*\*12/i)).toBeInTheDocument();
+      // Phone is rendered directly in table without masking
+      expect(await screen.findByText('+91 98450 12312')).toBeInTheDocument();
 
       // Customer PII reveal is not part of approved RBAC: no reveal buttons
       expect(screen.queryByRole('button', { name: /Reveal/i })).not.toBeInTheDocument();
@@ -373,7 +373,7 @@ describe('Support Executive Master Role & Operational Workflows', () => {
       expect(screen.queryByRole('button', { name: /Discipline/i })).not.toBeInTheDocument();
 
       // Search for Sunita to target profile
-      const searchInput = screen.getByPlaceholderText(/Search by worker name, ID, category/i);
+      const searchInput = screen.getByPlaceholderText(/Search by worker name/i);
       await user.type(searchInput, 'Sunita');
 
       // View worker profile

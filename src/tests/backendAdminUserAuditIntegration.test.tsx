@@ -73,8 +73,8 @@ describe('Admin User Management & Audit Logs Backend Integration', () => {
       expect(result.items).toHaveLength(2);
       expect(result.items[0].email).toBe('rajesh.super@sevanest.internal');
       expect(result.items[0].role).toBe('SUPER_ADMIN');
-      // PII Masking verified: raw 10-digit number masked with asterisks
-      expect(result.items[0].mobileMasked).toMatch(/\*\*\*\*\*/);
+      // Unmasked phone verified: raw 10-digit number formatted directly
+      expect(result.items[0].mobileMasked).toBe('+91 98123 45678');
       expect(result.items[1].mobileMasked).toBe('+91 98*** 45678');
     });
 

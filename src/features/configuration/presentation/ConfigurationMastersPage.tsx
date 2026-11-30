@@ -2642,7 +2642,7 @@ export const ConfigurationMastersPage: React.FC = () => {
                       Email Address
                     </th>
                     <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
-                      Masked Contact
+                      Mobile Number
                     </th>
                     <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
                       Assigned Role

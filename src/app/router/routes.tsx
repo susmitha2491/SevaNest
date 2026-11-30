@@ -183,6 +183,16 @@ export const routes: RouteObject[] = [
         ),
       },
       {
+        path: 'reviews-history',
+        element: (
+          <ProtectedRoute permission={PERMISSIONS.VERIFICATION_REVIEW}>
+            <LazyRoute label="Loading verification decision history...">
+              <VerificationQueuePage viewMode="history" />
+            </LazyRoute>
+          </ProtectedRoute>
+        ),
+      },
+      {
         path: 'verification/insights',
         element: (
           <ProtectedRoute permission={PERMISSIONS.VERIFICATION_REVIEW}>

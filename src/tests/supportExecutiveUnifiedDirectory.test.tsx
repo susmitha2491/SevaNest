@@ -15,13 +15,17 @@ import { isRouteAccessibleForUser } from '../core/rbac/navigationRegistry';
 import { Worker, WorkerPageResult } from '../features/workers/domain/types';
 import { Customer, CustomerPageResult } from '../features/customers/domain/types';
 
-vi.mock('../features/workers/data/workerRepository', () => ({
-  workerRepository: {
-    getWorkersPage: vi.fn(),
-    getWorkers: vi.fn(),
-    getWorkerById: vi.fn(),
-  },
-}));
+vi.mock('../features/workers/data/workerRepository', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../features/workers/data/workerRepository')>();
+  return {
+    ...actual,
+    workerRepository: {
+      getWorkersPage: vi.fn(),
+      getWorkers: vi.fn(),
+      getWorkerById: vi.fn(),
+    },
+  };
+});
 
 vi.mock('../features/customers/data/customerRepository', () => ({
   customerRepository: {
@@ -268,18 +272,18 @@ describe('Support Executive: Unified Workers & Customers Directory Specification
       await user.type(searchInput, 'Sunita');
 
       const categorySelect = screen.getByLabelText(/Filter by skill category/i);
-      await user.selectOptions(categorySelect, 'COOKING');
+      await user.selectOptions(categorySelect, 'COOK');
 
       await waitFor(() => {
         expect(workerRepository.getWorkersPage).toHaveBeenCalledWith(
           expect.objectContaining({
             searchTerm: 'Sunita',
-            category: 'COOKING',
+            category: 'COOK',
             verified: true,
             status: 'ACTIVE',
           }),
           1,
-          25
+          10
         );
       });
     });

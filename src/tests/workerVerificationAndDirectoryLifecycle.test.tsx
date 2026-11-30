@@ -237,6 +237,7 @@ describe('Worker Verification, Final Approval & Workers Directory Lifecycle', ()
             PERMISSIONS.VERIFICATION_REVIEW,
             PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
             PERMISSIONS.VERIFICATION_DECIDE,
+            PERMISSIONS.VERIFICATION_SIGNOFF,
           ],
         },
         isAuthenticated: true,
@@ -315,6 +316,7 @@ describe('Worker Verification, Final Approval & Workers Directory Lifecycle', ()
             PERMISSIONS.VERIFICATION_REVIEW,
             PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
             PERMISSIONS.VERIFICATION_DECIDE,
+            PERMISSIONS.VERIFICATION_SIGNOFF,
           ],
         },
         isAuthenticated: true,
@@ -373,6 +375,7 @@ describe('Worker Verification, Final Approval & Workers Directory Lifecycle', ()
             PERMISSIONS.VERIFICATION_REVIEW,
             PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
             PERMISSIONS.VERIFICATION_DECIDE,
+            PERMISSIONS.VERIFICATION_SIGNOFF,
           ],
         },
         isAuthenticated: true,
@@ -426,6 +429,7 @@ describe('Worker Verification, Final Approval & Workers Directory Lifecycle', ()
             PERMISSIONS.VERIFICATION_REVIEW,
             PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
             PERMISSIONS.VERIFICATION_DECIDE,
+            PERMISSIONS.VERIFICATION_SIGNOFF,
           ],
         },
         isAuthenticated: true,
@@ -496,6 +500,7 @@ describe('Worker Verification, Final Approval & Workers Directory Lifecycle', ()
             PERMISSIONS.VERIFICATION_REVIEW,
             PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
             PERMISSIONS.VERIFICATION_DECIDE,
+            PERMISSIONS.VERIFICATION_SIGNOFF,
           ],
         },
         isAuthenticated: true,
@@ -560,7 +565,7 @@ describe('Worker Verification, Final Approval & Workers Directory Lifecycle', ()
       expect(getWorkersPageSpy).toHaveBeenCalledWith(
         expect.objectContaining({ verified: true, status: 'ACTIVE' }),
         1,
-        25
+        10
       );
 
       // Verify worker vaishhhh is rendered
@@ -684,7 +689,7 @@ describe('Worker Verification, Final Approval & Workers Directory Lifecycle', ()
       const docsTab = screen.getByRole('tab', { name: /Verified Documents/i });
       await user.click(docsTab);
 
-      expect(screen.getByText('Aadhaar Card')).toBeInTheDocument();
+      expect(screen.getByText('Aadhaar Identity Card')).toBeInTheDocument();
       expect(screen.getByText(/XXXX-XXXX-4921/i)).toBeInTheDocument();
 
       // Click "View Document" to inspect

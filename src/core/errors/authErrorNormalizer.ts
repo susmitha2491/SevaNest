@@ -222,17 +222,19 @@ export function normalizeAuthError(error: unknown): NormalizedAuthError {
       }
     }
 
-    const effectiveCooldown = parsedCooldown && parsedCooldown > 0 ? parsedCooldown : 60;
+    const effectiveCooldown = parsedCooldown && parsedCooldown > 0 ? parsedCooldown : 0;
     const rateLimitMessage =
-      parsedCooldown && parsedCooldown > 0
+      rawLower.includes('account locked')
+        ? rawMessage
+        : parsedCooldown && parsedCooldown > 0
         ? `Too many login attempts. Authentication service is temporarily unavailable. Try again in ${effectiveCooldown}s.`
         : 'Too many login attempts. Authentication service is temporarily unavailable. Please wait a moment before trying again.';
 
     return {
       userMessage: rateLimitMessage,
       isRetryable: true,
-      cooldownSeconds: effectiveCooldown,
-      isCredentialError: false,
+      cooldownSeconds: rawLower.includes('account locked') ? 0 : effectiveCooldown,
+      isCredentialError: rawLower.includes('account locked'),
       errorCode: code || 'RATE_LIMIT_EXCEEDED',
     };
   }

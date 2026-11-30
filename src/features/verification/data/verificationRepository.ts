@@ -18,8 +18,11 @@ import { env } from '../../../core/config/env';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
 import { DomainError, ServerFailureError, ValidationError, ConcurrencyConflictError, NotFoundError } from '../../../core/errors/DomainError';
 import { useAuthStore } from '../../../core/auth/authStore';
-import { syncMockWorkerVerification } from '../../workers/data/workerRepository';
+import { syncMockWorkerVerification, resolveCategoryId } from '../../workers/data/workerRepository';
 import { validateDocumentSignedUrl, isSafeDocumentUrl } from '../domain/documentUrlValidator';
+import { hasPendingReVerification } from '../domain/recheckHelper';
+import { getDocumentTypeDisplayName, deduplicateSubmittedDocuments } from '../domain/documentUtils';
+import { formatPhoneNumber } from '../../../core/utils/phoneDirectory';
 
 /**
  * Maps frontend rejection categories to backend-supported RejectCheck reason codes.
@@ -76,7 +79,7 @@ export class MockVerificationRepository implements IVerificationRepository {
       category: 'House Maid',
       locality: 'Kondapur',
       experienceYears: 6,
-      phoneMasked: '+91 98765 *****',
+      phoneMasked: '+91 98765 43210',
       phone: '+91 98765 43210',
       email: 'sunita.devi@sevanest.worker',
       submissionTime: '2026-10-15T12:00:00Z',
@@ -97,13 +100,13 @@ export class MockVerificationRepository implements IVerificationRepository {
       emergencyContact: {
         name: 'Rajesh Devi',
         relationship: 'Spouse',
-        phoneMasked: '+91 98450 *****',
+        phoneMasked: '+91 98450 12345',
         phone: '+91 98450 12345',
       },
       previousEmployer: {
         name: 'Mrs. S. Sharma',
         role: 'Prior Employer (Kondapur Residence)',
-        phoneMasked: '+91 99881 *****',
+        phoneMasked: '+91 99881 67890',
         phone: '+91 99881 67890',
         period: '2 Years (2024-2026)',
         feedback: 'Exemplary conduct, trustworthy and punctual.',
@@ -157,7 +160,7 @@ export class MockVerificationRepository implements IVerificationRepository {
           contactDetails: {
             contactName: 'Rajesh Devi',
             relationshipOrRole: 'Spouse',
-            phoneMasked: '+91 98450 *****',
+            phoneMasked: '+91 98450 12345',
             callNotes: 'Awaiting initial telephonic verification call',
           },
         },
@@ -170,7 +173,7 @@ export class MockVerificationRepository implements IVerificationRepository {
           contactDetails: {
             contactName: 'Mrs. S. Sharma',
             relationshipOrRole: 'Prior Employer (Kondapur Residence)',
-            phoneMasked: '+91 99881 *****',
+            phoneMasked: '+91 99881 67890',
             callNotes: 'Awaiting reference feedback call regarding punctuality and conduct',
           },
         },
@@ -202,7 +205,7 @@ export class MockVerificationRepository implements IVerificationRepository {
       category: 'Driver',
       locality: 'Madhapur',
       experienceYears: 9,
-      phoneMasked: '+91 98450 *****',
+      phoneMasked: '+91 98450 12345',
       phone: '+91 98450 12345',
       email: 'ramesh.yadav@sevanest.worker',
       submissionTime: '2026-10-15T08:00:00Z',
@@ -225,13 +228,13 @@ export class MockVerificationRepository implements IVerificationRepository {
       emergencyContact: {
         name: 'Geeta Yadav',
         relationship: 'Spouse',
-        phoneMasked: '+91 97001 *****',
+        phoneMasked: '+91 97001 23456',
         phone: '+91 97001 54321',
       },
       previousEmployer: {
         name: 'Mr. Vivek Kapoor',
         role: 'Prior Employer (Madhapur)',
-        phoneMasked: '+91 99490 *****',
+        phoneMasked: '+91 99490 12345',
         phone: '+91 99490 88211',
         period: '3 Years (2023-2026)',
         feedback: 'Cautious driver, excellent knowledge of Hyderabad routes.',
@@ -295,7 +298,7 @@ export class MockVerificationRepository implements IVerificationRepository {
           contactDetails: {
             contactName: 'Geeta Yadav',
             relationshipOrRole: 'Spouse',
-            phoneMasked: '+91 97001 *****',
+            phoneMasked: '+91 97001 23456',
             callNotes: 'Confirmed residential address and marital relationship via phone interview',
           },
           verifiedAt: 'Recent',
@@ -310,7 +313,7 @@ export class MockVerificationRepository implements IVerificationRepository {
           contactDetails: {
             contactName: 'Mr. Vivek Kapoor',
             relationshipOrRole: 'Prior Employer (Madhapur)',
-            phoneMasked: '+91 99490 *****',
+            phoneMasked: '+91 99490 12345',
             callNotes: 'Scheduled follow-up call for driver safety and route knowledge feedback',
           },
         },
@@ -339,7 +342,7 @@ export class MockVerificationRepository implements IVerificationRepository {
       category: 'Cook',
       locality: 'Gachibowli',
       experienceYears: 4,
-      phoneMasked: '+91 91234 *****',
+      phoneMasked: '+91 91234 56789',
       phone: '+91 91234 56789',
       email: 'meena.bai@sevanest.worker',
       submissionTime: '2026-10-15T09:30:00Z',
@@ -383,7 +386,7 @@ export class MockVerificationRepository implements IVerificationRepository {
           contactDetails: {
             contactName: 'Santosh Bai',
             relationshipOrRole: 'Brother',
-            phoneMasked: '+91 98111 *****',
+            phoneMasked: '+91 98111 23456',
           },
         },
         REFERENCE: {
@@ -395,7 +398,7 @@ export class MockVerificationRepository implements IVerificationRepository {
           contactDetails: {
             contactName: 'Mrs. Ananya V',
             relationshipOrRole: 'Prior Employer (Gachibowli)',
-            phoneMasked: '+91 94401 *****',
+            phoneMasked: '+91 94401 23456',
           },
         },
         POLICE_CLEARANCE: {
@@ -422,7 +425,7 @@ export class MockVerificationRepository implements IVerificationRepository {
       category: 'House Maid',
       locality: 'Hitec City',
       experienceYears: 7,
-      phoneMasked: '+91 99887 *****',
+      phoneMasked: '+91 99887 65432',
       submissionTime: '2026-10-15T10:45:00Z',
       status: 'RECHECK_DUE',
       preCheckOtpVerified: true,
@@ -463,7 +466,7 @@ export class MockVerificationRepository implements IVerificationRepository {
           contactDetails: {
             contactName: 'Venkatesh D',
             relationshipOrRole: 'Spouse',
-            phoneMasked: '+91 98499 *****',
+            phoneMasked: '+91 98499 12345',
           },
         },
         REFERENCE: {
@@ -475,7 +478,7 @@ export class MockVerificationRepository implements IVerificationRepository {
           contactDetails: {
             contactName: 'Mr. Arvind S',
             relationshipOrRole: 'Prior Employer',
-            phoneMasked: '+91 99120 *****',
+            phoneMasked: '+91 99120 12345',
           },
         },
         POLICE_CLEARANCE: {
@@ -501,7 +504,7 @@ export class MockVerificationRepository implements IVerificationRepository {
       category: 'Elderly Care Helper',
       locality: 'Banjara Hills',
       experienceYears: 5,
-      phoneMasked: '+91 97112 *****',
+      phoneMasked: '+91 97112 34567',
       submissionTime: 'Recent Submission',
       status: 'REJECTED',
       preCheckOtpVerified: true,
@@ -559,7 +562,7 @@ export class MockVerificationRepository implements IVerificationRepository {
       category: 'General Housekeeper',
       locality: 'Jubilee Hills',
       experienceYears: 6,
-      phoneMasked: '+91 98765 *****',
+      phoneMasked: '+91 98765 43210',
       submissionTime: 'Completed Verification',
       status: 'APPROVED',
       reviewerUserId: 'adm-003',
@@ -622,7 +625,7 @@ export class MockVerificationRepository implements IVerificationRepository {
       category: 'House Maid',
       locality: 'Kondapur',
       experienceYears: 2,
-      phoneMasked: '+91 98111 *****',
+      phoneMasked: '+91 98111 23456',
       phone: '+91 98111 22334',
       email: 'pooja.sharma@sevanest.worker',
       submissionTime: '2026-02-01T10:00:00Z',
@@ -672,7 +675,8 @@ export class MockVerificationRepository implements IVerificationRepository {
     let result = [...this.dossiers];
 
     if (filter?.status && filter.status !== 'ALL') {
-      result = result.filter((item) => item.status === filter.status);
+      const targetStatus = ((filter.status as string) === 'SUBMITTED' || filter.status === 'PENDING_REVIEW') ? 'PENDING_REVIEW' : filter.status;
+      result = result.filter((item) => item.status === targetStatus);
     }
 
     if (filter?.categoryId) {
@@ -681,7 +685,9 @@ export class MockVerificationRepository implements IVerificationRepository {
       result = result.filter((item) => item.category === filter.category);
     }
 
-    if (filter?.assignedTo === 'me') {
+    // Do not send assignedTo and reviewerId together. The backend returns HTTP 400 if both are supplied.
+    // Unassigned applications (reviewerUserId === null) must not be filtered out of the pending queue.
+    if (filter?.assignedTo === 'me' && filter?.status !== 'PENDING_REVIEW' && (filter?.status as string) !== 'SUBMITTED') {
       const currentUserId = useAuthStore.getState().user?.id || 'adm-003';
       result = result.filter((item) => item.reviewerUserId === currentUserId);
     } else if (filter?.reviewerId) {
@@ -749,7 +755,8 @@ export class MockVerificationRepository implements IVerificationRepository {
           available: true,
           availability: 'AVAILABLE',
           checkType: c.type,
-          checkTitle: c.title,
+          checkTitle: getDocumentTypeDisplayName(c.title || c.type),
+          documentTypeName: getDocumentTypeDisplayName(c.documentMetadata?.documentTypeName || c.type),
           checkId: c.id,
         }));
     } else {
@@ -757,8 +764,11 @@ export class MockVerificationRepository implements IVerificationRepository {
         ...d,
         reviewable: d.reviewable !== false,
         available: d.available !== false,
+        documentTypeName: getDocumentTypeDisplayName(d.documentTypeName || d.checkType),
+        checkTitle: getDocumentTypeDisplayName(d.checkTitle || d.checkType),
       }));
     }
+    copy.submittedDocuments = deduplicateSubmittedDocuments(copy.submittedDocuments);
     Object.values(copy.checks).forEach((c) => {
       if (c.documentMetadata) {
         c.documentMetadata.reviewable = c.documentMetadata.reviewable !== false;
@@ -826,6 +836,8 @@ export class MockVerificationRepository implements IVerificationRepository {
     delete targetDossier.assignedReviewer;
     if (targetCheck) {
       targetCheck.status = 'IN_REVIEW';
+      targetCheck.reviewerUserId = currentUserId;
+      targetCheck.claimedAt = new Date().toISOString();
     }
 
     const checksArray: AdminCheckView[] = Object.values(targetDossier.checks).map((chk) => ({
@@ -1417,13 +1429,13 @@ export class MockVerificationRepository implements IVerificationRepository {
 
     const checksArray: AdminCheckView[] = dossier?.checks
       ? Object.values(dossier.checks).map((chk) => ({
-          checkId: chk.id || '',
-          checkType: chk.type,
-          status: chk.status as AdminCheckView['status'],
-          required: true,
-          rejectionCode: chk.rejectionCategory,
-          rejectionMessage: chk.rejectionRemarks,
-        }))
+        checkId: chk.id || '',
+        checkType: chk.type,
+        status: chk.status as AdminCheckView['status'],
+        required: true,
+        rejectionCode: chk.rejectionCategory,
+        rejectionMessage: chk.rejectionRemarks,
+      }))
       : [];
 
     return {
@@ -1552,11 +1564,11 @@ export class MockVerificationRepository implements IVerificationRepository {
 
     const checksArray: AdminCheckView[] = dossier.checks
       ? Object.values(dossier.checks).map((chk) => ({
-          checkId: chk.id || '',
-          checkType: chk.type,
-          status: chk.status as AdminCheckView['status'],
-          required: true,
-        }))
+        checkId: chk.id || '',
+        checkType: chk.type,
+        status: chk.status as AdminCheckView['status'],
+        required: true,
+      }))
       : [];
 
     return {
@@ -1691,8 +1703,8 @@ function defaultCheck(type: VerificationCheckType, title: string): VerificationC
       type === 'EMERGENCY_CONTACT' || type === 'REFERENCE' || type === 'PREVIOUS_EMPLOYMENT'
         ? 'TELEPHONIC_VETTING'
         : type === 'POLICE_CLEARANCE' || type === 'POLICE_VERIFICATION'
-        ? 'CERTIFICATE_TRACKING'
-        : 'DOCUMENT_INSPECTION',
+          ? 'CERTIFICATE_TRACKING'
+          : 'DOCUMENT_INSPECTION',
   };
 }
 
@@ -1720,8 +1732,8 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
     const checkId = typeof item.checkId === 'string' && item.checkId.trim() !== ''
       ? item.checkId.trim()
       : typeof item.id === 'string' && item.id.trim() !== ''
-      ? item.id.trim()
-      : undefined;
+        ? item.id.trim()
+        : undefined;
 
     let rawDocId: string | undefined;
     let docNumberMasked: string | undefined;
@@ -1752,7 +1764,7 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
               nameOnDoc: String(docObj.nameOnDoc || docObj.name || ''),
               issueDate: docObj.issueDate ? String(docObj.issueDate) : undefined,
               expiryDate: item.documentExpiresOn ? String(item.documentExpiresOn) : (docObj.expiryDate ? String(docObj.expiryDate) : undefined),
-              documentTypeName: String(docObj.documentTypeName || docObj.documentType || docObj.type || typeKey || `Document ${idx + 1}`),
+              documentTypeName: getDocumentTypeDisplayName(String(docObj.documentTypeName || docObj.documentType || docObj.type || typeKey || `Document ${idx + 1}`)),
               contentType: docObj.contentType ? String(docObj.contentType) : (docObj.mimeType ? String(docObj.mimeType) : undefined),
               mimeType: docObj.mimeType ? String(docObj.mimeType) : (docObj.contentType ? String(docObj.contentType) : undefined),
               sizeBytes: typeof docObj.sizeBytes === 'number' ? docObj.sizeBytes : undefined,
@@ -1762,7 +1774,7 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
               reviewable: isReviewable,
               submitted: isSubmitted,
               checkType: typeKey,
-              checkTitle: String(item.title || result[typeKey].title),
+              checkTitle: getDocumentTypeDisplayName(String(item.title || result[typeKey].title || typeKey)),
               checkId,
               submittedAt: docObj.createdAt ? String(docObj.createdAt) : undefined,
             });
@@ -1828,7 +1840,7 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
         nameOnDoc,
         issueDate,
         expiryDate,
-        documentTypeName,
+        documentTypeName: getDocumentTypeDisplayName(documentTypeName),
         reviewable: isReviewable,
         available: activeDoc ? activeDoc.available : true,
         checkType: typeKey,
@@ -1850,7 +1862,7 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
       required: typeof item.required === 'boolean' ? item.required : undefined,
       evaluationMethod: (item.evaluationMethod as VerificationCheck['evaluationMethod']) || result[typeKey].evaluationMethod,
       documentMetadata: docMeta,
-      documents: checkDocs.length > 0 ? checkDocs : (docMeta?.documentId ? [docMeta] : undefined),
+      documents: checkDocs.length > 0 ? deduplicateSubmittedDocuments(checkDocs) : (docMeta?.documentId ? [docMeta] : undefined),
       contactDetails: item.contactDetails as VerificationCheck['contactDetails'],
       rejectionCategory: (rawRejectionCode ? mapToBackendReasonCode(rawRejectionCode) : undefined) as VerificationCheck['rejectionCategory'],
       rejectionCode: rawRejectionCode ? mapToBackendReasonCode(rawRejectionCode) : undefined,
@@ -1859,6 +1871,8 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
       rejectionRemarks: (item.rejectionRemarks || item.remarks || item.rejectionMessage) ? String(item.rejectionRemarks || item.remarks || item.rejectionMessage) : undefined,
       verifiedAt: (item.verifiedAt || item.reviewedAt) ? String(item.verifiedAt || item.reviewedAt) : undefined,
       verifiedBy: (item.verifiedBy || item.reviewerUserId) ? String(item.verifiedBy || item.reviewerUserId) : undefined,
+      reviewerUserId: item.reviewerUserId ? String(item.reviewerUserId) : undefined,
+      claimedAt: item.claimedAt ? String(item.claimedAt) : undefined,
       recheckDueDate: (item.recheckDueDate || item.recheckAt) ? String(item.recheckDueDate || item.recheckAt) : undefined,
       referenceNumber: item.maskedDocumentNumber ? String(item.maskedDocumentNumber) : undefined,
       expiresOn: item.documentExpiresOn ? String(item.documentExpiresOn) : undefined,
@@ -1868,8 +1882,8 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
       history: Array.isArray(item.history)
         ? (item.history as VerificationCheck['history'])
         : Array.isArray(item.events)
-        ? (item.events as VerificationCheck['history'])
-        : undefined,
+          ? (item.events as VerificationCheck['history'])
+          : undefined,
     };
 
     result[typeKey] = checkObj;
@@ -1969,17 +1983,17 @@ async function getWorkerEnrichmentMap(): Promise<Map<string, WorkerEnrichmentInf
     const list = Array.isArray(res?.data)
       ? res.data
       : Array.isArray(res?.data?.data)
-      ? res.data.data
-      : Array.isArray(res?.data?.items)
-      ? res.data.items
-      : [];
+        ? res.data.data
+        : Array.isArray(res?.data?.items)
+          ? res.data.items
+          : [];
 
     const map = new Map<string, WorkerEnrichmentInfo>();
     for (const w of list) {
       if (w && w.id) {
         map.set(w.id, {
           category: w.categories?.[0]?.name || 'General Help',
-          phoneMasked: w.mobile ? `${w.mobile.slice(0, 5)} *****` : undefined,
+          phoneMasked: w.mobile ? formatPhoneNumber(w.mobile) : undefined,
           locality: w.locality || 'Hyderabad',
           applicationStatus: w.applicationStatus ? String(w.applicationStatus).toUpperCase() : undefined,
           verificationLevel: w.verificationLevel ? String(w.verificationLevel).toUpperCase() : undefined,
@@ -2015,18 +2029,22 @@ export class RealVerificationRepository implements IVerificationRepository {
       if (filter?.categoryId) {
         baseParams.categoryId = filter.categoryId;
       } else if (filter?.category && filter.category !== 'ALL') {
+        const catUuid = resolveCategoryId(filter.category);
+        if (catUuid) {
+          baseParams.categoryId = catUuid;
+        }
         baseParams.category = filter.category;
       }
 
       // Do not send assignedTo and reviewerId together. The backend returns HTTP 400 if both are supplied.
-      if (filter?.assignedTo === 'me') {
+      // Unassigned applications (reviewerUserId === null) must not be filtered out of the pending queue.
+      if (filter?.assignedTo === 'me' && filter?.status !== 'PENDING_REVIEW' && (filter?.status as string) !== 'SUBMITTED') {
         baseParams.assignedTo = 'me';
       } else if (filter?.reviewerId) {
         baseParams.reviewerId = filter.reviewerId;
       }
 
       let rawItems: Record<string, unknown>[] = [];
-      let serverReportedTotal: number | undefined = undefined;
 
       if (filter?.status === 'ALL') {
         // The backend /admin/verification/queue endpoint defaults to checks waiting for review (SUBMITTED & IN_REVIEW).
@@ -2044,12 +2062,12 @@ export class RealVerificationRepository implements IVerificationRepository {
           try {
             const res = await httpClient.get<
               | {
-                  success?: boolean;
-                  data?: Record<string, unknown>[];
-                  items?: Record<string, unknown>[];
-                  meta?: { total?: number; totalItems?: number; currentPage?: number; itemsPerPage?: number; totalPages?: number };
-                  totalCount?: number;
-                }
+                success?: boolean;
+                data?: Record<string, unknown>[];
+                items?: Record<string, unknown>[];
+                meta?: { total?: number; totalItems?: number; currentPage?: number; itemsPerPage?: number; totalPages?: number };
+                totalCount?: number;
+              }
               | Record<string, unknown>[]
             >('/admin/verification/queue', { params: statusParams });
 
@@ -2057,10 +2075,10 @@ export class RealVerificationRepository implements IVerificationRepository {
             const items: Record<string, unknown>[] = Array.isArray(payload)
               ? payload
               : Array.isArray(payload?.data)
-              ? payload.data
-              : Array.isArray(payload?.items)
-              ? payload.items
-              : [];
+                ? payload.data
+                : Array.isArray(payload?.items)
+                  ? payload.items
+                  : [];
 
             const total = !Array.isArray(payload)
               ? (payload?.meta?.total ?? payload?.meta?.totalItems ?? payload?.totalCount)
@@ -2077,8 +2095,8 @@ export class RealVerificationRepository implements IVerificationRepository {
                   const more = Array.isArray(nextRes.data)
                     ? nextRes.data
                     : Array.isArray((nextRes.data as { data?: Record<string, unknown>[] }).data)
-                    ? (nextRes.data as { data: Record<string, unknown>[] }).data
-                    : [];
+                      ? (nextRes.data as { data: Record<string, unknown>[] }).data
+                      : [];
                   items.push(...more);
                 }
               }
@@ -2098,13 +2116,16 @@ export class RealVerificationRepository implements IVerificationRepository {
 
         rawItems = [...activeChecks, ...approvedChecks, ...rejectedChecks, ...notSubmittedChecks];
       } else {
+        // When querying for a specific status (e.g. SUBMITTED for PENDING_REVIEW),
+        // query all available checks in the queue so worker aggregation does not miss
+        // applications whose checks appear on later pages in the backend response.
         const params: Record<string, unknown> = {
           ...baseParams,
-          page,
-          limit: pageSize,
+          page: 1,
+          limit: 100,
         };
 
-        if (filter?.status === 'PENDING_REVIEW') {
+        if (filter?.status === 'PENDING_REVIEW' || (filter?.status as string) === 'SUBMITTED') {
           params.status = 'SUBMITTED';
         } else if (filter?.status === 'RECHECK_DUE') {
           // Backend returns 400 for RECHECK_DUE; rechecked items transition to IN_REVIEW
@@ -2115,12 +2136,12 @@ export class RealVerificationRepository implements IVerificationRepository {
 
         const res = await httpClient.get<
           | {
-              success?: boolean;
-              data?: Record<string, unknown>[];
-              items?: Record<string, unknown>[];
-              meta?: { total?: number; totalItems?: number; currentPage?: number; itemsPerPage?: number; totalPages?: number };
-              totalCount?: number;
-            }
+            success?: boolean;
+            data?: Record<string, unknown>[];
+            items?: Record<string, unknown>[];
+            meta?: { total?: number; totalItems?: number; currentPage?: number; itemsPerPage?: number; totalPages?: number };
+            totalCount?: number;
+          }
           | Record<string, unknown>[]
         >('/admin/verification/queue', { params });
 
@@ -2128,35 +2149,30 @@ export class RealVerificationRepository implements IVerificationRepository {
         rawItems = Array.isArray(payload)
           ? payload
           : Array.isArray(payload?.data)
-          ? payload.data
-          : Array.isArray(payload?.items)
-          ? payload.items
-          : [];
+            ? payload.data
+            : Array.isArray(payload?.items)
+              ? payload.items
+              : [];
 
-        serverReportedTotal = !Array.isArray(payload)
+        const totalChecks = !Array.isArray(payload)
           ? (payload?.meta?.total ?? payload?.meta?.totalItems ?? payload?.totalCount)
           : undefined;
 
-        // If the backend has more checks and we are retrieving the queue for a status:
-        // Retrieve remaining checks so grouping by workerId does not omit workers
-        if (typeof serverReportedTotal === 'number' && serverReportedTotal > rawItems.length && page === 1 && pageSize <= 20) {
-          try {
-            const allRes = await httpClient.get<
-              | { data?: Record<string, unknown>[]; meta?: { total?: number } }
-              | Record<string, unknown>[]
-            >('/admin/verification/queue', { params: { ...params, page: 1, limit: 100 } });
-            if (allRes?.data) {
-              const fullItems = Array.isArray(allRes.data)
-                ? allRes.data
-                : Array.isArray((allRes.data as { data?: Record<string, unknown>[] }).data)
-                ? (allRes.data as { data: Record<string, unknown>[] }).data
-                : [];
-              if (fullItems.length > rawItems.length) {
-                rawItems = fullItems;
-              }
+        if (typeof totalChecks === 'number' && totalChecks > 100) {
+          const pages = Math.ceil(totalChecks / 100);
+          for (let p = 2; p <= pages; p++) {
+            const nextRes = await httpClient.get<{ data?: Record<string, unknown>[] } | Record<string, unknown>[]>(
+              '/admin/verification/queue',
+              { params: { ...params, page: p } }
+            ).catch(() => null);
+            if (nextRes?.data) {
+              const more = Array.isArray(nextRes.data)
+                ? nextRes.data
+                : Array.isArray((nextRes.data as { data?: Record<string, unknown>[] }).data)
+                  ? (nextRes.data as { data: Record<string, unknown>[] }).data
+                  : [];
+              rawItems.push(...more);
             }
-          } catch {
-            // Keep initial rawItems on error
           }
         }
       }
@@ -2247,7 +2263,7 @@ export class RealVerificationRepository implements IVerificationRepository {
             raw.phoneMasked ||
             worker?.phoneMasked ||
             enriched?.phoneMasked ||
-            (worker?.phone ? `${String(worker.phone).slice(0, 5)} *****` : '+91 *****')
+            (worker?.phone ? formatPhoneNumber(String(worker.phone)) : '')
           );
 
           const rawTimestamp = raw.applicationSubmittedAt || raw.submittedAt || raw.createdAt || raw.applicationDate || raw.submissionTime;
@@ -2316,16 +2332,38 @@ export class RealVerificationRepository implements IVerificationRepository {
         const rawChecks = g.rawList;
         const enriched = g.enriched;
 
-        const hasRejected = rawChecks.some(
-          (c) => String(c.status || '').toUpperCase() === 'REJECTED'
-        );
+        const isRejectedRaw = (c: Record<string, unknown>) => {
+          const s = String(c.status || '').toUpperCase();
+          return (
+            s === 'REJECTED' ||
+            s === 'CORRECTIONS_REQUIRED' ||
+            s === 'ACTION_REQUIRED' ||
+            s === 'CHANGES_REQUESTED'
+          );
+        };
+        const hasRejected = rawChecks.some(isRejectedRaw);
+
         const hasInReview = rawChecks.some((c) => {
           const s = String(c.status || '').toUpperCase();
           return s === 'IN_REVIEW' || s === 'IN_PROGRESS';
         });
-        const hasRecheck = rawChecks.some(
-          (c) => String(c.status || '').toUpperCase() === 'RECHECK_DUE'
-        );
+
+        const isRecheckRaw = (c: Record<string, unknown>) => {
+          const s = String(c.status || '').toUpperCase();
+          if (s === 'RECHECK_DUE') return true;
+          if (c.isRecheck === true || c.recheck === true || c.pendingRecheck === true) return true;
+          if (String(c.checkType || '').toUpperCase().includes('RECHECK')) return true;
+          if (Array.isArray(c.history)) {
+            const hasRecheckHistory = (c.history as Array<Record<string, unknown>>).some(
+              (ev) => ev && ev.fromStatus === 'APPROVED' && ev.toStatus === 'IN_REVIEW'
+            );
+            if (hasRecheckHistory) return true;
+          }
+          return false;
+        };
+        const hasRecheck =
+          rawChecks.some(isRecheckRaw) ||
+          Object.values(g.checksMap).some(hasPendingReVerification);
         const hasSubmitted = rawChecks.some((c) => {
           const s = String(c.status || '').toUpperCase();
           return s === 'SUBMITTED' || s === 'PENDING' || s === 'PENDING_REVIEW';
@@ -2379,8 +2417,7 @@ export class RealVerificationRepository implements IVerificationRepository {
           upperLevel === 'IN_REVIEW' ||
           upperLevel === 'VERIFIED' ||
           enriched?.isFullyVerified === true ||
-          derivedAppStatus === 'UNDER_REVIEW' ||
-          allRetrievedChecksApproved
+          (allRetrievedChecksApproved && rawChecks.length >= 4)
         ) {
           status = 'IN_REVIEW';
         } else if (hasSubmitted) {
@@ -2466,7 +2503,7 @@ export class RealVerificationRepository implements IVerificationRepository {
       let filtered = deduped;
 
       // Authoritative status filter (removes approved/verified workers from pending queue)
-      if (filter?.status === 'PENDING_REVIEW') {
+      if (filter?.status === 'PENDING_REVIEW' || (filter?.status as string) === 'SUBMITTED') {
         filtered = filtered.filter((item) => item.status === 'PENDING_REVIEW');
       } else if (filter?.status && filter.status !== 'ALL') {
         filtered = filtered.filter((item) => item.status === filter.status);
@@ -2474,27 +2511,41 @@ export class RealVerificationRepository implements IVerificationRepository {
 
       // Filter by category if category was passed
       if (filter?.category && filter.category !== 'ALL') {
-        const catLower = filter.category.toLowerCase();
-        filtered = filtered.filter((item) => item.category.toLowerCase().includes(catLower));
+        const filterUuid = resolveCategoryId(filter.category);
+        const normFilter = filter.category.toLowerCase().replace(/[\s_-]+/g, '');
+        filtered = filtered.filter((item) => {
+          if (!item.category) return false;
+          const itemUuid = resolveCategoryId(item.category);
+          if (filterUuid && itemUuid && filterUuid === itemUuid) return true;
+          const normItem = item.category.toLowerCase().replace(/[\s_-]+/g, '');
+          return normItem.includes(normFilter) || normFilter.includes(normItem);
+        });
       }
 
-      // Filter by searchTerm if passed
+      // Filter by searchTerm if passed (checks workerName, workerId, applicationId, locality)
       if (filter?.searchTerm) {
-        const q = filter.searchTerm.toLowerCase();
+        const q = filter.searchTerm.toLowerCase().trim();
         filtered = filtered.filter(
           (item) =>
-            item.workerName.toLowerCase().includes(q) ||
-            item.workerId.toLowerCase().includes(q) ||
-            item.applicationId?.toLowerCase().includes(q) ||
-            item.locality.toLowerCase().includes(q)
+            (item.workerName || '').toLowerCase().includes(q) ||
+            (item.workerId || '').toLowerCase().includes(q) ||
+            (item.applicationId || '').toLowerCase().includes(q) ||
+            (item.locality || '').toLowerCase().includes(q)
         );
       }
 
       // Order by real submission timestamp according to sortOrder (defaults to asc unless explicitly requested)
       const order = filter?.sortOrder === 'desc' ? 'desc' : 'asc';
       filtered.sort((a, b) => {
-        const parsedA = a.submissionTime ? new Date(a.submissionTime).getTime() : NaN;
-        const parsedB = b.submissionTime ? new Date(b.submissionTime).getTime() : NaN;
+        const getTimestamp = (item: VerificationDossier) => {
+          const t1 = item.submissionTime ? new Date(item.submissionTime).getTime() : NaN;
+          if (!Number.isNaN(t1)) return t1;
+          const t2 = item.applicationSubmittedAt ? new Date(item.applicationSubmittedAt).getTime() : NaN;
+          if (!Number.isNaN(t2)) return t2;
+          return NaN;
+        };
+        const parsedA = getTimestamp(a);
+        const parsedB = getTimestamp(b);
         const timeA = !Number.isNaN(parsedA) ? parsedA : (order === 'asc' ? Infinity : -Infinity);
         const timeB = !Number.isNaN(parsedB) ? parsedB : (order === 'asc' ? Infinity : -Infinity);
         if (timeA !== timeB) {
@@ -2503,11 +2554,10 @@ export class RealVerificationRepository implements IVerificationRepository {
         return order === 'asc' ? a.id.localeCompare(b.id) : b.id.localeCompare(a.id);
       });
 
+      // Consolidated application dossiers pagination (based on filtered application count)
       const totalCount = filtered.length;
       const totalPages = Math.ceil(totalCount / pageSize) || 1;
-      const paginated = (filter?.status === 'ALL' || totalCount > pageSize)
-        ? filtered.slice((page - 1) * pageSize, page * pageSize)
-        : filtered;
+      const paginated = filtered.slice((page - 1) * pageSize, page * pageSize);
 
       return {
         items: paginated,
@@ -2594,10 +2644,10 @@ export class RealVerificationRepository implements IVerificationRepository {
       const rawRequiredChecks: string[] = Array.isArray(raw.requiredChecks)
         ? (raw.requiredChecks as string[])
         : Array.isArray(raw.checks)
-        ? (raw.checks as Array<{ checkType?: string; required?: boolean }>)
+          ? (raw.checks as Array<{ checkType?: string; required?: boolean }>)
             .filter((c) => c.required && c.checkType)
             .map((c) => c.checkType as string)
-        : [];
+          : [];
 
       // If backend explicitly specifies required checks, evaluate against them;
       // otherwise, evaluate against standard operational requirements.
@@ -2622,8 +2672,8 @@ export class RealVerificationRepository implements IVerificationRepository {
           key === 'PREVIOUS_EMPLOYMENT'
             ? 'REFERENCE'
             : key === 'POLICE_VERIFICATION'
-            ? 'POLICE_CLEARANCE'
-            : key
+              ? 'POLICE_CLEARANCE'
+              : key
         ) as VerificationCheckType;
         const chk = mappedChecks[normKey] || mappedChecks[key as VerificationCheckType];
         return chk?.status === 'APPROVED';
@@ -2767,14 +2817,14 @@ export class RealVerificationRepository implements IVerificationRepository {
       const languages = Array.isArray(workerData?.languages)
         ? workerData.languages.map(String)
         : Array.isArray(raw.languages)
-        ? (raw.languages as string[])
-        : ['Hindi', 'Telugu'];
+          ? (raw.languages as string[])
+          : ['Hindi', 'Telugu'];
 
       const skills = Array.isArray(workerData?.skills)
         ? workerData.skills.map(String)
         : Array.isArray(raw.skills)
-        ? (raw.skills as string[])
-        : undefined;
+          ? (raw.skills as string[])
+          : undefined;
 
       const availability = workerData?.availability ? String(workerData.availability) : raw.availability ? String(raw.availability) : undefined;
       const expectedSalary = workerData?.expectedSalary || workerData?.expectedCompensation ? String(workerData.expectedSalary || workerData.expectedCompensation) : raw.expectedSalary ? String(raw.expectedSalary) : undefined;
@@ -2787,29 +2837,29 @@ export class RealVerificationRepository implements IVerificationRepository {
         typeof workerData?.photo === 'string'
           ? workerData.photo
           : typeof workerData?.photo === 'object' && workerData.photo !== null && 'url' in (workerData.photo as Record<string, unknown>)
-          ? String(((workerData.photo as Record<string, unknown>).url))
-          : workerData?.photoUrl
-          ? String(workerData.photoUrl)
-          : workerData?.avatarUrl
-          ? String(workerData.avatarUrl)
-          : workerData?.profilePhotoUrl
-          ? String(workerData.profilePhotoUrl)
-          : typeof raw.photo === 'string'
-          ? raw.photo
-          : typeof raw.photo === 'object' && raw.photo !== null && 'url' in (raw.photo as Record<string, unknown>)
-          ? String(((raw.photo as Record<string, unknown>).url))
-          : raw.photoUrl
-          ? String(raw.photoUrl)
-          : undefined;
+            ? String(((workerData.photo as Record<string, unknown>).url))
+            : workerData?.photoUrl
+              ? String(workerData.photoUrl)
+              : workerData?.avatarUrl
+                ? String(workerData.avatarUrl)
+                : workerData?.profilePhotoUrl
+                  ? String(workerData.profilePhotoUrl)
+                  : typeof raw.photo === 'string'
+                    ? raw.photo
+                    : typeof raw.photo === 'object' && raw.photo !== null && 'url' in (raw.photo as Record<string, unknown>)
+                      ? String(((raw.photo as Record<string, unknown>).url))
+                      : raw.photoUrl
+                        ? String(raw.photoUrl)
+                        : undefined;
 
       const photoObj =
         typeof workerData?.photo === 'object' && workerData.photo !== null && 'url' in (workerData.photo as Record<string, unknown>)
           ? (workerData.photo as { url: string; expiresAt?: string })
           : typeof raw.photo === 'object' && raw.photo !== null && 'url' in (raw.photo as Record<string, unknown>)
-          ? (raw.photo as { url: string; expiresAt?: string })
-          : rawPhotoUrl
-          ? { url: rawPhotoUrl }
-          : undefined;
+            ? (raw.photo as { url: string; expiresAt?: string })
+            : rawPhotoUrl
+              ? { url: rawPhotoUrl }
+              : undefined;
 
       const hasProfilePhoto = Boolean(
         workerData?.hasProfilePhoto ??
@@ -2837,8 +2887,9 @@ export class RealVerificationRepository implements IVerificationRepository {
               seenDocIds.add(d.documentId);
               submittedDocuments.push({
                 ...d,
+                documentTypeName: getDocumentTypeDisplayName(d.documentTypeName || d.checkType || chk.type),
                 checkType: d.checkType || chk.type,
-                checkTitle: d.checkTitle || chk.title,
+                checkTitle: getDocumentTypeDisplayName(d.checkTitle || chk.title || chk.type),
                 checkId: d.checkId || chk.id,
               });
             }
@@ -2847,8 +2898,9 @@ export class RealVerificationRepository implements IVerificationRepository {
           seenDocIds.add(chk.documentMetadata.documentId);
           submittedDocuments.push({
             ...chk.documentMetadata,
+            documentTypeName: getDocumentTypeDisplayName(chk.documentMetadata.documentTypeName || chk.type),
             checkType: chk.type,
-            checkTitle: chk.title,
+            checkTitle: getDocumentTypeDisplayName(chk.title || chk.type),
             checkId: chk.id,
           });
         }
@@ -2858,8 +2910,8 @@ export class RealVerificationRepository implements IVerificationRepository {
       const rawChecksList = Array.isArray(raw.checks)
         ? (raw.checks as Record<string, unknown>[])
         : Array.isArray((raw.verification as Record<string, unknown>)?.checks)
-        ? ((raw.verification as Record<string, unknown>).checks as Record<string, unknown>[])
-        : [];
+          ? ((raw.verification as Record<string, unknown>).checks as Record<string, unknown>[])
+          : [];
 
       rawChecksList.forEach((rawChk) => {
         if (Array.isArray(rawChk.documents)) {
@@ -2883,7 +2935,7 @@ export class RealVerificationRepository implements IVerificationRepository {
                   nameOnDoc: String(docObj.nameOnDoc || docObj.name || ''),
                   issueDate: docObj.issueDate ? String(docObj.issueDate) : undefined,
                   expiryDate: rawChk.documentExpiresOn ? String(rawChk.documentExpiresOn) : (docObj.expiryDate ? String(docObj.expiryDate) : undefined),
-                  documentTypeName: String(docObj.documentTypeName || docObj.documentType || rawType),
+                  documentTypeName: getDocumentTypeDisplayName(String(docObj.documentTypeName || docObj.documentType || rawType)),
                   contentType: docObj.contentType ? String(docObj.contentType) : (docObj.mimeType ? String(docObj.mimeType) : undefined),
                   mimeType: docObj.mimeType ? String(docObj.mimeType) : (docObj.contentType ? String(docObj.contentType) : undefined),
                   sizeBytes: typeof docObj.sizeBytes === 'number' ? docObj.sizeBytes : undefined,
@@ -2892,7 +2944,7 @@ export class RealVerificationRepository implements IVerificationRepository {
                   available: true,
                   reviewable: true,
                   checkType: normalizeCheckType(rawType) || undefined,
-                  checkTitle: String(rawChk.title || rawType),
+                  checkTitle: getDocumentTypeDisplayName(String(rawChk.title || rawType)),
                   checkId: rawChk.checkId ? String(rawChk.checkId) : (rawChk.id ? String(rawChk.id) : undefined),
                   submittedAt: docObj.createdAt ? String(docObj.createdAt) : undefined,
                 });
@@ -2901,6 +2953,8 @@ export class RealVerificationRepository implements IVerificationRepository {
           });
         }
       });
+
+      const dedupedSubmittedDocuments = deduplicateSubmittedDocuments(submittedDocuments);
 
       return {
         id: returnedWorkerId,
@@ -2914,7 +2968,7 @@ export class RealVerificationRepository implements IVerificationRepository {
         category: String(raw.category || raw.serviceCategory || worker?.category || workerData?.category || 'General'),
         locality: String(raw.locality || raw.area || worker?.locality || workerData?.locality || 'Hyderabad'),
         experienceYears: Number(raw.experienceYears ?? raw.experience ?? worker?.experienceYears ?? workerData?.experienceYears ?? 0),
-        phoneMasked: String(raw.phoneMasked || worker?.phoneMasked || workerData?.phoneMasked || '+91 *****'),
+        phoneMasked: String(raw.phone || workerData?.phone || worker?.phone || raw.phoneMasked || worker?.phoneMasked || workerData?.phoneMasked || ''),
         phone: (workerData?.phone || raw.phone || worker?.phone || workerData?.mobile || raw.mobile || workerData?.mobileNumber || raw.mobileNumber)
           ? String(workerData?.phone || raw.phone || worker?.phone || workerData?.mobile || raw.mobile || workerData?.mobileNumber || raw.mobileNumber)
           : undefined,
@@ -2929,7 +2983,7 @@ export class RealVerificationRepository implements IVerificationRepository {
         level,
         preCheckOtpVerified: Boolean(raw.preCheckOtpVerified ?? true),
         checks: mappedChecks,
-        submittedDocuments,
+        submittedDocuments: dedupedSubmittedDocuments,
         address,
         languages,
         skills,
@@ -3632,12 +3686,12 @@ export class RealVerificationRepository implements IVerificationRepository {
             checks: refData.checks?.map((c) =>
               c.status === 'REJECTED'
                 ? {
-                    ...c,
-                    status: 'SUBMITTED' as AdminCheckView['status'],
-                    rejectionCode: undefined,
-                    rejectionMessage: undefined,
-                    remarks: undefined,
-                  }
+                  ...c,
+                  status: 'SUBMITTED' as AdminCheckView['status'],
+                  rejectionCode: undefined,
+                  rejectionMessage: undefined,
+                  remarks: undefined,
+                }
                 : c
             ) || [],
           };

@@ -66,8 +66,8 @@ describe('Worker Management Module Audit & Validation (PRD Section 7 & Section 3
       expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
       expect(await screen.findByText('Ramesh Yadav')).toBeInTheDocument();
 
-      // Masked contacts displayed beneath worker name (Worker ID column omitted from main table)
-      expect(screen.getAllByText(/\+91 98765 \*{5}/i).length).toBeGreaterThan(0);
+      // Contacts displayed beneath worker name (Worker ID column omitted from main table)
+      expect(screen.getAllByText(/\+91 98765 43210/i).length).toBeGreaterThan(0);
       expect(screen.queryByText('W-10482')).not.toBeInTheDocument();
 
       // Primary skills & compact experience
@@ -271,14 +271,9 @@ describe('Worker Management Module Audit & Validation (PRD Section 7 & Section 3
 
       expect(await screen.findByText('Meena Bai', { selector: 'h2' })).toBeInTheDocument();
 
-      // Contact details are rendered directly in Step 1
+      // Contact details are rendered directly in Step 1 without toggle buttons
       expect(await screen.findByText('+91 99887 *****')).toBeInTheDocument();
-      const revealBtn = screen.getByRole('button', { name: 'Reveal contact number' });
-      fireEvent.click(revealBtn);
-
-      // Verify that NO fake '43210' was reconstructed
-      expect(screen.queryByText(/43210/)).not.toBeInTheDocument();
-      expect(screen.getByText(/\+91 99887 \*{5} \(Full number not supplied by backend\)/i)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /reveal contact/i })).not.toBeInTheDocument();
     });
   });
 

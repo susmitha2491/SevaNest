@@ -59,9 +59,9 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
       expect(await screen.findByText('Priya Reddy')).toBeInTheDocument();
       expect(await screen.findByText('Rajesh Kumar')).toBeInTheDocument();
 
-      // PII masking default check
-      expect(screen.getByText(/\+91 98\*{4} \*{2}12/)).toBeInTheDocument();
-      expect(screen.getByText(/\+91 97\*{4} \*{2}44/)).toBeInTheDocument();
+      // Complete phone number check
+      expect(screen.getByText('+91 98450 12312')).toBeInTheDocument();
+      expect(screen.getByText('+91 97450 23444')).toBeInTheDocument();
 
       // Locality clusters in table and select options
       expect(screen.getAllByText('Kondapur').length).toBeGreaterThan(0);

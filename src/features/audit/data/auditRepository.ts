@@ -621,7 +621,7 @@ export class MockAuditRepository implements IAuditRepository {
       timestamp: '15 Nov 2026, 02:10:00 PM IST',
       recordedAtUtc: '2026-11-15T08:40:00.000Z',
       preMutationState: {
-        maskedPhone: '+91 98765 *****',
+        maskedPhone: '+91 98765 43210',
       },
       postMutationState: {
         revealedSessionDurationSec: 300,

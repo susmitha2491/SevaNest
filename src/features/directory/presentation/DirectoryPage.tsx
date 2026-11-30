@@ -13,7 +13,7 @@ import {
   Eye,
   Calendar,
 } from 'lucide-react';
-import { workerRepository } from '../../workers/data/workerRepository';
+import { workerRepository, skillMatchesCategory, workerMatchesCategory, WORKER_CATEGORY_OPTIONS } from '../../workers/data/workerRepository';
 import { customerRepository } from '../../customers/data/customerRepository';
 import { Worker } from '../../workers/domain/types';
 import { Customer } from '../../customers/domain/types';
@@ -32,16 +32,6 @@ import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 
 import { SearchInput } from '../../../components/common/SearchInput';
 
-const WORKER_CATEGORY_OPTIONS = [
-  { value: 'ALL', label: 'All Skill Categories' },
-  { value: 'COOKING', label: 'Cook / Cooking' },
-  { value: 'CLEANING', label: 'Cleaning Helper' },
-  { value: 'DRIVER', label: 'Driver' },
-  { value: 'BABYSITTER', label: 'Babysitter' },
-  { value: 'CHILDCARE', label: 'Childcare' },
-  { value: 'ELDERLY_CARE', label: 'Elderly Care Helper' },
-  { value: 'HOUSE_MAID', label: 'House Maid' },
-];
 
 const CUSTOMER_STATUS_OPTIONS = [
   { value: 'ALL', label: 'All Account Statuses' },
@@ -87,7 +77,7 @@ export const DirectoryPage: React.FC = () => {
   const [workerCategory, setWorkerCategory] = useState('ALL');
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(() => searchParams.get('workerId'));
   const [workerPage, setWorkerPage] = useState(1);
-  const workerPageSize = 25;
+  const workerPageSize = 10;
 
   useEffect(() => {
     const wid = searchParams.get('workerId');
@@ -118,6 +108,10 @@ export const DirectoryPage: React.FC = () => {
     setWorkerPage(1);
   }, [debouncedWorkerSearch]);
 
+  useEffect(() => {
+    setWorkerPage(1);
+  }, [workerCategory]);
+
   // --- Customers Tab State ---
   const [customerSearch, setCustomerSearch] = useState('');
   const debouncedCustomerSearch = useDebounce(customerSearch, 400);
@@ -129,6 +123,10 @@ export const DirectoryPage: React.FC = () => {
   useEffect(() => {
     setCustomerPage(1);
   }, [debouncedCustomerSearch]);
+
+  useEffect(() => {
+    setCustomerPage(1);
+  }, [customerStatus]);
 
   // --- Query Workers ---
   const {
@@ -175,14 +173,13 @@ export const DirectoryPage: React.FC = () => {
         w.onboardingStatus !== 'REJECTED';
       const isActive =
         w.status === 'ACTIVE' || w.accountStatus === 'ACTIVE' || (w.status as string) === 'VERIFIED';
-      return isVerified && isNotRejected && isActive;
+      const matchesCategory = workerCategory === 'ALL' || workerMatchesCategory(w, workerCategory);
+      return isVerified && isNotRejected && isActive && matchesCategory;
     });
-  }, [workerPageResult]);
+  }, [workerPageResult, workerCategory]);
 
-  const workerTotal =
-    workerPageResult?.total !== undefined && workerPageResult.total === (workerPageResult?.items?.length ?? 0)
-      ? workers.length
-      : (workerPageResult?.total ?? workers.length);
+  const workerTotal = workerPageResult?.total ?? workers.length;
+  const totalWorkerPages = Math.max(1, Math.ceil(workerTotal / workerPageSize));
 
   // --- Query Customers ---
   const {
@@ -214,6 +211,7 @@ export const DirectoryPage: React.FC = () => {
   }, [customerPageResult]);
 
   const customerTotal = customerPageResult?.total ?? customers.length;
+  const totalCustomerPages = Math.max(1, Math.ceil(customerTotal / customerPageSize));
 
   const isCurrentFetching = isWorkerFetching || isCustomerFetching;
   const handleRefresh = () => {
@@ -536,6 +534,16 @@ export const DirectoryPage: React.FC = () => {
                       }
                       if (skillList.length === 0) skillList.push('General');
 
+                      if (workerCategory !== 'ALL') {
+                        skillList.sort((a, b) => {
+                          const aMatch = skillMatchesCategory(a, workerCategory);
+                          const bMatch = skillMatchesCategory(b, workerCategory);
+                          if (aMatch && !bMatch) return -1;
+                          if (!aMatch && bMatch) return 1;
+                          return 0;
+                        });
+                      }
+
                       const visibleSkills = skillList.slice(0, 1);
                       const remainingSkills = skillList.length - 1;
 
@@ -708,7 +716,7 @@ export const DirectoryPage: React.FC = () => {
             )}
 
             {/* Worker Pagination Controls */}
-            {workerTotal > workerPageSize && (
+            {workerTotal > 0 && (
               <div
                 style={{
                   padding: '12px 16px',
@@ -741,19 +749,19 @@ export const DirectoryPage: React.FC = () => {
                     Previous
                   </button>
                   <span style={{ display: 'flex', alignItems: 'center', padding: '0 4px', fontWeight: 600 }}>
-                    Page {workerPage}
+                    Page {workerPage} of {totalWorkerPages}
                   </span>
                   <button
                     type="button"
                     onClick={() => setWorkerPage((p) => p + 1)}
-                    disabled={workerPageResult?.hasMore === false || workers.length < workerPageSize}
+                    disabled={workerPage >= totalWorkerPages || workerPageResult?.hasMore === false}
                     style={{
                       padding: '4px 10px',
                       borderRadius: 'var(--radius-sm)',
                       border: '1px solid var(--color-border)',
                       backgroundColor: 'var(--color-surface)',
-                      cursor: workerPageResult?.hasMore === false || workers.length < workerPageSize ? 'not-allowed' : 'pointer',
-                      opacity: workerPageResult?.hasMore === false || workers.length < workerPageSize ? 0.5 : 1,
+                      cursor: workerPage >= totalWorkerPages || workerPageResult?.hasMore === false ? 'not-allowed' : 'pointer',
+                      opacity: workerPage >= totalWorkerPages || workerPageResult?.hasMore === false ? 0.5 : 1,
                     }}
                   >
                     Next
@@ -1006,7 +1014,7 @@ export const DirectoryPage: React.FC = () => {
             )}
 
             {/* Customer Pagination Controls */}
-            {customerTotal > customerPageSize && (
+            {customerTotal > 0 && (
               <div
                 style={{
                   padding: '12px 16px',
@@ -1039,19 +1047,19 @@ export const DirectoryPage: React.FC = () => {
                     Previous
                   </button>
                   <span style={{ display: 'flex', alignItems: 'center', padding: '0 4px', fontWeight: 600 }}>
-                    Page {customerPage}
+                    Page {customerPage} of {totalCustomerPages}
                   </span>
                   <button
                     type="button"
                     onClick={() => setCustomerPage((p) => p + 1)}
-                    disabled={customerPageResult?.hasMore === false || customers.length < customerPageSize}
+                    disabled={customerPage >= totalCustomerPages || customerPageResult?.hasMore === false}
                     style={{
                       padding: '4px 10px',
                       borderRadius: 'var(--radius-sm)',
                       border: '1px solid var(--color-border)',
                       backgroundColor: 'var(--color-surface)',
-                      cursor: customerPageResult?.hasMore === false || customers.length < customerPageSize ? 'not-allowed' : 'pointer',
-                      opacity: customerPageResult?.hasMore === false || customers.length < customerPageSize ? 0.5 : 1,
+                      cursor: customerPage >= totalCustomerPages || customerPageResult?.hasMore === false ? 'not-allowed' : 'pointer',
+                      opacity: customerPage >= totalCustomerPages || customerPageResult?.hasMore === false ? 0.5 : 1,
                     }}
                   >
                     Next

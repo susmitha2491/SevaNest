@@ -30,7 +30,7 @@ describe('Application Bootstrap & Foundational Shell', () => {
   it('renders sign in screen when unauthenticated', async () => {
     renderWithRouter('/auth/login');
     expect(await screen.findByText('Staff Sign In', {}, { timeout: 4000 })).toBeInTheDocument();
-    expect(await screen.findByText('Sign In to Operations Console')).toBeInTheDocument();
+    expect(await screen.findByText('Sign In')).toBeInTheDocument();
   });
 
   it('renders quick login section for the four admin roles', async () => {

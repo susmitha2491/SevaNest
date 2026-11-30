@@ -210,7 +210,7 @@ export class MockPaymentRepository implements IPaymentRepository {
       id: 'TXN-892104',
       customerId: 'C-1092',
       customerName: 'Anand Sharma',
-      customerPhoneMasked: '+91 98765 *****',
+      customerPhoneMasked: '+91 98765 43210',
       bookingRef: 'B-84920',
       serviceCategory: 'House Maid',
       feeType: 'BOOKING_FEE',
@@ -230,7 +230,7 @@ export class MockPaymentRepository implements IPaymentRepository {
       id: 'TXN-892050',
       customerId: 'C-3081',
       customerName: 'Rajesh Kumar',
-      customerPhoneMasked: '+91 99881 *****',
+      customerPhoneMasked: '+91 99881 23456',
       bookingRef: 'B-84890',
       serviceCategory: 'Driver',
       feeType: 'BOOKING_FEE',
@@ -250,7 +250,7 @@ export class MockPaymentRepository implements IPaymentRepository {
       id: 'TXN-892105',
       customerId: 'C-1093',
       customerName: 'Meera Patel',
-      customerPhoneMasked: '+91 94451 *****',
+      customerPhoneMasked: '+91 94451 22377',
       bookingRef: 'B-84921',
       serviceCategory: 'Cook',
       feeType: 'PLACEMENT_FEE',
@@ -270,7 +270,7 @@ export class MockPaymentRepository implements IPaymentRepository {
       id: 'TXN-892106',
       customerId: 'C-1094',
       customerName: 'Kavita Reddy',
-      customerPhoneMasked: '+91 97890 *****',
+      customerPhoneMasked: '+91 97890 12345',
       bookingRef: 'B-84922',
       serviceCategory: 'Driver',
       feeType: 'REPLACEMENT_PLAN',
@@ -299,7 +299,7 @@ export class MockPaymentRepository implements IPaymentRepository {
       id: 'TXN-892107',
       customerId: 'C-1095',
       customerName: 'Rajesh Varma',
-      customerPhoneMasked: '+91 91234 *****',
+      customerPhoneMasked: '+91 91234 56789',
       bookingRef: 'B-84923',
       serviceCategory: 'Babysitter',
       feeType: 'BOOKING_FEE',
@@ -639,7 +639,7 @@ export function mapBackendPaymentToDomain(
         (cachedCustPhone && cachedCustPhone.includes('*') ? cachedCustPhone : undefined) ||
         raw.customerPhoneMasked ||
         customer?.phoneMasked ||
-        '+91 98*** *****'
+        '+91 98765 43210'
       : '';
 
   const serviceCategory = String(

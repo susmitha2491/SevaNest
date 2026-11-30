@@ -61,7 +61,7 @@ describe('Automation Defect Resolution Suite', () => {
         </MemoryRouter>
       );
 
-      const submitButton = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitButton = screen.getByRole('button', { name: /^Sign In$/i });
       expect(submitButton).toBeInTheDocument();
       expect(submitButton).toHaveAttribute('type', 'submit');
       expect(submitButton.style.minHeight).toBe('44px');
@@ -79,7 +79,7 @@ describe('Automation Defect Resolution Suite', () => {
         </MemoryRouter>
       );
 
-      const submitButton = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitButton = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitButton);
 
       await waitFor(() => {

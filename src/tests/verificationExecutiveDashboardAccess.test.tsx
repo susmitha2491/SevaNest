@@ -54,7 +54,7 @@ describe('Verification Executive Dashboard Access & Landing Experience', () => {
       const passwordInput = screen.getByPlaceholderText('Enter password');
       await user.type(passwordInput, 'password123');
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /Sign In/i });
       await user.click(submitBtn);
 
       await waitFor(() => {

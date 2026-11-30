@@ -12,7 +12,7 @@ import {
   Eye,
   ShieldCheck,
 } from 'lucide-react';
-import { workerRepository } from '../data/workerRepository';
+import { workerRepository, skillMatchesCategory, workerMatchesCategory, CATEGORY_OPTIONS } from '../data/workerRepository';
 import { Worker } from '../domain/types';
 import { WorkerDirectoryModal } from './WorkerDirectoryModal';
 import { VerificationBadge } from '../../../shared/components/VerificationBadge/VerificationBadge';
@@ -27,16 +27,6 @@ import { SearchInput } from '../../../components/common/SearchInput';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 
 
-const CATEGORY_OPTIONS = [
-  { value: 'ALL', label: 'All Skill Categories' },
-  { value: 'COOKING', label: 'Cook / Cooking' },
-  { value: 'CLEANING', label: 'Cleaning Helper' },
-  { value: 'DRIVER', label: 'Driver' },
-  { value: 'BABYSITTER', label: 'Babysitter' },
-  { value: 'CHILDCARE', label: 'Childcare' },
-  { value: 'ELDERLY_CARE', label: 'Elderly Care Helper' },
-  { value: 'HOUSE_MAID', label: 'House Maid' },
-];
 
 export const WorkersDirectoryPage: React.FC = () => {
   const navigate = useNavigate();
@@ -48,7 +38,7 @@ export const WorkersDirectoryPage: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(() => searchParams.get('workerId'));
   const [page, setPage] = useState(1);
-  const pageSize = 25;
+  const pageSize = 10;
 
   useEffect(() => {
     const wid = searchParams.get('workerId');
@@ -78,6 +68,10 @@ export const WorkersDirectoryPage: React.FC = () => {
   useEffect(() => {
     setPage(1);
   }, [debouncedSearchTerm]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [selectedCategory]);
 
   const {
     data: pageResult,
@@ -123,12 +117,12 @@ export const WorkersDirectoryPage: React.FC = () => {
         w.onboardingStatus !== 'REJECTED';
       const isActive =
         w.status === 'ACTIVE' || w.accountStatus === 'ACTIVE' || (w.status as string) === 'VERIFIED';
-      return isVerified && isNotRejected && isActive;
+      const matchesCategory = selectedCategory === 'ALL' || workerMatchesCategory(w, selectedCategory);
+      return isVerified && isNotRejected && isActive && matchesCategory;
     });
-  }, [pageResult]);
-  const total = pageResult?.total !== undefined && pageResult.total === (pageResult?.items?.length ?? 0)
-    ? workers.length
-    : (pageResult?.total ?? workers.length);
+  }, [pageResult, selectedCategory]);
+  const total = pageResult?.total ?? workers.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   if (!canView) {
     return <NoAccessView moduleName="Workers Directory" requiredPermission={PERMISSIONS.WORKER_VIEW} />;
@@ -324,6 +318,16 @@ export const WorkersDirectoryPage: React.FC = () => {
                   }
                   if (skillList.length === 0) skillList.push('General');
 
+                  if (selectedCategory !== 'ALL') {
+                    skillList.sort((a, b) => {
+                      const aMatch = skillMatchesCategory(a, selectedCategory);
+                      const bMatch = skillMatchesCategory(b, selectedCategory);
+                      if (aMatch && !bMatch) return -1;
+                      if (!aMatch && bMatch) return 1;
+                      return 0;
+                    });
+                  }
+
                   const visibleSkills = skillList.slice(0, 1);
                   const remainingSkills = skillList.length - 1;
 
@@ -515,7 +519,7 @@ export const WorkersDirectoryPage: React.FC = () => {
         )}
 
         {/* Pagination / Continuous Scrolling Controls */}
-        {total > pageSize && (
+        {total > 0 && (
           <div
             style={{
               padding: '12px 16px',
@@ -548,19 +552,19 @@ export const WorkersDirectoryPage: React.FC = () => {
                 Previous
               </button>
               <span style={{ display: 'flex', alignItems: 'center', padding: '0 4px', fontWeight: 600 }}>
-                Page {page}
+                Page {page} of {totalPages}
               </span>
               <button
                 type="button"
                 onClick={() => setPage((p) => p + 1)}
-                disabled={pageResult?.hasMore === false || workers.length < pageSize}
+                disabled={page >= totalPages || pageResult?.hasMore === false}
                 style={{
                   padding: '4px 10px',
                   borderRadius: 'var(--radius-sm)',
                   border: '1px solid var(--color-border)',
                   backgroundColor: 'var(--color-surface)',
-                  cursor: pageResult?.hasMore === false || workers.length < pageSize ? 'not-allowed' : 'pointer',
-                  opacity: pageResult?.hasMore === false || workers.length < pageSize ? 0.5 : 1,
+                  cursor: page >= totalPages || pageResult?.hasMore === false ? 'not-allowed' : 'pointer',
+                  opacity: page >= totalPages || pageResult?.hasMore === false ? 0.5 : 1,
                 }}
               >
                 Next

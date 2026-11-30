@@ -53,7 +53,7 @@ export const VerificationExecutiveDashboard: React.FC = () => {
   };
 
   const handleOpenVerificationQueue = () => {
-    navigate('/verification');
+    navigate('/verification?status=PENDING_REVIEW');
   };
 
   if (!canViewDashboard) {
@@ -69,7 +69,7 @@ export const VerificationExecutiveDashboard: React.FC = () => {
     return <LoadingSpinner message="Loading Trust & Verification Workstation..." />;
   }
 
-  if (isError || !data) {
+  if (isError && !data) {
     const errorMessage =
       error instanceof Error ? error.message : 'Failed to load Verification Queue metrics.';
 
@@ -95,143 +95,173 @@ export const VerificationExecutiveDashboard: React.FC = () => {
     );
   }
 
-  // Derive normalized fields with fallback compatibility for mock datasets
-  const overview = data.overview || {
-    pendingApplications: data.kpis.pendingReview ?? data.kpis.pendingKycSubmitted ?? 0,
-    inReview: data.kpis.inProgressReview ?? data.kpis.inReview ?? 0,
-    correctionsRequired: data.kpis.correctionsRequired ?? 0,
-    recheckDue: data.kpis.reCheckDue ?? 0,
+  if (!data) {
+    return (
+      <div style={{ textAlign: 'center', padding: 'var(--space-8)' }}>
+        <p style={{ color: 'var(--color-text-secondary)', marginBottom: 'var(--space-4)' }}>
+          No dashboard telemetry available.
+        </p>
+        <button
+          onClick={handleRefresh}
+          style={{
+            padding: '8px 16px',
+            backgroundColor: 'var(--color-primary)',
+            color: '#fff',
+            borderRadius: 'var(--radius-md)',
+            fontWeight: 600,
+            cursor: 'pointer',
+          }}
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  // Derive authoritative metrics without fabricating missing values
+  const overview = {
+    pendingApplications: data.overview?.pendingApplications ?? data.kpis.pendingReview ?? data.kpis.pendingKycSubmitted ?? null,
+    inReview: data.overview?.inReview ?? data.kpis.inProgressReview ?? data.kpis.inReview ?? null,
+    correctionsRequired: data.overview?.correctionsRequired ?? data.kpis.correctionsRequired ?? null,
+    recheckDue: data.overview?.recheckDue ?? data.kpis.reCheckDue ?? null,
   };
 
   const statusDistribution = data.statusDistribution || [
-    { status: 'PENDING_REVIEW', label: 'Pending Review', count: overview.pendingApplications, color: '#F59E0B' },
-    { status: 'IN_REVIEW', label: 'In Review', count: overview.inReview, color: '#3B82F6' },
-    { status: 'REJECTED', label: 'Corrections Required / Rejected', count: overview.correctionsRequired, color: '#EF4444' },
-    { status: 'RECHECK_DUE', label: 'Re-check Due', count: overview.recheckDue, color: '#8B5CF6' },
+    { status: 'PENDING_REVIEW', label: 'Pending Review', count: overview.pendingApplications ?? 0, color: '#F59E0B' },
+    { status: 'IN_REVIEW', label: 'In Review', count: overview.inReview ?? 0, color: '#3B82F6' },
+    { status: 'REJECTED', label: 'Corrections Required / Rejected', count: overview.correctionsRequired ?? 0, color: '#EF4444' },
+    { status: 'RECHECK_DUE', label: 'Re-check Due', count: overview.recheckDue ?? 0, color: '#8B5CF6' },
     { status: 'APPROVED', label: 'Approved', count: data.kpis.verifiedAndActiveWorkers ?? 0, color: '#10B981' },
   ];
 
-  const recentAttentionApplications: VerificationAttentionApplication[] = data.recentAttentionApplications || [
-    ...(data.queues.PENDING_REVIEW || []).map((q) => ({
-      id: q.id,
-      workerId: q.workerId,
-      applicationId: q.id,
-      applicantName: q.workerName,
-      serviceCategory: q.category,
-      submissionDate: q.submissionTime,
-      status: q.status,
-      isOverdue: false,
-      slaFlags: [],
-    })),
-    ...(data.queues.IN_REVIEW || []).map((q) => ({
-      id: q.id,
-      workerId: q.workerId,
-      applicationId: q.id,
-      applicantName: q.workerName,
-      serviceCategory: q.category,
-      submissionDate: q.submissionTime,
-      status: q.status,
-      isOverdue: false,
-      slaFlags: [],
-    })),
-    ...(data.queues.RECHECK_DUE || []).map((q) => ({
-      id: q.id,
-      workerId: q.workerId,
-      applicationId: q.id,
-      applicantName: q.workerName,
-      serviceCategory: q.category,
-      submissionDate: q.submissionTime,
-      status: q.status,
-      isOverdue: false,
-      slaFlags: [],
-    })),
-  ].sort((a, b) => {
-    const aTime = a.submissionDate ? new Date(a.submissionDate).getTime() : 0;
-    const bTime = b.submissionDate ? new Date(b.submissionDate).getTime() : 0;
-    return bTime - aTime;
-  });
+  const recentAttentionApplications: VerificationAttentionApplication[] = data.recentAttentionApplications || [];
 
-  const slaOverview = data.slaOverview || {
-    withinSla: Math.max(0, overview.pendingApplications - (data.kpis.overdueReviews ?? 0)),
-    approachingSla: 0,
-    slaExceeded: data.kpis.overdueReviews ?? 0,
-    notes: 'Duration telemetry pending backend contract',
-  };
+  // Use genuine backend SLA overview; never calculate fake values
+  const slaOverview = data.slaOverview || null;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 'var(--space-3)' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--font-size-3xl)', fontWeight: 700, color: 'var(--color-navy)', margin: 0 }}>
-            Trust & Verification Console
-          </h1>
-          <p style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', marginTop: 'var(--space-1)' }}>
-            Verification Executive Dashboard — Real-time application triage, SLA compliance, and document review workstation
-          </p>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
-          {/* Registered & Verified Workforce Context */}
-          {data.kpis.registeredWorkers !== null && data.kpis.registeredWorkers !== undefined && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 'var(--space-2)',
-                padding: '6px 12px',
-                backgroundColor: 'var(--color-bg-surface)',
-                border: '1px solid var(--color-border)',
-                borderRadius: 'var(--radius-md)',
-                fontSize: 'var(--font-size-xs)',
-                color: 'var(--color-text-secondary)',
-              }}
-            >
-              <Users size={14} color="var(--color-text-secondary)" />
-              <span>
-                <span>Registered Workers</span>:{' '}
-                <strong style={{ color: 'var(--color-text-primary)' }}>{data.kpis.registeredWorkers}</strong>
-              </span>
-              <span style={{ color: 'var(--color-border)' }}>•</span>
-              <span>
-                <span>Verified & Active Workers</span>:{' '}
-                <strong style={{ color: 'var(--color-status-success-text)' }}>{data.kpis.verifiedAndActiveWorkers ?? 0}</strong>
-              </span>
-            </div>
-          )}
-
+      {/* Background Refresh Failure Stale Data Warning Banner */}
+      {isError && (
+        <div
+          role="alert"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 'var(--space-3)',
+            padding: 'var(--space-3) var(--space-4)',
+            backgroundColor: 'var(--color-status-danger-bg)',
+            border: '1px solid var(--color-status-danger-border)',
+            borderRadius: 'var(--radius-md)',
+            color: 'var(--color-status-danger-text)',
+            fontSize: 'var(--font-size-xs)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+            <AlertCircle size={16} />
+            <span>
+              <strong>Refresh failed:</strong> {error instanceof Error ? error.message : 'Unable to connect to backend.'} Displaying previously cached metrics.
+            </span>
+          </div>
           <button
+            type="button"
             onClick={handleRefresh}
-            disabled={isFetching}
-            aria-label="Refresh"
-            title="Refresh verification queue and metrics with latest backend data"
             style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 'var(--space-2)',
-              padding: '8px 14px',
-              borderRadius: 'var(--radius-md)',
-              backgroundColor: 'var(--color-bg-surface)',
-              color: 'var(--color-text-primary)',
-              fontSize: 'var(--font-size-sm)',
+              padding: '4px 10px',
+              backgroundColor: 'var(--color-status-danger-text)',
+              color: '#ffffff',
+              border: 'none',
+              borderRadius: 'var(--radius-sm)',
               fontWeight: 600,
-              border: '1px solid var(--color-border)',
-              cursor: isFetching ? 'not-allowed' : 'pointer',
-              opacity: isFetching ? 0.7 : 1,
-              boxShadow: 'var(--shadow-sm)',
+              fontSize: '11px',
+              cursor: 'pointer',
             }}
           >
-            <RefreshCw
-              size={14}
-              color="var(--color-primary)"
-              className={isFetching ? 'animate-spin' : ''}
-              style={{
-                animation: isFetching ? 'spin 1s linear infinite' : undefined,
-              }}
-            />
-            <span>{isFetching ? 'Refreshing...' : 'Refresh'}</span>
+            Retry
           </button>
         </div>
+      )}
+
+      {/* Header: Title & Description on left, Refresh button positioned at top-right */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 'var(--space-4)' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)', minWidth: 'min(100%, 320px)', flex: '1 1 auto' }}>
+          <div>
+            <h1 style={{ fontSize: 'var(--font-size-3xl)', fontWeight: 700, color: 'var(--color-navy)', margin: 0 }}>
+              Trust & Verification Console
+            </h1>
+            <p style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', marginTop: 'var(--space-1)', marginBottom: 0 }}>
+              Verification Executive Dashboard — Real-time application triage, SLA compliance, and document review workstation
+            </p>
+          </div>
+
+          {/* Registered & Verified Workforce Context */}
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 'var(--space-2)',
+              padding: '6px 12px',
+              backgroundColor: 'var(--color-bg-surface)',
+              border: '1px solid var(--color-border)',
+              borderRadius: 'var(--radius-md)',
+              fontSize: 'var(--font-size-xs)',
+              color: 'var(--color-text-secondary)',
+              width: 'fit-content',
+            }}
+          >
+            <Users size={14} color="var(--color-text-secondary)" />
+            <span>
+              <span>Registered Workers</span>:{' '}
+              <strong style={{ color: 'var(--color-text-primary)' }}>
+                {data.kpis.registeredWorkers != null ? data.kpis.registeredWorkers : '—'}
+              </strong>
+            </span>
+            <span style={{ color: 'var(--color-border)' }}>•</span>
+            <span>
+              <span>Verified & Active Workers</span>:{' '}
+              <strong style={{ color: 'var(--color-status-success-text)' }}>
+                {data.kpis.verifiedAndActiveWorkers != null ? data.kpis.verifiedAndActiveWorkers : '—'}
+              </strong>
+            </span>
+          </div>
+        </div>
+
+        {/* Top-Right Refresh Button */}
+        <button
+          type="button"
+          onClick={handleRefresh}
+          disabled={isFetching}
+          aria-label="Refresh"
+          title="Refresh verification queue and metrics with latest backend data"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 'var(--space-2)',
+            padding: '8px 14px',
+            borderRadius: 'var(--radius-md)',
+            backgroundColor: 'var(--color-bg-surface)',
+            color: 'var(--color-text-primary)',
+            fontSize: 'var(--font-size-sm)',
+            fontWeight: 600,
+            border: '1px solid var(--color-border)',
+            cursor: isFetching ? 'not-allowed' : 'pointer',
+            opacity: isFetching ? 0.7 : 1,
+            boxShadow: 'var(--shadow-sm)',
+            flexShrink: 0,
+            alignSelf: 'flex-start',
+          }}
+        >
+          <RefreshCw
+            size={14}
+            color="var(--color-primary)"
+            className={isFetching ? 'animate-spin' : ''}
+            style={{
+              animation: isFetching ? 'spin 1s linear infinite' : undefined,
+            }}
+          />
+          <span>{isFetching ? 'Refreshing...' : 'Refresh'}</span>
+        </button>
       </div>
 
       {/* 6-Point Verification Policy Banner */}
@@ -347,7 +377,7 @@ export const VerificationExecutiveDashboard: React.FC = () => {
               id: item.status,
               title: item.label,
               value: item.count,
-              formattedValue: `${item.count} app${item.count === 1 ? '' : 's'}`,
+              formattedValue: `${item.count} applications`,
               color: item.color,
             }))}
             emptyMessage="No application records in status distribution"
@@ -398,7 +428,7 @@ export const VerificationExecutiveDashboard: React.FC = () => {
                 Within SLA
               </div>
               <div style={{ fontSize: 'var(--font-size-2xl)', fontWeight: 700, color: 'var(--color-status-success-text)', marginTop: '4px' }}>
-                {slaOverview.withinSla}
+                {slaOverview?.withinSla != null ? slaOverview.withinSla : '—'}
               </div>
               <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
                 On track
@@ -418,7 +448,7 @@ export const VerificationExecutiveDashboard: React.FC = () => {
                 Approaching SLA
               </div>
               <div style={{ fontSize: 'var(--font-size-2xl)', fontWeight: 700, color: '#D97706', marginTop: '4px' }}>
-                {slaOverview.approachingSla}
+                {slaOverview?.approachingSla != null ? slaOverview.approachingSla : '—'}
               </div>
               <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
                 At risk
@@ -438,13 +468,18 @@ export const VerificationExecutiveDashboard: React.FC = () => {
                 SLA Exceeded
               </div>
               <div style={{ fontSize: 'var(--font-size-2xl)', fontWeight: 700, color: 'var(--color-status-danger-text)', marginTop: '4px' }}>
-                {slaOverview.slaExceeded}
+                {slaOverview?.slaExceeded != null ? slaOverview.slaExceeded : '—'}
               </div>
               <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
                 Breached
               </div>
             </div>
           </div>
+          {slaOverview?.notes && (
+            <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', margin: 0 }}>
+              {slaOverview.notes}
+            </p>
+          )}
         </div>
       </div>
 
@@ -503,7 +538,7 @@ export const VerificationExecutiveDashboard: React.FC = () => {
               <thead>
                 <tr style={{ backgroundColor: 'var(--color-bg-app)', borderBottom: '1px solid var(--color-border)', color: 'var(--color-text-secondary)' }}>
                   <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600 }}>Applicant Name</th>
-                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600 }}>Worker / Application ID</th>
+                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600 }}>Application ID</th>
                   <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600 }}>Service Category</th>
                   <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600 }}>Submission Date</th>
                   <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600 }}>Verification Status</th>

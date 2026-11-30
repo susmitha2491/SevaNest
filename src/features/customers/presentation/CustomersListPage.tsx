@@ -969,6 +969,7 @@ export const CustomersListPage: React.FC = () => {
                       const rawCustomerMobile =
                         (customer.unmaskedPhone && !customer.unmaskedPhone.includes('*') ? customer.unmaskedPhone : null) ||
                         (customer.phone && !customer.phone.includes('*') ? customer.phone : null) ||
+                        (customer.mobile && !customer.mobile.includes('*') ? customer.mobile : null) ||
                         getCustomerPhone(customer.id) ||
                         (customer.userId ? getCustomerPhone(customer.userId) : null) ||
                         resolvedPhones[customer.id] ||

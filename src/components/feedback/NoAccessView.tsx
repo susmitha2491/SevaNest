@@ -2,7 +2,7 @@ import React from 'react';
 import { ShieldAlert, ArrowLeft } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuthStore } from '../../core/auth/authStore';
-import { getDefaultLandingRoute, PERMISSIONS } from '../../core/rbac/permissions';
+import { getDefaultLandingRoute, PERMISSIONS, hasPermission } from '../../core/rbac/permissions';
 
 interface NoAccessViewProps {
   requiredPermission?: string;
@@ -13,8 +13,8 @@ export const NoAccessView: React.FC<NoAccessViewProps> = ({ requiredPermission, 
   const user = useAuthStore((state) => state.user);
   let landingRoute = getDefaultLandingRoute(user);
 
-  // If the user was denied access specifically to the Dashboard, provide fallback to their authorized workstation
-  if (landingRoute === '/dashboard' && (requiredPermission === PERMISSIONS.DASHBOARD_VIEW || requiredPermission === 'dashboard.view')) {
+  // If the user does not have permission to view Dashboard, or was denied access specifically to it:
+  if (!hasPermission(user?.permissions, PERMISSIONS.DASHBOARD_VIEW) || (landingRoute === '/dashboard' && (requiredPermission === PERMISSIONS.DASHBOARD_VIEW || requiredPermission === 'dashboard.view'))) {
     if (user?.permissions?.includes(PERMISSIONS.VERIFICATION_REVIEW) || user?.role === 'VERIFICATION_EXECUTIVE') {
       landingRoute = '/verification';
     } else if (user?.permissions?.includes(PERMISSIONS.SUPPORT_VIEW) || user?.role === 'SUPPORT_EXECUTIVE') {

@@ -53,14 +53,6 @@ export const SignInPage: React.FC = () => {
     const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
     const probeUrl = `${(env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '')}/app-config`;
     fetch(probeUrl, { method: 'GET', cache: 'no-store', signal: controller?.signal })
-      .then((res) => {
-        if (res.status === 503) {
-          // Backend is sleeping/waking up on Render
-          setWakeUpStatus({ attempt: 1, maxRetries: 1 });
-        } else if (res.ok) {
-          setWakeUpStatus(null);
-        }
-      })
       .catch(() => {});
     return () => {
       if (timeoutId) clearTimeout(timeoutId);
@@ -257,6 +249,8 @@ export const SignInPage: React.FC = () => {
         >
           <Loader2
             size={16}
+            className="animate-spin"
+            aria-hidden="true"
             style={{
               flexShrink: 0,
               animation: 'spin 1s linear infinite',
@@ -398,12 +392,12 @@ export const SignInPage: React.FC = () => {
         <button
           type="submit"
           disabled={isSubmitting || retryCooldown > 0}
-          aria-label="Sign In to Operations Console"
+          aria-label="Sign In"
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: '6px',
+            gap: '8px',
             backgroundColor: isSubmitting || retryCooldown > 0 ? 'var(--color-bg-disabled)' : 'var(--color-primary)',
             color: isSubmitting || retryCooldown > 0 ? 'var(--color-text-disabled)' : '#ffffff',
             padding: '0 12px',
@@ -420,19 +414,35 @@ export const SignInPage: React.FC = () => {
         >
           {wakeUpStatus ? (
             <>
-              <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} />
+              <Loader2
+                size={16}
+                className="animate-spin"
+                aria-hidden="true"
+                style={{
+                  animation: 'spin 1s linear infinite',
+                  flexShrink: 0,
+                }}
+              />
               <span>Waking Server ({wakeUpStatus.attempt}/{wakeUpStatus.maxRetries})...</span>
             </>
           ) : isSubmitting ? (
             <>
-              <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} />
+              <Loader2
+                size={16}
+                className="animate-spin"
+                aria-hidden="true"
+                style={{
+                  animation: 'spin 1s linear infinite',
+                  flexShrink: 0,
+                }}
+              />
               <span>Authenticating...</span>
             </>
           ) : retryCooldown > 0 ? (
             <span>Wait {retryCooldown}s to Sign In</span>
           ) : (
             <>
-              <span>Sign In to Operations Console</span>
+              <span>Sign In</span>
               <ArrowRight size={16} />
             </>
           )}

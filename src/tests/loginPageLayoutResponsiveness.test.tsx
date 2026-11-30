@@ -69,7 +69,7 @@ describe('Login Page Layout & Responsiveness', () => {
     expect(screen.getByRole('heading', { name: /Staff Sign In/i })).toBeDefined();
     expect(screen.getByLabelText(/Admin Email Address/i)).toBeDefined();
     expect(screen.getByLabelText(/Password \*/i)).toBeDefined();
-    expect(screen.getByRole('button', { name: /Sign In to Operations Console/i })).toBeDefined();
+    expect(screen.getByRole('button', { name: /^Sign In$/i })).toBeDefined();
 
     // Verify Quick Login section is present
     expect(screen.getByText(/Quick Login — Select Your Role/i)).toBeDefined();

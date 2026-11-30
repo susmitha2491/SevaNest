@@ -1,6 +1,6 @@
 /* global HTMLElement, CustomEvent */
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { useSearchParams, useLocation, useInRouterContext } from 'react-router-dom';
+import { useSearchParams, useLocation, useInRouterContext, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   X,
@@ -29,7 +29,13 @@ import {
 import { ValidationError } from '../../../core/errors/DomainError';
 import { evaluateVerificationWorkflow, VerificationStepDefinition } from '../domain/verificationWorkflow';
 import { formatDocumentVaultError } from '../domain/documentVaultErrorFormatter';
-import { formatDocumentSize, isSuspiciousMinimalDocument, isEmptyDocument } from '../domain/documentUtils';
+import {
+  formatDocumentSize,
+  isSuspiciousMinimalDocument,
+  isEmptyDocument,
+  getDocumentTypeDisplayName,
+  deduplicateSubmittedDocuments,
+} from '../domain/documentUtils';
 import {
   hasPendingReVerification,
   getPendingReVerificationReason,
@@ -115,6 +121,65 @@ const RouterProfileReturnButton: React.FC<{ onClose: () => void }> = ({ onClose 
   );
 };
 
+const viewWorkerRecordButtonStyle: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '4px',
+  padding: '2px 8px',
+  borderRadius: 'var(--radius-sm)',
+  border: '1px solid var(--color-border)',
+  backgroundColor: 'var(--color-bg-subtle)',
+  fontSize: 'var(--font-size-xs)',
+  color: 'var(--color-text-secondary)',
+  cursor: 'pointer',
+};
+
+const RouterViewWorkerRecordButton: React.FC<{ workerId?: string }> = ({ workerId }) => {
+  const navigate = useNavigate();
+
+  return (
+    <button
+      type="button"
+      aria-label="Inspect Worker Profile — View Worker Record"
+      title="Inspect Worker Profile"
+      onClick={() => {
+        if (workerId) {
+          navigate(`/workers?workerId=${encodeURIComponent(workerId)}`);
+        }
+      }}
+      style={viewWorkerRecordButtonStyle}
+    >
+      View Worker Record
+    </button>
+  );
+};
+
+const FallbackViewWorkerRecordButton: React.FC<{ workerId?: string }> = ({ workerId }) => {
+  return (
+    <button
+      type="button"
+      aria-label="Inspect Worker Profile — View Worker Record"
+      title="Inspect Worker Profile"
+      onClick={() => {
+        if (workerId && typeof window !== 'undefined') {
+          window.location.assign(`/workers?workerId=${encodeURIComponent(workerId)}`);
+        }
+      }}
+      style={viewWorkerRecordButtonStyle}
+    >
+      View Worker Record
+    </button>
+  );
+};
+
+const ViewWorkerRecordButton: React.FC<{ workerId?: string }> = ({ workerId }) => {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <RouterViewWorkerRecordButton workerId={workerId} />;
+  }
+  return <FallbackViewWorkerRecordButton workerId={workerId} />;
+};
+
 export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewModalProps> = ({
   dossierId,
   initialDossier,
@@ -143,9 +208,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
 
   const canApproveWorker =
     !isReadOnly &&
-    (hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_SIGNOFF) ||
-      hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_DECIDE) ||
-      user?.role === 'VERIFICATION_EXECUTIVE');
+    hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_SIGNOFF);
 
   const canRejectApplication =
     !isReadOnly &&
@@ -272,17 +335,16 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
 
   // Dynamic submitted documents list for Step 2
   const submittedDocs: VerificationDocumentMetadata[] = useMemo(() => {
+    let rawDocs: VerificationDocumentMetadata[] = [];
     if (dossier?.submittedDocuments && dossier.submittedDocuments.length > 0) {
-      return dossier.submittedDocuments.filter(
+      rawDocs = dossier.submittedDocuments.filter(
         (d) =>
           d.reviewable !== false &&
           d.available !== false &&
           d.availability !== 'DISCARDED' &&
           d.status !== 'PENDING_UPLOAD'
       );
-    }
-    const docs: VerificationDocumentMetadata[] = [];
-    if (dossier?.checks) {
+    } else if (dossier?.checks) {
       Object.values(dossier.checks).forEach((c) => {
         if (Array.isArray(c.documents) && c.documents.length > 0) {
           c.documents.forEach((d) => {
@@ -293,7 +355,12 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
               d.availability !== 'DISCARDED' &&
               d.status !== 'PENDING_UPLOAD'
             ) {
-              docs.push(d);
+              rawDocs.push({
+                ...d,
+                checkType: d.checkType || c.type,
+                checkTitle: d.checkTitle || c.title,
+                checkId: d.checkId || c.id,
+              });
             }
           });
         } else if (
@@ -302,7 +369,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
           c.documentMetadata.available !== false &&
           c.documentMetadata.availability !== 'DISCARDED'
         ) {
-          docs.push({
+          rawDocs.push({
             ...c.documentMetadata,
             checkType: c.type,
             checkTitle: c.title,
@@ -312,7 +379,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
         }
       });
     }
-    return docs;
+    return deduplicateSubmittedDocuments(rawDocs);
   }, [dossier]);
 
   // Active document object
@@ -820,14 +887,14 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
   );
 
   const ensureCheckClaimedForReview = async (checkId: string) => {
+    if (!checkId || typeof checkId !== 'string' || !checkId.trim()) return;
     try {
-      await verificationRepository.claimCheck(checkId);
+      await verificationRepository.claimCheck(checkId.trim());
     } catch (err: unknown) {
       const status = (err as { statusCode?: number; status?: number })?.statusCode ?? (err as { status?: number })?.status;
       const code = (err as { errorCode?: string })?.errorCode;
       if (
         code === 'CHECK_ALREADY_ASSIGNED' ||
-        code === 'CHECK_NOT_ASSIGNED_TO_YOU' ||
         status === 401 ||
         status === 403
       ) {
@@ -854,8 +921,17 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       }
       const currentCheck = checkType ? dossier?.checks?.[checkType] : undefined;
       const currentStatus = currentCheck?.status;
-      if (currentStatus === 'SUBMITTED' || currentStatus === 'PENDING') {
-        await ensureCheckClaimedForReview(checkId);
+
+      // Ensure check is claimed via start-review before attempting decision or details updates
+      if (currentStatus !== 'APPROVED') {
+        try {
+          await ensureCheckClaimedForReview(checkId);
+        } catch (claimErr: unknown) {
+          const claimCode = (claimErr as { errorCode?: string })?.errorCode;
+          if (claimCode === 'CHECK_ALREADY_ASSIGNED') {
+            throw claimErr;
+          }
+        }
       }
 
       // 1. Previous employment approval needs at least one CALL note before approve
@@ -881,8 +957,16 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
           await verificationRepository.updateDocumentDetails(checkId, docDetailsPayload);
         } catch (err: unknown) {
           const code = (err as { errorCode?: string })?.errorCode;
-          const msg = (err as Error)?.message || '';
-          if (code === 'INVALID_TRANSITION' || msg.includes('IN_REVIEW') || msg.includes('SUBMITTED')) {
+          const status = (err as { statusCode?: number; status?: number })?.statusCode ?? (err as { status?: number })?.status;
+          const msg = ((err as Error)?.message || '').toLowerCase();
+          if (
+            code === 'INVALID_TRANSITION' ||
+            status === 409 ||
+            msg.includes('in_review') ||
+            msg.includes('submitted') ||
+            msg.includes('start-review') ||
+            msg.includes('claim')
+          ) {
             await ensureCheckClaimedForReview(checkId);
             await verificationRepository.updateDocumentDetails(checkId, docDetailsPayload);
           } else {
@@ -900,8 +984,16 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
           await verificationRepository.updateDocumentDetails(checkId, docDetailsPayload);
         } catch (err: unknown) {
           const code = (err as { errorCode?: string })?.errorCode;
-          const msg = (err as Error)?.message || '';
-          if (code === 'INVALID_TRANSITION' || msg.includes('IN_REVIEW') || msg.includes('SUBMITTED')) {
+          const status = (err as { statusCode?: number; status?: number })?.statusCode ?? (err as { status?: number })?.status;
+          const msg = ((err as Error)?.message || '').toLowerCase();
+          if (
+            code === 'INVALID_TRANSITION' ||
+            status === 409 ||
+            msg.includes('in_review') ||
+            msg.includes('submitted') ||
+            msg.includes('start-review') ||
+            msg.includes('claim')
+          ) {
             await ensureCheckClaimedForReview(checkId);
             await verificationRepository.updateDocumentDetails(checkId, docDetailsPayload);
           } else {
@@ -929,11 +1021,19 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
         await callApprove();
       } catch (err: unknown) {
         const code = (err as { errorCode?: string })?.errorCode;
+        const status = (err as { statusCode?: number; status?: number })?.statusCode ?? (err as { status?: number })?.status;
         const errorMsg = (err as Error)?.message || '';
-        if (
+        const lowerMsg = errorMsg.toLowerCase();
+        const isClaimConflict =
+          status === 409 ||
           code === 'INVALID_TRANSITION' ||
-          (errorMsg.includes('SUBMITTED') && (errorMsg.includes('cannot move to APPROVED') || errorMsg.includes('APPROVED')))
-        ) {
+          code === 'CHECK_NOT_ASSIGNED_TO_YOU' ||
+          lowerMsg.includes('start-review') ||
+          lowerMsg.includes('claim this check') ||
+          lowerMsg.includes('claim') ||
+          (lowerMsg.includes('submitted') && (lowerMsg.includes('cannot move to approved') || lowerMsg.includes('approved')));
+
+        if (isClaimConflict) {
           await ensureCheckClaimedForReview(checkId);
           await callApprove();
         } else {
@@ -941,7 +1041,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
         }
       }
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       setCheckToApprove(null);
       setCheckApproveNotes('');
       setCallNotesInput('');
@@ -949,6 +1049,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       setExpiryDateInput('');
       setApprovalValidationError(null);
       invalidateRelated();
+      await refetchDossier();
       setFeedbackMessage('Check marked as verified & approved.');
       setTimeout(() => setFeedbackMessage(null), 4000);
     },
@@ -983,23 +1084,35 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       if (isReadOnly) {
         throw new ValidationError('Mutations are prohibited in Review History. Historical records are strictly read-only.');
       }
-      if (checkType && dossier?.checks?.[checkType]) {
-        const currentCheck = dossier.checks[checkType];
-        if (currentCheck.status === 'SUBMITTED' || currentCheck.status === 'PENDING') {
+      const currentCheck = checkType && dossier?.checks?.[checkType] ? dossier.checks[checkType] : undefined;
+      if (currentCheck?.status !== 'REJECTED') {
+        try {
           await ensureCheckClaimedForReview(checkId);
+        } catch (claimErr: unknown) {
+          const claimCode = (claimErr as { errorCode?: string })?.errorCode;
+          if (claimCode === 'CHECK_ALREADY_ASSIGNED') {
+            throw claimErr;
+          }
         }
       }
       try {
         await verificationRepository.rejectCheck(checkId, checkType, category, remarks);
       } catch (err: unknown) {
         const code = (err as { errorCode?: string })?.errorCode;
+        const status = (err as { statusCode?: number; status?: number })?.statusCode ?? (err as { status?: number })?.status;
         const errorMsg = (err as Error)?.message || '';
-        if (
+        const lowerMsg = errorMsg.toLowerCase();
+        const isClaimConflict =
+          status === 409 ||
           code === 'INVALID_TRANSITION' ||
-          errorMsg.includes('SUBMITTED') ||
-          errorMsg.includes('start-review') ||
-          errorMsg.includes('cannot move')
-        ) {
+          code === 'CHECK_NOT_ASSIGNED_TO_YOU' ||
+          lowerMsg.includes('start-review') ||
+          lowerMsg.includes('claim this check') ||
+          lowerMsg.includes('claim') ||
+          lowerMsg.includes('submitted') ||
+          lowerMsg.includes('cannot move');
+
+        if (isClaimConflict) {
           await ensureCheckClaimedForReview(checkId);
           await verificationRepository.rejectCheck(checkId, checkType, category, remarks);
         } else {
@@ -1007,11 +1120,12 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
         }
       }
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       setCheckToReject(null);
       setRejectionRemarks('');
       setRejectionError(null);
       invalidateRelated();
+      await refetchDossier();
       setFeedbackMessage('Check rejected and flagged for corrections.');
       setTimeout(() => setFeedbackMessage(null), 4000);
     },
@@ -1638,30 +1752,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       </span>
                     )}
 
-                    <button
-                      type="button"
-                      aria-label="Inspect Worker Profile — View Worker Record"
-                      title="Inspect Worker Profile"
-                      onClick={() => {
-                        if (dossier?.workerId) {
-                          window.open(`/workers?workerId=${dossier.workerId}`, '_blank');
-                        }
-                      }}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                        padding: '2px 8px',
-                        borderRadius: 'var(--radius-sm)',
-                        border: '1px solid var(--color-border)',
-                        backgroundColor: 'var(--color-bg-subtle)',
-                        fontSize: 'var(--font-size-xs)',
-                        color: 'var(--color-text-secondary)',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      View Worker Record
-                    </button>
+                    <ViewWorkerRecordButton
+                      workerId={dossier?.workerId || initialDossier?.workerId || dossierId}
+                    />
 
                     {isHistoricallyVerified && (
                       <span
@@ -2493,7 +2586,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
                           <Phone size={13} color="var(--color-primary)" />
                           <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-secondary)' }}>
-                            Mobile Number (Masked)
+                            Mobile Number
                           </span>
                         </div>
                         <div style={{ marginTop: '2px' }}>
@@ -2507,7 +2600,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                           />
                         </div>
                         <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
-                          {dossier.phone ? 'Full unmasked mobile number' : 'Number status as provided by backend'}
+                          {dossier.phone || dossier.phoneMasked ? 'Registered primary mobile number' : 'Number not available'}
                         </div>
                       </div>
 
@@ -2953,9 +3046,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                     textOverflow: 'ellipsis',
                                     whiteSpace: 'nowrap',
                                   }}
-                                  title={docItem.documentTypeName || 'Submitted Document'}
+                                  title={getDocumentTypeDisplayName(docItem.documentTypeName || docItem.checkType)}
                                 >
-                                  {docItem.documentTypeName || 'Submitted Document'}
+                                  {getDocumentTypeDisplayName(docItem.documentTypeName || docItem.checkType)}
                                 </strong>
                               </div>
                               {isRecheckPending ? (
@@ -2993,14 +3086,16 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                 padding: 'var(--space-2) var(--space-3)',
                                 borderRadius: 'var(--radius-sm)',
                                 minWidth: 0,
+                                maxWidth: '100%',
+                                overflow: 'hidden',
                                 overflowWrap: 'anywhere',
-                                wordBreak: 'break-word',
+                                wordBreak: 'break-all',
                               }}
                             >
                               <div style={{ minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
                                 <span>Check: </span>
                                 <strong style={{ color: 'var(--color-text-primary)' }}>
-                                  {docItem.checkTitle || docItem.checkType || 'KYC Attachment'}
+                                  {getDocumentTypeDisplayName(docItem.checkTitle || docItem.checkType || 'KYC Attachment')}
                                 </strong>
                               </div>
                               <div style={{ minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-all' }}>
@@ -3034,6 +3129,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                     paddingTop: '4px',
                                     borderTop: '1px dashed var(--color-border)',
                                     minWidth: 0,
+                                    maxWidth: '100%',
                                     overflowWrap: 'anywhere',
                                     wordBreak: 'break-word',
                                     whiteSpace: 'pre-wrap',
@@ -3041,7 +3137,14 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                   }}
                                 >
                                   <span style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>Re-verification Reason: </span>
-                                  <strong style={{ color: 'var(--color-status-warning-text, #92400e)', fontWeight: 600 }}>
+                                  <strong
+                                    style={{
+                                      color: 'var(--color-status-warning-text, #92400e)',
+                                      fontWeight: 600,
+                                      wordBreak: 'break-all',
+                                      overflowWrap: 'anywhere',
+                                    }}
+                                  >
                                     {pendingRecheckReason}
                                   </strong>
                                 </div>
@@ -3052,7 +3155,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                               <button
                                 type="button"
                                 data-testid={`view-document-btn-${docItem.documentId || docItem.id}`}
-                                aria-label={`View Document — ${docItem.documentTypeName || ''} (${docItem.checkTitle || docItem.checkType || ''})`}
+                                aria-label={`View Document — ${getDocumentTypeDisplayName(docItem.documentTypeName || docItem.checkType)} (${getDocumentTypeDisplayName(docItem.checkTitle || docItem.checkType || '')})`}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   setSelectedDocId(docItem.documentId || docItem.id || null);
@@ -4783,7 +4886,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                           wordBreak: 'break-word',
                         }}
                       >
-                        {activeDocMetadata?.documentTypeName || 'Submitted Document Inspection'}
+                        {getDocumentTypeDisplayName(activeDocMetadata?.documentTypeName || activeDocMetadata?.checkType) || 'Submitted Document Inspection'}
                       </h3>
                       <StatusBadge
                         status={
@@ -4794,7 +4897,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       />
                     </div>
                     <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', wordBreak: 'break-word' }}>
-                      Check: {activeDoc.checkTitle || activeDoc.checkType} • Worker: {activeDocMetadata?.nameOnDoc || dossier?.workerName || 'Applicant'}
+                      Check: {getDocumentTypeDisplayName(activeDoc.checkTitle || activeDoc.checkType)} • Worker: {activeDocMetadata?.nameOnDoc || dossier?.workerName || 'Applicant'}
                     </span>
                   </div>
                 </div>
@@ -5508,6 +5611,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
           remarksPlaceholder="Enter notes on verification findings (optional)..."
           errorMessage={approvalValidationError}
           onConfirm={(remarks) => {
+            if (approveCheckMutation.isPending) return;
             if (checkToApprove) {
               if (isReferenceCheckType(checkToApprove.checkType)) {
                 if (!callNotesInput.trim()) {
@@ -5585,6 +5689,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
             }
           }}
           onCancel={() => {
+            if (approveCheckMutation.isPending) return;
             setCheckToApprove(null);
             setCheckApproveNotes('');
             setCallNotesInput('');
@@ -5740,6 +5845,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
           isLoading={rejectCheckMutation.isPending}
           errorMessage={rejectionError || undefined}
           onConfirm={(remarks) => {
+            if (rejectCheckMutation.isPending) return;
             const finalRemarks = (remarks || rejectionRemarks || '').trim();
             if (rejectionCategory === 'OTHER' && !finalRemarks) {
               setRejectionError('Mandatory remarks explanation is required when selecting rejection reason OTHER.');
@@ -5756,6 +5862,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
             }
           }}
           onCancel={() => {
+            if (rejectCheckMutation.isPending) return;
             setCheckToReject(null);
             setRejectionRemarks('');
             setRejectionError(null);

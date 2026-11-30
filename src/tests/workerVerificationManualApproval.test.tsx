@@ -241,6 +241,44 @@ describe('Manual Approval for Employer Reference and Police Certificate', () => 
     expect(await screen.findByText(/Check marked as verified & approved\./i)).toBeInTheDocument();
   });
 
+  it('calls start-review before approve for Identity Proof and handles 409 claim conflict recovery', async () => {
+    const dossier = createMockDossier();
+    dossier.reviewerUserId = 'adm-001';
+    dossier.checks.IDENTITY.status = 'IN_REVIEW';
+    dossier.checks.IDENTITY.reviewerUserId = 'adm-001';
+
+    vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(dossier);
+    const claimSpy = vi.spyOn(verificationRepository, 'claimCheck').mockResolvedValue();
+    let approveCallCount = 0;
+    const approveSpy = vi.spyOn(verificationRepository, 'approveCheck').mockImplementation(async () => {
+      approveCallCount++;
+      if (approveCallCount === 1) {
+        const err = new Error('Approval failed: Claim this check (start-review) before acting on it');
+        (err as unknown as { statusCode: number }).statusCode = 409;
+        throw err;
+      }
+      return undefined as never;
+    });
+
+    const user = userEvent.setup();
+    renderModal({ dossierId: 'W-TEST-001', initialDossier: dossier });
+
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+    await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+
+    const idCard = await screen.findByTestId('check-card-IDENTITY');
+    await user.click(within(idCard).getByRole('button', { name: /Approve Check/i }));
+    await user.click(await screen.findByRole('button', { name: /Confirm Approval/i }));
+
+    await waitFor(() => {
+      expect(claimSpy).toHaveBeenCalledWith('chk-id-001');
+      expect(approveSpy).toHaveBeenCalled();
+    });
+
+    expect(await screen.findByText(/Check marked as verified & approved\./i)).toBeInTheDocument();
+  });
+
   it('validates that Employer Reference cannot be approved without call notes and displays validation error', async () => {
     // Dossier with no feedback or callNotes
     const dossier = createMockDossier();

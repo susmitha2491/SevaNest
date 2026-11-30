@@ -270,19 +270,19 @@ describe('Unified Directory Module Specification for Super Admin', () => {
         expect(getWorkersPageSpy).toHaveBeenCalledWith(
           expect.objectContaining({ searchTerm: 'Sunita' }),
           1,
-          25
+          10
         );
       });
 
       // Filter category in Workers tab
       const categorySelect = screen.getByLabelText(/Filter by skill category/i);
-      fireEvent.change(categorySelect, { target: { value: 'COOKING' } });
+      fireEvent.change(categorySelect, { target: { value: 'COOK' } });
 
       await waitFor(() => {
         expect(getWorkersPageSpy).toHaveBeenCalledWith(
-          expect.objectContaining({ category: 'COOKING' }),
+          expect.objectContaining({ category: 'COOK' }),
           1,
-          25
+          10
         );
       });
 

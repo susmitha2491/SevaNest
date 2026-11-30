@@ -1020,6 +1020,13 @@ main.app-main-viewport {
   color: var(--color-status-danger-text);
 }
 
+/* Global Notification Dropdown and Items */
+.notification-item-card:hover,
+.notification-item-card:focus-visible {
+  background-color: var(--color-bg-subtle, #f8fafc) !important;
+  outline: none;
+}
+
 /* Responsive Table Wrappers */
 .table-responsive,
 div:has(> table) {
@@ -1548,6 +1555,33 @@ html:has(body.modal-scroll-locked) {
     gap: 6px;
   }
 }
+
+/* ==========================================================================
+   GLOBAL ROTATING SPINNER & REDUCED MOTION ACCESSIBILITY
+   ========================================================================== */
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-spin {
+  animation: spin 1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin,
+  [style*='animation: spin'],
+  [style*='animation:spin'],
+  [data-spin='true'] {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
 
 
 

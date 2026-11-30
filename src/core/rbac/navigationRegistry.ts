@@ -181,26 +181,16 @@ export function getAccessibleNavigation(user: AdminUser | null | undefined): Nav
     const hasWorkerManage = isSuperAdmin || isOpsAdmin || hasPermission(permissions, PERMISSIONS.WORKER_MANAGE);
     const isVerifExecutive = user.role === 'VERIFICATION_EXECUTIVE' || (!hasWorkerManage && !isSuperAdmin && !isOpsAdmin);
 
-    const verificationSubItems: NavSubItem[] | undefined = user.role === 'VERIFICATION_EXECUTIVE'
-      ? [
-          { id: 'all-applications', name: 'All Applications', path: '/verification', end: true },
-          { id: 'rechecks-expiry', name: 'Rechecks & Expiry', path: '/verification/rechecks', end: false },
-          { id: 'corrections-required', name: 'Corrections Required', path: '/verification/corrections', end: false },
-          { id: 'review-history', name: 'Review History', path: '/verification/history', end: false },
-        ]
-      : undefined;
-
     modules.push({
       id: 'verification',
       name: isOpsAdmin ? 'Verification Management' : 'Verification',
       path: '/verification',
       icon: UserCheck,
       requiredPermission: PERMISSIONS.VERIFICATION_REVIEW,
-      end: false,
-      subItems: verificationSubItems,
+      end: true,
     });
 
-    // For Verification Executive, place Directory below Verification and above Workers Management
+    // For Verification Executive, place Directory below Verification, followed by Workers Management, then Reviews History
     if (isVerifExecutive) {
       if (hasPermission(permissions, PERMISSIONS.WORKER_VIEW) || hasPermission(permissions, PERMISSIONS.CUSTOMER_VIEW)) {
         modules.push({
@@ -225,6 +215,15 @@ export function getAccessibleNavigation(user: AdminUser | null | undefined): Nav
           end: true,
         });
       }
+
+      modules.push({
+        id: 'reviews-history',
+        name: 'Reviews History',
+        path: '/verification/history',
+        icon: History,
+        requiredPermission: PERMISSIONS.VERIFICATION_REVIEW,
+        end: false,
+      });
     }
   }
 
@@ -352,7 +351,7 @@ export function getRequiredPermissionForRoute(pathname: string): string {
   if (normalized === '/workers') return PERMISSIONS.WORKER_VIEW;
   if (normalized === '/workers/directory') return PERMISSIONS.WORKER_VIEW;
   if (normalized === '/directory') return PERMISSIONS.WORKER_VIEW;
-  if (normalized.startsWith('/verification')) return PERMISSIONS.VERIFICATION_REVIEW;
+  if (normalized.startsWith('/verification') || normalized === '/reviews-history') return PERMISSIONS.VERIFICATION_REVIEW;
   if (normalized === '/bookings') return PERMISSIONS.BOOKINGS_VIEW;
   if (normalized === '/replacements') return PERMISSIONS.BOOKINGS_VIEW;
   if (normalized === '/attendance') return PERMISSIONS.ATTENDANCE_VIEW;
@@ -416,8 +415,8 @@ export function isRouteAccessibleForUser(
     return hasPermission(permissions, PERMISSIONS.WORKER_VIEW);
   }
 
-  // 4. Verification
-  if (normalized.startsWith('/verification')) {
+  // 4. Verification & Reviews History
+  if (normalized.startsWith('/verification') || normalized === '/reviews-history') {
     return hasPermission(permissions, PERMISSIONS.VERIFICATION_REVIEW);
   }
 

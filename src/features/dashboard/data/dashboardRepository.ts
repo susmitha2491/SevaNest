@@ -2127,17 +2127,17 @@ export class RealDashboardRepository implements IDashboardRepository {
       }
 
       // If workerMap has records, use application counts; otherwise fall back to meta counts
-      const pendingApplications = workerMap.size > 0
+      const pendingApplications: number | null = workerMap.size > 0
         ? pendingAppCount
-        : (dashboardPendingKyc?.submitted !== undefined ? Number(dashboardPendingKyc.submitted) : (pendingRes?.data?.meta?.totalItems ?? pendingRes?.data?.meta?.total ?? pendingItems.length));
+        : (dashboardPendingKyc?.submitted !== undefined ? Number(dashboardPendingKyc.submitted) : (pendingRes?.data?.meta?.totalItems ?? pendingRes?.data?.meta?.total ?? (pendingRes?.data ? pendingItems.length : null)));
 
-      const inReview = workerMap.size > 0
+      const inReview: number | null = workerMap.size > 0
         ? inReviewAppCount
-        : (dashboardPendingKyc?.inReview !== undefined ? Number(dashboardPendingKyc.inReview) : (inReviewRes?.data?.meta?.totalItems ?? inReviewRes?.data?.meta?.total ?? activeInReviewItems.length));
+        : (dashboardPendingKyc?.inReview !== undefined ? Number(dashboardPendingKyc.inReview) : (inReviewRes?.data?.meta?.totalItems ?? inReviewRes?.data?.meta?.total ?? (inReviewRes?.data ? activeInReviewItems.length : null)));
 
-      const recheckDue = workerMap.size > 0 ? recheckAppCount : recheckItems.length;
-      const correctionsRequired = workerMap.size > 0 ? rejectedAppCount : (rejectedRes?.data?.meta?.totalItems ?? rejectedRes?.data?.meta?.total ?? rejectedItems.length);
-      const approvedTotal = workerMap.size > 0 ? approvedAppCount : (approvedRes?.data?.meta?.totalItems ?? approvedRes?.data?.meta?.total ?? approvedItems.length);
+      const recheckDue: number | null = workerMap.size > 0 ? recheckAppCount : (inReviewRes?.data ? recheckItems.length : null);
+      const correctionsRequired: number | null = workerMap.size > 0 ? rejectedAppCount : (rejectedRes?.data?.meta?.totalItems ?? rejectedRes?.data?.meta?.total ?? (rejectedRes?.data ? rejectedItems.length : null));
+      const approvedTotal: number | null = workerMap.size > 0 ? approvedAppCount : (approvedRes?.data?.meta?.totalItems ?? approvedRes?.data?.meta?.total ?? (approvedRes?.data ? approvedItems.length : null));
 
       const recentAttentionApplications: VerificationAttentionApplication[] = Array.from(workerMap.values())
         .filter((app) => {
@@ -2199,19 +2199,22 @@ export class RealDashboardRepository implements IDashboardRepository {
         }
       }
 
-      const slaOverview: VerificationSLAOverview = {
-        withinSla: recentAttentionApplications.length > 0 ? withinSla : pendingApplications,
-        approachingSla,
-        slaExceeded,
-        notes: 'Authoritative SLA performance tracked from server-side check deadlines (dueAt, isOverdue). Duration telemetry pending backend contract.',
-      };
+      const hasSlaData = recentAttentionApplications.length > 0 || pendingApplications != null;
+      const slaOverview: VerificationSLAOverview | undefined = hasSlaData
+        ? {
+            withinSla: recentAttentionApplications.length > 0 ? withinSla : pendingApplications,
+            approachingSla: recentAttentionApplications.length > 0 ? approachingSla : (pendingApplications != null ? 0 : null),
+            slaExceeded: recentAttentionApplications.length > 0 ? slaExceeded : (pendingApplications != null ? 0 : null),
+            notes: 'Authoritative SLA performance tracked from server-side check deadlines (dueAt, isOverdue). Duration telemetry pending backend contract.',
+          }
+        : undefined;
 
       const statusDistribution: VerificationStatusDistributionItem[] = [
-        { status: 'PENDING_REVIEW', label: 'Pending Review', count: pendingApplications, color: '#F59E0B' },
-        { status: 'IN_REVIEW', label: 'In Review', count: inReview, color: '#3B82F6' },
-        { status: 'REJECTED', label: 'Corrections Required / Rejected', count: correctionsRequired, color: '#EF4444' },
-        { status: 'RECHECK_DUE', label: 'Re-check Due', count: recheckDue, color: '#8B5CF6' },
-        { status: 'APPROVED', label: 'Approved', count: approvedTotal || (verifiedAndActiveWorkers ?? 0), color: '#10B981' },
+        { status: 'PENDING_REVIEW', label: 'Pending Review', count: pendingApplications ?? 0, color: '#F59E0B' },
+        { status: 'IN_REVIEW', label: 'In Review', count: inReview ?? 0, color: '#3B82F6' },
+        { status: 'REJECTED', label: 'Corrections Required / Rejected', count: correctionsRequired ?? 0, color: '#EF4444' },
+        { status: 'RECHECK_DUE', label: 'Re-check Due', count: recheckDue ?? 0, color: '#8B5CF6' },
+        { status: 'APPROVED', label: 'Approved', count: approvedTotal ?? (verifiedAndActiveWorkers ?? 0), color: '#10B981' },
       ];
 
       const openAlerts = dashboardAlerts?.open !== undefined
@@ -2244,8 +2247,8 @@ export class RealDashboardRepository implements IDashboardRepository {
           openAlerts,
           criticalAlerts,
           warningAlerts,
-          pendingReview: pendingRes?.data?.meta?.totalItems ?? pendingRes?.data?.meta?.total ?? pendingApplications,
-          inProgressReview: inReviewRes?.data?.meta?.totalItems ?? inReviewRes?.data?.meta?.total ?? inReview,
+          pendingReview: pendingRes?.data?.meta?.totalItems ?? pendingRes?.data?.meta?.total ?? (pendingApplications ?? 0),
+          inProgressReview: inReviewRes?.data?.meta?.totalItems ?? inReviewRes?.data?.meta?.total ?? (inReview ?? 0),
           reCheckDue: recheckDue,
           decisionsToday: 0,
           completedReviews: null,

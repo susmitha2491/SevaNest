@@ -115,7 +115,9 @@ const MOCK_CUSTOMERS: CustomerDetail[] = [
   {
     id: 'C-5520',
     name: 'Venkatesh Iyer',
-    maskedPhone: '+91 94**** **77',
+    phone: '+91 94451 22377',
+    unmaskedPhone: '+91 94451 22377',
+    maskedPhone: '+91 94451 22377',
     maskedEmail: 'v****@gmail.com',
     locality: 'Kukatpally',
     status: 'ACTIVE',
@@ -136,7 +138,9 @@ const MOCK_CUSTOMERS: CustomerDetail[] = [
   {
     id: 'C-6780',
     name: 'Neha Gupta',
-    maskedPhone: '+91 93**** **55',
+    phone: '+91 93456 78955',
+    unmaskedPhone: '+91 93456 78955',
+    maskedPhone: '+91 93456 78955',
     maskedEmail: 'n****@gmail.com',
     locality: 'Jubilee Hills',
     status: 'ACTIVE',
@@ -186,16 +190,6 @@ function extractEmailString(val: unknown): string {
   return '';
 }
 
-function maskCustomerPhone(phone: string): string {
-  const digits = phone.replace(/\D/g, '');
-  if (digits.length >= 10) {
-    const start = digits.slice(0, 2);
-    const end = digits.slice(-2);
-    return `+91 ${start}**** **${end}`;
-  }
-  return '+91 ***** *****';
-}
-
 function maskCustomerEmail(email: string): string {
   const parts = email.split('@');
   if (parts.length === 2 && parts[0] && parts[1]) {
@@ -236,10 +230,14 @@ export function mapBackendCustomerToCustomer(item: Record<string, unknown>): Cus
 
   const maskedPhone = String(
     rawCleanPhone ||
+    (rawPhone && !rawPhone.includes('*') ? formatPhoneNumber(rawPhone) : undefined) ||
+    item.unmaskedPhone ||
+    item.phone ||
+    item.mobile ||
     item.maskedPhone ||
     item.mobileMasked ||
     profileObj.maskedPhone ||
-    (rawPhone ? maskCustomerPhone(rawPhone) : '+91 ***** *****')
+    (rawPhone ? formatPhoneNumber(rawPhone) : '')
   );
 
   const rawEmail = extractEmailString(item.unmaskedEmail || item.email || profileObj.email || userObj.email || '');
@@ -315,6 +313,7 @@ export function mapBackendCustomerToCustomer(item: Record<string, unknown>): Cus
     preferredLanguage,
     phone: rawCleanPhone,
     unmaskedPhone: rawCleanPhone,
+    mobile: rawCleanPhone,
     email: rawCleanEmail,
     unmaskedEmail: rawCleanEmail,
   };

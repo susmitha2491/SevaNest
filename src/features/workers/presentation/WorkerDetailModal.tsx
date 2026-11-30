@@ -24,8 +24,6 @@ import {
   RefreshCw,
   ChevronLeft,
   ArrowRight,
-  Eye,
-  EyeOff,
   ShieldAlert,
 } from 'lucide-react';
 import { workerRepository } from '../data/workerRepository';
@@ -62,6 +60,7 @@ import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { ConfirmDialog } from '../../../shared/components/ConfirmDialog/ConfirmDialog';
 import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
+import { formatPhoneNumber } from '../../../core/utils/phoneDirectory';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { RequiredIndicator } from '../../../components/common/RequiredIndicator';
 import { WorkerAvailabilityCategoriesEditor, WorkerRatingsModerationCard } from './WorkerOperationsSections';
@@ -162,7 +161,6 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
   // Sensitive PII reveal
   const [isPhotoLoadError, setIsPhotoLoadError] = useState(false);
   const [revealedEmergencyContact, setRevealedEmergencyContact] = useState<{ name: string; mobile: string } | null>(null);
-  const [isEmergencyContactRevealed, setIsEmergencyContactRevealed] = useState(false);
   const [isRevealingEmergency, setIsRevealingEmergency] = useState(false);
   const [emergencyRevealError, setEmergencyRevealError] = useState<string | null>(null);
 
@@ -462,11 +460,17 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       notes?: string;
       docDetails?: { documentNumber?: string; expiresOn?: string };
     }) => {
-      // 1. Transition SUBMITTED / PENDING check to IN_REVIEW before editing details or approving
+      // 1. Transition check to IN_REVIEW via claim if not already approved
       const currentCheck = dossier?.checks?.[checkType];
-      const isSubmittedOrPending = currentCheck?.status === 'PENDING' || (currentCheck?.status as string) === 'SUBMITTED';
-      if (isSubmittedOrPending) {
-        await ensureCheckClaimedForReview(checkId);
+      if (currentCheck?.status !== 'APPROVED') {
+        try {
+          await ensureCheckClaimedForReview(checkId);
+        } catch (claimErr: unknown) {
+          const claimCode = (claimErr as { errorCode?: string })?.errorCode;
+          if (claimCode === 'CHECK_ALREADY_ASSIGNED' || claimCode === 'CHECK_NOT_ASSIGNED_TO_YOU') {
+            throw claimErr;
+          }
+        }
       }
 
       // 2. If document details provided (e.g. from missing approval requirements), record them on the IN_REVIEW check
@@ -475,8 +479,16 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
           await verificationRepository.updateDocumentDetails(checkId, docDetails);
         } catch (err: unknown) {
           const code = (err as { errorCode?: string })?.errorCode;
-          const msg = (err as Error)?.message || '';
-          if (code === 'INVALID_TRANSITION' || msg.includes('IN_REVIEW') || msg.includes('SUBMITTED')) {
+          const status = (err as { statusCode?: number; status?: number })?.statusCode ?? (err as { status?: number })?.status;
+          const msg = ((err as Error)?.message || '').toLowerCase();
+          if (
+            code === 'INVALID_TRANSITION' ||
+            status === 409 ||
+            msg.includes('in_review') ||
+            msg.includes('submitted') ||
+            msg.includes('start-review') ||
+            msg.includes('claim')
+          ) {
             await ensureCheckClaimedForReview(checkId);
             await verificationRepository.updateDocumentDetails(checkId, docDetails);
           } else {
@@ -501,8 +513,16 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
         return { checkId, checkType, response };
       } catch (err: unknown) {
         const code = (err as { errorCode?: string })?.errorCode;
-        const msg = (err as Error)?.message || '';
-        if (code === 'INVALID_TRANSITION' || msg.includes('SUBMITTED')) {
+        const status = (err as { statusCode?: number; status?: number })?.statusCode ?? (err as { status?: number })?.status;
+        const msg = ((err as Error)?.message || '').toLowerCase();
+        const isClaimConflict =
+          status === 409 ||
+          code === 'INVALID_TRANSITION' ||
+          msg.includes('submitted') ||
+          msg.includes('start-review') ||
+          msg.includes('claim');
+
+        if (isClaimConflict) {
           await ensureCheckClaimedForReview(checkId);
           const response = await callApprove();
           return { checkId, checkType, response };
@@ -715,19 +735,41 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       category: RejectionReasonCategory;
       remarks: string;
     }) => {
-      // Call start-review before rejecting a SUBMITTED or PENDING check
+      // Call start-review before rejecting a check if not already rejected
       const currentCheck = dossier?.checks?.[checkType];
-      const isSubmittedOrPending = currentCheck?.status === 'PENDING' || (currentCheck?.status as string) === 'SUBMITTED';
-      if (isSubmittedOrPending) {
+      if (currentCheck?.status !== 'REJECTED') {
         try {
-          await verificationRepository.claimCheck(checkId);
-        } catch {
-          // If already claimed, in review, or start-review not required, proceed to reject
+          await ensureCheckClaimedForReview(checkId);
+        } catch (claimErr: unknown) {
+          const claimCode = (claimErr as { errorCode?: string })?.errorCode;
+          if (claimCode === 'CHECK_ALREADY_ASSIGNED' || claimCode === 'CHECK_NOT_ASSIGNED_TO_YOU') {
+            throw claimErr;
+          }
         }
       }
 
-      const response = await verificationRepository.rejectCheck(checkId, checkType, category, remarks);
-      return { checkId, checkType, response };
+      try {
+        const response = await verificationRepository.rejectCheck(checkId, checkType, category, remarks);
+        return { checkId, checkType, response };
+      } catch (err: unknown) {
+        const code = (err as { errorCode?: string })?.errorCode;
+        const status = (err as { statusCode?: number; status?: number })?.statusCode ?? (err as { status?: number })?.status;
+        const msg = ((err as Error)?.message || '').toLowerCase();
+        const isClaimConflict =
+          status === 409 ||
+          code === 'INVALID_TRANSITION' ||
+          code === 'CHECK_NOT_ASSIGNED_TO_YOU' ||
+          msg.includes('submitted') ||
+          msg.includes('start-review') ||
+          msg.includes('claim');
+
+        if (isClaimConflict) {
+          await ensureCheckClaimedForReview(checkId);
+          const response = await verificationRepository.rejectCheck(checkId, checkType, category, remarks);
+          return { checkId, checkType, response };
+        }
+        throw err;
+      }
     },
     onSuccess: (data) => {
       // Update from full response if available
@@ -994,6 +1036,17 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
         });
 
         if (duplicateMatch) {
+          const dTime = new Date(d.submittedAt || (d as { createdAt?: string }).createdAt || 0).getTime();
+          const matchTime = new Date(duplicateMatch.submittedAt || (duplicateMatch as { createdAt?: string }).createdAt || 0).getTime();
+          if (dTime > matchTime || (!matchTime && dTime)) {
+            duplicateMatch.id = d.id || duplicateMatch.id;
+            duplicateMatch.documentId = d.documentId || duplicateMatch.documentId;
+            duplicateMatch.submittedAt = d.submittedAt || duplicateMatch.submittedAt;
+            duplicateMatch.contentType = d.contentType || duplicateMatch.contentType;
+            duplicateMatch.mimeType = d.mimeType || duplicateMatch.mimeType;
+            if (d.sizeBytes !== undefined) duplicateMatch.sizeBytes = d.sizeBytes;
+            if (d.status) duplicateMatch.status = d.status;
+          }
           enrichExisting(duplicateMatch, d);
           if (primaryId) seenIds.add(primaryId);
           return;
@@ -2448,7 +2501,6 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                               if (typeof workerRepository.revealEmergencyContact === 'function') {
                                 const contact = await workerRepository.revealEmergencyContact(workerId, 'Operational verification review');
                                 setRevealedEmergencyContact(contact);
-                                setIsEmergencyContactRevealed(true);
                               }
                             } catch (err: unknown) {
                               setEmergencyRevealError(err instanceof Error ? err.message : 'Unable to reveal contact');
@@ -2471,35 +2523,13 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                             fontWeight: 700,
                           }}
                         >
-                          {isRevealingEmergency ? <RefreshCw size={11} className="spin" /> : <Eye size={11} />}
+                          {isRevealingEmergency ? <RefreshCw size={11} className="spin" /> : <Phone size={11} />}
                           <span>{isRevealingEmergency ? 'Revealing...' : 'Reveal Contact'}</span>
-                        </button>
-                      )}
-                      {(revealedEmergencyContact || worker.emergencyContact) && (
-                        <button
-                          type="button"
-                          onClick={() => setIsEmergencyContactRevealed((p) => !p)}
-                          style={{
-                            padding: '2px 8px',
-                            fontSize: '11px',
-                            borderRadius: 'var(--radius-sm)',
-                            border: '1px solid var(--color-border)',
-                            backgroundColor: 'var(--color-surface)',
-                            color: 'var(--color-text-secondary)',
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                            fontWeight: 600,
-                          }}
-                        >
-                          {isEmergencyContactRevealed ? <EyeOff size={11} /> : <Eye size={11} />}
-                          <span>{isEmergencyContactRevealed ? 'Hide' : 'Show'}</span>
                         </button>
                       )}
                     </div>
 
-                    {(revealedEmergencyContact || worker.emergencyContact) && (isEmergencyContactRevealed || !!worker.emergencyContact) ? (
+                    {(revealedEmergencyContact || worker.emergencyContact) ? (
                       <div style={{ fontSize: 'var(--font-size-xs)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                         <div>
                           <span style={{ color: 'var(--color-text-muted)' }}>Name: </span>
@@ -2510,7 +2540,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                         <div>
                           <span style={{ color: 'var(--color-text-muted)' }}>Mobile: </span>
                           <strong style={{ fontFamily: 'monospace', color: 'var(--color-text-primary)' }}>
-                            {revealedEmergencyContact?.mobile || worker.emergencyContact?.mobile || 'Not provided'}
+                            {formatPhoneNumber(revealedEmergencyContact?.mobile || worker.emergencyContact?.mobile || '') || 'Not provided'}
                           </strong>
                         </div>
                         <div>

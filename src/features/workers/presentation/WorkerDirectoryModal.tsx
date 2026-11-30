@@ -28,6 +28,7 @@ import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge'
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
+import { getDocumentTypeDisplayName } from '../../verification/domain/documentUtils';
 
 
 interface WorkerDirectoryModalProps {
@@ -134,7 +135,7 @@ export const WorkerDirectoryModal: React.FC<WorkerDirectoryModalProps> = ({ work
           list.push({
             id: docId,
             documentType: doc.documentType,
-            documentTypeName: doc.documentTypeName || doc.documentType || 'Verification Document',
+            documentTypeName: getDocumentTypeDisplayName(doc.documentTypeName || doc.documentType || checkType),
             docNumberMasked: doc.docNumberMasked,
             status: doc.status || 'VERIFIED',
             submittedAt: doc.submittedAt,
@@ -156,7 +157,7 @@ export const WorkerDirectoryModal: React.FC<WorkerDirectoryModalProps> = ({ work
               list.push({
                 id: docId,
                 documentType: cType,
-                documentTypeName: d.documentTypeName || check.title || 'Verification Document',
+                documentTypeName: getDocumentTypeDisplayName(d.documentTypeName || check.title || cType),
                 docNumberMasked: d.docNumberMasked,
                 status: check.status || 'VERIFIED',
                 submittedAt: d.submittedAt || d.createdAt,

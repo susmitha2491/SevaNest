@@ -16,6 +16,7 @@ import { authRepository } from '../../features/auth/data/authRepository';
 import { getRoleLabel } from '../../core/rbac/permissions';
 import { getAccessibleNavigation } from '../../core/rbac/navigationRegistry';
 import { SessionInactivityGuard } from '../../core/auth/SessionInactivityGuard';
+import { NotificationBell } from '../../features/notifications/presentation/NotificationBell';
 
 export const AppShell: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -38,18 +39,8 @@ export const AppShell: React.FC = () => {
     }
   }, [location.pathname]);
 
-  // Expandable sidebar modules state (automatically expanded when viewing module routes)
-  const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>(() => ({
-    verification: location.pathname.startsWith('/verification'),
-  }));
-
-  const lastVerificationPathRef = useRef<string>(location.pathname);
-  useEffect(() => {
-    if (location.pathname.startsWith('/verification') && location.pathname !== lastVerificationPathRef.current) {
-      lastVerificationPathRef.current = location.pathname;
-      setExpandedModules((prev) => ({ ...prev, verification: true }));
-    }
-  }, [location.pathname]);
+  // Expandable sidebar modules state
+  const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({});
 
   // Close mobile drawer on navigation or route changes
   useEffect(() => {
@@ -258,7 +249,11 @@ export const AppShell: React.FC = () => {
 
               const isItemActive =
                 !hasSubItems && (
-                  (mod.path === '/verification' && (mod.end ? (location.pathname === '/verification' || location.pathname === '/verification/') : location.pathname.startsWith('/verification'))) ||
+                  (mod.path === '/verification' &&
+                    (location.pathname === '/verification' ||
+                      (location.pathname.startsWith('/verification') && !location.pathname.startsWith('/verification/history')))) ||
+                  (mod.path === '/verification/history' &&
+                    (location.pathname.startsWith('/verification/history') || location.pathname.startsWith('/reviews-history'))) ||
                   (mod.path === '/bookings' && (location.pathname.startsWith('/bookings') || location.pathname.startsWith('/replacements'))) ||
                   (mod.path === '/support' && (location.pathname.startsWith('/support') || location.pathname === '/support')) ||
                   (mod.path === '/workers' && (location.pathname === '/workers' || (location.pathname.startsWith('/workers') && !location.pathname.startsWith('/workers/directory')))) ||
@@ -276,8 +271,15 @@ export const AppShell: React.FC = () => {
                 <div key={mod.id} style={{ display: 'flex', flexDirection: 'column' }}>
                   <NavLink
                     to={mod.path}
-                    end={hasSubItems ? true : (mod.end ?? (mod.path === '/dashboard' || (mod.path === '/verification' && !hasSubItems) || mod.path === '/workers'))}
-                    className={({ isActive }) => (!hasSubItems && (isActive || isItemActive) ? 'active' : '')}
+                    end={hasSubItems ? true : (mod.end ?? (mod.path === '/dashboard' || mod.path === '/verification' || mod.path === '/workers' || mod.path === '/verification/history'))}
+                    className={({ isActive }) => {
+                      const active = mod.path === '/verification'
+                        ? (location.pathname === '/verification' || (location.pathname.startsWith('/verification') && !location.pathname.startsWith('/verification/history')))
+                        : mod.path === '/verification/history'
+                        ? (location.pathname.startsWith('/verification/history') || location.pathname.startsWith('/reviews-history'))
+                        : (!hasSubItems && (isActive || isItemActive));
+                      return active ? 'active' : '';
+                    }}
                     onClick={(e) => {
                       if (hasSubItems) {
                         if (isPermanentlyExpanded) {
@@ -303,7 +305,11 @@ export const AppShell: React.FC = () => {
                       }
                     }}
                     style={({ isActive }) => {
-                      const active = !hasSubItems && (isActive || isItemActive);
+                      const active = mod.path === '/verification'
+                        ? (location.pathname === '/verification' || (location.pathname.startsWith('/verification') && !location.pathname.startsWith('/verification/history')))
+                        : mod.path === '/verification/history'
+                        ? (location.pathname.startsWith('/verification/history') || location.pathname.startsWith('/reviews-history'))
+                        : (!hasSubItems && (isActive || isItemActive));
                       const bg = active
                         ? 'var(--color-primary-subtle)'
                         : isSubmenuRouteActive
@@ -594,6 +600,7 @@ export const AppShell: React.FC = () => {
 
           {/* Header Utilities */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', marginLeft: 'auto' }}>
+            {user && <NotificationBell />}
             {user && (
               <div ref={profileMenuRef} className="header-profile-menu-container" style={{ position: 'relative' }}>
                 <button

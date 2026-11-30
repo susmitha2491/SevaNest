@@ -165,6 +165,8 @@ export interface VerificationCheck {
   notes?: string[];
   referenceNumber?: string;
   expiresOn?: string;
+  reviewerUserId?: string | null;
+  claimedAt?: string | null;
   history?: VerificationCheckEvent[];
 }
 

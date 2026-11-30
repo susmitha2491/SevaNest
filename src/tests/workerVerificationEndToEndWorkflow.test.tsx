@@ -100,7 +100,7 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
       expect(screen.getByText(/Worker ID:/i)).toBeInTheDocument();
       expect(screen.getAllByText('W-10482').length).toBeGreaterThan(0);
       expect(screen.getAllByText('APP-10482').length).toBeGreaterThan(0);
-      expect(screen.getByText(/\+91\*{5,6}3210/)).toBeInTheDocument();
+      expect(screen.getByText('+91 98765 43210')).toBeInTheDocument();
 
       // Residential address / locality
       expect(screen.getAllByText(/Kondapur/i).length).toBeGreaterThan(0);

@@ -57,15 +57,17 @@ describe('Verification Executive Workspace & Role-Specific Sidebar', () => {
       useAuthStore.getState().setSession(VERIFICATION_EXECUTIVE_USER, 'token-ve-77');
     });
 
-    it('renders exactly 3 primary entries in sidebar: Dashboard, Verification, and Workers Management', async () => {
+    it('renders exactly the 5 canonical primary entries in sidebar: Dashboard, Verification, Directory, Workers Management, and Reviews History', async () => {
       const { router } = renderApp('/dashboard');
 
       // Dashboard link must be present
       expect(await screen.findByRole('link', { name: /^Dashboard$/i }, { timeout: 4000 })).toBeInTheDocument();
 
-      // Exactly 3 primary entries in Verification Executive sidebar
+      // Exactly the required entries in Verification Executive sidebar
       expect(screen.getByRole('link', { name: /^Verification$/i })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /^Directory$/i })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /^Workers Management$/i })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /^Reviews History$/i })).toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /^Workers Directory$/i })).not.toBeInTheDocument();
 
       // Prohibited primary modules must NOT be present
@@ -88,14 +90,26 @@ describe('Verification Executive Workspace & Role-Specific Sidebar', () => {
         expect(router.state.location.pathname).toBe('/verification');
       });
 
+      // Clicking Directory navigates to /directory
+      fireEvent.click(screen.getByRole('link', { name: /^Directory$/i }));
+      await waitFor(() => {
+        expect(router.state.location.pathname).toBe('/directory');
+      });
+
       // Clicking Workers Management navigates to /workers
       fireEvent.click(screen.getByRole('link', { name: /^Workers Management$/i }));
       await waitFor(() => {
         expect(router.state.location.pathname).toBe('/workers');
       });
+
+      // Clicking Reviews History navigates to /verification/history
+      fireEvent.click(screen.getByRole('link', { name: /^Reviews History$/i }));
+      await waitFor(() => {
+        expect(router.state.location.pathname).toBe('/verification/history');
+      });
     });
 
-    it('renders the 4 canonical sections as expandable submenus under Verification in the left sidebar', async () => {
+    it('renders Verification as a single normal sidebar module without submenus or expand arrow', async () => {
       renderApp('/verification');
 
       expect(await screen.findByText('Worker Verification & Trust Operations', {}, { timeout: 4000 })).toBeInTheDocument();
@@ -103,51 +117,36 @@ describe('Verification Executive Workspace & Role-Specific Sidebar', () => {
       // Horizontal tabs on Verification page must be completely removed
       expect(screen.queryByRole('tablist', { name: 'Verification Sections' })).not.toBeInTheDocument();
 
-      // Verification in sidebar is automatically expanded on verification routes and displays all 4 submenus
+      // Verification link must NOT have submenus
       expect(screen.getByRole('link', { name: /^Verification$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^All Applications$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Rechecks & Expiry$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Corrections Required$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Review History$/i })).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /^All Applications$/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /^Rechecks & Expiry$/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /^Corrections Required$/i })).not.toBeInTheDocument();
 
-      // Removed tabs: My Reviews and legacy tabs must NOT be present
-      expect(screen.queryByRole('link', { name: /My Reviews/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('tab', { name: /My Reviews/i })).not.toBeInTheDocument();
+      // Reviews History is a top-level sidebar link
+      expect(screen.getByRole('link', { name: /^Reviews History$/i })).toBeInTheDocument();
 
-      // Clicking Rechecks & Expiry submenu navigates to /verification/rechecks
-      fireEvent.click(screen.getByRole('link', { name: /^Rechecks & Expiry$/i }));
-      expect(await screen.findByRole('heading', { name: /Rechecks & Credential Expiry/i })).toBeInTheDocument();
-
-      // Clicking Corrections Required submenu navigates to /verification/corrections
-      fireEvent.click(screen.getByRole('link', { name: /^Corrections Required$/i }));
-      expect(await screen.findByRole('heading', { name: /Corrections Required Workstation/i })).toBeInTheDocument();
-
-      // Clicking Review History submenu navigates to /verification/history
-      fireEvent.click(screen.getByRole('link', { name: /^Review History$/i }));
+      // Clicking Reviews History navigates to /verification/history
+      fireEvent.click(screen.getByRole('link', { name: /^Reviews History$/i }));
       expect(await screen.findByRole('heading', { name: /Authoritative Review History & Audit/i })).toBeInTheDocument();
 
-      // Clicking All Applications submenu navigates to /verification
-      fireEvent.click(screen.getByRole('link', { name: /^All Applications$/i }));
-      expect(await screen.findByRole('heading', { name: /Worker Verification & Trust Operations/i })).toBeInTheDocument();
-
-      // Verification sub-modules are permanently visible in the sidebar and clicking parent does NOT collapse them
+      // Clicking Verification navigates back to /verification
       fireEvent.click(screen.getByRole('link', { name: /^Verification$/i }));
-      expect(screen.getByRole('link', { name: /^All Applications$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Rechecks & Expiry$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Corrections Required$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Review History$/i })).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { name: /Worker Verification & Trust Operations/i })).toBeInTheDocument();
     });
 
-    it('keeps Verification sub-modules permanently visible without toggle arrow across routes', async () => {
+    it('keeps Verification single module without toggle arrow across routes', async () => {
       const { router } = renderApp('/dashboard');
 
       expect(await screen.findByRole('link', { name: /^Dashboard$/i }, { timeout: 4000 })).toBeInTheDocument();
 
-      // Sub-modules are visible even when on /dashboard
-      expect(screen.getByRole('link', { name: /^All Applications$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Rechecks & Expiry$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Corrections Required$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Review History$/i })).toBeInTheDocument();
+      // Sub-modules are NOT present
+      expect(screen.queryByRole('link', { name: /^All Applications$/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /^Rechecks & Expiry$/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /^Corrections Required$/i })).not.toBeInTheDocument();
+
+      // Reviews History is visible as top-level item
+      expect(screen.getByRole('link', { name: /^Reviews History$/i })).toBeInTheDocument();
 
       // No expand/collapse toggle arrow beside Verification
       const verifLink = screen.getByRole('link', { name: /^Verification$/i });
@@ -159,18 +158,16 @@ describe('Verification Executive Workspace & Role-Specific Sidebar', () => {
         expect(router.state.location.pathname).toBe('/workers');
       });
 
-      // Sub-modules remain permanently visible on /workers
-      expect(screen.getByRole('link', { name: /^All Applications$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Rechecks & Expiry$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Corrections Required$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Review History$/i })).toBeInTheDocument();
+      // Verification remains a single normal module
+      expect(screen.queryByRole('link', { name: /^All Applications$/i })).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /^Reviews History$/i })).toBeInTheDocument();
 
-      // Clicking Verification navigates to /verification and sub-modules still visible
+      // Clicking Verification navigates to /verification
       fireEvent.click(verifLink);
       await waitFor(() => {
         expect(router.state.location.pathname).toBe('/verification');
       });
-      expect(screen.getByRole('link', { name: /^All Applications$/i })).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /^All Applications$/i })).not.toBeInTheDocument();
     });
 
     it('strictly hides unauthorized platform modules from the Verification Executive sidebar', async () => {

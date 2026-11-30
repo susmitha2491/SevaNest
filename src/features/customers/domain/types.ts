@@ -51,6 +51,7 @@ export interface Customer {
   preferredLanguage?: string;
   phone?: string;
   unmaskedPhone?: string;
+  mobile?: string;
   email?: string;
   unmaskedEmail?: string;
 }

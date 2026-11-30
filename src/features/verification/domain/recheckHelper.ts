@@ -1,4 +1,5 @@
 import { VerificationCheck, VerificationCheckType } from './types';
+import { getDocumentTypeDisplayName } from './documentUtils';
 
 export function getLatestReVerificationEvent(check?: VerificationCheck) {
   if (!check?.history || check.history.length === 0) return undefined;
@@ -56,25 +57,6 @@ export function canRequestReVerification(check?: VerificationCheck, fallbackChec
 }
 
 export function formatCheckTypeLabel(checkType?: VerificationCheckType | string): string {
-  switch (checkType) {
-    case 'IDENTITY':
-      return 'Identity Proof';
-    case 'ADDRESS':
-      return 'Address Proof';
-    case 'EMERGENCY_CONTACT':
-      return 'Emergency Contact';
-    case 'REFERENCE':
-    case 'PREVIOUS_EMPLOYMENT':
-      return 'Employer Reference';
-    case 'POLICE_CLEARANCE':
-    case 'POLICE_VERIFICATION':
-      return 'Police Certificate';
-    case 'SKILL_CERTIFICATE':
-      return 'Skill Certificate';
-    case 'LICENSE':
-      return 'Driving License';
-    default:
-      return String(checkType || 'Document').replace(/_/g, ' ');
-  }
+  return getDocumentTypeDisplayName(checkType);
 }
 

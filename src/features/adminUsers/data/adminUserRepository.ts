@@ -15,6 +15,7 @@ import {
   ForbiddenError,
   ServerFailureError,
 } from '../../../core/errors/DomainError';
+import { formatPhoneNumber } from '../../../core/utils/phoneDirectory';
 
 const VALID_ADMIN_ROLES: AdminRole[] = [
   'SUPER_ADMIN',
@@ -39,15 +40,11 @@ export function mapBackendAccountToAdminItem(raw: Record<string, unknown>): Admi
   const status = String(raw.status || '').toUpperCase() === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE';
   const type = 'ADMIN';
 
-  // Respect PII masking: Mask phone number if present and not already masked
+  // Contact phone number (unmasked standard format)
   let mobileMasked = raw.mobileMasked ? String(raw.mobileMasked) : undefined;
-  if (!mobileMasked && raw.mobile) {
-    const rawMobile = String(raw.mobile);
-    if (rawMobile.length >= 10) {
-      mobileMasked = `${rawMobile.slice(0, 3)} ***** ${rawMobile.slice(-4)}`;
-    } else {
-      mobileMasked = rawMobile;
-    }
+  if (raw.mobile) {
+    const rawMobile = String(raw.mobile).trim();
+    mobileMasked = formatPhoneNumber(rawMobile);
   }
 
   const name = String(raw.name || raw.fullName || email.split('@')[0] || 'Admin User');
@@ -238,7 +235,7 @@ export class MockAdminUserRepository implements IAdminUserRepository {
       id: 'adm-001',
       email: 'super.admin@sevanest.internal',
       name: 'Rajesh Sharma',
-      mobileMasked: '+91 98111 *****',
+      mobileMasked: '+91 98111 23456',
       type: 'ADMIN',
       status: 'ACTIVE',
       role: 'SUPER_ADMIN',
@@ -248,7 +245,7 @@ export class MockAdminUserRepository implements IAdminUserRepository {
       id: 'adm-002',
       email: 'ops.admin@sevanest.internal',
       name: 'Vikram Joshi',
-      mobileMasked: '+91 98222 *****',
+      mobileMasked: '+91 98222 34567',
       type: 'ADMIN',
       status: 'ACTIVE',
       role: 'OPERATIONS_ADMIN',
@@ -258,7 +255,7 @@ export class MockAdminUserRepository implements IAdminUserRepository {
       id: 'adm-003',
       email: 'verification.exec@sevanest.internal',
       name: 'Pooja Varma',
-      mobileMasked: '+91 98333 *****',
+      mobileMasked: '+91 98333 45678',
       type: 'ADMIN',
       status: 'ACTIVE',
       role: 'VERIFICATION_EXECUTIVE',
@@ -268,7 +265,7 @@ export class MockAdminUserRepository implements IAdminUserRepository {
       id: 'adm-004',
       email: 'support.exec@sevanest.internal',
       name: 'Kavita Rao',
-      mobileMasked: '+91 98444 *****',
+      mobileMasked: '+91 98444 56789',
       type: 'ADMIN',
       status: 'ACTIVE',
       role: 'SUPPORT_EXECUTIVE',
@@ -323,7 +320,7 @@ export class MockAdminUserRepository implements IAdminUserRepository {
       id: `adm-${Date.now().toString().slice(-4)}`,
       email: dto.email.trim().toLowerCase(),
       name: dto.email.split('@')[0],
-      mobileMasked: '+91 98*** *****',
+      mobileMasked: '+91 98555 67890',
       type: 'ADMIN',
       status: 'ACTIVE',
       role: dto.roleCode,

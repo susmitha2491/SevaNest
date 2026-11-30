@@ -145,7 +145,7 @@ describe('Booking Details & Activity Workspace Specification Suite', () => {
 
       expect(screen.getByRole('heading', { name: /Customer Profile/i })).toBeInTheDocument();
       expect(screen.getByText('Kavitha Ramachandran')).toBeInTheDocument();
-      expect(screen.getByText(/\+91\*{5,6}2345/)).toBeInTheDocument();
+      expect(screen.getByText('+91 98480 12345')).toBeInTheDocument();
       expect(screen.getByText('kavitha.ram@example.com')).toBeInTheDocument();
       expect(screen.getByText(/KYC VERIFIED/i)).toBeInTheDocument();
     });
@@ -172,7 +172,7 @@ describe('Booking Details & Activity Workspace Specification Suite', () => {
 
       expect(screen.getByRole('heading', { name: /Assigned Domestic Worker Allocation/i })).toBeInTheDocument();
       expect(screen.getByText('Sujatha Kumari')).toBeInTheDocument();
-      expect(screen.getByText(/\+91\*{5,6}4321/)).toBeInTheDocument();
+      expect(screen.getByText('+91 99881 54321')).toBeInTheDocument();
       expect(screen.getByText(/Fully Verified Candidate/i)).toBeInTheDocument();
       expect(screen.getByText(/✓ Aadhaar/i)).toBeInTheDocument();
       expect(screen.getByText(/✓ Police Verification/i)).toBeInTheDocument();
@@ -383,13 +383,13 @@ describe('Booking Details & Activity Workspace Specification Suite', () => {
       // Customer contact details
       expect(screen.getByText(/Customer \/ Booker Details/i)).toBeInTheDocument();
       expect(screen.getByText('Customer: Kavitha Ramachandran')).toBeInTheDocument();
-      expect(screen.getByText(/\+91\*{5,6}2345/)).toBeInTheDocument();
+      expect(screen.getByText('+91 98480 12345')).toBeInTheDocument();
       expect(screen.getByText('Road No 12, Banjara Hills, Hyderabad')).toBeInTheDocument();
 
       // Assigned worker contact details
       expect(screen.getByText(/Assigned Worker Details/i)).toBeInTheDocument();
       expect(screen.getByText('Worker: Sujatha Kumari')).toBeInTheDocument();
-      expect(screen.getByText(/\+91\*{5,6}4321/)).toBeInTheDocument();
+      expect(screen.getByText('+91 99881 54321')).toBeInTheDocument();
       expect(screen.getAllByText(/Verified Candidate/i).length).toBeGreaterThan(0);
     });
 
@@ -400,7 +400,7 @@ describe('Booking Details & Activity Workspace Specification Suite', () => {
 
       // Customer details still present
       expect(screen.getByText('Customer: Deepak Verma')).toBeInTheDocument();
-      expect(screen.getByText(/\+91\*{5,6}9887/)).toBeInTheDocument();
+      expect(screen.getByText('+91 97110 99887')).toBeInTheDocument();
 
       // Worker shows Unassigned / Needs Match
       const unassignedMatches = screen.getAllByText(/Unassigned \/ Needs Match/i);

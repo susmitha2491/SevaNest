@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { MaskedPhoneText } from '../shared/components/MaskedPhoneText';
 import { useAuthStore } from '../core/auth/authStore';
 import { setCustomerPhone, extractSearchMobileDigits, extractCanonicalMobileDigits } from '../core/utils/phoneDirectory';
 
-describe('MaskedPhoneText Global Component & Visibility Policy', () => {
+describe('MaskedPhoneText Global Unmasked Mobile Number Display & Policy', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     window.localStorage.clear();
@@ -25,8 +25,8 @@ describe('MaskedPhoneText Global Component & Visibility Policy', () => {
     });
   });
 
-  describe('Policy 1: Restricted to Customer & Worker Modules (allowReveal={true})', () => {
-    it('renders masked phone by default with an eye icon when allowReveal={true} and unmasked data exists', () => {
+  describe('Global Policy: Complete Unmasked Mobile Numbers Without Eye Toggles', () => {
+    it('renders unmasked phone directly without any eye icon or toggle button', () => {
       render(
         <MaskedPhoneText
           maskedPhone="+91******6655"
@@ -36,71 +36,47 @@ describe('MaskedPhoneText Global Component & Visibility Policy', () => {
         />
       );
 
-      // Default displays masked text
-      expect(screen.getByText('+91******6655')).toBeInTheDocument();
-      // Eye icon button with accessible label
-      const toggleBtn = screen.getByRole('button', { name: /show phone number/i });
-      expect(toggleBtn).toBeInTheDocument();
+      // Directly displays unmasked phone
+      expect(screen.getByText('+91 98765 46655')).toBeInTheDocument();
+      // Zero eye or toggle buttons
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('phone-test-1-toggle')).not.toBeInTheDocument();
     });
 
-    it('reveals full number when eye icon is clicked and hides it on subsequent click', async () => {
+    it('renders unmasked phone when passed via phone prop', () => {
       render(
         <MaskedPhoneText
-          maskedPhone="+91******6655"
-          unmaskedPhone="+91 98765 46655"
-          allowReveal={true}
+          phone="+91 98765 46655"
           testId="phone-test-2"
         />
       );
 
-      const toggleBtn = screen.getByRole('button', { name: /show phone number/i });
-      expect(screen.getByText('+91******6655')).toBeInTheDocument();
-
-      // Click reveal
-      fireEvent.click(toggleBtn);
       expect(screen.getByText('+91 98765 46655')).toBeInTheDocument();
-      expect(screen.queryByText('+91******6655')).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /hide phone number/i })).toBeInTheDocument();
-
-      // Click again to hide
-      fireEvent.click(screen.getByRole('button', { name: /hide phone number/i }));
-      expect(screen.getByText('+91******6655')).toBeInTheDocument();
-      expect(screen.queryByText('+91 98765 46655')).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /show phone number/i })).toBeInTheDocument();
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
     });
 
-    it('keeps each number instance completely independent', () => {
+    it('renders multiple phone numbers unmasked simultaneously across the DOM', () => {
       render(
         <div>
           <MaskedPhoneText
             maskedPhone="+91******1111"
             unmaskedPhone="+91 98765 01111"
-            allowReveal={true}
             testId="phone-inst-1"
           />
           <MaskedPhoneText
             maskedPhone="+91******2222"
             unmaskedPhone="+91 98765 02222"
-            allowReveal={true}
             testId="phone-inst-2"
           />
         </div>
       );
 
-      const buttons = screen.getAllByRole('button', { name: /show phone number/i });
-      expect(buttons).toHaveLength(2);
-
-      // Toggle only the first number
-      fireEvent.click(buttons[0]);
-
-      // First number is revealed
       expect(screen.getByText('+91 98765 01111')).toBeInTheDocument();
-      // Second number remains masked
-      expect(screen.getByText('+91******2222')).toBeInTheDocument();
-      expect(screen.queryByText('+91 98765 02222')).not.toBeInTheDocument();
+      expect(screen.getByText('+91 98765 02222')).toBeInTheDocument();
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
     });
 
-    it('resolves unmasked number from phone directory using entityId when allowReveal={true}', () => {
+    it('resolves unmasked number from phone directory using entityId automatically', () => {
       setCustomerPhone('cust-999', '+91 99988 77766');
 
       render(
@@ -108,113 +84,64 @@ describe('MaskedPhoneText Global Component & Visibility Policy', () => {
           maskedPhone="+91******7766"
           entityId="cust-999"
           entityType="customer"
-          allowReveal={true}
           testId="phone-dir-test"
         />
       );
 
-      const toggleBtn = screen.getByRole('button', { name: /show phone number/i });
-      fireEvent.click(toggleBtn);
-
+      // Unmasked number from directory is displayed immediately without clicking any toggle
       expect(screen.getByText('+91 99988 77766')).toBeInTheDocument();
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
     });
   });
 
-  describe('Policy 2: Strict Masking in All Other Modules (allowReveal={false} or omitted)', () => {
-    it('NEVER renders reveal button in other modules even if unmasked number is known', () => {
+  describe('Zero Eye-Mask / Show-Hide Controls Across All Modes', () => {
+    it('NEVER renders reveal button regardless of allowReveal setting', () => {
       render(
-        <MaskedPhoneText
-          maskedPhone="+91******8888"
-          unmaskedPhone="+91 98765 48888"
-          entityId="cust-123"
-          entityType="customer"
-          allowReveal={false}
-          testId="booking-phone"
-        />
+        <div>
+          <MaskedPhoneText
+            unmaskedPhone="+91 98765 48888"
+            entityId="cust-123"
+            entityType="customer"
+            allowReveal={false}
+            testId="booking-phone"
+          />
+          <MaskedPhoneText
+            unmaskedPhone="+91 98765 49999"
+            allowReveal={true}
+            testId="customer-phone"
+          />
+        </div>
       );
 
-      // Must be masked
-      expect(screen.getByText('+91******8888')).toBeInTheDocument();
-      // Must NOT render any toggle button
-      expect(screen.queryByRole('button')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('phone-reveal-button')).not.toBeInTheDocument();
-    });
-
-    it('defaults allowReveal to false when omitted', () => {
-      render(
-        <MaskedPhoneText
-          maskedPhone="+91******9999"
-          unmaskedPhone="+91 98765 49999"
-          testId="omitted-allow-reveal"
-        />
-      );
-
-      expect(screen.getByText('+91******9999')).toBeInTheDocument();
+      expect(screen.getByText('+91 98765 48888')).toBeInTheDocument();
+      expect(screen.getByText('+91 98765 49999')).toBeInTheDocument();
       expect(screen.queryByRole('button')).not.toBeInTheDocument();
     });
 
-    it('ignores initialRevealed if allowReveal is false', () => {
+    it('displays unmasked phone directly even if initialRevealed was omitted', () => {
       render(
         <MaskedPhoneText
           phone="+91 98765 43210"
           unmaskedPhone="+91 98765 43210"
-          initialRevealed={true}
-          allowReveal={false}
           testId="disallowed-initial-reveal"
         />
       );
 
-      // Must remain masked
-      expect(screen.getByText('+91******3210')).toBeInTheDocument();
+      expect(screen.getByText('+91 98765 43210')).toBeInTheDocument();
       expect(screen.queryByRole('button')).not.toBeInTheDocument();
     });
   });
 
-  describe('Security & RBAC Enforcement', () => {
-    it('does NOT show reveal button if user lacks permission even if allowReveal={true}', () => {
-      // User with restricted permissions (e.g. only support view, no customer/worker view)
-      useAuthStore.setState({
-        user: {
-          id: 'support-1',
-          name: 'Support Executive',
-          email: 'support@sevanest.internal',
-          role: 'SUPPORT_EXECUTIVE',
-          status: 'ACTIVE',
-          permissions: ['support.view'],
-        },
-        isAuthenticated: true,
-        accessToken: 'token-xyz',
-      });
-
+  describe('Security, Storage & Fallbacks', () => {
+    it('does NOT write anything to localStorage or sessionStorage', () => {
       render(
         <MaskedPhoneText
-          maskedPhone="+91******6655"
           unmaskedPhone="+91 98765 46655"
-          entityType="customer"
-          allowReveal={true}
-          testId="restricted-user-phone"
-        />
-      );
-
-      // Masked text is rendered
-      expect(screen.getByText('+91******6655')).toBeInTheDocument();
-      // No reveal button is present
-      expect(screen.queryByRole('button', { name: /phone number/i })).not.toBeInTheDocument();
-    });
-
-    it('does NOT write anything to localStorage or sessionStorage upon reveal', () => {
-      render(
-        <MaskedPhoneText
-          maskedPhone="+91******6655"
-          unmaskedPhone="+91 98765 46655"
-          allowReveal={true}
           testId="storage-leak-check"
         />
       );
 
-      const toggleBtn = screen.getByRole('button', { name: /show phone number/i });
-      fireEvent.click(toggleBtn);
-
+      expect(screen.getByText('+91 98765 46655')).toBeInTheDocument();
       expect(window.localStorage.length).toBe(0);
       expect(window.sessionStorage.length).toBe(0);
     });

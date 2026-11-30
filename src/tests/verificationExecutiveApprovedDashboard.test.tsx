@@ -182,6 +182,11 @@ describe('Verification Executive Dashboard — 5 Approved Sections Specification
     expect((await screen.findAllByText(/Corrections Required/i)).length).toBeGreaterThan(0);
     expect((await screen.findAllByText('Re-check Due')).length).toBeGreaterThan(0);
     expect((await screen.findAllByText('Approved')).length).toBeGreaterThan(0);
+
+    // BUG 002: Verify count suffix uses full word "applications" consistently and not "apps"
+    expect(screen.getByText('2 applications')).toBeInTheDocument();
+    expect(screen.getByText('21 applications')).toBeInTheDocument();
+    expect(screen.queryByText(/\bapps\b/i)).not.toBeInTheDocument();
   });
 
   it('Section C: renders Recent Applications Requiring Attention table and navigates to dossier', async () => {
@@ -191,6 +196,10 @@ describe('Verification Executive Dashboard — 5 Approved Sections Specification
 
     expect(await screen.findByText('Recent Applications Requiring Attention')).toBeInTheDocument();
     expect(screen.getByText('2 Actionable')).toBeInTheDocument();
+
+    // Table headers: BUG 003 ensures column header is "Application ID", not "Worker / Application ID"
+    expect(screen.getByRole('columnheader', { name: 'Application ID' })).toBeInTheDocument();
+    expect(screen.queryByText(/Worker \/ Application ID/i)).not.toBeInTheDocument();
 
     // Non-approved applicants appear
     expect(screen.getByText('Verification Test Worker')).toBeInTheDocument();

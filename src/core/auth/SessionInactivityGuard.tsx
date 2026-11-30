@@ -99,7 +99,7 @@ export const SessionInactivityGuard: React.FC = () => {
     } catch {
       // Ignore BroadcastChannel initialization failures
     }
-  }, [recordActivity, handleTerminateSession]);
+  }, [recordActivity, handleTerminateSession, isAuthenticated]);
 
   // Storage event listener for cross-tab policy updates
   useEffect(() => {
@@ -135,9 +135,9 @@ export const SessionInactivityGuard: React.FC = () => {
     setIsRefreshing(true);
 
     try {
-      // 1. Authoritative backend token refresh when refresh token is available
+      // 1. Authoritative backend token refresh when refresh token is available or session is active
       const storedToken = useAuthStore.getState().refreshToken || getStoredRefreshToken();
-      if (storedToken) {
+      if (storedToken || isAuthenticated) {
         await requestTokenRefresh();
       }
 
@@ -164,7 +164,7 @@ export const SessionInactivityGuard: React.FC = () => {
       isRefreshingRef.current = false;
       setIsRefreshing(false);
     }
-  }, [recordActivity, handleTerminateSession]);
+  }, [recordActivity, handleTerminateSession, isAuthenticated]);
 
   // Evaluates deadline-based inactivity status (elapsed time relative to authoritative deadline)
   const evaluateDeadline = useCallback(() => {

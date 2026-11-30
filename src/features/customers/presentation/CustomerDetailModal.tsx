@@ -200,7 +200,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
 
   const effectivePhone = revealedPII?.phone || customer.unmaskedPhone || customer.phone || customer.maskedPhone;
   const effectiveEmail = revealedPII?.email || customer.unmaskedEmail || customer.email || customer.maskedEmail;
-  const isPIIRevealed = Boolean(revealedPII || customer.unmaskedPhone || customer.phone || customer.unmaskedEmail || customer.email);
+  const isPIIRevealed = Boolean(revealedPII || (customer.unmaskedEmail && !customer.unmaskedEmail.includes('*')) || (customer.email && !customer.email.includes('*')));
 
   return (
     <div

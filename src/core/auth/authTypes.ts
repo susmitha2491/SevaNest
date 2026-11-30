@@ -43,8 +43,10 @@ export interface ActiveSessionItem {
 
 export interface UpdateProfileDto {
   name?: string;
+  fullName?: string;
   email?: string;
   phone?: string;
+  phoneNumber?: string;
   avatarUrl?: string | null;
 }
 

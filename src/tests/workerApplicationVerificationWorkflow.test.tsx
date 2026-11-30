@@ -419,7 +419,7 @@ describe('Worker Application & Verification Complete Workflow', () => {
       expect(screen.getByText('2. KYC Verification')).toBeInTheDocument();
       expect(screen.getByText('Primary Skill & Experience')).toBeInTheDocument();
       expect(screen.getByText('Address & Locality')).toBeInTheDocument();
-      expect(screen.getByText(/\+91 98765 \*\*\*\*\*/i)).toBeInTheDocument();
+      expect(screen.getByText(/\+91 98765 43210/i)).toBeInTheDocument();
       expect(screen.getByText(/Deep Cleaning/i)).toBeInTheDocument();
 
       // Navigate to Step 2: KYC Verification
@@ -492,11 +492,8 @@ describe('Worker Application & Verification Complete Workflow', () => {
       expect(screen.getByText(/Address & Locality/i)).toBeInTheDocument();
       expect(screen.getByText(/Primary Skill & Experience/i)).toBeInTheDocument();
 
-      // Test PII Reveal toggle on Step 1
-      const revealBtn = screen.getByRole('button', { name: /Reveal contact number/i });
-      await user.click(revealBtn);
-      expect(screen.getByText(/Authorized contact reveal active/i)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Hide contact number/i })).toBeInTheDocument();
+      // Contact Number is rendered directly without toggle buttons
+      expect(screen.queryByRole('button', { name: /Reveal contact number/i })).not.toBeInTheDocument();
 
       // Proceed to Step 2: KYC Verification
       const nextBtn = screen.getByRole('button', { name: /Next: Verify KYC/i });

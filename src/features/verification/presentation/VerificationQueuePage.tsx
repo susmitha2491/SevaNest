@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
-import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ShieldCheck,
   AlertTriangle,
@@ -55,22 +55,29 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
     location.pathname.includes('/my-reviews')
       ? 'my-reviews'
       : location.pathname.includes('/rechecks')
-      ? 'rechecks'
-      : location.pathname.includes('/corrections')
-      ? 'corrections'
-      : location.pathname.includes('/history')
-      ? 'history'
-      : (searchParams.get('tab') as 'all' | 'my-reviews' | 'rechecks' | 'corrections' | 'history') || 'all'
+        ? 'rechecks'
+        : location.pathname.includes('/corrections')
+          ? 'corrections'
+          : location.pathname.includes('/history')
+            ? 'history'
+            : (searchParams.get('tab') as 'all' | 'my-reviews' | 'rechecks' | 'corrections' | 'history') || 'all'
   );
 
-  const initialStatus = searchParams.get('status') || propDefaultStatus || (
+  const isVerificationExecutive = user?.role === 'VERIFICATION_EXECUTIVE';
+
+  const rawStatus = searchParams.get('status');
+  const normalizedInitialStatus = rawStatus === 'SUBMITTED' ? 'PENDING_REVIEW' : rawStatus;
+
+  const initialStatus = normalizedInitialStatus || propDefaultStatus || (
     effectiveViewMode === 'my-reviews'
       ? 'IN_REVIEW'
       : effectiveViewMode === 'rechecks'
-      ? 'RECHECK_DUE'
-      : effectiveViewMode === 'corrections'
-      ? 'REJECTED'
-      : 'ALL'
+        ? 'RECHECK_DUE'
+        : effectiveViewMode === 'corrections'
+          ? 'REJECTED'
+          : isVerificationExecutive
+            ? 'PENDING_REVIEW'
+            : 'ALL'
   );
 
   // Filter & Queue State initialized from URL params / viewMode defaults
@@ -192,14 +199,20 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
     } else if (!urlSortOrder && sortOrder !== 'desc') {
       setSortOrder('desc');
     }
-  }, [searchParams, selectedDossierId, sortOrder]);
+    const urlStatus = searchParams.get('status');
+    const normUrlStatus = urlStatus === 'SUBMITTED' ? 'PENDING_REVIEW' : urlStatus;
+    if (normUrlStatus && normUrlStatus !== selectedStatus) {
+      setSelectedStatus(normUrlStatus);
+      setCurrentPage(1);
+    }
+  }, [searchParams, selectedDossierId, sortOrder, selectedStatus]);
 
   // Query verification queue with debounced search and keepPreviousData
   const { data: queueData, isLoading, isFetching, isError, error: queueError, refetch } = useQuery({
     queryKey: ['verification', 'queue', effectiveViewMode, debouncedSearchTerm, selectedStatus, selectedCategory, currentPage, sortOrder],
     queryFn: () =>
       verificationRepository.getVerificationQueue({
-        assignedTo: effectiveViewMode === 'my-reviews' ? 'me' : undefined,
+        assignedTo: (effectiveViewMode === 'my-reviews' && selectedStatus !== 'PENDING_REVIEW') ? 'me' : undefined,
         searchTerm: debouncedSearchTerm,
         status: selectedStatus as VerificationFilterCriteria['status'],
         category: selectedCategory,
@@ -209,7 +222,20 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
         sortOrder,
       }),
     enabled: canReview,
-    placeholderData: keepPreviousData,
+    placeholderData: (previousData, previousQuery) => {
+      const prevKey = previousQuery?.queryKey as unknown[] | undefined;
+      if (!prevKey) return undefined;
+      // queryKey: ['verification', 'queue', effectiveViewMode, debouncedSearchTerm, selectedStatus, selectedCategory, currentPage, sortOrder]
+      const modeSame = prevKey[2] === effectiveViewMode;
+      const searchSame = prevKey[3] === debouncedSearchTerm;
+      const statusSame = prevKey[4] === selectedStatus;
+      const catSame = prevKey[5] === selectedCategory;
+      // Only keep previous data when paging or sorting within the exact same filter criteria
+      if (modeSame && searchSame && statusSame && catSame) {
+        return previousData;
+      }
+      return undefined;
+    },
   });
 
   // Auto-select dossier if search parameter matches workerId or dossierId
@@ -306,9 +332,10 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
     return <LoadingSpinner message="Loading worker verification queue..." />;
   }
 
-  if (isError && !searchTerm) {
+  if (isError && !queueData) {
     return (
       <div
+        role="alert"
         style={{
           padding: 'var(--space-8)',
           backgroundColor: 'var(--color-error-bg)',
@@ -351,23 +378,23 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
             {effectiveViewMode === 'my-reviews'
               ? 'My Reviews Workstation'
               : effectiveViewMode === 'rechecks'
-              ? 'Rechecks & Credential Expiry'
-              : effectiveViewMode === 'corrections'
-              ? 'Corrections Required Workstation'
-              : effectiveViewMode === 'history'
-              ? 'Authoritative Review History & Audit'
-              : 'Worker Verification & Trust Operations'}
+                ? 'Rechecks & Credential Expiry'
+                : effectiveViewMode === 'corrections'
+                  ? 'Corrections Required Workstation'
+                  : effectiveViewMode === 'history'
+                    ? 'Authoritative Review History & Audit'
+                    : 'Worker Verification & Trust Operations'}
           </h1>
           <p style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', marginTop: 'var(--space-1)', marginBottom: 0 }}>
             {effectiveViewMode === 'my-reviews'
               ? 'Active in-progress dossiers and ongoing verification reviews under operational evaluation.'
               : effectiveViewMode === 'rechecks'
-              ? 'Annual compliance renewals, expiring police certificates, and re-check directives.'
-              : effectiveViewMode === 'corrections'
-              ? 'Rejected checks, missing KYC documents, and applicant rectification tracking.'
-              : effectiveViewMode === 'history'
-              ? 'Historical decision records, compliance determinations, and review notes for approved and rejected domestic workers.'
-              : 'Mandatory 6-point verification (1 pre-check phone OTP + 5 operations checks: Identity, Address, Emergency Contact, Employer Reference, Police Clearance).'}
+                ? 'Annual compliance renewals, expiring police certificates, and re-check directives.'
+                : effectiveViewMode === 'corrections'
+                  ? 'Rejected checks, missing KYC documents, and applicant rectification tracking.'
+                  : effectiveViewMode === 'history'
+                    ? 'Historical decision records, compliance determinations, and review notes for approved and rejected domestic workers.'
+                    : 'Mandatory 6-point verification (1 pre-check phone OTP + 5 operations checks: Identity, Address, Emergency Contact, Employer Reference, Police Clearance).'}
           </p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap', flexShrink: 0, marginLeft: 'auto' }}>
@@ -432,626 +459,646 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
       ) : (
         <>
 
-      {/* Contextual Mode Callout Banner */}
-      {effectiveViewMode === 'my-reviews' && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 'var(--space-3)',
-            padding: 'var(--space-3) var(--space-4)',
-            backgroundColor: 'var(--color-primary-subtle)',
-            border: '1px solid var(--color-border-subtle)',
-            borderRadius: 'var(--radius-md)',
-            fontSize: 'var(--font-size-xs)',
-            color: 'var(--color-text-secondary)',
-          }}
-        >
-          <UserCheck size={20} color="var(--color-primary)" style={{ flexShrink: 0 }} />
-          <div>
-            <strong style={{ color: 'var(--color-primary)' }}>My Reviews Workstation:</strong> Active verification dossiers assigned for review (<code>assignedTo=me</code>). You can inspect and evaluate ongoing reviews.
-          </div>
-        </div>
-      )}
-
-      {effectiveViewMode === 'rechecks' && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 'var(--space-3)',
-            padding: 'var(--space-3) var(--space-4)',
-            backgroundColor: 'var(--color-status-warning-bg)',
-            border: '1px solid var(--color-status-warning-border)',
-            borderRadius: 'var(--radius-md)',
-            fontSize: 'var(--font-size-xs)',
-            color: 'var(--color-status-warning-text)',
-          }}
-        >
-          <RefreshCw size={20} style={{ flexShrink: 0 }} />
-          <div>
-            <strong>Re-Verification & Credential Renewal:</strong> Domestic workers requiring annual address proof re-validation, police clearance certificate renewals, or updated driver licenses. Request document updates or renew verified status upon re-inspection.
-          </div>
-        </div>
-      )}
-
-      {effectiveViewMode === 'corrections' && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 'var(--space-3)',
-            padding: 'var(--space-3) var(--space-4)',
-            backgroundColor: 'var(--color-status-danger-bg)',
-            border: '1px solid var(--color-status-danger-border)',
-            borderRadius: 'var(--radius-md)',
-            fontSize: 'var(--font-size-xs)',
-            color: 'var(--color-status-danger-text)',
-          }}
-        >
-          <AlertCircle size={20} style={{ flexShrink: 0 }} />
-          <div>
-            <strong>Document Rectification Queue:</strong> Applications with one or more rejected checks. Inspect the structured rejection category (e.g. Blurry Image, Name Mismatch) and review applicant rectifications.
-          </div>
-        </div>
-      )}
-
-      {/* Filter and Search Bar */}
-      <div
-        style={{
-          backgroundColor: 'var(--color-surface, #ffffff)',
-          padding: '16px',
-          borderRadius: 'var(--radius-lg, 12px)',
-          border: '1px solid var(--color-border, #e2e8f0)',
-          boxShadow: 'var(--shadow-sm, 0 1px 2px 0 rgba(0, 0, 0, 0.05))',
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: '12px',
-          alignItems: 'center',
-          width: '100%',
-        }}
-      >
-        <SearchInput
-          value={searchTerm}
-          onChange={(val) => setSearchTerm(val)}
-          placeholder="Search by worker name, ID, locality..."
-          ariaLabel="Search verification queue"
-          isLoading={isFetching && debouncedSearchTerm.trim().length > 0}
-          containerStyle={{ flex: '1 1 280px', minWidth: 'min(100%, 240px)' }}
-        />
-
-        <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
-          {/* Status filter buttons */}
-          <div style={{ display: 'inline-flex', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', overflow: 'hidden' }}>
-            {[
-              { key: 'ALL', label: 'All' },
-              { key: 'PENDING_REVIEW', label: 'Pending' },
-              { key: 'IN_REVIEW', label: 'In Review' },
-              { key: 'RECHECK_DUE', label: 'Re-Check Due' },
-              { key: 'REJECTED', label: 'Corrections / Rejected' },
-              { key: 'APPROVED', label: 'Approved' },
-            ].map((st) => (
-              <button
-                key={st.key}
-                onClick={() => {
-                  setSelectedStatus(st.key);
-                  setCurrentPage(1);
-                  updateUrlParams({ status: st.key, page: 1 });
-                }}
-                style={{
-                  padding: '6px 12px',
-                  border: 'none',
-                  backgroundColor: selectedStatus === st.key ? 'var(--color-brand-600)' : 'var(--color-surface)',
-                  color: selectedStatus === st.key ? '#ffffff' : 'var(--color-text-secondary)',
-                  fontSize: 'var(--font-size-xs)',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  borderRight: '1px solid var(--color-border)',
-                }}
-              >
-                {st.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Category Dropdown */}
-          <CustomSelect
-            value={selectedCategory}
-            onChange={(cat) => {
-              setSelectedCategory(cat);
-              setCurrentPage(1);
-              updateUrlParams({ category: cat, page: 1 });
-            }}
-            options={[
-              { value: 'ALL', label: 'All Service Categories' },
-              { value: 'House Maid', label: 'House Maid' },
-              { value: 'Driver', label: 'Driver' },
-              { value: 'Cook', label: 'Cook' },
-              { value: 'Babysitter', label: 'Babysitter' },
-              { value: 'Elderly Care Helper', label: 'Elderly Care Helper' },
-              { value: 'Cleaning Helper', label: 'Cleaning Helper' },
-            ]}
-            ariaLabel="Filter by category"
-            minWidth="175px"
-          />
-        </div>
-      </div>
-
-      {/* Main Verification Queue Directory (Full-Width) */}
-      <div
-        style={{
-          width: '100%',
-          backgroundColor: 'var(--color-surface)',
-          borderRadius: 'var(--radius-lg)',
-          boxShadow: 'var(--shadow-sm)',
-          border: '1px solid var(--color-border)',
-          overflow: 'hidden',
-        }}
-      >
-          <div
-            style={{
-              padding: 'var(--space-4)',
-              borderBottom: '1px solid var(--color-border)',
-              backgroundColor: 'var(--color-bg-subtle)',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-            }}
-          >
-            <h2 style={{ fontSize: 'var(--font-size-md)', fontWeight: 700, color: 'var(--color-text-primary)' }}>
-              {effectiveViewMode === 'my-reviews'
-                ? `My In-Progress Reviews (${queueData?.totalCount || 0})`
-                : effectiveViewMode === 'rechecks'
-                ? `Re-Check & Expiry Queue (${queueData?.totalCount || 0})`
-                : effectiveViewMode === 'corrections'
-                ? `Correction Cases Queue (${queueData?.totalCount || 0})`
-                : `Worker Verification Queue (${queueData?.totalCount || 0})`}
-            </h2>
-            <button
-              type="button"
-              onClick={toggleSortOrder}
-              title={sortOrder === 'desc' ? 'Currently ordered latest applications first. Click to sort oldest first.' : 'Currently ordered oldest applications first. Click to sort latest first.'}
-              aria-label={sortOrder === 'desc' ? 'Ordered Latest-First' : 'Ordered Oldest-First'}
+          {/* Contextual Mode Callout Banner */}
+          {effectiveViewMode === 'my-reviews' && (
+            <div
               style={{
-                display: 'inline-flex',
+                display: 'flex',
                 alignItems: 'center',
-                gap: '4px',
-                background: 'none',
-                border: '1px solid var(--color-border)',
-                borderRadius: 'var(--radius-sm)',
-                padding: '2px 8px',
+                gap: 'var(--space-3)',
+                padding: 'var(--space-3) var(--space-4)',
+                backgroundColor: 'var(--color-primary-subtle)',
+                border: '1px solid var(--color-border-subtle)',
+                borderRadius: 'var(--radius-md)',
                 fontSize: 'var(--font-size-xs)',
                 color: 'var(--color-text-secondary)',
-                cursor: 'pointer',
-                fontWeight: 600,
               }}
             >
-              <ArrowUpDown size={12} />
-              <span>{sortOrder === 'desc' ? 'Ordered Latest-First' : 'Ordered Oldest-First'}</span>
-            </button>
-          </div>
-
-          {claimMutation.isError && (
-            <div
-              role="alert"
-              style={{
-                margin: 'var(--space-3) var(--space-4)',
-                padding: 'var(--space-3) var(--space-4)',
-                backgroundColor: 'var(--color-error-bg)',
-                border: '1px solid var(--color-error-border)',
-                borderRadius: 'var(--radius-md)',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                fontSize: 'var(--font-size-xs)',
-                color: 'var(--color-error-dark)',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-                <AlertTriangle size={16} />
-                <span>{(claimMutation.error as Error)?.message || 'Failed to start review. Please try again.'}</span>
+              <UserCheck size={20} color="var(--color-primary)" style={{ flexShrink: 0 }} />
+              <div>
+                <strong style={{ color: 'var(--color-primary)' }}>My Reviews Workstation:</strong> Active verification dossiers assigned for review (<code>assignedTo=me</code>). You can inspect and evaluate ongoing reviews.
               </div>
-              <button
-                onClick={() => claimMutation.reset()}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 700 }}
-                aria-label="Dismiss review error"
-              >
-                ✕
-              </button>
             </div>
           )}
 
-          {isLoading && !queueData ? (
-            <div style={{ padding: 'var(--space-8)', textAlign: 'center' }}>
-              <LoadingSpinner message="Loading worker verification queue..." />
+          {effectiveViewMode === 'rechecks' && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 'var(--space-3)',
+                padding: 'var(--space-3) var(--space-4)',
+                backgroundColor: 'var(--color-status-warning-bg)',
+                border: '1px solid var(--color-status-warning-border)',
+                borderRadius: 'var(--radius-md)',
+                fontSize: 'var(--font-size-xs)',
+                color: 'var(--color-status-warning-text)',
+              }}
+            >
+              <RefreshCw size={20} style={{ flexShrink: 0 }} />
+              <div>
+                <strong>Re-Verification & Credential Renewal:</strong> Domestic workers requiring annual address proof re-validation, police clearance certificate renewals, or updated driver licenses. Request document updates or renew verified status upon re-inspection.
+              </div>
             </div>
-          ) : isError && !queueData ? (
-            <div style={{ padding: 'var(--space-8)', textAlign: 'center' }}>
-              <div style={{ color: 'var(--color-error-dark)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
-                <AlertTriangle size={36} color="var(--color-error-dark)" />
-                <div style={{ fontWeight: 600 }}>Failed to load verification queue</div>
-                <p style={{ color: 'var(--color-text-secondary)', margin: 0, fontSize: 'var(--font-size-xs)', maxWidth: '520px' }}>
-                  {(queueError as Error)?.message || 'Unable to connect to verification queue service.'}
-                </p>
+          )}
+
+          {effectiveViewMode === 'corrections' && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 'var(--space-3)',
+                padding: 'var(--space-3) var(--space-4)',
+                backgroundColor: 'var(--color-status-danger-bg)',
+                border: '1px solid var(--color-status-danger-border)',
+                borderRadius: 'var(--radius-md)',
+                fontSize: 'var(--font-size-xs)',
+                color: 'var(--color-status-danger-text)',
+              }}
+            >
+              <AlertCircle size={20} style={{ flexShrink: 0 }} />
+              <div>
+                <strong>Document Rectification Queue:</strong> Applications with one or more rejected checks. Inspect the structured rejection category (e.g. Blurry Image, Name Mismatch) and review applicant rectifications.
+              </div>
+            </div>
+          )}
+
+          {/* Filter and Search Bar */}
+          <div
+            style={{
+              backgroundColor: 'var(--color-surface, #ffffff)',
+              padding: '16px',
+              borderRadius: 'var(--radius-lg, 12px)',
+              border: '1px solid var(--color-border, #e2e8f0)',
+              boxShadow: 'var(--shadow-sm, 0 1px 2px 0 rgba(0, 0, 0, 0.05))',
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '12px',
+              alignItems: 'center',
+              width: '100%',
+            }}
+          >
+            <SearchInput
+              value={searchTerm}
+              onChange={(val) => setSearchTerm(val)}
+              placeholder="Search by worker name, ID, locality..."
+              ariaLabel="Search verification queue"
+              isLoading={isFetching && debouncedSearchTerm.trim().length > 0}
+              containerStyle={{ flex: '1 1 280px', minWidth: 'min(100%, 240px)' }}
+            />
+
+            <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
+              {/* Status filter buttons */}
+              <div style={{ display: 'inline-flex', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', overflow: 'hidden' }}>
+                {[
+                  { key: 'ALL', label: 'All' },
+                  { key: 'PENDING_REVIEW', label: 'Pending' },
+                  { key: 'IN_REVIEW', label: 'In Review' },
+                  { key: 'RECHECK_DUE', label: 'Re-Check Due' },
+                  { key: 'REJECTED', label: 'Corrections / Rejected' },
+                  { key: 'APPROVED', label: 'Approved' },
+                ].map((st) => (
+                  <button
+                    key={st.key}
+                    onClick={() => {
+                      setSelectedStatus(st.key);
+                      setCurrentPage(1);
+                      updateUrlParams({ status: st.key, page: 1 });
+                    }}
+                    style={{
+                      padding: '6px 12px',
+                      border: 'none',
+                      backgroundColor:
+                        (selectedStatus === st.key || (st.key === 'PENDING_REVIEW' && selectedStatus === 'SUBMITTED'))
+                          ? 'var(--color-brand-600)'
+                          : 'var(--color-surface)',
+                      color:
+                        (selectedStatus === st.key || (st.key === 'PENDING_REVIEW' && selectedStatus === 'SUBMITTED'))
+                          ? '#ffffff'
+                          : 'var(--color-text-secondary)',
+                      fontSize: 'var(--font-size-xs)',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      borderRight: '1px solid var(--color-border)',
+                    }}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Category Dropdown */}
+              <CustomSelect
+                value={selectedCategory}
+                onChange={(cat) => {
+                  setSelectedCategory(cat);
+                  setCurrentPage(1);
+                  updateUrlParams({ category: cat, page: 1 });
+                }}
+                options={[
+                  { value: 'ALL', label: 'All Service Categories' },
+                  { value: 'House Maid', label: 'House Maid' },
+                  { value: 'Driver', label: 'Driver' },
+                  { value: 'Cook', label: 'Cook' },
+                  { value: 'Babysitter', label: 'Babysitter' },
+                  { value: 'Elderly Care Helper', label: 'Elderly Care Helper' },
+                  { value: 'Cleaning Helper', label: 'Cleaning Helper' },
+                ]}
+                ariaLabel="Filter by category"
+                minWidth="175px"
+              />
+            </div>
+          </div>
+
+          {/* Main Verification Queue Directory (Full-Width) */}
+          <div
+            style={{
+              width: '100%',
+              backgroundColor: 'var(--color-surface)',
+              borderRadius: 'var(--radius-lg)',
+              boxShadow: 'var(--shadow-sm)',
+              border: '1px solid var(--color-border)',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                padding: 'var(--space-4)',
+                borderBottom: '1px solid var(--color-border)',
+                backgroundColor: 'var(--color-bg-subtle)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <h2 style={{ fontSize: 'var(--font-size-md)', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                {effectiveViewMode === 'my-reviews'
+                  ? `My In-Progress Reviews (${queueData?.totalCount || 0})`
+                  : effectiveViewMode === 'rechecks'
+                    ? `Re-Check & Expiry Queue (${queueData?.totalCount || 0})`
+                    : effectiveViewMode === 'corrections'
+                      ? `Correction Cases Queue (${queueData?.totalCount || 0})`
+                      : `Worker Verification Queue (${queueData?.totalCount || 0})`}
+              </h2>
+              <button
+                type="button"
+                onClick={toggleSortOrder}
+                title={sortOrder === 'desc' ? 'Currently ordered latest applications first. Click to sort oldest first.' : 'Currently ordered oldest applications first. Click to sort latest first.'}
+                aria-label={sortOrder === 'desc' ? 'Ordered Latest-First' : 'Ordered Oldest-First'}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  background: 'none',
+                  border: '1px solid var(--color-border)',
+                  borderRadius: 'var(--radius-sm)',
+                  padding: '2px 8px',
+                  fontSize: 'var(--font-size-xs)',
+                  color: 'var(--color-text-secondary)',
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                }}
+              >
+                <ArrowUpDown size={12} />
+                <span>{sortOrder === 'desc' ? 'Ordered Latest-First' : 'Ordered Oldest-First'}</span>
+              </button>
+            </div>
+
+            {isError && queueData && (
+              <div
+                role="alert"
+                style={{
+                  margin: 'var(--space-3) var(--space-4)',
+                  padding: 'var(--space-3) var(--space-4)',
+                  backgroundColor: 'var(--color-status-danger-bg)',
+                  border: '1px solid var(--color-status-danger-border)',
+                  borderRadius: 'var(--radius-md)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  fontSize: 'var(--font-size-xs)',
+                  color: 'var(--color-status-danger-text)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                  <AlertTriangle size={16} />
+                  <span>
+                    Refresh failed: {(queueError as Error)?.message || 'Unable to update verification queue from backend.'} Displaying last cached records.
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={() => refetch()}
                   style={{
-                    marginTop: 'var(--space-2)',
-                    padding: '6px 16px',
-                    backgroundColor: 'var(--color-brand-600)',
-                    color: '#fff',
-                    borderRadius: 'var(--radius-md)',
+                    padding: '3px 10px',
+                    backgroundColor: 'var(--color-status-danger-text)',
+                    color: '#ffffff',
                     border: 'none',
+                    borderRadius: 'var(--radius-sm)',
                     fontWeight: 600,
                     cursor: 'pointer',
                   }}
                 >
-                  Retry Loading
+                  Retry
                 </button>
               </div>
-            </div>
-          ) : queueData?.items.length === 0 ? (
-            <div style={{ padding: 'var(--space-8)', textAlign: 'center', color: 'var(--color-text-secondary)' }}>
-              <ShieldCheck size={48} color="var(--color-brand-600)" style={{ marginBottom: 'var(--space-3)' }} />
-              <p style={{ fontWeight: 600, fontSize: 'var(--font-size-md)' }}>No pending worker dossiers</p>
-              <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)' }}>
-                All verification items in this view are completed or no records match your filter criteria.
-              </p>
-            </div>
-          ) : (
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse', textAlign: 'left' }}>
-                <thead style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)' }}>
-                  <tr>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
-                      Worker & Application
-                    </th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
-                      Category / Locality
-                    </th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
-                      Verification Stage
-                    </th>
-                    <th
-                      onClick={toggleSortOrder}
-                      style={{
-                        padding: 'var(--space-3) var(--space-4)',
-                        fontSize: 'var(--font-size-xs)',
-                        fontWeight: 700,
-                        color: 'var(--color-text-secondary)',
-                        cursor: 'pointer',
-                        userSelect: 'none',
-                      }}
-                      title="Click to toggle submission date ordering (Latest / Oldest)"
-                    >
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        <span>Submitted</span>
-                        <ArrowUpDown size={12} />
-                      </div>
-                    </th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
-                      Queue Status
-                    </th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
-                      Next Action
-                    </th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textAlign: 'right' }}>
-                      Action
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {queueData?.items.map((item) => {
-                    const targetWorkerId = item.workerId || item.id;
-                    const progress = getVerificationProgressStage(item);
-                    const nextAction = getNextActionDescription(item);
-                    const isSelected = Boolean(
-                      selectedDossierId === targetWorkerId ||
-                      selectedDossierId === item.id
-                    );
-                    const isClaimingThisItem = claimMutation.isPending && (claimMutation.variables as { checkId?: string } | undefined)?.checkId === item.checkId;
+            )}
 
-                    return (
-                      <tr
-                        key={item.id}
-                        tabIndex={0}
-                        role="button"
-                        aria-label={`Open verification dossier for ${item.workerName}`}
-                        className={`verification-queue-row clickable-table-row ${isSelected ? 'selected' : ''}`}
-                        onClick={(e) => {
-                          const target = e.target as { closest?: (selector: string) => unknown };
-                          if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                            return;
-                          }
-                          handleSelectDossier(targetWorkerId);
+            {claimMutation.isError && (
+              <div
+                role="alert"
+                style={{
+                  margin: 'var(--space-3) var(--space-4)',
+                  padding: 'var(--space-3) var(--space-4)',
+                  backgroundColor: 'var(--color-error-bg)',
+                  border: '1px solid var(--color-error-border)',
+                  borderRadius: 'var(--radius-md)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  fontSize: 'var(--font-size-xs)',
+                  color: 'var(--color-error-dark)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                  <AlertTriangle size={16} />
+                  <span>{(claimMutation.error as Error)?.message || 'Failed to start review. Please try again.'}</span>
+                </div>
+                <button
+                  onClick={() => claimMutation.reset()}
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 700 }}
+                  aria-label="Dismiss review error"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
+            {isLoading && !queueData ? (
+              <div style={{ padding: 'var(--space-8)', textAlign: 'center' }}>
+                <LoadingSpinner message="Loading worker verification queue..." />
+              </div>
+            ) : queueData?.items.length === 0 ? (
+              <div style={{ padding: 'var(--space-8)', textAlign: 'center', color: 'var(--color-text-secondary)' }}>
+                <ShieldCheck size={48} color="var(--color-brand-600)" style={{ marginBottom: 'var(--space-3)' }} />
+                <p style={{ fontWeight: 600, fontSize: 'var(--font-size-md)' }}>No pending worker dossiers</p>
+                <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)' }}>
+                  All verification items in this view are completed or no records match your filter criteria.
+                </p>
+              </div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse', textAlign: 'left' }}>
+                  <thead style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)' }}>
+                    <tr>
+                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                        Worker & Application
+                      </th>
+                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                        Category / Locality
+                      </th>
+                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                        Verification Stage
+                      </th>
+                      <th
+                        onClick={toggleSortOrder}
+                        style={{
+                          padding: 'var(--space-3) var(--space-4)',
+                          fontSize: 'var(--font-size-xs)',
+                          fontWeight: 700,
+                          color: 'var(--color-text-secondary)',
+                          cursor: 'pointer',
+                          userSelect: 'none',
                         }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
+                        title="Click to toggle submission date ordering (Latest / Oldest)"
+                      >
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                          <span>Submitted</span>
+                          <ArrowUpDown size={12} />
+                        </div>
+                      </th>
+                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                        Queue Status
+                      </th>
+                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                        Next Action
+                      </th>
+                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textAlign: 'right' }}>
+                        Action
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {queueData?.items.map((item) => {
+                      const targetWorkerId = item.workerId || item.id;
+                      const progress = getVerificationProgressStage(item);
+                      const nextAction = getNextActionDescription(item);
+                      const isSelected = Boolean(
+                        selectedDossierId === targetWorkerId ||
+                        selectedDossierId === item.id
+                      );
+                      const isClaimingThisItem = claimMutation.isPending && (claimMutation.variables as { checkId?: string } | undefined)?.checkId === item.checkId;
+
+                      return (
+                        <tr
+                          key={item.id}
+                          tabIndex={0}
+                          role="button"
+                          aria-label={`Open verification dossier for ${item.workerName}`}
+                          className={`verification-queue-row clickable-table-row ${isSelected ? 'selected' : ''}`}
+                          onClick={(e) => {
                             const target = e.target as { closest?: (selector: string) => unknown };
                             if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
                               return;
                             }
-                            e.preventDefault();
                             handleSelectDossier(targetWorkerId);
-                          }
-                        }}
-                        style={{
-                          borderBottom: '1px solid var(--color-border)',
-                          backgroundColor: isSelected ? 'var(--color-brand-50)' : 'transparent',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <td style={{ padding: 'var(--space-4)' }}>
-                          <div style={{ fontWeight: 700, color: 'var(--color-text-primary)' }}>{item.workerName}</div>
-                          <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', display: 'flex', gap: 'var(--space-1)', alignItems: 'center', marginTop: '2px', flexWrap: 'wrap' }}>
-                            <span style={{ fontFamily: 'monospace', color: 'var(--color-brand-600)', fontWeight: 600 }}>{item.workerId}</span>
-                            {item.applicationId && item.applicationId !== item.workerId && (
-                              <>
-                                <span>•</span>
-                                <span style={{ fontFamily: 'monospace', color: 'var(--color-text-secondary)' }} title="Application ID / Reference Number">
-                                  App: {item.applicationId}
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        </td>
-                        <td style={{ padding: 'var(--space-4)' }}>
-                          <div style={{ fontWeight: 500, color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)' }}>
-                            {item.category}
-                          </div>
-                          <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                            {item.locality} • {item.experienceYears} Yrs Exp
-                          </div>
-                        </td>
-                        <td style={{ padding: 'var(--space-4)' }}>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                            <span style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                              {progress.stage}
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              const target = e.target as { closest?: (selector: string) => unknown };
+                              if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
+                                return;
+                              }
+                              e.preventDefault();
+                              handleSelectDossier(targetWorkerId);
+                            }
+                          }}
+                          style={{
+                            borderBottom: '1px solid var(--color-border)',
+                            backgroundColor: isSelected ? 'var(--color-brand-50)' : 'transparent',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <td style={{ padding: 'var(--space-4)' }}>
+                            <div style={{ fontWeight: 700, color: 'var(--color-text-primary)' }}>{item.workerName || '—'}</div>
+                            <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', display: 'flex', gap: 'var(--space-1)', alignItems: 'center', marginTop: '2px', flexWrap: 'wrap' }}>
+                              <span style={{ fontFamily: 'monospace', color: 'var(--color-brand-600)', fontWeight: 600 }}>{item.workerId || '—'}</span>
+                              {item.applicationId && item.applicationId !== item.workerId && (
+                                <>
+                                  <span>•</span>
+                                  <span style={{ fontFamily: 'monospace', color: 'var(--color-text-secondary)' }} title="Application ID / Reference Number">
+                                    App: {item.applicationId}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                          <td style={{ padding: 'var(--space-4)' }}>
+                            <div style={{ fontWeight: 500, color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)' }}>
+                              {item.category || '—'}
+                            </div>
+                            <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
+                              {item.locality || '—'} • {item.experienceYears != null ? `${item.experienceYears} Yrs Exp` : '—'}
+                            </div>
+                          </td>
+                          <td style={{ padding: 'var(--space-4)' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                              <span style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600, color: 'var(--color-text-primary)' }}>
+                                {progress.stage || '—'}
+                              </span>
+                              <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>
+                                {progress.label || '—'}
+                              </span>
+                            </div>
+                          </td>
+                          <td style={{ padding: 'var(--space-4)', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
+                            {formatDateTimeIST(item.submissionTime)}
+                          </td>
+                          <td style={{ padding: 'var(--space-4)' }}>
+                            <StatusBadge status={item.status} />
+                          </td>
+                          <td style={{ padding: 'var(--space-4)' }}>
+                            <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', fontWeight: 500 }}>
+                              {nextAction || '—'}
                             </span>
-                            <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>
-                              {progress.label}
-                            </span>
-                          </div>
-                        </td>
-                        <td style={{ padding: 'var(--space-4)', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                          {formatDateTimeIST(item.submissionTime)}
-                        </td>
-                        <td style={{ padding: 'var(--space-4)' }}>
-                          <StatusBadge status={item.status} />
-                        </td>
-                        <td style={{ padding: 'var(--space-4)' }}>
-                          <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', fontWeight: 500 }}>
-                            {nextAction}
-                          </span>
-                        </td>
-                        <td style={{ padding: 'var(--space-4)', textAlign: 'right' }}>
-                          <div style={{ display: 'inline-flex', gap: 'var(--space-2)', alignItems: 'center' }}>
-                            {/* Submitted / Pending Review Status Actions */}
-                            {item.status === 'PENDING_REVIEW' && (
-                              <>
-                                {canDecide && (
-                                  <button
-                                    disabled={isActionPending}
-                                    aria-label="Start Review"
-                                    title="Start verification review on this worker dossier"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      if (item.checkId) {
-                                        claimMutation.mutate({ checkId: item.checkId, dossierId: targetWorkerId });
-                                      } else {
-                                        handleSelectDossier(targetWorkerId);
-                                      }
-                                    }}
-                                    style={{
-                                      padding: '4px 10px',
-                                      borderRadius: 'var(--radius-md)',
-                                      border: '1px solid var(--color-brand-600)',
-                                      backgroundColor: 'var(--color-brand-600)',
-                                      color: '#ffffff',
-                                      fontSize: 'var(--font-size-xs)',
-                                      fontWeight: 600,
-                                      cursor: isActionPending ? 'not-allowed' : 'pointer',
-                                      opacity: isActionPending ? 0.7 : 1,
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '4px',
-                                    }}
-                                  >
-                                    <ShieldCheck size={13} />
-                                    <span>{isClaimingThisItem ? 'Starting...' : 'Start Review'}</span>
-                                  </button>
-                                )}
-                              </>
-                            )}
+                          </td>
+                          <td style={{ padding: 'var(--space-4)', textAlign: 'right' }}>
+                            <div style={{ display: 'inline-flex', gap: 'var(--space-2)', alignItems: 'center' }}>
+                              {/* Submitted / Pending Review Status Actions */}
+                              {item.status === 'PENDING_REVIEW' && (
+                                <>
+                                  {canDecide && (
+                                    <button
+                                      disabled={isActionPending}
+                                      aria-label="Start Review"
+                                      title="Start verification review on this worker dossier"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (item.checkId) {
+                                          claimMutation.mutate({ checkId: item.checkId, dossierId: targetWorkerId });
+                                        } else {
+                                          handleSelectDossier(targetWorkerId);
+                                        }
+                                      }}
+                                      style={{
+                                        padding: '4px 10px',
+                                        borderRadius: 'var(--radius-md)',
+                                        border: '1px solid var(--color-brand-600)',
+                                        backgroundColor: 'var(--color-brand-600)',
+                                        color: '#ffffff',
+                                        fontSize: 'var(--font-size-xs)',
+                                        fontWeight: 600,
+                                        cursor: isActionPending ? 'not-allowed' : 'pointer',
+                                        opacity: isActionPending ? 0.7 : 1,
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '4px',
+                                      }}
+                                    >
+                                      <ShieldCheck size={13} />
+                                      <span>{isClaimingThisItem ? 'Starting...' : 'Start Review'}</span>
+                                    </button>
+                                  )}
+                                </>
+                              )}
 
-                            {/* In Review Status Actions */}
-                            {item.status === 'IN_REVIEW' && (
-                              <button
-                                aria-label={`Continue Review (Inspect Dossier) for ${item.workerName}`}
-                                title="Continue active verification review"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleSelectDossier(targetWorkerId);
-                                }}
-                                style={{
-                                  padding: '4px 10px',
-                                  borderRadius: 'var(--radius-md)',
-                                  border: '1px solid var(--color-brand-600)',
-                                  backgroundColor: isSelected ? 'var(--color-brand-600)' : 'var(--color-primary-subtle)',
-                                  color: isSelected ? '#ffffff' : 'var(--color-primary)',
-                                  fontSize: 'var(--font-size-xs)',
-                                  fontWeight: 600,
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '4px',
-                                }}
-                              >
-                                <Clock size={13} />
-                                <span>Continue Review</span>
-                              </button>
-                            )}
+                              {/* In Review Status Actions */}
+                              {item.status === 'IN_REVIEW' && (
+                                <button
+                                  aria-label={`Continue Review (Inspect Dossier) for ${item.workerName}`}
+                                  title="Continue active verification review"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleSelectDossier(targetWorkerId);
+                                  }}
+                                  style={{
+                                    padding: '4px 10px',
+                                    borderRadius: 'var(--radius-md)',
+                                    border: '1px solid var(--color-brand-600)',
+                                    backgroundColor: isSelected ? 'var(--color-brand-600)' : 'var(--color-primary-subtle)',
+                                    color: isSelected ? '#ffffff' : 'var(--color-primary)',
+                                    fontSize: 'var(--font-size-xs)',
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                  }}
+                                >
+                                  <Clock size={13} />
+                                  <span>Continue Review</span>
+                                </button>
+                              )}
 
-                            {/* Rejected / Corrections Required Status Actions */}
-                            {item.status === 'REJECTED' && (
-                              <button
-                                aria-label={`Review Corrections (Inspect Dossier) for ${item.workerName}`}
-                                title="Review applicant corrections and rejected checks"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleSelectDossier(targetWorkerId);
-                                }}
-                                style={{
-                                  padding: '4px 10px',
-                                  borderRadius: 'var(--radius-md)',
-                                  border: isSelected ? '1px solid var(--color-error)' : '1px solid var(--color-status-danger-border)',
-                                  backgroundColor: isSelected ? 'var(--color-error)' : 'var(--color-status-danger-bg)',
-                                  color: isSelected ? '#ffffff' : 'var(--color-status-danger-text)',
-                                  fontSize: 'var(--font-size-xs)',
-                                  fontWeight: 600,
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '4px',
-                                }}
-                              >
-                                <AlertCircle size={13} />
-                                <span>Review Corrections</span>
-                              </button>
-                            )}
+                              {/* Rejected / Corrections Required Status Actions */}
+                              {item.status === 'REJECTED' && (
+                                <button
+                                  aria-label={`Review Corrections (Inspect Dossier) for ${item.workerName}`}
+                                  title="Review applicant corrections and rejected checks"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleSelectDossier(targetWorkerId);
+                                  }}
+                                  style={{
+                                    padding: '4px 10px',
+                                    borderRadius: 'var(--radius-md)',
+                                    border: isSelected ? '1px solid var(--color-error)' : '1px solid var(--color-status-danger-border)',
+                                    backgroundColor: isSelected ? 'var(--color-error)' : 'var(--color-status-danger-bg)',
+                                    color: isSelected ? '#ffffff' : 'var(--color-status-danger-text)',
+                                    fontSize: 'var(--font-size-xs)',
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                  }}
+                                >
+                                  <AlertCircle size={13} />
+                                  <span>Review Corrections</span>
+                                </button>
+                              )}
 
-                            {/* Recheck Due Status Actions */}
-                            {item.status === 'RECHECK_DUE' && (
-                              <button
-                                aria-label={`Review Re-Check (Inspect Dossier) for ${item.workerName}`}
-                                title="Review credentials and certificates due for re-check"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleSelectDossier(targetWorkerId);
-                                }}
-                                style={{
-                                  padding: '4px 10px',
-                                  borderRadius: 'var(--radius-md)',
-                                  border: isSelected ? '1px solid var(--color-warning-dark)' : '1px solid var(--color-status-warning-border)',
-                                  backgroundColor: isSelected ? 'var(--color-warning-dark)' : 'var(--color-status-warning-bg)',
-                                  color: isSelected ? '#ffffff' : 'var(--color-status-warning-text)',
-                                  fontSize: 'var(--font-size-xs)',
-                                  fontWeight: 600,
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '4px',
-                                }}
-                              >
-                                <RefreshCw size={13} />
-                                <span>Review Re-Check</span>
-                              </button>
-                            )}
+                              {/* Recheck Due Status Actions */}
+                              {item.status === 'RECHECK_DUE' && (
+                                <button
+                                  aria-label={`Review Re-Check (Inspect Dossier) for ${item.workerName}`}
+                                  title="Review credentials and certificates due for re-check"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleSelectDossier(targetWorkerId);
+                                  }}
+                                  style={{
+                                    padding: '4px 10px',
+                                    borderRadius: 'var(--radius-md)',
+                                    border: isSelected ? '1px solid var(--color-warning-dark)' : '1px solid var(--color-status-warning-border)',
+                                    backgroundColor: isSelected ? 'var(--color-warning-dark)' : 'var(--color-status-warning-bg)',
+                                    color: isSelected ? '#ffffff' : 'var(--color-status-warning-text)',
+                                    fontSize: 'var(--font-size-xs)',
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                  }}
+                                >
+                                  <RefreshCw size={13} />
+                                  <span>Review Re-Check</span>
+                                </button>
+                              )}
 
-                            {/* Approved Status Actions */}
-                            {item.status === 'APPROVED' && (
-                              <button
-                                aria-label={`View Dossier (read-only mode) for ${item.workerName}`}
-                                title="View approved worker dossier in read-only mode"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleSelectDossier(targetWorkerId);
-                                }}
-                                style={{
-                                  padding: '4px 10px',
-                                  borderRadius: 'var(--radius-md)',
-                                  border: '1px solid var(--color-border)',
-                                  backgroundColor: isSelected ? 'var(--color-navy)' : 'var(--color-surface)',
-                                  color: isSelected ? '#ffffff' : 'var(--color-text-secondary)',
-                                  fontSize: 'var(--font-size-xs)',
-                                  fontWeight: 600,
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '4px',
-                                }}
-                              >
-                                <CheckCircle2 size={13} />
-                                <span>View Dossier</span>
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {/* Pagination Controls */}
-          {queueData && queueData.totalPages > 1 && (
-            <div
-              style={{
-                padding: 'var(--space-3) var(--space-4)',
-                borderTop: '1px solid var(--color-border)',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                backgroundColor: 'var(--color-bg-subtle)',
-              }}
-            >
-              <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                Page {queueData.page} of {queueData.totalPages} ({queueData.totalCount} total)
-              </span>
-              <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
-                <button
-                  disabled={queueData.page <= 1}
-                  onClick={() => {
-                    const p = Math.max(queueData.page - 1, 1);
-                    setCurrentPage(p);
-                    updateUrlParams({ page: p });
-                  }}
-                  style={{
-                    padding: '4px 8px',
-                    borderRadius: 'var(--radius-md)',
-                    border: '1px solid var(--color-border)',
-                    backgroundColor: 'var(--color-surface)',
-                    cursor: queueData.page <= 1 ? 'not-allowed' : 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    fontSize: 'var(--font-size-xs)',
-                  }}
-                >
-                  <ChevronLeft size={14} /> Prev
-                </button>
-                <button
-                  disabled={queueData.page >= queueData.totalPages}
-                  onClick={() => {
-                    const p = Math.min(queueData.page + 1, queueData.totalPages);
-                    setCurrentPage(p);
-                    updateUrlParams({ page: p });
-                  }}
-                  style={{
-                    padding: '4px 8px',
-                    borderRadius: 'var(--radius-md)',
-                    border: '1px solid var(--color-border)',
-                    backgroundColor: 'var(--color-surface)',
-                    cursor: queueData.page >= queueData.totalPages ? 'not-allowed' : 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    fontSize: 'var(--font-size-xs)',
-                  }}
-                >
-                  Next <ChevronRight size={14} />
-                </button>
+                              {/* Approved Status Actions */}
+                              {item.status === 'APPROVED' && (
+                                <button
+                                  aria-label={`View Dossier (read-only mode) for ${item.workerName}`}
+                                  title="View approved worker dossier in read-only mode"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleSelectDossier(targetWorkerId);
+                                  }}
+                                  style={{
+                                    padding: '4px 10px',
+                                    borderRadius: 'var(--radius-md)',
+                                    border: '1px solid var(--color-border)',
+                                    backgroundColor: isSelected ? 'var(--color-navy)' : 'var(--color-surface)',
+                                    color: isSelected ? '#ffffff' : 'var(--color-text-secondary)',
+                                    fontSize: 'var(--font-size-xs)',
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                  }}
+                                >
+                                  <CheckCircle2 size={13} />
+                                  <span>View Dossier</span>
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
-            </div>
-          )}
-      </div>
-      </>
+            )}
+
+            {/* Pagination Controls */}
+            {queueData && queueData.totalPages > 1 && (
+              <div
+                style={{
+                  padding: 'var(--space-3) var(--space-4)',
+                  borderTop: '1px solid var(--color-border)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  backgroundColor: 'var(--color-bg-subtle)',
+                }}
+              >
+                <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
+                  Page {queueData.page} of {queueData.totalPages} ({queueData.totalCount} total)
+                </span>
+                <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
+                  <button
+                    disabled={queueData.page <= 1}
+                    onClick={() => {
+                      const p = Math.max(queueData.page - 1, 1);
+                      setCurrentPage(p);
+                      updateUrlParams({ page: p });
+                    }}
+                    style={{
+                      padding: '4px 8px',
+                      borderRadius: 'var(--radius-md)',
+                      border: '1px solid var(--color-border)',
+                      backgroundColor: 'var(--color-surface)',
+                      cursor: queueData.page <= 1 ? 'not-allowed' : 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      fontSize: 'var(--font-size-xs)',
+                    }}
+                  >
+                    <ChevronLeft size={14} /> Prev
+                  </button>
+                  <button
+                    disabled={queueData.page >= queueData.totalPages}
+                    onClick={() => {
+                      const p = Math.min(queueData.page + 1, queueData.totalPages);
+                      setCurrentPage(p);
+                      updateUrlParams({ page: p });
+                    }}
+                    style={{
+                      padding: '4px 8px',
+                      borderRadius: 'var(--radius-md)',
+                      border: '1px solid var(--color-border)',
+                      backgroundColor: 'var(--color-surface)',
+                      cursor: queueData.page >= queueData.totalPages ? 'not-allowed' : 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      fontSize: 'var(--font-size-xs)',
+                    }}
+                  >
+                    Next <ChevronRight size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </>
       )}
 
-            {/* Redesigned Clean Worker Verification Review Modal */}
+      {/* Redesigned Clean Worker Verification Review Modal */}
       {selectedDossierId && (
         <WorkerVerificationReviewModal
           dossierId={selectedDossierId}
