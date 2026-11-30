@@ -44,7 +44,11 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
-  const isFromDashboard = Boolean(location.state?.fromDashboard || searchParams.get('from') === 'dashboard');
+  const isFromDashboard = Boolean(
+    location.state?.fromDashboard ||
+    searchParams.get('from') === 'dashboard' ||
+    searchParams.get('status') === 'REPLACEMENT_REQUESTED'
+  );
 
   // Filter & Search states
   const [searchTerm, setSearchTerm] = useState(() => searchParams.get('search') || '');

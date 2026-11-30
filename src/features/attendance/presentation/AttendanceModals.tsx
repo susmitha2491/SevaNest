@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, ExternalLink, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, ExternalLink, X } from 'lucide-react';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 
@@ -12,8 +12,10 @@ import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge'
 import { formatDateIST, formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import {
   ATTENDANCE_STATUS_OPTIONS,
+  formatAttendanceTimestamp,
   formatBookingReference,
   getTodayISTDate,
+  isDelayedCorrection,
   validateRecordAttendanceInput,
 } from '../utils/attendanceHelpers';
 
@@ -189,6 +191,27 @@ export const AttendanceDetailModal: React.FC<AttendanceDetailModalProps> = ({
             </div>
           </div>
 
+          {isDelayedCorrection(entry) && (
+            <div
+              style={{
+                padding: 'var(--space-3)',
+                borderRadius: 'var(--radius-md)',
+                backgroundColor: '#fffbeb',
+                border: '1px solid #fde68a',
+                color: '#92400e',
+                fontSize: 'var(--font-size-xs)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+              }}
+            >
+              <AlertTriangle size={16} />
+              <span>
+                <strong>Audited Correction:</strong> This attendance entry was corrected with preserved audit history. Full modification records and reasons are shown below.
+              </span>
+            </div>
+          )}
+
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 'var(--space-3)', fontSize: 'var(--font-size-xs)' }}>
             <div>
               <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>Customer</div>
@@ -217,13 +240,13 @@ export const AttendanceDetailModal: React.FC<AttendanceDetailModalProps> = ({
             <div>
               <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>Check-In Timestamp</div>
               <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', marginTop: '2px' }}>
-                {entry.checkInTime ? formatDateTimeIST(entry.checkInTime) : 'Not captured'}
+                {formatAttendanceTimestamp(entry.checkInTime)}
               </div>
             </div>
             <div>
               <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>Check-Out Timestamp</div>
               <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', marginTop: '2px' }}>
-                {entry.checkOutTime ? formatDateTimeIST(entry.checkOutTime) : 'Not captured'}
+                {formatAttendanceTimestamp(entry.checkOutTime)}
               </div>
             </div>
             <div>

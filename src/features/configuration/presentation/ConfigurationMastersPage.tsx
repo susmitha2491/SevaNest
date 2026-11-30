@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient, useIsFetching } from '@tanstack/react-query';
 import {
@@ -675,6 +675,16 @@ export const ConfigurationMastersPage: React.FC = () => {
     queryFn: () => configurationRepository.getNotificationTemplates(selectedChannel),
     enabled: canManageTemplates,
   });
+
+  const displayedTemplates = useMemo(() => {
+    if (!templates) return [];
+    if (selectedChannel === 'ALL') return templates;
+    const chUpper = selectedChannel.toUpperCase();
+    return templates.filter((tpl) => {
+      if (chUpper === 'FCM_PUSH') return tpl.channel === 'FCM_PUSH' || tpl.channel === 'PUSH';
+      return tpl.channel?.toUpperCase() === chUpper;
+    });
+  }, [templates, selectedChannel]);
 
   const {
     data: roleDefinitions,
@@ -1841,71 +1851,91 @@ export const ConfigurationMastersPage: React.FC = () => {
             </button>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: 'var(--space-4)' }}>
-            {templates?.map((tpl) => (
-              <div
-                key={tpl.id}
-                style={{
-                  backgroundColor: 'var(--color-surface)',
-                  borderRadius: 'var(--radius-lg)',
-                  border: '1px solid var(--color-border)',
-                  padding: 'var(--space-5)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 'var(--space-3)',
-                  boxShadow: 'var(--shadow-sm)',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                  <div>
-                    <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-brand-600)', fontFamily: 'monospace' }}>
-                      {tpl.eventTrigger}
-                    </span>
-                    <h3 style={{ fontSize: 'var(--font-size-sm)', fontWeight: 700, color: 'var(--color-text-primary)', marginTop: '2px' }}>
-                      {tpl.titleTemplate}
-                    </h3>
-                  </div>
-                  <button
-                    onClick={() => {
-                      setTemplateDraft(JSON.parse(JSON.stringify(tpl)));
-                      setIsTemplateModalOpen(true);
-                    }}
-                    style={{
-                      padding: '4px 8px',
-                      borderRadius: 'var(--radius-md)',
-                      border: '1px solid var(--color-border)',
-                      backgroundColor: 'var(--color-surface)',
-                      fontSize: 'var(--font-size-xs)',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                    }}
-                  >
-                    <Edit2 size={12} /> Edit
-                  </button>
-                </div>
-
-                <div style={{ backgroundColor: 'var(--color-bg-subtle)', padding: 'var(--space-3)', borderRadius: 'var(--radius-md)', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-primary)', lineHeight: 1.6 }}>
-                  {tpl.bodyTemplate}
-                </div>
-
-                <div>
-                  <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: '4px' }}>
-                    Allowed Dynamic Placeholders:
-                  </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
-                    {tpl.allowedPlaceholders.map((p) => (
-                      <span key={p} style={{ fontSize: '10px', padding: '1px 6px', borderRadius: 'var(--radius-sm)', backgroundColor: 'var(--color-brand-50)', color: 'var(--color-brand-700)', fontFamily: 'monospace' }}>
-                        {p}
+          {loadingTemplates ? (
+            <div style={{ padding: 'var(--space-8)', textAlign: 'center', color: 'var(--color-text-secondary)', fontSize: 'var(--font-size-sm)' }}>
+              Loading notification templates...
+            </div>
+          ) : displayedTemplates.length === 0 ? (
+            <div
+              style={{
+                padding: 'var(--space-8)',
+                textAlign: 'center',
+                backgroundColor: 'var(--color-surface)',
+                borderRadius: 'var(--radius-lg)',
+                border: '1px dashed var(--color-border)',
+                color: 'var(--color-text-secondary)',
+                fontSize: 'var(--font-size-sm)',
+              }}
+            >
+              No notification templates found for {selectedChannel === 'ALL' ? 'any channel' : `${selectedChannel} channel`}.
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: 'var(--space-4)' }}>
+              {displayedTemplates.map((tpl) => (
+                <div
+                  key={tpl.id}
+                  style={{
+                    backgroundColor: 'var(--color-surface)',
+                    borderRadius: 'var(--radius-lg)',
+                    border: '1px solid var(--color-border)',
+                    padding: 'var(--space-5)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 'var(--space-3)',
+                    boxShadow: 'var(--shadow-sm)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                    <div>
+                      <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-brand-600)', fontFamily: 'monospace' }}>
+                        {tpl.eventTrigger}
                       </span>
-                    ))}
+                      <h3 style={{ fontSize: 'var(--font-size-sm)', fontWeight: 700, color: 'var(--color-text-primary)', marginTop: '2px' }}>
+                        {tpl.titleTemplate}
+                      </h3>
+                    </div>
+                    <button
+                      onClick={() => {
+                        setTemplateDraft(JSON.parse(JSON.stringify(tpl)));
+                        setIsTemplateModalOpen(true);
+                      }}
+                      style={{
+                        padding: '4px 8px',
+                        borderRadius: 'var(--radius-md)',
+                        border: '1px solid var(--color-border)',
+                        backgroundColor: 'var(--color-surface)',
+                        fontSize: 'var(--font-size-xs)',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                      }}
+                    >
+                      <Edit2 size={12} /> Edit
+                    </button>
+                  </div>
+
+                  <div style={{ backgroundColor: 'var(--color-bg-subtle)', padding: 'var(--space-3)', borderRadius: 'var(--radius-md)', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-primary)', lineHeight: 1.6 }}>
+                    {tpl.bodyTemplate}
+                  </div>
+
+                  <div>
+                    <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: '4px' }}>
+                      Allowed Dynamic Placeholders:
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                      {tpl.allowedPlaceholders.map((p) => (
+                        <span key={p} style={{ fontSize: '10px', padding: '1px 6px', borderRadius: 'var(--radius-sm)', backgroundColor: 'var(--color-brand-50)', color: 'var(--color-brand-700)', fontFamily: 'monospace' }}>
+                          {p}
+                        </span>
+                      ))}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       ))}
 

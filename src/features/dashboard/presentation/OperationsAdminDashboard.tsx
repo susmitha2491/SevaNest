@@ -105,6 +105,12 @@ export const OperationsAdminDashboard: React.FC = () => {
   const canViewPayments = !user || hasPermission(user.permissions, PERMISSIONS.PAYMENTS_VIEW);
   const canViewAlerts = !user || hasPermission(user.permissions, PERMISSIONS.ALERT_VIEW);
   const canManageAlerts = Boolean(user && hasPermission(user.permissions, PERMISSIONS.ALERT_MANAGE));
+  const canManageSupport = Boolean(user && hasPermission(user.permissions, PERMISSIONS.SUPPORT_MANAGE));
+
+  const isSupportAlert = (item: OperationalAlertItem) =>
+    item.type === 'SUPPORT_SLA_BREACH' ||
+    Boolean(item.type?.startsWith('SUPPORT_')) ||
+    Boolean(item.entityType?.toLowerCase().includes('ticket'));
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ['dashboard', 'operations-admin'],
@@ -129,6 +135,10 @@ export const OperationsAdminDashboard: React.FC = () => {
 
   const resolveMutation = useMutation({
     mutationFn: async ({ alertId, note }: { alertId: string; note: string }) => {
+      const target = alertToResolve;
+      if (target && isSupportAlert(target) && !canManageSupport) {
+        throw new Error('Support ticket alert resolution is restricted to authorized Support Admin / Executive roles (support.manage).');
+      }
       if (!dashboardRepository.resolveAlert) return;
       await dashboardRepository.resolveAlert(alertId, note);
     },
@@ -527,7 +537,7 @@ export const OperationsAdminDashboard: React.FC = () => {
                 Latest open SLA and operational exceptions requiring triage
               </p>
             </div>
-            <button type="button" onClick={() => navigate('/alerts?from=dashboard', { state: { fromDashboard: true } })} style={headerActionBtnStyle}>
+            <button type="button" onClick={() => setIsAlertsDrawerOpen(true)} style={headerActionBtnStyle}>
               <span>Triage All Alerts</span>
               <ArrowRight size={12} />
             </button>
@@ -624,29 +634,31 @@ export const OperationsAdminDashboard: React.FC = () => {
                           >
                             Acknowledge
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setAlertActionError(null);
-                              setAlertToResolve(alert);
-                            }}
-                            style={{
-                              padding: '4px 10px',
-                              borderRadius: 'var(--radius-sm)',
-                              border: 'none',
-                              backgroundColor: 'var(--color-primary)',
-                              color: '#fff',
-                              fontSize: '11px',
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                            }}
-                          >
-                            <CheckCircle2 size={11} />
-                            <span>Resolve</span>
-                          </button>
+                          {(!isSupportAlert(alert) || canManageSupport) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAlertActionError(null);
+                                setAlertToResolve(alert);
+                              }}
+                              style={{
+                                padding: '4px 10px',
+                                borderRadius: 'var(--radius-sm)',
+                                border: 'none',
+                                backgroundColor: 'var(--color-primary)',
+                                color: '#fff',
+                                fontSize: '11px',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                              }}
+                            >
+                              <CheckCircle2 size={11} />
+                              <span>Resolve</span>
+                            </button>
+                          )}
                         </>
                       )}
                     </div>
@@ -674,7 +686,7 @@ export const OperationsAdminDashboard: React.FC = () => {
             {canViewBookings && (
               <button
                 type="button"
-                onClick={() => navigate('/bookings?status=REPLACEMENT_REQUESTED')}
+                onClick={() => navigate('/bookings?status=REPLACEMENT_REQUESTED&from=dashboard', { state: { fromDashboard: true } })}
                 style={headerActionBtnStyle}
               >
                 <span>Open Replacements</span>
@@ -711,7 +723,11 @@ export const OperationsAdminDashboard: React.FC = () => {
                   Open, escalated, and unassigned customer support tickets
                 </p>
               </div>
-              <button type="button" onClick={() => navigate('/support')} style={headerActionBtnStyle}>
+              <button
+                type="button"
+                onClick={() => navigate('/support?from=dashboard', { state: { fromDashboard: true } })}
+                style={headerActionBtnStyle}
+              >
                 <span>Open Support</span>
                 <ArrowRight size={12} />
               </button>

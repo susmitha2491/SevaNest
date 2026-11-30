@@ -27,9 +27,11 @@ import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
 import {
   ATTENDANCE_STATUS_OPTIONS,
   evaluateBookingAttendanceEligibility,
+  formatAttendanceTimestamp,
   formatBookingReference,
   generateIdempotencyKey,
   getTodayISTDate,
+  isDelayedCorrection,
 } from '../utils/attendanceHelpers';
 import {
   AttendanceDetailModal,
@@ -217,7 +219,9 @@ export const AttendanceLogsPage: React.FC = () => {
     return {
       totalRecorded: list.length,
       present: list.filter((e) => e.status === 'PRESENT').length,
+      late: list.filter((e) => e.status === 'LATE').length,
       absent: list.filter((e) => e.status === 'ABSENT').length,
+      leave: list.filter((e) => e.status === 'LEAVE').length,
       exceptions: list.filter((e) => e.status === 'EXCEPTION').length,
     };
   }, [overview, entriesInDateAndSearchScope]);
@@ -494,8 +498,8 @@ export const AttendanceLogsPage: React.FC = () => {
         </div>
       )}
 
-      {/* 2. Four Compact Summary Cards */}
-      <section aria-label="Attendance summary" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 'var(--space-3)' }}>
+      {/* 2. Comprehensive Status Summary Cards */}
+      <section aria-label="Attendance summary" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--space-3)' }}>
         {[
           {
             label: 'Total Recorded',
@@ -506,14 +510,26 @@ export const AttendanceLogsPage: React.FC = () => {
           {
             label: 'Present',
             value: summaryCounts ? summaryCounts.present : null,
-            subtitle: 'Confirmed attendance logs',
+            subtitle: 'Confirmed on-time attendance',
             accent: '#15803d',
+          },
+          {
+            label: 'Late',
+            value: summaryCounts ? summaryCounts.late : null,
+            subtitle: 'Late arrivals logged',
+            accent: '#d97706',
           },
           {
             label: 'Absent',
             value: summaryCounts ? summaryCounts.absent : null,
             subtitle: 'Recorded absences',
             accent: '#b91c1c',
+          },
+          {
+            label: 'Leave',
+            value: summaryCounts ? summaryCounts.leave : null,
+            subtitle: 'Approved leaves logged',
+            accent: '#4f46e5',
           },
           {
             label: 'Exceptions',
@@ -918,15 +934,35 @@ export const AttendanceLogsPage: React.FC = () => {
                           <StatusBadge status={entry.status} />
                         </td>
                         <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                          {entry.checkInTime ? formatDateTimeIST(entry.checkInTime) : 'Not captured'}
+                          {formatAttendanceTimestamp(entry.checkInTime)}
                         </td>
                         <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                          {entry.checkOutTime ? formatDateTimeIST(entry.checkOutTime) : 'Not captured'}
+                          {formatAttendanceTimestamp(entry.checkOutTime)}
                         </td>
                         <td style={{ padding: '10px 8px', fontSize: '11px', color: 'var(--color-text-secondary)' }}>
                           <div>{entry.updatedAt ? formatDateTimeIST(entry.updatedAt) : formatDateIST(entry.date)}</div>
                           {entry.markedByRole && (
                             <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>By: {entry.markedByRole}</div>
+                          )}
+                          {isDelayedCorrection(entry) && (
+                            <div style={{ marginTop: '3px' }}>
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '3px',
+                                  backgroundColor: '#fef3c7',
+                                  color: '#92400e',
+                                  fontSize: '10px',
+                                  fontWeight: 700,
+                                  padding: '1px 6px',
+                                  borderRadius: '4px',
+                                }}
+                                title="Audited correction with preserved modification history"
+                              >
+                                Audited Correction
+                              </span>
+                            </div>
                           )}
                         </td>
                         <td style={{ padding: '10px 14px 10px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}>

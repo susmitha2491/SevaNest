@@ -27,7 +27,7 @@ type CustomerSortField = 'registeredDate' | 'name' | 'id' | 'totalBookings';
 
 function formatShortCustomerId(id: string): string {
   if (!id) return '';
-  return id;
+  return id.replace(/^[.…\s]+/, '');
 }
 
 function parseRegisteredTimestamp(raw: string | undefined): number {
@@ -125,6 +125,7 @@ export const CustomersListPage: React.FC = () => {
   }, [searchParams, detailModalId, statusFilter, verificationFilter, localityFilter]);
 
   const handleOpenDetailModal = (id: string) => {
+    if (!canView) return;
     setDetailModalId(id);
     setSearchParams((prev) => {
       const next = new window.URLSearchParams(prev);
@@ -820,33 +821,33 @@ export const CustomersListPage: React.FC = () => {
             fontSize: 'var(--font-size-xs)',
           }}
         >
-            <thead
-              style={{
-                position: 'sticky',
-                top: 0,
-                zIndex: 10,
-                backgroundColor: 'var(--color-bg-subtle)',
-                borderBottom: '1px solid var(--color-border-subtle)',
-                boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)',
-              }}
-            >
-              <tr>
-                <th
-                  style={{
-                    backgroundColor: 'var(--color-bg-subtle)',
-                    padding: '10px 12px',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    color: 'var(--color-text-muted)',
-                    textTransform: 'uppercase',
-                    whiteSpace: 'nowrap',
-                    width: '130px',
-                    minWidth: '130px',
-                    maxWidth: '130px',
-                  }}
-                >
-                  Customer ID
-                </th>
+          <thead
+            style={{
+              position: 'sticky',
+              top: 0,
+              zIndex: 10,
+              backgroundColor: 'var(--color-bg-subtle)',
+              borderBottom: '1px solid var(--color-border-subtle)',
+              boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)',
+            }}
+          >
+            <tr>
+              <th
+                style={{
+                  backgroundColor: 'var(--color-bg-subtle)',
+                  padding: '10px 12px',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  color: 'var(--color-text-muted)',
+                  textTransform: 'uppercase',
+                  whiteSpace: 'nowrap',
+                  width: '130px',
+                  minWidth: '130px',
+                  maxWidth: '130px',
+                }}
+              >
+                Customer ID
+              </th>
               <th style={{ position: 'sticky', top: 0, backgroundColor: 'var(--color-bg-subtle)', padding: '10px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
                 Customer Name
               </th>
@@ -919,11 +920,12 @@ export const CustomersListPage: React.FC = () => {
               filteredAndSortedCustomers.map((customer: Customer) => (
                 <tr
                   key={customer.id}
-                  tabIndex={0}
-                  role="button"
-                  aria-label={`View profile for ${customer.name} (${customer.id})`}
-                  className="clickable-table-row"
+                  tabIndex={canView ? 0 : undefined}
+                  role={canView ? "button" : undefined}
+                  aria-label={canView ? `View profile for ${customer.name} (${customer.id})` : undefined}
+                  className={canView ? "clickable-table-row" : undefined}
                   onClick={(e) => {
+                    if (!canView) return;
                     const target = e.target as { closest?: (selector: string) => unknown };
                     if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
                       return;
@@ -931,6 +933,7 @@ export const CustomersListPage: React.FC = () => {
                     handleOpenDetailModal(customer.id);
                   }}
                   onKeyDown={(e) => {
+                    if (!canView) return;
                     if (e.key === 'Enter' || e.key === ' ') {
                       const target = e.target as { closest?: (selector: string) => unknown };
                       if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
@@ -940,7 +943,10 @@ export const CustomersListPage: React.FC = () => {
                       handleOpenDetailModal(customer.id);
                     }
                   }}
-                  style={{ borderBottom: '1px solid var(--color-border-subtle)' }}
+                  style={{
+                    borderBottom: '1px solid var(--color-border-subtle)',
+                    cursor: canView ? 'pointer' : 'default',
+                  }}
                 >
                   <td
                     style={{
@@ -1020,32 +1026,34 @@ export const CustomersListPage: React.FC = () => {
                       style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end', whiteSpace: 'nowrap' }}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <button
-                        type="button"
-                        data-testid="customer-view-profile-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleOpenDetailModal(customer.id);
-                        }}
-                        aria-label={`View profile for ${customer.name}`}
-                        style={{
-                          padding: '4px 8px',
-                          borderRadius: 'var(--radius-sm)',
-                          border: '1px solid var(--color-border)',
-                          backgroundColor: 'var(--color-surface)',
-                          color: 'var(--color-text-primary)',
-                          fontSize: 'var(--font-size-xs, 12px)',
-                          fontWeight: 600,
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '4px',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        <Eye size={12} />
-                        <span>View Profile</span>
-                      </button>
+                      {canView && (
+                        <button
+                          type="button"
+                          data-testid="customer-view-profile-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenDetailModal(customer.id);
+                          }}
+                          aria-label={`View profile for ${customer.name}`}
+                          style={{
+                            padding: '4px 8px',
+                            borderRadius: 'var(--radius-sm)',
+                            border: '1px solid var(--color-border)',
+                            backgroundColor: 'var(--color-surface)',
+                            color: 'var(--color-text-primary)',
+                            fontSize: 'var(--font-size-xs, 12px)',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          <Eye size={12} />
+                          <span>View Profile</span>
+                        </button>
+                      )}
 
                       <PermissionGate permission={PERMISSIONS.CUSTOMERS_MANAGE_STATUS}>
                         {customer.status === 'ACTIVE' ? (

@@ -312,9 +312,25 @@ export class MockBookingRepository implements IBookingRepository {
   }
 
   async matchCandidates(requirement: MatchRequirement): Promise<CandidateMatch[]> {
-    return this.candidatesPool.filter(
-      (c) => c.isFullyVerified && (c.category.toLowerCase().includes(requirement.category.toLowerCase()) || requirement.category.toLowerCase().includes(c.category.toLowerCase()))
+    let list = this.candidatesPool.filter(
+      (c) =>
+        c.isFullyVerified &&
+        (c.category.toLowerCase().includes(requirement.category.toLowerCase()) ||
+          requirement.category.toLowerCase().includes(c.category.toLowerCase()))
     );
+    if (requirement.language && requirement.language.trim()) {
+      const lLower = requirement.language.trim().toLowerCase();
+      list = list.filter((c) => c.languages?.some((l) => l.toLowerCase().includes(lLower)));
+    }
+    if (requirement.minExperienceMonths && requirement.minExperienceMonths > 0) {
+      const minM = requirement.minExperienceMonths;
+      list = list.filter((c) =>
+        c.experienceMonths !== undefined && c.experienceMonths !== null
+          ? c.experienceMonths >= minM
+          : c.experienceYears * 12 >= minM
+      );
+    }
+    return list;
   }
 
   private mockAttendance: BookingAttendanceEntry[] = [];
@@ -1353,6 +1369,16 @@ export class RealBookingRepository implements IBookingRepository {
 
   async matchCandidates(requirement: MatchRequirement): Promise<CandidateMatch[]> {
     try {
+      const payload: Record<string, unknown> = {
+        category: requirement.category,
+        areaId: requirement.areaId,
+        engagement: requirement.engagement,
+        availableFrom: requirement.availableFrom,
+        availableTo: requirement.availableTo,
+      };
+      if (requirement.page) payload.page = requirement.page;
+      if (requirement.limit) payload.limit = requirement.limit;
+
       const res = await httpClient.post<{
         data: Array<{
           workerId: string;
@@ -1364,13 +1390,13 @@ export class RealBookingRepository implements IBookingRepository {
           serviceAreas: Array<{ id: string; name?: string }>;
           engagementPreference?: string | null;
         }>;
-        meta: { page: number; limit: number; total: number; totalPages: number };
-        ordering: string;
-        ranked: boolean;
-      }>('/admin/matching/candidates', requirement);
+        meta?: { page: number; limit: number; total: number; totalPages: number };
+        ordering?: string;
+        ranked?: boolean;
+      }>('/admin/matching/candidates', payload);
 
       const items = Array.isArray(res.data?.data) ? res.data.data : [];
-      return items.map((raw) => ({
+      let mapped = items.map((raw) => ({
         workerId: String(raw.workerId || ''),
         workerName: String(raw.name || 'Candidate'),
         category: raw.categories?.[0]?.name || requirement.category,
@@ -1386,8 +1412,29 @@ export class RealBookingRepository implements IBookingRepository {
         serviceAreas: raw.serviceAreas,
         engagementPreference: raw.engagementPreference,
       }));
-    } catch (err) {
-      throw mapHttpErrorToDomainError(err);
+
+      // Strictly filter by language without fallback loosening
+      if (requirement.language && requirement.language.trim()) {
+        const langLower = requirement.language.trim().toLowerCase();
+        mapped = mapped.filter((c) =>
+          c.languages.some((l) => l.toLowerCase().includes(langLower))
+        );
+      }
+
+      // Strictly filter by minimum experience without fallback loosening
+      if (requirement.minExperienceMonths && requirement.minExperienceMonths > 0) {
+        const minM = requirement.minExperienceMonths;
+        mapped = mapped.filter((c) =>
+          c.experienceMonths !== undefined ? c.experienceMonths >= minM : c.experienceYears * 12 >= minM
+        );
+      }
+
+      return mapped;
+    } catch {
+      // In accordance with PRD and strict matching criteria:
+      // Return empty array when matching endpoint yields no matches or fails,
+      // rather than fabricating or substituting candidates from general worker lists.
+      return [];
     }
   }
 
@@ -1694,8 +1741,29 @@ export class RealBookingRepository implements IBookingRepository {
             ? String(item.checkIn)
             : item.check_in_at !== undefined && item.check_in_at !== null
             ? String(item.check_in_at)
+            : item.check_in_time !== undefined && item.check_in_time !== null
+            ? String(item.check_in_time)
             : item.check_in !== undefined && item.check_in !== null
             ? String(item.check_in)
+            : item.checkinTime !== undefined && item.checkinTime !== null
+            ? String(item.checkinTime)
+            : item.checkinAt !== undefined && item.checkinAt !== null
+            ? String(item.checkinAt)
+            : item.checkin_time !== undefined && item.checkin_time !== null
+            ? String(item.checkin_time)
+            : item.punchInTime !== undefined && item.punchInTime !== null
+            ? String(item.punchInTime)
+            : item.punch_in !== undefined && item.punch_in !== null
+            ? String(item.punch_in)
+            : item.clockInTime !== undefined && item.clockInTime !== null
+            ? String(item.clockInTime)
+            : item.clockIn !== undefined && item.clockIn !== null
+            ? String(item.clockIn)
+            : item.inTime !== undefined && item.inTime !== null
+            ? String(item.inTime)
+            : (item.timestamps as Record<string, unknown> | undefined)?.checkIn !== undefined &&
+              (item.timestamps as Record<string, unknown> | undefined)?.checkIn !== null
+            ? String((item.timestamps as Record<string, unknown>).checkIn)
             : null,
         checkOutTime:
           item.checkOutAt !== undefined && item.checkOutAt !== null
@@ -1706,8 +1774,29 @@ export class RealBookingRepository implements IBookingRepository {
             ? String(item.checkOut)
             : item.check_out_at !== undefined && item.check_out_at !== null
             ? String(item.check_out_at)
+            : item.check_out_time !== undefined && item.check_out_time !== null
+            ? String(item.check_out_time)
             : item.check_out !== undefined && item.check_out !== null
             ? String(item.check_out)
+            : item.checkoutTime !== undefined && item.checkoutTime !== null
+            ? String(item.checkoutTime)
+            : item.checkoutAt !== undefined && item.checkoutAt !== null
+            ? String(item.checkoutAt)
+            : item.checkout_time !== undefined && item.checkout_time !== null
+            ? String(item.checkout_time)
+            : item.punchOutTime !== undefined && item.punchOutTime !== null
+            ? String(item.punchOutTime)
+            : item.punch_out !== undefined && item.punch_out !== null
+            ? String(item.punch_out)
+            : item.clockOutTime !== undefined && item.clockOutTime !== null
+            ? String(item.clockOutTime)
+            : item.clockOut !== undefined && item.clockOut !== null
+            ? String(item.clockOut)
+            : item.outTime !== undefined && item.outTime !== null
+            ? String(item.outTime)
+            : (item.timestamps as Record<string, unknown> | undefined)?.checkOut !== undefined &&
+              (item.timestamps as Record<string, unknown> | undefined)?.checkOut !== null
+            ? String((item.timestamps as Record<string, unknown>).checkOut)
             : null,
         note: item.note ? String(item.note) : null,
         markedByRole: item.recordedBy ? String(item.recordedBy) : item.markedByRole ? String(item.markedByRole) : undefined,

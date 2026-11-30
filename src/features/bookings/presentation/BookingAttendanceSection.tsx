@@ -8,6 +8,7 @@ import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/Loadin
 import { formatDateIST, formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import {
   ATTENDANCE_STATUS_OPTIONS,
+  formatAttendanceTimestamp,
   generateIdempotencyKey,
   getCurrentISTMonth,
   getTodayISTDate,
@@ -427,8 +428,8 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
                     <StatusBadge status={entry.status} />
                     {(entry.checkInTime || entry.checkOutTime) && (
                       <span style={{ fontSize: '11px', color: '#475569' }}>
-                        {entry.checkInTime ? formatDateTimeIST(entry.checkInTime) : '--'} –{' '}
-                        {entry.checkOutTime ? formatDateTimeIST(entry.checkOutTime) : '--'}
+                        {formatAttendanceTimestamp(entry.checkInTime)} –{' '}
+                        {formatAttendanceTimestamp(entry.checkOutTime)}
                       </span>
                     )}
                     {entry.markedByRole && (

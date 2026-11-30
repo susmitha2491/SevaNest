@@ -466,7 +466,11 @@ export class MockConfigurationRepository implements IConfigurationRepository {
 
   async getNotificationTemplates(channel?: string): Promise<NotificationTemplateItem[]> {
     if (channel && channel !== 'ALL') {
-      return this.notificationTemplates.filter((t) => t.channel === channel);
+      const chUpper = channel.toUpperCase();
+      return this.notificationTemplates.filter((t) => {
+        if (chUpper === 'FCM_PUSH') return t.channel === 'FCM_PUSH' || t.channel === 'PUSH';
+        return t.channel?.toUpperCase() === chUpper;
+      });
     }
     return JSON.parse(JSON.stringify(this.notificationTemplates));
   }
@@ -1113,7 +1117,7 @@ export class RealConfigurationRepository implements IConfigurationRepository {
         if (Array.isArray(rec.items)) items = rec.items;
         else if (Array.isArray(rec.data)) items = rec.data;
       }
-      return items.map((item, idx) => {
+      let mapped = items.map((item, idx) => {
         const t = item as Record<string, unknown>;
         return {
           id: String(t.id || `TMPL-${idx + 1}`),
@@ -1129,6 +1133,16 @@ export class RealConfigurationRepository implements IConfigurationRepository {
           status: (t.status === 'DRAFT' || t.isEnabled === false ? 'DRAFT' : 'ACTIVE') as NotificationTemplateItem['status'],
         };
       });
+
+      if (channel && channel !== 'ALL') {
+        const chUpper = channel.toUpperCase();
+        mapped = mapped.filter((t) => {
+          if (chUpper === 'FCM_PUSH') return t.channel === 'FCM_PUSH' || t.channel === 'PUSH';
+          return t.channel?.toUpperCase() === chUpper;
+        });
+      }
+
+      return mapped;
     } catch (err: unknown) {
       throw mapHttpErrorToDomainError(err);
     }

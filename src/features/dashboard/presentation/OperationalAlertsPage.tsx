@@ -31,8 +31,14 @@ export const OperationalAlertsPage: React.FC = () => {
   const canManageAlerts = Boolean(user && hasPermission(user.permissions, PERMISSIONS.ALERT_MANAGE));
   const canViewBookings = hasPermission(user?.permissions, PERMISSIONS.BOOKINGS_VIEW);
   const canViewSupport = hasPermission(user?.permissions, PERMISSIONS.SUPPORT_VIEW);
+  const canManageSupport = Boolean(user && hasPermission(user.permissions, PERMISSIONS.SUPPORT_MANAGE));
   const canViewWorkers = hasPermission(user?.permissions, PERMISSIONS.WORKER_VIEW);
   const canViewPayments = hasPermission(user?.permissions, PERMISSIONS.PAYMENTS_VIEW);
+
+  const isSupportAlert = (item: OperationalAlertItem) =>
+    item.type === 'SUPPORT_SLA_BREACH' ||
+    Boolean(item.type?.startsWith('SUPPORT_')) ||
+    Boolean(item.entityType?.toLowerCase().includes('ticket'));
 
   const [statusFilter, setStatusFilter] = useState<'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED' | 'ALL'>('OPEN');
   const [severityFilter, setSeverityFilter] = useState<'ALL' | 'CRITICAL' | 'WARNING' | 'INFO'>('ALL');
@@ -78,6 +84,10 @@ export const OperationalAlertsPage: React.FC = () => {
 
   const resolveMutation = useMutation({
     mutationFn: async ({ alertId, note }: { alertId: string; note: string }) => {
+      const target = alertToResolve;
+      if (target && isSupportAlert(target) && !canManageSupport) {
+        throw new Error('Support ticket alert resolution is restricted to authorized Support Admin / Executive roles (support.manage).');
+      }
       if (!dashboardRepository.resolveAlert) return;
       await dashboardRepository.resolveAlert(alertId, note);
     },
@@ -485,7 +495,7 @@ export const OperationalAlertsPage: React.FC = () => {
                       </button>
                     )}
 
-                    {canManageAlerts && alert.status !== 'RESOLVED' && (
+                    {canManageAlerts && alert.status !== 'RESOLVED' && (!isSupportAlert(alert) || canManageSupport) && (
                       <button
                         type="button"
                         onClick={() => {

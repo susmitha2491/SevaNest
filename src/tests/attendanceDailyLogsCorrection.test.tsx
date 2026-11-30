@@ -180,14 +180,14 @@ describe('Attendance & Daily Logs — Redesigned Attendance-First View & Backend
     expect(screen.getAllByText('Ananya Rao').length).toBeGreaterThan(0);
     expect(screen.getByText('Vikram Singh')).toBeInTheDocument();
 
-    // 4 compact summary cards only (Total Recorded = 2, Present = 1, Absent = 0, Exceptions = 1)
+    // 6 comprehensive summary cards (Total Recorded = 2, Present = 1, Late = 0, Absent = 0, Leave = 0, Exceptions = 1)
     const summarySection = screen.getByRole('region', { name: /Attendance summary/i });
     expect(within(summarySection).getByText('Total Recorded')).toBeInTheDocument();
     expect(within(summarySection).getByText('Present')).toBeInTheDocument();
+    expect(within(summarySection).getByText('Late')).toBeInTheDocument();
     expect(within(summarySection).getByText('Absent')).toBeInTheDocument();
+    expect(within(summarySection).getByText('Leave')).toBeInTheDocument();
     expect(within(summarySection).getByText('Exceptions')).toBeInTheDocument();
-    expect(within(summarySection).queryByText('Late')).not.toBeInTheDocument();
-    expect(within(summarySection).queryByText('Leave')).not.toBeInTheDocument();
     expect(within(summarySection).getByText('2')).toBeInTheDocument();
 
     // Ineligible CONFIRMED booking (Rohan Mehta) NEVER renders a contextual Record Attendance row
@@ -331,9 +331,9 @@ describe('Attendance & Daily Logs — Redesigned Attendance-First View & Backend
     expect(await screen.findByRole('alert')).toHaveTextContent(/Failed to fetch attendance for 2 bookings/i);
     expect(screen.getByText(/Page 1 of 2/i)).toBeInTheDocument();
 
-    // Summary shows "—" rather than misleading incomplete totals
+    // Summary shows "—" rather than misleading incomplete totals across all 6 cards
     const summarySection = screen.getByRole('region', { name: /Attendance summary/i });
-    expect(within(summarySection).getAllByText('—')).toHaveLength(4);
+    expect(within(summarySection).getAllByText('—')).toHaveLength(6);
 
     await user.click(screen.getByRole('button', { name: /Next page/i }));
     expect(await screen.findByText(/Page 2 of 2/i)).toBeInTheDocument();

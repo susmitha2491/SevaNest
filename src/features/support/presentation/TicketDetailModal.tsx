@@ -15,6 +15,7 @@ import {
   Send,
   Loader2,
   Calendar,
+  Eye,
   MessageSquare,
 } from 'lucide-react';
 import { SupportTicketDetail, SupportMessage } from '../domain/types';
@@ -59,6 +60,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
   const navigationContext = useContext(UNSAFE_NavigationContext);
   const user = useAuthStore((s) => s.user);
   const canManage = hasPermission(user?.permissions, PERMISSIONS.SUPPORT_MANAGE);
+  const canViewSupport = hasPermission(user?.permissions, PERMISSIONS.SUPPORT_VIEW) || canManage;
   const canViewBookings = hasPermission(user?.permissions, PERMISSIONS.BOOKINGS_VIEW);
 
   const [messageText, setMessageText] = useState('');
@@ -216,8 +218,8 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
       }
       return list;
     },
-    enabled: isOpen && Boolean(ticket?.id),
-    refetchInterval: isOpen ? 6000 : false,
+    enabled: isOpen && Boolean(ticket?.id) && canViewSupport,
+    refetchInterval: isOpen && canManage ? 6000 : false,
   });
 
   // Auto-scroll to bottom of conversation
@@ -236,7 +238,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
   // Send Message / Add Internal Note Mutation
   const sendMutation = useMutation({
     mutationFn: async ({ text, internal }: { text: string; internal: boolean }) => {
-      if (!ticket || !text.trim()) return;
+      if (!ticket || !text.trim() || !canManage) return;
       return await supportRepository.sendTicketMessage(ticket.id, text.trim(), internal);
     },
     onSuccess: () => {
@@ -261,7 +263,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
   // Priority Change Mutation
   const priorityMutation = useMutation({
     mutationFn: async (newPriority: 'LOW' | 'MEDIUM' | 'HIGH') => {
-      if (!ticket) return;
+      if (!ticket || !canManage) return;
       await supportRepository.setPriority(ticket.id, newPriority, ticket.etag);
     },
     onSuccess: () => {
@@ -333,7 +335,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
 
   const handleSendMessage = () => {
     const trimmed = messageText.trim();
-    if (!trimmed || sendMutation.isPending || isClosed) return;
+    if (!trimmed || sendMutation.isPending || isClosed || !canManage) return;
     sendMutation.mutate({ text: trimmed, internal: isInternalNote });
   };
 
@@ -474,6 +476,21 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
                   >
                     #{ticket.id}
                   </span>
+
+                  {!canManage && (
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        padding: '1px 8px',
+                        borderRadius: '4px',
+                        backgroundColor: '#f1f5f9',
+                        color: '#475569',
+                        fontWeight: 600,
+                      }}
+                    >
+                      Read-Only Inspection
+                    </span>
+                  )}
                 </div>
 
                 <div
@@ -1055,19 +1072,45 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
               </button>
             </div>
           ) : !canManage ? (
-            /* Read-Only Access Notice */
+            /* Read-Only Inspection Notice */
             <div
               style={{
                 padding: '14px 16px',
                 borderRadius: '10px',
                 backgroundColor: '#f8fafc',
                 border: '1px dashed var(--color-border, #cbd5e1)',
-                textAlign: 'center',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '12px',
                 color: 'var(--color-text-secondary, #64748b)',
                 fontSize: '13px',
               }}
             >
-              You do not have permission to send messages or add notes to this ticket.
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '1 1 auto' }}>
+                <Eye size={16} color="var(--color-primary, #0f766e)" />
+                <span>
+                  <strong>Read-Only Inspection Mode:</strong> You are viewing this support grievance in read-only mode. Interactive replies, note additions, and ticket resolutions are restricted to Support Executives (support.manage).
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                style={{
+                  padding: '5px 12px',
+                  borderRadius: '6px',
+                  border: '1px solid #cbd5e1',
+                  backgroundColor: '#ffffff',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  color: 'var(--color-text-primary, #0f172a)',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                Close Inspection
+              </button>
             </div>
           ) : (
             /* Active Message Composer */

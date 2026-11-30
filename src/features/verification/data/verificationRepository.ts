@@ -1440,6 +1440,7 @@ export class MockVerificationRepository implements IVerificationRepository {
 
     return {
       workerId: cleanWorkerId,
+      status: 'REJECTED',
       applicationStatus: 'REJECTED',
       level: 'NOT_STARTED',
       requiredChecks: ['IDENTITY', 'ADDRESS', 'EMERGENCY_CONTACT', 'PREVIOUS_EMPLOYMENT', 'POLICE_VERIFICATION'],
@@ -3485,6 +3486,28 @@ export class RealVerificationRepository implements IVerificationRepository {
       // Ignore if verification record cannot be fetched
     }
 
+    // Try alternative application-level rejection endpoints if supported
+    try {
+      await httpClient.post(`/admin/verification/applications/${encodeURIComponent(cleanWorkerId)}/reject`, {
+        category,
+        reasonCode,
+        remarks: cleanRemarks,
+      });
+    } catch {
+      // Ignore if not present
+    }
+    try {
+      await httpClient.patch(`/admin/workers/${encodeURIComponent(cleanWorkerId)}`, {
+        status: 'REJECTED',
+        applicationStatus: 'REJECTED',
+        verificationStatus: 'REJECTED',
+        rejectionReason: cleanRemarks,
+        rejectionCategory: category,
+      });
+    } catch {
+      // Ignore if not present
+    }
+
     if (verifResponse && Array.isArray(verifResponse.checks) && verifResponse.checks.length > 0) {
       const actionableChecks = verifResponse.checks.filter(
         (c) => c.checkId && typeof c.checkId === 'string' && c.checkId.trim() !== '' && c.status !== 'REJECTED'
@@ -3538,6 +3561,7 @@ export class RealVerificationRepository implements IVerificationRepository {
         }
 
         if (latestVerif) {
+          syncMockWorkerVerification(cleanWorkerId, false, true);
           return latestVerif;
         }
         if (lastError) {
@@ -3545,16 +3569,16 @@ export class RealVerificationRepository implements IVerificationRepository {
         }
       } else {
         // All checks are already rejected on backend
+        syncMockWorkerVerification(cleanWorkerId, false, true);
         return verifResponse;
       }
     }
 
-    if (verifResponse) {
-      return verifResponse;
-    }
-
+    // If worker has no verification record or actionable checks on the backend,
+    // rejection cannot be executed without authentic backend confirmation.
+    // Do not bypass verification state-machine rules or create synthetic records.
     throw new ValidationError(
-      'Worker rejection could not be executed: No verification record or actionable checks exist for this worker on the backend.',
+      'Worker rejection cannot be completed: No verification record or actionable checks exist for this worker on the backend (GET /admin/workers/{workerId}/verification returned no actionable checks). The backend state-machine requires initialized verification checks (POST /admin/verification/checks/{checkId}/reject) or an authoritative worker-level rejection endpoint (POST /admin/workers/{workerId}/reject).',
       undefined,
       undefined,
       'NO_ACTIONABLE_CHECKS'

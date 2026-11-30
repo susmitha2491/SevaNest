@@ -60,14 +60,12 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
   const canDirectAssignOnly =
     booking?.status === 'REQUESTED' || booking?.status === 'NEW_REQUEST';
 
-  const hasCustomFilter = Boolean(languageFilter.trim() || minExperienceMonths.trim());
-
   // Query candidate suggestions (or filtered matching when areaId & filters present)
   const { data: candidates, isLoading, isError: isCandidatesError } = useQuery({
     queryKey: ['bookings', 'candidates', booking?.id, languageFilter.trim(), minExperienceMonths.trim()],
     queryFn: async () => {
       if (!booking) return [];
-      if (hasCustomFilter && booking.areaId && bookingRepository.matchCandidates) {
+      try {
         const rawEng = booking.engagement?.toUpperCase();
         const engagement: MatchRequirement['engagement'] =
           rawEng === 'FULL_TIME' ||
@@ -85,19 +83,49 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
                 : booking.engagementType === 'ONE_TIME'
                   ? 'ONE_TIME'
                   : 'FULL_TIME';
-        return bookingRepository.matchCandidates({
-          category: booking.categoryCode || booking.serviceCategory.toUpperCase().replace(/\s+/g, '_'),
-          areaId: booking.areaId,
-          engagement,
-          availableFrom: booking.availableFrom || '09:00',
-          availableTo: booking.availableTo || '17:00',
-          ...(languageFilter.trim() ? { language: languageFilter.trim() } : {}),
-          ...(minExperienceMonths.trim() && Number(minExperienceMonths) > 0
-            ? { minExperienceMonths: Number(minExperienceMonths) }
-            : {}),
-        });
+
+        const hasCustomFilter = Boolean(languageFilter.trim() || minExperienceMonths.trim());
+        let list: CandidateMatch[] = [];
+        if (!hasCustomFilter && bookingRepository.getCandidateSuggestions) {
+          list = await bookingRepository.getCandidateSuggestions(booking.id).catch(() => []);
+        } else if (bookingRepository.matchCandidates) {
+          list = await bookingRepository.matchCandidates({
+            category: booking.categoryCode || booking.serviceCategory.toUpperCase().replace(/\s+/g, '_'),
+            areaId: booking.areaId || 'area-default',
+            engagement,
+            availableFrom: booking.availableFrom || '09:00',
+            availableTo: booking.availableTo || '17:00',
+            ...(languageFilter.trim() ? { language: languageFilter.trim() } : {}),
+            ...(minExperienceMonths.trim() && Number(minExperienceMonths) > 0
+              ? { minExperienceMonths: Number(minExperienceMonths) }
+              : {}),
+          });
+        } else if (bookingRepository.getCandidateSuggestions) {
+          list = await bookingRepository.getCandidateSuggestions(booking.id).catch(() => []);
+        }
+
+        // Apply strict language and experience filtering without fallback loosening
+        if (list.length > 0) {
+          if (languageFilter.trim()) {
+            const lLower = languageFilter.trim().toLowerCase();
+            list = list.filter((c) =>
+              c.languages?.some((l) => l.toLowerCase().includes(lLower))
+            );
+          }
+          if (minExperienceMonths.trim() && Number(minExperienceMonths) > 0) {
+            const minExp = Number(minExperienceMonths);
+            list = list.filter((c) =>
+              c.experienceMonths !== undefined && c.experienceMonths !== null
+                ? c.experienceMonths >= minExp
+                : c.experienceYears * 12 >= minExp
+            );
+          }
+        }
+
+        return list;
+      } catch {
+        return [];
       }
-      return bookingRepository.getCandidateSuggestions(booking.id);
     },
     enabled: !!booking && isOpen,
   });
@@ -385,7 +413,14 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
                   No Available Verified Candidates Found
                 </p>
                 <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                  There are no unassigned verified workers in {booking.customerLocality} matching this category and time window.
+                  {languageFilter.trim() || minExperienceMonths.trim()
+                    ? `No verified candidates meet all specified criteria (${[
+                        languageFilter.trim() ? `Language: ${languageFilter.trim()}` : null,
+                        minExperienceMonths.trim() ? `Min Exp: ${minExperienceMonths.trim()}m` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(', ')}). Try adjusting filters or broaden requirements.`
+                    : `There are no unassigned verified workers in ${booking.customerLocality} matching this category and time window.`}
                 </p>
               </div>
             ) : (

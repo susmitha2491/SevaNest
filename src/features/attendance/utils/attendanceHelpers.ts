@@ -1,4 +1,5 @@
-import { BackendAttendanceStatus, BookingDetail } from '../../bookings/domain/types';
+import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
+import { BackendAttendanceStatus, BookingAttendanceEntry, BookingDetail } from '../../bookings/domain/types';
 
 export const ATTENDANCE_STATUS_OPTIONS: Array<{ value: BackendAttendanceStatus; label: string }> = [
   { value: 'PRESENT', label: 'Present' },
@@ -136,4 +137,70 @@ export function generateIdempotencyKey(): string {
   }
   return `idem_att_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
+
+/**
+ * Formats check-in and check-out timestamps cleanly.
+ * Handles ISO timestamps, milliseconds, time-only strings ('09:00:00', '09:00', '18:30'),
+ * and already formatted strings ('09:00 AM'). Returns 'Not captured' for missing values.
+ */
+export function formatAttendanceTimestamp(
+  val: string | number | Date | null | undefined
+): string {
+  if (val === undefined || val === null) return 'Not captured';
+
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed || trimmed === '—' || trimmed === '--' || trimmed === 'null' || trimmed === 'undefined') {
+      return 'Not captured';
+    }
+
+    // Already 12-hour formatted time (e.g. "09:30 AM", "9:30 AM", "09:30:00 PM")
+    if (/^\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)$/i.test(trimmed)) {
+      return trimmed.toUpperCase();
+    }
+
+    // Time-only string (e.g. "09:30", "09:30:00", "09:30:00.000", "9:30")
+    const timeMatch = /^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?$/.exec(trimmed);
+    if (timeMatch) {
+      let hours = parseInt(timeMatch[1], 10);
+      const minutes = timeMatch[2];
+      const ampm = hours >= 12 ? 'PM' : 'AM';
+      hours = hours % 12;
+      hours = hours ? hours : 12;
+      const formattedHours = hours < 10 ? `0${hours}` : `${hours}`;
+      return `${formattedHours}:${minutes} ${ampm}`;
+    }
+
+    // ISO timestamp or standard date-time string
+    const formatted = formatDateTimeIST(trimmed);
+    if (formatted && formatted !== '—') {
+      return formatted;
+    }
+
+    return trimmed;
+  }
+
+  const formatted = formatDateTimeIST(val);
+  return formatted && formatted !== '—' ? formatted : 'Not captured';
+}
+
+/**
+ * Checks whether an attendance entry represents an audited historical correction.
+ * An entry is identified as an audited correction when it contains audit history
+ * or when its updatedAt timestamp indicates a modification after initial creation.
+ * Note: Arbitrary time-window cutoffs (e.g. 7 days) are not imposed without product authorization.
+ */
+export function isDelayedCorrection(
+  entry?: Pick<BookingAttendanceEntry, 'date' | 'createdAt' | 'updatedAt' | 'history'> | null
+): boolean {
+  if (!entry) return false;
+  // 1. Explicit audit modification history exists
+  if (Array.isArray(entry.history) && entry.history.length > 0) return true;
+  // 2. Updated timestamp differs from original creation timestamp
+  if (entry.createdAt && entry.updatedAt && entry.createdAt !== entry.updatedAt) {
+    return true;
+  }
+  return false;
+}
+
 

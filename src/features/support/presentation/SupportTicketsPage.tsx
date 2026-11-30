@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { useSearchParams, useLocation } from 'react-router-dom';
+import { useSearchParams, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import {
   ArrowUpRight,
@@ -42,9 +42,11 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
   viewMode: propViewMode,
   defaultStatus: propDefaultStatus,
 }) => {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const handledTicketIdRef = React.useRef<string | null>(null);
   const location = useLocation();
+  const isFromDashboard = Boolean(location.state?.fromDashboard || searchParams.get('from') === 'dashboard');
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
 
@@ -411,6 +413,32 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+      {isFromDashboard && (
+        <button
+          type="button"
+          onClick={() => navigate('/dashboard')}
+          style={{
+            alignSelf: 'flex-start',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: '5px 12px',
+            borderRadius: 'var(--radius-md)',
+            backgroundColor: 'var(--color-bg-surface, #ffffff)',
+            border: '1px solid var(--color-border, #cbd5e1)',
+            color: 'var(--color-text-secondary, #475569)',
+            fontSize: 'var(--font-size-xs, 12px)',
+            fontWeight: 600,
+            cursor: 'pointer',
+            boxShadow: 'var(--shadow-sm, 0 1px 2px 0 rgba(0, 0, 0, 0.05))',
+          }}
+          aria-label="Back to Dashboard"
+        >
+          <ChevronLeft size={14} />
+          <span>Back to Dashboard</span>
+        </button>
+      )}
+
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 'var(--space-4)' }}>
         <div>
