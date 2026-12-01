@@ -424,3 +424,93 @@ export function getNextActionDescription(dossier?: QueueDossierSummary | null): 
 
   return 'Pending Final Approval';
 }
+
+export type WorkerRejectionAvailabilityStatus =
+  | 'READY'
+  | 'LOADING'
+  | 'LOAD_ERROR'
+  | 'NO_RECORD'
+  | 'NO_CHECKS'
+  | 'NO_ACTIONABLE_CHECKS';
+
+export interface WorkerRejectionAvailability {
+  status: WorkerRejectionAvailabilityStatus;
+  message: string | null;
+}
+
+export const WORKER_REJECTION_NO_CHECKS_MESSAGE =
+  'Worker rejection could not be completed because no actionable verification checks are available. Please contact the verification team or system administrator.';
+
+/**
+ * Evaluates whether a worker's verification dossier has actionable checks for check-level rejection
+ * fallback, distinguishing loading, retrieval failure, missing record, empty checks, and non-actionable checks.
+ * Does not block submission because an authoritative worker-level endpoint may not require checks.
+ */
+export function evaluateWorkerRejectionAvailability(params: {
+  canFetchDossier?: boolean;
+  isLoading?: boolean;
+  isError?: boolean;
+  dossier?: { checks?: Record<string, VerificationCheck> } | null;
+}): WorkerRejectionAvailability {
+  const { canFetchDossier = true, isLoading = false, isError = false, dossier } = params;
+  if (!canFetchDossier) {
+    return { status: 'READY', message: null };
+  }
+  if (isLoading) {
+    return {
+      status: 'LOADING',
+      message: 'Checking worker verification status. If no actionable checks exist, rejection may require backend support.',
+    };
+  }
+  if (isError) {
+    return {
+      status: 'LOAD_ERROR',
+      message: 'Could not verify existing verification checks due to a retrieval error. Submitting will still attempt authoritative backend rejection.',
+    };
+  }
+  if (!dossier) {
+    return {
+      status: 'NO_RECORD',
+      message: 'No verification record was found for this worker. Rejection may not be completed until a verification record exists or worker-level rejection is supported.',
+    };
+  }
+
+  const checksList = Object.values(dossier.checks || {});
+  if (checksList.length === 0) {
+    return {
+      status: 'NO_CHECKS',
+      message: 'No verification checks exist for this worker yet. Rejection may not be completed until verification checks are initialized or worker-level rejection is supported.',
+    };
+  }
+
+  const hasActionableCheck = checksList.some((c) => {
+    const checkId = typeof c?.id === 'string' ? c.id.trim() : '';
+    const status = String(c?.status || '').toUpperCase();
+    return Boolean(checkId) && status !== 'REJECTED' && status !== 'NOT_SUBMITTED';
+  });
+
+  if (!hasActionableCheck) {
+    return {
+      status: 'NO_ACTIONABLE_CHECKS',
+      message: 'No actionable verification checks are available for this worker (checks are unsubmitted, missing IDs, or already rejected). Rejection may not be completed without worker-level backend support.',
+    };
+  }
+
+  return { status: 'READY', message: null };
+}
+
+/**
+ * Formats worker rejection errors into clear user-facing guidance while preserving specific backend messages.
+ */
+export function formatWorkerRejectionError(err: unknown): string {
+  const code = (err as { errorCode?: string })?.errorCode;
+  const rawMessage = err instanceof Error ? err.message : '';
+  if (
+    code === 'NO_ACTIONABLE_CHECKS' ||
+    rawMessage.includes('NO_ACTIONABLE_CHECKS') ||
+    /No verification record or actionable checks exist/i.test(rawMessage)
+  ) {
+    return WORKER_REJECTION_NO_CHECKS_MESSAGE;
+  }
+  return rawMessage || 'Failed to reject worker.';
+}

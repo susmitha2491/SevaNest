@@ -163,8 +163,8 @@ export const AppShell: React.FC = () => {
                 src="/SevaNest_logo-removebg-preview.png"
                 alt="SevaNest logo"
                 style={{
-                  height: '38px',
-                  maxWidth: '165px',
+                  height: '56px',
+                  maxWidth: '170px',
                   width: 'auto',
                   objectFit: 'contain',
                   display: 'block',
@@ -589,8 +589,8 @@ export const AppShell: React.FC = () => {
                 src="/SevaNest_logo-removebg-preview.png"
                 alt="SevaNest logo"
                 style={{
-                  height: '34px',
-                  maxWidth: '150px',
+                  height: '48px',
+                  maxWidth: '160px',
                   width: 'auto',
                   objectFit: 'contain',
                   display: 'block',

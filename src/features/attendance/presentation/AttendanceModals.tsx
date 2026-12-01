@@ -15,6 +15,7 @@ import {
   formatAttendanceTimestamp,
   formatBookingReference,
   formatRecordedBy,
+  getAttendanceUpdateDelayDays,
   getTodayISTDate,
   hasAuditedCorrection,
   validateRecordAttendanceInput,
@@ -283,6 +284,15 @@ export const AttendanceDetailModal: React.FC<AttendanceDetailModalProps> = ({
               <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', marginTop: '2px' }}>
                 {entry.updatedAt ? formatDateTimeIST(entry.updatedAt) : formatDateIST(entry.date)}
               </div>
+              {(() => {
+                const delayDays = getAttendanceUpdateDelayDays(entry);
+                if (delayDays === null) return null;
+                return (
+                  <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
+                    Updated {delayDays} {delayDays === 1 ? 'day' : 'days'} after service date
+                  </div>
+                );
+              })()}
             </div>
           </div>
 

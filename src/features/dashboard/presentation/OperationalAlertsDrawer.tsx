@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { dashboardRepository } from '../data/dashboardRepository';
 import { OperationalAlertItem } from '../domain/types';
+import { canResolveOperationalAlert, getResolveAlertDeniedMessage } from '../utils/alertPermissions';
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import { ConfirmDialog } from '../../../shared/components/ConfirmDialog/ConfirmDialog';
@@ -35,16 +36,10 @@ export const OperationalAlertsDrawer: React.FC<OperationalAlertsDrawerProps> = (
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
   const canManageAlerts = hasPermission(user?.permissions, PERMISSIONS.ALERT_MANAGE);
-  const canManageSupport = Boolean(user && hasPermission(user.permissions, PERMISSIONS.SUPPORT_MANAGE));
   const canViewBookings = hasPermission(user?.permissions, PERMISSIONS.BOOKINGS_VIEW);
   const canViewSupport = hasPermission(user?.permissions, PERMISSIONS.SUPPORT_VIEW);
   const canViewWorkers = hasPermission(user?.permissions, PERMISSIONS.WORKER_VIEW);
   const canViewPayments = hasPermission(user?.permissions, PERMISSIONS.PAYMENTS_VIEW);
-
-  const isSupportAlert = (item: OperationalAlertItem) =>
-    item.type === 'SUPPORT_SLA_BREACH' ||
-    Boolean(item.type?.startsWith('SUPPORT_')) ||
-    Boolean(item.entityType?.toLowerCase().includes('ticket'));
 
   const [statusFilter, setStatusFilter] = useState<'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED' | 'ALL'>('OPEN');
   const [severityFilter, setSeverityFilter] = useState<'ALL' | 'CRITICAL' | 'WARNING' | 'INFO'>('ALL');
@@ -91,8 +86,8 @@ export const OperationalAlertsDrawer: React.FC<OperationalAlertsDrawerProps> = (
   const resolveMutation = useMutation({
     mutationFn: async ({ alertId, note }: { alertId: string; note: string }) => {
       const target = alertToResolve;
-      if (target && isSupportAlert(target) && !canManageSupport) {
-        throw new Error('Support ticket alert resolution is restricted to authorized Support Admin / Executive roles (support.manage).');
+      if (!canResolveOperationalAlert(user?.permissions, target)) {
+        throw new Error(getResolveAlertDeniedMessage(target));
       }
       if (!dashboardRepository.resolveAlert) return;
       await dashboardRepository.resolveAlert(alertId, note);
@@ -445,7 +440,7 @@ export const OperationalAlertsDrawer: React.FC<OperationalAlertsDrawerProps> = (
                         </button>
                       )}
 
-                      {canManageAlerts && alert.status !== 'RESOLVED' && (!isSupportAlert(alert) || canManageSupport) && (
+                      {canResolveOperationalAlert(user?.permissions, alert) && (
                         <button
                           type="button"
                           onClick={() => {

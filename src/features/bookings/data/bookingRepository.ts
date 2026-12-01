@@ -1371,11 +1371,13 @@ export class RealBookingRepository implements IBookingRepository {
     try {
       const payload: Record<string, unknown> = {
         category: requirement.category,
-        areaId: requirement.areaId,
         engagement: requirement.engagement,
         availableFrom: requirement.availableFrom,
         availableTo: requirement.availableTo,
       };
+      if (requirement.areaId && requirement.areaId !== 'area-default') {
+        payload.areaId = requirement.areaId;
+      }
       if (requirement.page) payload.page = requirement.page;
       if (requirement.limit) payload.limit = requirement.limit;
 
@@ -1430,17 +1432,14 @@ export class RealBookingRepository implements IBookingRepository {
       }
 
       return mapped;
-    } catch {
-      // In accordance with PRD and strict matching criteria:
-      // Return empty array when matching endpoint yields no matches or fails,
-      // rather than fabricating or substituting candidates from general worker lists.
-      return [];
+    } catch (err) {
+      throw mapHttpErrorToDomainError(err);
     }
   }
 
   async getCandidateSuggestions(bookingId: string): Promise<CandidateMatch[]> {
     try {
-      const booking = await this.getBookingById(bookingId).catch(() => null);
+      const booking = await this.getBookingById(bookingId);
       if (!booking) {
         return [];
       }
@@ -1510,18 +1509,13 @@ export class RealBookingRepository implements IBookingRepository {
         return [];
       }
 
-      try {
-        const matched = await this.matchCandidates({
-          category: booking.categoryCode || booking.serviceCategory.toUpperCase().replace(/\s+/g, '_'),
-          areaId: resolvedAreaId,
-          engagement,
-          availableFrom: booking.availableFrom || '09:00',
-          availableTo: booking.availableTo || '17:00',
-        });
-        return matched;
-      } catch {
-        return [];
-      }
+      return await this.matchCandidates({
+        category: booking.categoryCode || booking.serviceCategory.toUpperCase().replace(/\s+/g, '_'),
+        areaId: resolvedAreaId,
+        engagement,
+        availableFrom: booking.availableFrom || '09:00',
+        availableTo: booking.availableTo || '17:00',
+      });
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
     }

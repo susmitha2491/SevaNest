@@ -39,7 +39,11 @@ import {
   isTerminalRejectionCode,
 } from '../../verification/domain/types';
 import { ValidationError, ConcurrencyConflictError } from '../../../core/errors/DomainError';
-import { evaluateVerificationWorkflow } from '../../verification/domain/verificationWorkflow';
+import {
+  evaluateVerificationWorkflow,
+  evaluateWorkerRejectionAvailability,
+  formatWorkerRejectionError,
+} from '../../verification/domain/verificationWorkflow';
 import { formatDocumentVaultError } from '../../verification/domain/documentVaultErrorFormatter';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 
@@ -909,11 +913,11 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       setTimeout(() => setActionFeedback(null), 6000);
     },
     onError: (err: unknown) => {
-      const msg = err instanceof Error ? err.message : 'Failed to reject worker.';
+      const msg = formatWorkerRejectionError(err);
       setRejectWorkerError(msg);
       setActionFeedback({
         type: 'error',
-        message: `Worker rejection failed: ${msg}`,
+        message: msg,
       });
     },
   });
@@ -5606,6 +5610,33 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
               <strong>Worker ID:</strong> <span style={{ fontFamily: 'monospace' }}>{worker?.id || workerId}</span>
             </div>
           </div>
+
+          {(() => {
+            const availability = evaluateWorkerRejectionAvailability({
+              canFetchDossier,
+              isLoading: isDossierLoading,
+              isError: isDossierError,
+              dossier,
+            });
+            if (!availability.message) return null;
+            return (
+              <div
+                role="status"
+                data-testid="worker-rejection-availability-notice"
+                style={{
+                  padding: 'var(--space-3)',
+                  borderRadius: 'var(--radius-md)',
+                  backgroundColor: availability.status === 'LOADING' ? '#f8fafc' : '#fffbeb',
+                  border: `1px solid ${availability.status === 'LOADING' ? '#cbd5e1' : '#fde68a'}`,
+                  color: availability.status === 'LOADING' ? '#334155' : '#92400e',
+                  fontSize: 'var(--font-size-xs)',
+                  lineHeight: 1.4,
+                }}
+              >
+                {availability.message}
+              </div>
+            );
+          })()}
 
           <div>
             <label
