@@ -16,6 +16,7 @@ import {
   UpdateWorkerAvailabilityPayload,
 } from '../domain/types';
 import { httpClient } from '../../../core/api/httpClient';
+import { findRecordInPaginatedList } from '../../../core/api/entityResolution';
 import { formatPhoneNumber, getWorkerPhone, setWorkerPhone, setWorkerName, getWorkerLocality, setWorkerLocality, extractSearchMobileDigits, extractCanonicalMobileDigits, matchesPhoneDigits, fetchWorkerUnmaskedPhone, preloadWorkerPhones } from '../../../core/utils/phoneDirectory';
 import { env } from '../../../core/config/env';
 import { useAuthStore } from '../../../core/auth/authStore';
@@ -23,6 +24,116 @@ import { hasPermission, PERMISSIONS } from '../../../core/rbac/permissions';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
 import { DomainError, ValidationError, NotFoundError, ConcurrencyConflictError } from '../../../core/errors/DomainError';
 import { mapToBackendReasonCode } from '../../verification/data/verificationRepository';
+import { deriveWorkerLifecycleStatus } from '../../verification/domain/statusDerivation';
+import { fetchAllVerificationQueueChecks } from '../../verification/data/verificationQueueClient';
+
+async function enrichWorkersWithCanonicalStatus(workers: Worker[]): Promise<Worker[]> {
+  if (workers.length === 0) return workers;
+  const queueSnapshot = await fetchAllVerificationQueueChecks().catch(() => ({
+    rawChecks: [] as Record<string, unknown>[],
+    checksByWorkerId: new Map<string, Record<string, unknown>[]>(),
+    queueHasData: false,
+  }));
+
+  if (!queueSnapshot.queueHasData) {
+    return workers;
+  }
+
+  return workers.map((w) => {
+    const rawChecks = queueSnapshot.checksByWorkerId.get(w.id) || [];
+    const canonicalStatus = deriveWorkerLifecycleStatus({
+      rawChecks,
+      worker: {
+        verificationLevel: w.verificationLevel,
+        applicationStatus: w.applicationStatus,
+        signedOffAt: w.signedOffAt,
+        activatedAt: w.activatedAt,
+        isFullyVerified: w.isFullyVerified,
+      },
+      level: w.verificationLevel,
+      signedOffAt: w.signedOffAt,
+      activatedAt: w.activatedAt,
+      applicationStatus: w.applicationStatus,
+      isFullyVerified: w.isFullyVerified,
+      queueHasData: true,
+    });
+
+    const mappedVerifStatus: Worker['verificationStatus'] =
+      canonicalStatus === 'APPROVED'
+        ? 'VERIFIED'
+        : canonicalStatus === 'IN_REVIEW'
+          ? 'IN_REVIEW'
+          : canonicalStatus === 'RECHECK_DUE'
+            ? 'RECHECK_DUE'
+            : canonicalStatus === 'REJECTED'
+              ? 'REJECTED'
+              : canonicalStatus === 'PENDING_REVIEW'
+                ? 'PENDING'
+                : w.verificationStatus;
+
+    return {
+      ...w,
+      canonicalStatus,
+      verificationStatus: mappedVerifStatus,
+    };
+  });
+}
+
+function filterWorkersByVerificationStatus(
+  workers: Worker[],
+  vStatus: NonNullable<WorkerFilterCriteria['verificationStatus']>
+): Worker[] {
+  if (vStatus === 'ALL') return workers;
+  if (vStatus === 'VERIFIED') {
+    return workers.filter((w) =>
+      w.canonicalStatus
+        ? w.canonicalStatus === 'APPROVED' &&
+          w.matchingEligible === true &&
+          (w.status === 'ACTIVE' || w.status === 'VERIFIED')
+        : w.isFullyVerified === true &&
+          (w.status === 'ACTIVE' || w.status === 'VERIFIED') &&
+          w.matchingEligible === true &&
+          w.applicationStatus !== 'DRAFT' &&
+          w.applicationStatus !== 'UNDER_REVIEW' &&
+          w.applicationStatus !== 'SUBMITTED'
+    );
+  }
+  if (vStatus === 'PENDING') {
+    return workers.filter((w) =>
+      w.canonicalStatus
+        ? w.canonicalStatus === 'PENDING_REVIEW'
+        : w.verificationStatus === 'PENDING' &&
+          !w.isFullyVerified &&
+          w.verificationLevel !== 'IN_PROGRESS' &&
+          w.applicationStatus !== 'UNDER_REVIEW' &&
+          w.applicationStatus !== 'ACTION_REQUIRED'
+    );
+  }
+  if (vStatus === 'IN_REVIEW') {
+    return workers.filter((w) =>
+      w.canonicalStatus
+        ? w.canonicalStatus === 'IN_REVIEW'
+        : (w.verificationStatus === 'IN_REVIEW' ||
+            w.verificationLevel === 'IN_PROGRESS' ||
+            w.applicationStatus === 'UNDER_REVIEW' ||
+            w.applicationStatus === 'ACTION_REQUIRED') &&
+          !w.isFullyVerified
+    );
+  }
+  if (vStatus === 'REJECTED') {
+    return workers.filter((w) =>
+      w.canonicalStatus
+        ? w.canonicalStatus === 'REJECTED' || w.canonicalStatus === 'ACTION_REQUIRED'
+        : w.verificationStatus === 'REJECTED' || w.applicationStatus === 'REJECTED'
+    );
+  }
+  if (vStatus === 'RECHECK_DUE') {
+    return workers.filter((w) =>
+      w.canonicalStatus ? w.canonicalStatus === 'RECHECK_DUE' : w.verificationStatus === 'RECHECK_DUE'
+    );
+  }
+  return workers;
+}
 
 const MOCK_WORKERS: WorkerDetail[] = [
   {
@@ -1621,7 +1732,7 @@ export class RealWorkerRepository implements IWorkerRepository {
         verifiedParam = filter.verified;
       } else if (filter?.verificationStatus === 'VERIFIED') {
         verifiedParam = true;
-      } else if (filter?.verificationStatus && filter.verificationStatus !== 'ALL') {
+      } else if (filter?.verificationStatus === 'PENDING') {
         verifiedParam = false;
       }
 
@@ -1731,7 +1842,8 @@ export class RealWorkerRepository implements IWorkerRepository {
       }
 
       let verifiedIds = new Set<string>();
-      if (verifiedParam === undefined && !filter?.searchTerm) {
+      const isVerificationScoped = Boolean(filter?.verificationStatus && filter.verificationStatus !== 'ALL');
+      if (verifiedParam === undefined && !filter?.searchTerm && !isVerificationScoped) {
         try {
           const verifiedRes = await httpClient.get<{ items?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>(
             '/admin/workers',
@@ -1799,30 +1911,11 @@ export class RealWorkerRepository implements IWorkerRepository {
         : filteredResult.filter((w) => w.onboardingStatus !== 'DRAFT' && w.applicationStatus !== 'DRAFT');
 
       if (filter?.verificationStatus && filter.verificationStatus !== 'ALL') {
-        const vStatus = filter.verificationStatus;
-        if (vStatus === 'PENDING') {
-          return baseResult.filter(
-            (w) =>
-              w.verificationStatus === 'PENDING' &&
-              !w.isFullyVerified &&
-              w.verificationLevel !== 'IN_PROGRESS' &&
-              w.applicationStatus !== 'UNDER_REVIEW' &&
-              w.applicationStatus !== 'ACTION_REQUIRED'
-          );
-        } else if (vStatus === 'IN_REVIEW') {
-          return baseResult.filter(
-            (w) =>
-              (w.verificationStatus === 'IN_REVIEW' ||
-               w.verificationLevel === 'IN_PROGRESS' ||
-               w.applicationStatus === 'UNDER_REVIEW' ||
-               w.applicationStatus === 'ACTION_REQUIRED') &&
-              !w.isFullyVerified
-          );
-        } else if (vStatus === 'REJECTED') {
-          return baseResult.filter((w) => w.verificationStatus === 'REJECTED' || w.applicationStatus === 'REJECTED');
-        } else if (vStatus === 'RECHECK_DUE') {
-          return baseResult.filter((w) => w.verificationStatus === 'RECHECK_DUE');
-        }
+        const enrichedBase = await enrichWorkersWithCanonicalStatus(baseResult);
+        return filterWorkersByVerificationStatus(enrichedBase, filter.verificationStatus);
+      }
+      if (filter?.verificationStatus === 'ALL') {
+        return enrichWorkersWithCanonicalStatus(baseResult);
       }
       return baseResult;
     } catch (err) {
@@ -1857,7 +1950,7 @@ export class RealWorkerRepository implements IWorkerRepository {
         verifiedParam = filter.verified;
       } else if (filter?.verificationStatus === 'VERIFIED') {
         verifiedParam = true;
-      } else if (filter?.verificationStatus && filter.verificationStatus !== 'ALL') {
+      } else if (filter?.verificationStatus === 'PENDING') {
         verifiedParam = false;
       }
 
@@ -1912,9 +2005,11 @@ export class RealWorkerRepository implements IWorkerRepository {
       }
 
       const isVerifiedDirQuery = verifiedParam === true;
+      const isVerificationScopedFilter = Boolean(filter?.verificationStatus && filter.verificationStatus !== 'ALL');
+      const fetchFullList = isVerifiedDirQuery || isVerificationScopedFilter;
       const params: Record<string, unknown> = {
-        page: isVerifiedDirQuery ? 1 : page,
-        limit: isVerifiedDirQuery ? 100 : limit,
+        page: fetchFullList ? 1 : page,
+        limit: fetchFullList ? 100 : limit,
         verified: verifiedParam,
       };
 
@@ -2015,8 +2110,8 @@ export class RealWorkerRepository implements IWorkerRepository {
         }
       }
 
-      if (isVerifiedDirQuery && meta?.total && Number(meta.total) > list.length) {
-        // shortcut: pagination fetches up to full verified list for accurate client-side filtering and slicing, upgrade to backend-level status filtering when backend endpoint supports applicationStatus filtering on verified workers
+      if (fetchFullList && meta?.total && Number(meta.total) > list.length) {
+        // Fetch remaining worker pages so canonical status filtering never truncates at page 1.
         let nextPage = 2;
         while (list.length < Number(meta.total)) {
           const nextRes = await httpClient.get<{ items?: Array<Record<string, unknown>>; data?: unknown }>('/admin/workers', {
@@ -2048,7 +2143,7 @@ export class RealWorkerRepository implements IWorkerRepository {
       const hasMore = currentPage < totalPages && list.length > 0;
 
       let verifiedIds = new Set<string>();
-      if (verifiedParam === undefined && !trimmedSearch) {
+      if (verifiedParam === undefined && !trimmedSearch && !isVerificationScopedFilter) {
         try {
           const verifiedRes = await httpClient.get<{ items?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>(
             '/admin/workers',
@@ -2072,7 +2167,7 @@ export class RealWorkerRepository implements IWorkerRepository {
       }
 
       // Enrich any workers on the current page that don't have an unmasked phone cached yet
-      if (!isVerifiedDirQuery) {
+      if (!fetchFullList) {
         const uncachedWorkers = list.filter((item) => {
           const id = String(item.id || item.workerId || '');
           const phone = getWorkerPhone(id);
@@ -2144,31 +2239,47 @@ export class RealWorkerRepository implements IWorkerRepository {
         });
       }
 
-      if (isVerifiedDirQuery) {
+      if (filter?.status === 'BLACKLISTED' || (filter?.accountStatus as string) === 'BLACKLISTED') {
+        pageItems = pageItems.filter((w) => w.status === 'BLACKLISTED');
+      }
+      if (filter?.locality && filter.locality !== 'ALL' && !params.areaId) {
+        pageItems = pageItems.filter((w) => w.locality.toLowerCase().includes(filter.locality!.toLowerCase()));
+      }
+
+      if (filter?.verificationStatus !== undefined) {
+        pageItems = await enrichWorkersWithCanonicalStatus(pageItems);
+        if (filter.verificationStatus !== 'ALL') {
+          pageItems = filterWorkersByVerificationStatus(pageItems, filter.verificationStatus);
+        }
+      }
+
+      if (fetchFullList) {
         const eligibleTotal = pageItems.length;
         const startIndex = (page - 1) * limit;
         const pagedItems = pageItems.slice(startIndex, startIndex + limit);
-        const totalPages = Math.max(1, Math.ceil(eligibleTotal / limit));
-        const hasMore = page < totalPages;
+        const computedTotalPages = Math.max(1, Math.ceil(eligibleTotal / limit));
+        const computedHasMore = page < computedTotalPages;
 
-        const uncachedPaged = pagedItems.filter((w) => {
-          const id = w.id;
-          const phone = getWorkerPhone(id);
-          return id && (!phone || phone.includes('*'));
-        });
-        if (uncachedPaged.length > 0) {
-          const batchSize = 5;
-          for (let i = 0; i < uncachedPaged.length; i += batchSize) {
-            const batch = uncachedPaged.slice(i, i + batchSize);
-            await Promise.all(
-              batch.map(async (w) => {
-                try {
-                  await fetchWorkerUnmaskedPhone(w.id);
-                } catch {
-                  // Ignore individual failure
-                }
-              })
-            );
+        if (isVerifiedDirQuery) {
+          const uncachedPaged = pagedItems.filter((w) => {
+            const id = w.id;
+            const phone = getWorkerPhone(id);
+            return id && (!phone || phone.includes('*'));
+          });
+          if (uncachedPaged.length > 0) {
+            const batchSize = 5;
+            for (let i = 0; i < uncachedPaged.length; i += batchSize) {
+              const batch = uncachedPaged.slice(i, i + batchSize);
+              await Promise.all(
+                batch.map(async (w) => {
+                  try {
+                    await fetchWorkerUnmaskedPhone(w.id);
+                  } catch {
+                    // Ignore individual failure
+                  }
+                })
+              );
+            }
           }
         }
 
@@ -2177,46 +2288,14 @@ export class RealWorkerRepository implements IWorkerRepository {
           total: eligibleTotal,
           page,
           limit,
-          hasMore,
+          hasMore: computedHasMore,
         };
-      }
-      if (filter?.verificationStatus && filter.verificationStatus !== 'ALL') {
-        const vStatus = filter.verificationStatus;
-        if (vStatus === 'PENDING') {
-          pageItems = pageItems.filter(
-            (w) =>
-              w.verificationStatus === 'PENDING' &&
-              !w.isFullyVerified &&
-              w.verificationLevel !== 'IN_PROGRESS' &&
-              w.applicationStatus !== 'UNDER_REVIEW' &&
-              w.applicationStatus !== 'ACTION_REQUIRED'
-          );
-        } else if (vStatus === 'IN_REVIEW') {
-          pageItems = pageItems.filter(
-            (w) =>
-              (w.verificationStatus === 'IN_REVIEW' ||
-               w.verificationLevel === 'IN_PROGRESS' ||
-               w.applicationStatus === 'UNDER_REVIEW' ||
-               w.applicationStatus === 'ACTION_REQUIRED') &&
-              !w.isFullyVerified
-          );
-        } else if (vStatus === 'REJECTED') {
-          pageItems = pageItems.filter((w) => w.verificationStatus === 'REJECTED' || w.applicationStatus === 'REJECTED');
-        } else if (vStatus === 'RECHECK_DUE') {
-          pageItems = pageItems.filter((w) => w.verificationStatus === 'RECHECK_DUE');
-        }
-      }
-      if (filter?.status === 'BLACKLISTED' || (filter?.accountStatus as string) === 'BLACKLISTED') {
-        pageItems = pageItems.filter((w) => w.status === 'BLACKLISTED');
-      }
-      if (filter?.locality && filter.locality !== 'ALL' && !params.areaId) {
-        pageItems = pageItems.filter((w) => w.locality.toLowerCase().includes(filter.locality!.toLowerCase()));
       }
 
       const effectiveTotal =
-        filter?.status === 'BLACKLISTED' || (filter?.accountStatus as string) === 'BLACKLISTED' || (filter?.locality && !params.areaId) || (filter?.verificationStatus && filter.verificationStatus !== 'ALL')
+        filter?.status === 'BLACKLISTED' || (filter?.accountStatus as string) === 'BLACKLISTED' || (filter?.locality && !params.areaId)
           ? pageItems.length
-          : (verifiedParam === true ? (total > pageItems.length && list.length === total ? pageItems.length : total) : total);
+          : total;
 
       return {
         items: pageItems,
@@ -2245,18 +2324,10 @@ export class RealWorkerRepository implements IWorkerRepository {
         const status =
           (err as { statusCode?: number; response?: { status?: number } })?.response?.status ||
           (err as { statusCode?: number })?.statusCode;
-        // If 404, check if id is a userId that maps to an actual workerId
+        // If 404, check if id is a userId that maps to an actual workerId across paginated workers
         if (status === 404) {
           try {
-            const listRes = await httpClient.get<{ data?: Record<string, unknown>[] }>('/admin/workers', {
-              params: { limit: 100 },
-            });
-            const list = Array.isArray(listRes.data)
-              ? listRes.data
-              : Array.isArray(listRes.data?.data)
-              ? listRes.data.data
-              : [];
-            const match = list.find((w) => String(w.userId) === id || String(w.id) === id);
+            const match = await findRecordInPaginatedList('/admin/workers', id);
             if (match && match.id && String(match.id) !== id) {
               effectiveId = String(match.id);
               const retryRes = await httpClient.get<Record<string, unknown>>(

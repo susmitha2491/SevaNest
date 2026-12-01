@@ -1,4 +1,3 @@
-import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { BackendAttendanceStatus, BookingAttendanceEntry, BookingDetail } from '../../bookings/domain/types';
 
 export const ATTENDANCE_STATUS_OPTIONS: Array<{ value: BackendAttendanceStatus; label: string }> = [
@@ -139,7 +138,7 @@ export function generateIdempotencyKey(): string {
 }
 
 /**
- * Formats check-in and check-out timestamps cleanly.
+ * Formats check-in and check-out timestamps into Indian Standard Time (IST) in `hh:mm A` format.
  * Handles ISO timestamps, milliseconds, time-only strings ('09:00:00', '09:00', '18:30'),
  * and already formatted strings ('09:00 AM'). Returns 'Not captured' for missing values.
  */
@@ -171,36 +170,157 @@ export function formatAttendanceTimestamp(
       return `${formattedHours}:${minutes} ${ampm}`;
     }
 
-    // ISO timestamp or standard date-time string
-    const formatted = formatDateTimeIST(trimmed);
-    if (formatted && formatted !== '—') {
-      return formatted;
+    // ISO timestamp or standard date-time string: format in hh:mm A in Asia/Kolkata
+    const parsed = new Date(trimmed);
+    if (!isNaN(parsed.getTime())) {
+      return new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      })
+        .format(parsed)
+        .replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase());
     }
 
-    return trimmed;
+    return 'Not captured';
   }
 
-  const formatted = formatDateTimeIST(val);
-  return formatted && formatted !== '—' ? formatted : 'Not captured';
+  if (val instanceof Date || typeof val === 'number') {
+    const parsed = new Date(typeof val === 'number' && val < 10000000000 ? val * 1000 : val);
+    if (!isNaN(parsed.getTime())) {
+      return new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      })
+        .format(parsed)
+        .replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase());
+    }
+  }
+
+  return 'Not captured';
 }
 
 /**
  * Checks whether an attendance entry represents an audited historical correction.
- * An entry is identified as an audited correction when it contains audit history
- * or when its updatedAt timestamp indicates a modification after initial creation.
+ * A record is an audited correction ONLY when genuine correction history exists
+ * (e.g. status transition from a previous status, or a recorded correction reason).
+ * Initial creation entries (where previousStatus is null) are NOT corrections.
+ */
+export function hasAuditedCorrection(
+  entry?: Pick<BookingAttendanceEntry, 'history'> | null
+): boolean {
+  if (!entry || !Array.isArray(entry.history)) return false;
+  return entry.history.some(
+    (h) =>
+      (h.previousStatus !== null &&
+        h.previousStatus !== undefined &&
+        String(h.previousStatus).trim() !== '' &&
+        String(h.previousStatus).trim() !== 'null') ||
+      Boolean(h.reason && h.reason.trim())
+  );
+}
+
+/**
+ * Backward-compatible alias for hasAuditedCorrection.
  * Note: Arbitrary time-window cutoffs (e.g. 7 days) are not imposed without product authorization.
  */
 export function isDelayedCorrection(
   entry?: Pick<BookingAttendanceEntry, 'date' | 'createdAt' | 'updatedAt' | 'history'> | null
 ): boolean {
-  if (!entry) return false;
-  // 1. Explicit audit modification history exists
-  if (Array.isArray(entry.history) && entry.history.length > 0) return true;
-  // 2. Updated timestamp differs from original creation timestamp
-  if (entry.createdAt && entry.updatedAt && entry.createdAt !== entry.updatedAt) {
-    return true;
+  return hasAuditedCorrection(entry);
+}
+
+/**
+ * Maps the recordedBy role or actor from the backend into human-readable label:
+ * - WORKER -> 'Worker App'
+ * - ADMIN -> 'Operations Admin'
+ * - CUSTOMER -> 'Customer'
+ * - SYSTEM -> 'System'
+ * If omitted/null, falls back to audit history actorKind or 'Not captured'.
+ */
+export function formatRecordedBy(
+  entry?: Pick<BookingAttendanceEntry, 'markedByRole' | 'history'> | null
+): string {
+  if (!entry) return 'Not captured';
+
+  const role = String(entry.markedByRole || '').trim().toUpperCase();
+  if (role === 'WORKER') return 'Worker App';
+  if (role === 'ADMIN') return 'Operations Admin';
+  if (role === 'CUSTOMER') return 'Customer';
+  if (role === 'SYSTEM') return 'System';
+
+  if (Array.isArray(entry.history) && entry.history.length > 0) {
+    const firstActor = entry.history[0]?.actorKind?.toUpperCase();
+    if (firstActor === 'WORKER') return 'Worker App';
+    if (firstActor === 'ADMIN') return 'Operations Admin';
+    if (firstActor === 'CUSTOMER') return 'Customer';
+    if (firstActor === 'SYSTEM') return 'System';
   }
-  return false;
+
+  return 'Not captured';
+}
+
+/**
+ * Deduplicates attendance entries by unique record ID, or by bookingId + service date occurrence.
+ * Correctly distinguishes recurring booking occurrences across different service dates
+ * while eliminating genuine duplicate responses.
+ */
+export function deduplicateAttendanceEntries(
+  entries: BookingAttendanceEntry[]
+): BookingAttendanceEntry[] {
+  const seenIds = new Set<string>();
+  const seenBookingDates = new Set<string>();
+  const deduplicated: BookingAttendanceEntry[] = [];
+
+  for (const entry of entries) {
+    if (entry.id && seenIds.has(entry.id)) {
+      continue;
+    }
+    const occurrenceKey = `${entry.bookingId}_${entry.date}`;
+    if (seenBookingDates.has(occurrenceKey)) {
+      continue;
+    }
+    if (entry.id) seenIds.add(entry.id);
+    seenBookingDates.add(occurrenceKey);
+    deduplicated.push(entry);
+  }
+
+  return deduplicated;
+}
+
+export interface AttendanceSummaryMetrics {
+  totalRecorded: number;
+  present: number;
+  late: number;
+  absent: number;
+  leave: number;
+}
+
+/**
+ * Calculates the five standard attendance summary metrics for the selected scope.
+ * Guarantees that all 5 categories use the exact same deduplicated dataset and filter scope.
+ */
+export function calculateAttendanceSummary(
+  entries: BookingAttendanceEntry[],
+  serviceDate?: string
+): AttendanceSummaryMetrics {
+  const deduped = deduplicateAttendanceEntries(entries);
+  const targetDate = serviceDate?.trim();
+
+  const scoped = targetDate
+    ? deduped.filter((e) => e.date === targetDate)
+    : deduped;
+
+  return {
+    totalRecorded: scoped.length,
+    present: scoped.filter((e) => String(e.status).toUpperCase() === 'PRESENT').length,
+    late: scoped.filter((e) => String(e.status).toUpperCase() === 'LATE').length,
+    absent: scoped.filter((e) => String(e.status).toUpperCase() === 'ABSENT').length,
+    leave: scoped.filter((e) => String(e.status).toUpperCase() === 'LEAVE').length,
+  };
 }
 
 

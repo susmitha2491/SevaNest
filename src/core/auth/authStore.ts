@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { AdminUser, AuthSession } from './authTypes';
 import { getStoredRefreshToken, setStoredRefreshToken, clearStoredRefreshToken } from './tokenStorage';
-import { clearPersistedActivityTime } from './sessionSecurityStore';
+import { clearPersistedActivityTime, useSessionSecurityStore } from './sessionSecurityStore';
 import { queryClient } from '../api/queryClient';
 import { broadcastLogout } from './tokenRefreshCoordinator';
 
@@ -9,6 +9,7 @@ export interface AuthState extends AuthSession {
   isInitialized: boolean;
   isRestoring: boolean;
   restorationError: string | null;
+  sessionVersion: number;
   setSession: (user: AdminUser, accessToken: string, refreshToken?: string | null) => void;
   setUser: (user: AdminUser) => void;
   setAccessToken: (accessToken: string) => void;
@@ -35,12 +36,13 @@ export const useAuthStore = create<AuthState>((set) => ({
   isInitialized: false,
   isRestoring: !!getStoredRefreshToken(),
   restorationError: null,
+  sessionVersion: 0,
 
   setSession: (user: AdminUser, accessToken: string, refreshToken?: string | null) => {
     if (refreshToken !== undefined) {
       setStoredRefreshToken(refreshToken);
     }
-    set({
+    set((state) => ({
       user,
       accessToken,
       refreshToken: refreshToken ?? null,
@@ -49,7 +51,8 @@ export const useAuthStore = create<AuthState>((set) => ({
       isInitialized: true,
       isRestoring: false,
       restorationError: null,
-    });
+      sessionVersion: state.sessionVersion + 1,
+    }));
   },
 
   setUser: (user: AdminUser) => {
@@ -73,6 +76,8 @@ export const useAuthStore = create<AuthState>((set) => ({
   clearSession: (broadcast = true) => {
     clearStoredRefreshToken();
     clearPersistedActivityTime();
+    // Reset in-memory lastActivityTime without writing to storage so a subsequent login starts fresh.
+    useSessionSecurityStore.setState({ lastActivityTime: Date.now() });
     try {
       if (typeof window !== 'undefined') {
         const navigationKeys = [
@@ -95,9 +100,12 @@ export const useAuthStore = create<AuthState>((set) => ({
             // Storage access exception
           }
         });
-        if (window.history?.replaceState && window.history.state) {
+        if (window.history?.replaceState && window.history.state?.usr) {
           try {
-            window.history.replaceState(null, document.title);
+            window.history.replaceState(
+              { ...window.history.state, usr: null },
+              document.title
+            );
           } catch {
             // Storage access exception
           }
@@ -115,7 +123,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     if (broadcast) {
       broadcastLogout();
     }
-    set({
+    set((state) => ({
       user: null,
       accessToken: null,
       refreshToken: null,
@@ -124,7 +132,8 @@ export const useAuthStore = create<AuthState>((set) => ({
       isInitialized: true,
       isRestoring: false,
       restorationError: null,
-    });
+      sessionVersion: state.sessionVersion + 1,
+    }));
   },
 
   setLoading: (isLoading: boolean) => {

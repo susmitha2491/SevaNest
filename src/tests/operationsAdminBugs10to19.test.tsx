@@ -16,7 +16,7 @@ import { bookingRepository } from '../features/bookings/data/bookingRepository';
 import { BookingAttendanceEntry, BookingDetail } from '../features/bookings/domain/types';
 import { configurationRepository } from '../features/configuration/data/configurationRepository';
 import { ConfigurationMastersPage } from '../features/configuration/presentation/ConfigurationMastersPage';
-import { verificationRepository, VerificationRepositoryImpl } from '../features/verification/data/verificationRepository';
+import { VerificationRepositoryImpl } from '../features/verification/data/verificationRepository';
 import { OperationalAlertsPage } from '../features/dashboard/presentation/OperationalAlertsPage';
 import { dashboardRepository } from '../features/dashboard/data/dashboardRepository';
 import { SupportTicketsPage } from '../features/support/presentation/SupportTicketsPage';

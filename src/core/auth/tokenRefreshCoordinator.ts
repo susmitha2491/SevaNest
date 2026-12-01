@@ -141,11 +141,22 @@ export async function requestTokenRefresh(explicitToken?: string): Promise<Token
  * Dispatches the raw HTTP POST /auth/token/refresh call and processes the response.
  */
 async function performHttpRefresh(currentToken: string, hasRetried = false): Promise<TokenRefreshResult> {
+  const startSessionVersion = useAuthStore.getState().sessionVersion;
   try {
     const response = await httpClient.post<Record<string, unknown>>(
       '/auth/token/refresh',
       { refreshToken: currentToken }
     );
+
+    // If a new login or logout happened while this refresh was in flight, do not overwrite the newer session
+    if (useAuthStore.getState().sessionVersion !== startSessionVersion) {
+      const current = useAuthStore.getState();
+      return {
+        accessToken: current.accessToken || '',
+        refreshToken: current.refreshToken || undefined,
+        user: current.user || undefined,
+      };
+    }
 
     const rawData = response.data;
     if (!rawData || typeof rawData !== 'object') {
@@ -247,7 +258,8 @@ async function performHttpRefresh(currentToken: string, hasRetried = false): Pro
       (axios.isAxiosError(err) && (err.response?.status === 401 || err.response?.status === 403));
 
     // Only clear session when server explicitly rejects refresh token as expired or revoked
-    if (isExplicitAuthFailure) {
+    // and no newer login/logout has superseded this refresh attempt
+    if (isExplicitAuthFailure && useAuthStore.getState().sessionVersion === startSessionVersion) {
       logger.warn('Token refresh failed with explicit authorization error. Revoking session.');
       clearStoredRefreshToken();
       useAuthStore.getState().clearSession();

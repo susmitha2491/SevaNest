@@ -316,7 +316,7 @@ export const VerificationExecutiveDashboard: React.FC = () => {
           value={overview.correctionsRequired}
           subtitle="Rejected or rectifying cases"
           icon={AlertCircle}
-          onClick={() => navigate('/verification?status=REJECTED')}
+          onClick={() => navigate('/verification/corrections')}
         />
         <KPICard
           title="Re-check Due"

@@ -15,7 +15,6 @@ import {
 import { customerRepository } from '../data/customerRepository';
 import { updateCustomerStatusInCache } from '../utils/customerCache';
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
-import { VerificationBadge } from '../../../shared/components/VerificationBadge/VerificationBadge';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import { ConfirmDialog } from '../../../shared/components/ConfirmDialog/ConfirmDialog';
 import { RequiredIndicator } from '../../../components/common/RequiredIndicator';
@@ -60,8 +59,6 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   const [activeTab, setActiveTab] = useState<'profile' | 'bookings' | 'complaints' | 'notes'>('profile');
   const [isSuspendOpen, setIsSuspendOpen] = useState(false);
   const [isActivateOpen, setIsActivateOpen] = useState(false);
-  const [isVerifyDialogOpen, setIsVerifyDialogOpen] = useState(false);
-  const [targetVerificationStatus, setTargetVerificationStatus] = useState<'PENDING' | 'VERIFIED'>('VERIFIED');
   const [isActionLoading, setIsActionLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -113,27 +110,6 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
       onStatusChanged?.();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to activate customer account.';
-      setActionError(msg);
-    } finally {
-      setIsActionLoading(false);
-    }
-  };
-
-  const handleVerificationConfirm = async (remarks?: string) => {
-    try {
-      setIsActionLoading(true);
-      setActionError(null);
-      await customerRepository.updateCustomerVerificationStatus(
-        customerId,
-        targetVerificationStatus,
-        remarks?.trim() || undefined
-      );
-      setIsVerifyDialogOpen(false);
-      await refetch();
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-      onStatusChanged?.();
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to update customer verification status.';
       setActionError(msg);
     } finally {
       setIsActionLoading(false);
@@ -253,10 +229,6 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                 {customer.name}
               </h2>
               <StatusBadge status={customer.status} />
-              <VerificationBadge
-                isFullyVerified={customer.verificationStatus === 'VERIFIED'}
-                status={customer.verificationStatus || 'PENDING'}
-              />
             </div>
             <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-accent)', fontFamily: 'monospace', fontWeight: 600, wordBreak: 'break-all' }}>
               {customer.id} • Registered {formatRegistrationDateIST(customer.registeredDate)}
@@ -514,7 +486,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                       gap: '4px',
                     }}
                   >
-                    View All ({customer.bookings.length}) <ExternalLink size={12} />
+                    View All ({customer.totalBookings || customer.bookings.length}) <ExternalLink size={12} />
                   </button>
                 </div>
                 <div style={{ border: '1px solid var(--color-border-subtle)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
@@ -590,7 +562,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                 </h3>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
                   <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)' }}>
-                    Total: {customer.bookings.length} Records
+                    Total: {customer.totalBookings || customer.bookings.length} Records
                   </span>
                   <Link
                     to={`/bookings?search=${customer.id}`}
@@ -915,36 +887,6 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
         >
           {!readOnly ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-              <PermissionGate permission={PERMISSIONS.CUSTOMERS_MANAGE}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActionError(null);
-                    setTargetVerificationStatus(customer.verificationStatus === 'VERIFIED' ? 'PENDING' : 'VERIFIED');
-                    setIsVerifyDialogOpen(true);
-                  }}
-                  disabled={isActionLoading}
-                  style={{
-                    padding: '6px 14px',
-                    borderRadius: 'var(--radius-md)',
-                    backgroundColor: customer.verificationStatus === 'VERIFIED' ? 'var(--color-status-warning-bg)' : 'var(--color-brand-50, #eff6ff)',
-                    color: customer.verificationStatus === 'VERIFIED' ? 'var(--color-status-warning-text)' : 'var(--color-brand-700, #1d4ed8)',
-                    border: customer.verificationStatus === 'VERIFIED' ? '1px solid var(--color-status-warning-border)' : '1px solid var(--color-brand-300, #93c5fd)',
-                    fontSize: 'var(--font-size-xs)',
-                    fontWeight: 600,
-                    cursor: isActionLoading ? 'not-allowed' : 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                  }}
-                >
-                  <ShieldCheck size={14} />
-                  <span>
-                    {customer.verificationStatus === 'VERIFIED' ? 'Mark Verification Pending' : 'Mark Customer Verified'}
-                  </span>
-                </button>
-              </PermissionGate>
-
               <PermissionGate permission={PERMISSIONS.CUSTOMERS_MANAGE_STATUS}>
                 {customer.status === 'ACTIVE' ? (
                   <button
@@ -1159,33 +1101,6 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
         onCancel={() => {
           if (!isActionLoading) {
             setIsActivateOpen(false);
-            setActionError(null);
-          }
-        }}
-      />
-      {/* Customer Verification Status Dialog */}
-      <ConfirmDialog
-        isOpen={isVerifyDialogOpen}
-        title={
-          targetVerificationStatus === 'VERIFIED'
-            ? `Verify Customer: ${customer.name}`
-            : `Mark Verification Pending: ${customer.name}`
-        }
-        description={
-          targetVerificationStatus === 'VERIFIED'
-            ? 'Confirm customer profile, mobile, and residential address checks according to the PRD Trust Framework (§9). Recorded in the backend audit log.'
-            : 'Reset customer verification status to PENDING pending additional mobile/address checks. Recorded in the backend audit log.'
-        }
-        confirmLabel={targetVerificationStatus === 'VERIFIED' ? 'Confirm Verified' : 'Set Pending'}
-        isDestructive={false}
-        requireRemarks={true}
-        remarksPlaceholder="Enter operational verification note (recorded in audit log)..."
-        isLoading={isActionLoading}
-        errorMessage={actionError}
-        onConfirm={handleVerificationConfirm}
-        onCancel={() => {
-          if (!isActionLoading) {
-            setIsVerifyDialogOpen(false);
             setActionError(null);
           }
         }}

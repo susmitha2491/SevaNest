@@ -119,17 +119,14 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
       );
     });
 
-    it('clearly distinguishes account lifecycle status from KYC verification status', async () => {
+    it('focuses on account lifecycle status without customer KYC verification presentation', async () => {
       renderApp('/customers');
 
       expect(await screen.findByText('Customer Accounts & Households')).toBeInTheDocument();
 
-      // Verification badges column in list
-      const verifiedBadges = await screen.findAllByText('Verified');
-      expect(verifiedBadges.length).toBeGreaterThan(0);
-
-      const pendingBadges = await screen.findAllByText('Pending KYC');
-      expect(pendingBadges.length).toBeGreaterThan(0);
+      // Customer KYC verification badges and column must NOT be present
+      expect(screen.queryByText('Verification Status')).not.toBeInTheDocument();
+      expect(screen.queryByText('Pending KYC')).not.toBeInTheDocument();
 
       // Account status column in list
       const activeBadges = await screen.findAllByText('Active');
@@ -139,11 +136,11 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
       expect(suspendedBadges.length).toBeGreaterThan(0);
     });
 
-    it('displays distinct verification badge and status badge in customer detail modal', async () => {
+    it('displays customer status badge and details in customer detail modal without verification badge', async () => {
       renderApp('/customers');
 
-      const row = await screen.findByRole('button', { name: /View profile for Anand Sharma/i });
-      fireEvent.click(row); // Anand Sharma (ACTIVE, VERIFIED)
+      const rows = await screen.findAllByRole('button', { name: /View profile for Anand Sharma/i });
+      fireEvent.click(rows[0]); // Anand Sharma (ACTIVE)
 
       expect(await screen.findByText('Household Contact & Locality Details')).toBeInTheDocument();
       expect(await screen.findByText('Preferred Communication:')).toBeInTheDocument();
@@ -151,6 +148,7 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
 
       // Modal header badges and identity
       expect(screen.getByText(/C-1092 • Registered Recent/i)).toBeInTheDocument();
+      expect(screen.queryByText('Pending KYC')).not.toBeInTheDocument();
     });
   });
 
@@ -174,7 +172,7 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
     it('displays historical bookings in profile preview and provides dedicated Bookings & History tab', async () => {
       renderApp('/customers');
 
-      const row = await screen.findByRole('button', { name: /View profile for Anand Sharma/i });
+      const [row] = await screen.findAllByRole('button', { name: /View profile for Anand Sharma/i });
       fireEvent.click(row); // Anand Sharma
 
       // Profile tab preview of bookings
@@ -223,7 +221,7 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
 
       renderApp('/customers');
 
-      const row = await screen.findByRole('button', { name: /View profile for Anand Sharma/i });
+      const [row] = await screen.findAllByRole('button', { name: /View profile for Anand Sharma/i });
       fireEvent.click(row);
 
       const bookingsTab = await screen.findByRole('button', { name: /Bookings & History/i });
@@ -255,7 +253,7 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
     it('renders customer complaints and grievance records in dedicated tab with navigation to Support', async () => {
       renderApp('/customers');
 
-      const row = await screen.findByRole('button', { name: /View profile for Anand Sharma/i });
+      const [row] = await screen.findAllByRole('button', { name: /View profile for Anand Sharma/i });
       fireEvent.click(row); // Anand Sharma (has TKT-1082)
 
       const complaintsTab = await screen.findByRole('button', { name: /Support & Complaints/i });
@@ -275,7 +273,7 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
     it('displays empty state when customer has no recorded complaints', async () => {
       renderApp('/customers');
 
-      const row = await screen.findByRole('button', { name: /View profile for Priya Reddy/i });
+      const [row] = await screen.findAllByRole('button', { name: /View profile for Priya Reddy/i });
       fireEvent.click(row); // Priya Reddy (has 0 grievances)
 
       const complaintsTab = await screen.findByRole('button', { name: /Support & Complaints/i });
@@ -307,7 +305,7 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
 
       renderApp('/customers');
 
-      const row = await screen.findByRole('button', { name: /View profile for Anand Sharma/i });
+      const [row] = await screen.findAllByRole('button', { name: /View profile for Anand Sharma/i });
       fireEvent.click(row);
 
       const notesTab = await screen.findByRole('button', { name: /Operational Notes/i });
@@ -333,7 +331,7 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
     it('validates minimum note length before submission', async () => {
       renderApp('/customers');
 
-      const row = await screen.findByRole('button', { name: /View profile for Anand Sharma/i });
+      const [row] = await screen.findAllByRole('button', { name: /View profile for Anand Sharma/i });
       fireEvent.click(row);
 
       const notesTab = await screen.findByRole('button', { name: /Operational Notes/i });
@@ -367,7 +365,7 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
 
       renderApp('/customers');
 
-      const row = await screen.findByRole('button', { name: /View profile for Anand Sharma/i });
+      const [row] = await screen.findAllByRole('button', { name: /View profile for Anand Sharma/i });
       fireEvent.click(row);
 
       expect(await screen.findByRole('button', { name: /Reveal Contact/i })).toBeInTheDocument();
@@ -389,7 +387,7 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
 
       renderApp('/customers');
 
-      const row = await screen.findByRole('button', { name: /View profile for Anand Sharma/i });
+      const [row] = await screen.findAllByRole('button', { name: /View profile for Anand Sharma/i });
       fireEvent.click(row);
 
       expect(await screen.findByText('Household Contact & Locality Details')).toBeInTheDocument();
@@ -415,7 +413,7 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
 
       renderApp('/customers');
 
-      const row = await screen.findByRole('button', { name: /View profile for Anand Sharma/i });
+      const [row] = await screen.findAllByRole('button', { name: /View profile for Anand Sharma/i });
       fireEvent.click(row);
 
       const revealBtn = await screen.findByRole('button', { name: /Reveal Contact/i });

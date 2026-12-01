@@ -39,6 +39,7 @@ import {
 } from '../domain/types';
 import { httpClient } from '../../../core/api/httpClient';
 import { getWorkerName, getCustomerName } from '../../../core/utils/phoneDirectory';
+import { deriveCanonicalApplicationStatus } from '../../verification/domain/statusDerivation';
 import { env } from '../../../core/config/env';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
@@ -1354,17 +1355,17 @@ export class RealDashboardRepository implements IDashboardRepository {
     ] = await Promise.all([
       canReports
         ? httpClient
-            .get<Record<string, unknown>>('/admin/reports/new-customers', {
-              params: { interval: 'day', from: reportingDateIST, to: reportingDateIST },
-            })
-            .catch(() => null)
+          .get<Record<string, unknown>>('/admin/reports/new-customers', {
+            params: { interval: 'day', from: reportingDateIST, to: reportingDateIST },
+          })
+          .catch(() => null)
         : Promise.resolve(null),
       canReports
         ? httpClient
-            .get<Record<string, unknown>>('/admin/reports/worker-registrations', {
-              params: { interval: 'day', from: reportingDateIST, to: reportingDateIST },
-            })
-            .catch(() => null)
+          .get<Record<string, unknown>>('/admin/reports/worker-registrations', {
+            params: { interval: 'day', from: reportingDateIST, to: reportingDateIST },
+          })
+          .catch(() => null)
         : Promise.resolve(null),
       canReports
         ? httpClient.get<Record<string, unknown>>('/admin/reports/worker-utilization').catch(() => null)
@@ -1374,31 +1375,31 @@ export class RealDashboardRepository implements IDashboardRepository {
         : Promise.resolve(null),
       canCustomers
         ? httpClient
-            .get<{ meta?: { total?: number } }>('/admin/customers', {
-              params: { limit: 1, verificationStatus: 'VERIFIED' },
-            })
-            .catch(() => null)
+          .get<{ meta?: { total?: number } }>('/admin/customers', {
+            params: { limit: 1, verificationStatus: 'VERIFIED' },
+          })
+          .catch(() => null)
         : Promise.resolve(null),
       canCustomers
         ? httpClient
-            .get<{ meta?: { total?: number } }>('/admin/customers', {
-              params: { limit: 1, verificationStatus: 'PENDING' },
-            })
-            .catch(() => null)
+          .get<{ meta?: { total?: number } }>('/admin/customers', {
+            params: { limit: 1, verificationStatus: 'PENDING' },
+          })
+          .catch(() => null)
         : Promise.resolve(null),
       canAlerts
         ? httpClient
-            .get<{ data?: Array<Record<string, unknown>> }>('/admin/alerts', {
-              params: { status: 'OPEN', limit: 5 },
-            })
-            .catch(() => null)
+          .get<{ data?: Array<Record<string, unknown>> }>('/admin/alerts', {
+            params: { status: 'OPEN', limit: 5 },
+          })
+          .catch(() => null)
         : Promise.resolve(null),
       canAudit
         ? httpClient
-            .get<{ data?: Array<Record<string, unknown>> }>('/admin/audit-logs', {
-              params: { limit: 5 },
-            })
-            .catch(() => null)
+          .get<{ data?: Array<Record<string, unknown>> }>('/admin/audit-logs', {
+            params: { limit: 5 },
+          })
+          .catch(() => null)
         : Promise.resolve(null),
     ]);
 
@@ -1420,36 +1421,36 @@ export class RealDashboardRepository implements IDashboardRepository {
     const rawAlerts = Array.isArray(alertsRes?.data?.data) ? alertsRes.data.data : null;
     const openAlertsList: OperationalAlertItem[] | null = rawAlerts
       ? rawAlerts.map((item) => ({
-          id: String(item.id || ''),
-          type: String(item.type || ''),
-          severity: String(item.severity || 'INFO'),
-          status: String(item.status || 'OPEN'),
-          title: String(item.title || 'Operational Alert'),
-          entityType: item.entityType ? String(item.entityType) : undefined,
-          entityId: item.entityId ? String(item.entityId) : undefined,
-          detail:
-            item.detail && typeof item.detail === 'object'
-              ? (item.detail as Record<string, unknown>)
-              : undefined,
-          occurrences: Number(item.occurrences ?? 1),
-          createdAt: String(item.createdAt || ''),
-          lastSeenAt: item.lastSeenAt ? String(item.lastSeenAt) : undefined,
-          acknowledgedAt: item.acknowledgedAt ? String(item.acknowledgedAt) : null,
-          resolvedAt: item.resolvedAt ? String(item.resolvedAt) : null,
-          resolutionNote: item.resolutionNote ? String(item.resolutionNote) : null,
-        }))
+        id: String(item.id || ''),
+        type: String(item.type || ''),
+        severity: String(item.severity || 'INFO'),
+        status: String(item.status || 'OPEN'),
+        title: String(item.title || 'Operational Alert'),
+        entityType: item.entityType ? String(item.entityType) : undefined,
+        entityId: item.entityId ? String(item.entityId) : undefined,
+        detail:
+          item.detail && typeof item.detail === 'object'
+            ? (item.detail as Record<string, unknown>)
+            : undefined,
+        occurrences: Number(item.occurrences ?? 1),
+        createdAt: String(item.createdAt || ''),
+        lastSeenAt: item.lastSeenAt ? String(item.lastSeenAt) : undefined,
+        acknowledgedAt: item.acknowledgedAt ? String(item.acknowledgedAt) : null,
+        resolvedAt: item.resolvedAt ? String(item.resolvedAt) : null,
+        resolutionNote: item.resolutionNote ? String(item.resolutionNote) : null,
+      }))
       : null;
 
     const rawAudits = Array.isArray(auditRes?.data?.data) ? auditRes.data.data : null;
     const recentActivity: OperationsActivityLogItem[] | null = rawAudits
       ? rawAudits.map((a) => ({
-          id: String(a.id || ''),
-          action: String(a.action || a.summary || 'ADMIN_ACTION'),
-          entityType: a.entityType ? String(a.entityType) : undefined,
-          entityId: a.entityId ? String(a.entityId) : undefined,
-          actorName: a.actorEmail ? String(a.actorEmail) : a.actorName ? String(a.actorName) : undefined,
-          createdAt: String(a.createdAt || ''),
-        }))
+        id: String(a.id || ''),
+        action: String(a.action || a.summary || 'ADMIN_ACTION'),
+        entityType: a.entityType ? String(a.entityType) : undefined,
+        entityId: a.entityId ? String(a.entityId) : undefined,
+        actorName: a.actorEmail ? String(a.actorEmail) : a.actorName ? String(a.actorName) : undefined,
+        createdAt: String(a.createdAt || ''),
+      }))
       : null;
 
     return {
@@ -1734,22 +1735,62 @@ export class RealDashboardRepository implements IDashboardRepository {
     try {
       // Run /admin/dashboard concurrently with verification queue & worker directory requests
       const fetchQueueSafe = async (primaryStatus: string, fallbackStatus?: string) => {
-        try {
-          return await httpClient.get<{
+        const fetchStatusPages = async (st: string) => {
+          const res = await httpClient.get<{
             success?: boolean;
-            data: Record<string, unknown>[];
-            meta?: { total?: number; totalItems?: number };
-          }>('/admin/verification/queue', { params: { status: primaryStatus, limit: 50 } });
+            data?: Record<string, unknown>[];
+            items?: Record<string, unknown>[];
+            meta?: { total?: number; totalItems?: number; totalPages?: number };
+            totalCount?: number;
+          }>('/admin/verification/queue', { params: { status: st, limit: 100, page: 1 } });
+
+          const payload = res?.data;
+          const items: Record<string, unknown>[] = Array.isArray(payload)
+            ? payload
+            : Array.isArray(payload?.data)
+              ? payload.data
+              : Array.isArray(payload?.items)
+                ? payload.items
+                : [];
+
+          const metaTotal = !Array.isArray(payload)
+            ? (payload?.meta?.total ?? payload?.meta?.totalItems ?? payload?.totalCount)
+            : undefined;
+
+          if (typeof metaTotal === 'number' && metaTotal > 100) {
+            const pages = Math.ceil(metaTotal / 100);
+            for (let p = 2; p <= pages; p++) {
+              const nextRes = await httpClient.get<{ data?: Record<string, unknown>[] } | Record<string, unknown>[]>(
+                '/admin/verification/queue',
+                { params: { status: st, limit: 100, page: p } }
+              ).catch(() => null);
+              if (nextRes?.data) {
+                const more = Array.isArray(nextRes.data)
+                  ? nextRes.data
+                  : Array.isArray((nextRes.data as { data?: Record<string, unknown>[] }).data)
+                    ? (nextRes.data as { data: Record<string, unknown>[] }).data
+                    : [];
+                items.push(...more);
+              }
+            }
+          }
+
+          return {
+            data: {
+              data: items,
+              meta: { total: metaTotal ?? items.length, totalItems: metaTotal ?? items.length },
+            },
+          };
+        };
+
+        try {
+          return await fetchStatusPages(primaryStatus);
         } catch (err: unknown) {
           const status = (err as { response?: { status?: number } })?.response?.status;
           const shouldTryFallback = Boolean(fallbackStatus) && (status === 400 || status === 404 || status === 422);
           if (shouldTryFallback && fallbackStatus) {
             try {
-              return await httpClient.get<{
-                success?: boolean;
-                data: Record<string, unknown>[];
-                meta?: { total?: number; totalItems?: number };
-              }>('/admin/verification/queue', { params: { status: fallbackStatus, limit: 50 } });
+              return await fetchStatusPages(fallbackStatus);
             } catch {
               return null;
             }
@@ -1760,16 +1801,51 @@ export class RealDashboardRepository implements IDashboardRepository {
 
       const fetchWorkersSafe = async () => {
         try {
-          return await httpClient.get<{
+          const firstRes = await httpClient.get<{
             data?: Array<Record<string, unknown>>;
             items?: Array<Record<string, unknown>>;
-          }>('/admin/workers', { params: { limit: 100 } });
+            meta?: { total?: number; totalItems?: number; totalPages?: number };
+            totalCount?: number;
+          }>('/admin/workers', { params: { limit: 100, page: 1 } });
+
+          const payload = firstRes?.data;
+          const items: Array<Record<string, unknown>> = Array.isArray(payload)
+            ? payload
+            : Array.isArray(payload?.data)
+              ? payload.data
+              : Array.isArray(payload?.items)
+                ? payload.items
+                : [];
+
+          const metaTotal = !Array.isArray(payload)
+            ? (payload?.meta?.total ?? payload?.meta?.totalItems ?? payload?.totalCount)
+            : undefined;
+
+          if (typeof metaTotal === 'number' && metaTotal > 100) {
+            const totalPages = Math.ceil(metaTotal / 100);
+            for (let p = 2; p <= totalPages; p++) {
+              const nextRes = await httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>(
+                '/admin/workers',
+                { params: { limit: 100, page: p } }
+              ).catch(() => null);
+              if (nextRes?.data) {
+                const more = Array.isArray(nextRes.data)
+                  ? nextRes.data
+                  : Array.isArray((nextRes.data as { data?: Array<Record<string, unknown>> }).data)
+                    ? (nextRes.data as { data: Array<Record<string, unknown>> }).data
+                    : [];
+                items.push(...more);
+              }
+            }
+          }
+
+          return { data: items };
         } catch {
           return null;
         }
       };
 
-      const [dashboardRes, pendingRes, inReviewRes, rejectedRes, approvedRes, workersRes] = await Promise.all([
+      const [dashboardRes, pendingRes, inReviewRes, rejectedRes, approvedRes, notSubmittedRes, workersRes] = await Promise.all([
         httpClient
           .get<Record<string, unknown>>('/admin/dashboard')
           .then((value) => ({ ok: true as const, value }))
@@ -1778,6 +1854,7 @@ export class RealDashboardRepository implements IDashboardRepository {
         fetchQueueSafe('IN_REVIEW'),
         fetchQueueSafe('REJECTED'),
         fetchQueueSafe('APPROVED'),
+        fetchQueueSafe('NOT_SUBMITTED'),
         fetchWorkersSafe(),
       ]);
 
@@ -1903,11 +1980,7 @@ export class RealDashboardRepository implements IDashboardRepository {
         throw dashboardRes.error;
       }
 
-      const rawWorkersList = Array.isArray(workersRes?.data?.data)
-        ? workersRes.data.data
-        : Array.isArray(workersRes?.data?.items)
-        ? workersRes.data.items
-        : Array.isArray(workersRes?.data)
+      const rawWorkersList = Array.isArray(workersRes?.data)
         ? (workersRes.data as Array<Record<string, unknown>>)
         : [];
 
@@ -1919,6 +1992,7 @@ export class RealDashboardRepository implements IDashboardRepository {
         verificationLevel?: string;
         isFullyVerified?: boolean;
         signedOffAt?: string | null;
+        activatedAt?: string | null;
         createdAt?: string;
       }>();
 
@@ -1934,6 +2008,7 @@ export class RealDashboardRepository implements IDashboardRepository {
             verificationLevel: w.verificationLevel ? String(w.verificationLevel).toUpperCase() : undefined,
             isFullyVerified: Boolean(w.isFullyVerified),
             signedOffAt: w.signedOffAt ? String(w.signedOffAt) : null,
+            activatedAt: w.activatedAt ? String(w.activatedAt) : null,
             createdAt: w.createdAt ? String(w.createdAt) : undefined,
           });
         }
@@ -1949,52 +2024,50 @@ export class RealDashboardRepository implements IDashboardRepository {
             const entry = workerDirectoryMap.get(wId);
             if (!entry) return true;
             const isApproved =
-              entry.verificationLevel === 'APPROVED' ||
-              entry.verificationLevel === 'VERIFIED' ||
-              entry.verificationLevel === 'LEVEL_3' ||
-              entry.isFullyVerified === true ||
+              Boolean(entry.signedOffAt) ||
+              Boolean(entry.activatedAt) ||
               entry.applicationStatus === 'ACTIVE' ||
-              entry.applicationStatus === 'VERIFIED' ||
-              Boolean(entry.signedOffAt);
+              (entry.applicationStatus !== 'UNDER_REVIEW' && (entry.verificationLevel === 'APPROVED' || entry.verificationLevel === 'LEVEL_3'));
             if (isApproved && (fallbackStatus === 'PENDING_REVIEW' || fallbackStatus === 'IN_REVIEW')) {
               return false;
             }
             return true;
           })
           .map((raw) => {
-          const worker = (raw.worker && typeof raw.worker === 'object') ? (raw.worker as Record<string, unknown>) : undefined;
-          let pendingCheckTypes: string[] = [];
-          if (Array.isArray(raw.pendingCheckTypes)) {
-            pendingCheckTypes = raw.pendingCheckTypes.map(String);
-          } else if (raw.checkType) {
-            pendingCheckTypes = [String(raw.checkType)];
-          } else if (Array.isArray(raw.checks)) {
-            pendingCheckTypes = raw.checks
-              .filter((c: unknown) => c && typeof c === 'object' && (c as Record<string, unknown>).status === 'PENDING')
-              .map((c: unknown) => String((c as Record<string, unknown>).title || (c as Record<string, unknown>).type || 'Check'));
-          } else if (raw.checks && typeof raw.checks === 'object') {
-            pendingCheckTypes = Object.entries(raw.checks as Record<string, Record<string, unknown>>)
-              .filter(([, v]) => v && v.status === 'PENDING')
-              .map(([k, v]) => String(v.title || k));
-          }
+            const worker = (raw.worker && typeof raw.worker === 'object') ? (raw.worker as Record<string, unknown>) : undefined;
+            let pendingCheckTypes: string[] = [];
+            if (Array.isArray(raw.pendingCheckTypes)) {
+              pendingCheckTypes = raw.pendingCheckTypes.map(String);
+            } else if (raw.checkType) {
+              pendingCheckTypes = [String(raw.checkType)];
+            } else if (Array.isArray(raw.checks)) {
+              pendingCheckTypes = raw.checks
+                .filter((c: unknown) => c && typeof c === 'object' && (c as Record<string, unknown>).status === 'PENDING')
+                .map((c: unknown) => String((c as Record<string, unknown>).title || (c as Record<string, unknown>).type || 'Check'));
+            } else if (raw.checks && typeof raw.checks === 'object') {
+              pendingCheckTypes = Object.entries(raw.checks as Record<string, Record<string, unknown>>)
+                .filter(([, v]) => v && v.status === 'PENDING')
+                .map(([k, v]) => String(v.title || k));
+            }
 
-          return {
-            id: String(raw.checkId || raw.id || raw.dossierId || ''),
-            workerId: String(raw.workerId || worker?.id || raw.id || ''),
-            workerName: String(raw.workerName || worker?.fullName || 'Worker'),
-            category: String(raw.category || worker?.category || raw.checkType || 'General Service'),
-            submissionTime: String(raw.submittedAt || raw.applicationSubmittedAt || raw.createdAt || raw.submissionTime || 'Recent'),
-            pendingCheckTypes,
-            status: String(raw.status || fallbackStatus) as VerificationDashboardQueueItem['status'],
-            actionLabel: String(raw.actionLabel || defaultAction),
-          };
-        });
+            return {
+              id: String(raw.checkId || raw.id || raw.dossierId || ''),
+              workerId: String(raw.workerId || worker?.id || raw.id || ''),
+              workerName: String(raw.workerName || worker?.fullName || 'Worker'),
+              category: String(raw.category || worker?.category || raw.checkType || 'General Service'),
+              submissionTime: String(raw.submittedAt || raw.applicationSubmittedAt || raw.createdAt || raw.submissionTime || 'Recent'),
+              pendingCheckTypes,
+              status: String(raw.status || fallbackStatus) as VerificationDashboardQueueItem['status'],
+              actionLabel: String(raw.actionLabel || defaultAction),
+            };
+          });
       };
 
       const pendingItems = Array.isArray(pendingRes?.data?.data) ? pendingRes.data.data : [];
       const inReviewItems = Array.isArray(inReviewRes?.data?.data) ? inReviewRes.data.data : [];
       const rejectedItems = Array.isArray(rejectedRes?.data?.data) ? rejectedRes.data.data : [];
       const approvedItems = Array.isArray(approvedRes?.data?.data) ? approvedRes.data.data : [];
+      const notSubmittedItems = Array.isArray(notSubmittedRes?.data?.data) ? notSubmittedRes.data.data : [];
 
       const isRecheckItem = (i: Record<string, unknown>) => {
         const s = String(i.status || '').toUpperCase();
@@ -2055,8 +2128,12 @@ export class RealDashboardRepository implements IDashboardRepository {
           };
           workerMap.set(wId, existing);
         } else {
-          existing.rawChecks.push(raw);
-          existing.checkStatuses.push(checkStatus);
+          const cid = raw.checkId ? String(raw.checkId) : '';
+          const alreadyHasCheck = cid && existing.rawChecks.some((c) => String(c.checkId || '') === cid);
+          if (!alreadyHasCheck) {
+            existing.rawChecks.push(raw);
+            existing.checkStatuses.push(checkStatus);
+          }
           if (!existing.submissionDate && subDate) existing.submissionDate = subDate;
           if (isOverdue) existing.isOverdue = true;
           for (const f of slaFlags) {
@@ -2073,6 +2150,7 @@ export class RealDashboardRepository implements IDashboardRepository {
       recheckItems.forEach((c) => registerCheck(c, 'RECHECK_DUE'));
       rejectedItems.forEach((c) => registerCheck(c, 'REJECTED'));
       approvedItems.forEach((c) => registerCheck(c, 'APPROVED'));
+      notSubmittedItems.forEach((c) => registerCheck(c, 'NOT_SUBMITTED'));
 
       // Authoritative API response fields from /admin/dashboard
       const registeredWorkers = dashboardWorkers?.registered !== undefined
@@ -2083,32 +2161,18 @@ export class RealDashboardRepository implements IDashboardRepository {
         ? Number(dashboardWorkers.verifiedAndActive)
         : null;
 
-      // Resolve application-level status from check statuses and authoritative worker directory
-      const getAppLevelStatus = (app: WorkerAppAggregate): 'PENDING_REVIEW' | 'IN_REVIEW' | 'RECHECK_DUE' | 'REJECTED' | 'APPROVED' => {
+      // Resolve application-level status using centralized canonical status derivation
+      const getAppLevelStatus = (app: WorkerAppAggregate): 'PENDING_REVIEW' | 'IN_REVIEW' | 'RECHECK_DUE' | 'REJECTED' | 'APPROVED' | 'ACTION_REQUIRED' => {
         const directoryEntry = workerDirectoryMap.get(app.workerId);
-        const upperLevel = directoryEntry?.verificationLevel || '';
-        const appStatus = directoryEntry?.applicationStatus || '';
-
-        // Authoritative approval check from worker directory
-        const isAuthoritativelyApproved =
-          upperLevel === 'APPROVED' ||
-          upperLevel === 'VERIFIED' ||
-          upperLevel === 'LEVEL_3' ||
-          directoryEntry?.isFullyVerified === true ||
-          appStatus === 'ACTIVE' ||
-          appStatus === 'VERIFIED' ||
-          Boolean(directoryEntry?.signedOffAt);
-
-        if (isAuthoritativelyApproved) return 'APPROVED';
-        if (appStatus === 'REJECTED' || appStatus === 'ACTION_REQUIRED' || upperLevel === 'REJECTED') return 'REJECTED';
-
-        const statuses = app.checkStatuses;
-        if (statuses.includes('REJECTED')) return 'REJECTED';
-        if (statuses.includes('RECHECK_DUE') || app.rawChecks.some(isRecheckItem)) return 'RECHECK_DUE';
-        if (statuses.includes('IN_REVIEW')) return 'IN_REVIEW';
-        if (statuses.includes('SUBMITTED') || statuses.includes('PENDING_REVIEW') || statuses.includes('NOT_SUBMITTED')) return 'PENDING_REVIEW';
-        if (statuses.length > 0 && statuses.every((s) => s === 'APPROVED')) return 'APPROVED';
-        return 'PENDING_REVIEW';
+        return deriveCanonicalApplicationStatus({
+          rawChecks: app.rawChecks,
+          worker: directoryEntry,
+          level: directoryEntry?.verificationLevel,
+          signedOffAt: directoryEntry?.signedOffAt,
+          activatedAt: directoryEntry?.activatedAt,
+          applicationStatus: directoryEntry?.applicationStatus,
+          isFullyVerified: directoryEntry?.isFullyVerified,
+        });
       };
 
       let pendingAppCount = 0;
@@ -2122,7 +2186,7 @@ export class RealDashboardRepository implements IDashboardRepository {
         if (appStatus === 'PENDING_REVIEW') pendingAppCount++;
         else if (appStatus === 'IN_REVIEW') inReviewAppCount++;
         else if (appStatus === 'RECHECK_DUE') recheckAppCount++;
-        else if (appStatus === 'REJECTED') rejectedAppCount++;
+        else if (appStatus === 'REJECTED' || appStatus === 'ACTION_REQUIRED') rejectedAppCount++;
         else if (appStatus === 'APPROVED') approvedAppCount++;
       }
 
@@ -2202,11 +2266,11 @@ export class RealDashboardRepository implements IDashboardRepository {
       const hasSlaData = recentAttentionApplications.length > 0 || pendingApplications != null;
       const slaOverview: VerificationSLAOverview | undefined = hasSlaData
         ? {
-            withinSla: recentAttentionApplications.length > 0 ? withinSla : pendingApplications,
-            approachingSla: recentAttentionApplications.length > 0 ? approachingSla : (pendingApplications != null ? 0 : null),
-            slaExceeded: recentAttentionApplications.length > 0 ? slaExceeded : (pendingApplications != null ? 0 : null),
-            notes: 'Authoritative SLA performance tracked from server-side check deadlines (dueAt, isOverdue). Duration telemetry pending backend contract.',
-          }
+          withinSla: recentAttentionApplications.length > 0 ? withinSla : pendingApplications,
+          approachingSla: recentAttentionApplications.length > 0 ? approachingSla : (pendingApplications != null ? 0 : null),
+          slaExceeded: recentAttentionApplications.length > 0 ? slaExceeded : (pendingApplications != null ? 0 : null),
+          notes: 'Authoritative SLA performance tracked from server-side check deadlines (dueAt, isOverdue). Duration telemetry pending backend contract.',
+        }
         : undefined;
 
       const statusDistribution: VerificationStatusDistributionItem[] = [
@@ -2228,6 +2292,45 @@ export class RealDashboardRepository implements IDashboardRepository {
       const warningAlerts = dashboardAlerts?.warning !== undefined
         ? Number(dashboardAlerts.warning)
         : 0;
+
+      const pendingQueueList = parseQueueItems(pendingItems, 'PENDING_REVIEW', 'Start Review').filter((item) => {
+        const app = workerMap.get(item.workerId);
+        return !app || getAppLevelStatus(app) === 'PENDING_REVIEW';
+      });
+      const pendingWorkerIds = new Set(pendingQueueList.map((item) => item.workerId));
+      for (const app of workerMap.values()) {
+        if (getAppLevelStatus(app) === 'PENDING_REVIEW' && !pendingWorkerIds.has(app.workerId)) {
+          pendingWorkerIds.add(app.workerId);
+          pendingQueueList.push({
+            id: app.applicationId || app.workerId,
+            workerId: app.workerId,
+            workerName: app.applicantName,
+            category: app.serviceCategory,
+            submissionTime: app.submissionDate || 'Recent',
+            pendingCheckTypes: app.rawChecks.map((c) => String(c.checkType || 'KYC Check')),
+            status: 'PENDING_REVIEW',
+            actionLabel: 'Start Review',
+          });
+        }
+      }
+
+      const inReviewQueueList = parseQueueItems(activeInReviewItems, 'IN_REVIEW', 'Resume Review');
+      const inReviewWorkerIds = new Set(inReviewQueueList.map((item) => item.workerId));
+      for (const app of workerMap.values()) {
+        if (getAppLevelStatus(app) === 'IN_REVIEW' && !inReviewWorkerIds.has(app.workerId)) {
+          inReviewWorkerIds.add(app.workerId);
+          inReviewQueueList.push({
+            id: app.applicationId || app.workerId,
+            workerId: app.workerId,
+            workerName: app.applicantName,
+            category: app.serviceCategory,
+            submissionTime: app.submissionDate || 'Recent',
+            pendingCheckTypes: ['Final Supervisor Sign-Off'],
+            status: 'IN_REVIEW',
+            actionLabel: 'Sign-Off / Approve',
+          });
+        }
+      }
 
       return {
         overview: {
@@ -2257,8 +2360,8 @@ export class RealDashboardRepository implements IDashboardRepository {
           avgProcessingTimeMinutes: null,
         },
         queues: {
-          PENDING_REVIEW: parseQueueItems(pendingItems, 'PENDING_REVIEW', 'Start Review'),
-          IN_REVIEW: parseQueueItems(activeInReviewItems, 'IN_REVIEW', 'Resume Review'),
+          PENDING_REVIEW: pendingQueueList,
+          IN_REVIEW: inReviewQueueList,
           RECHECK_DUE: parseQueueItems(recheckItems, 'RECHECK_DUE', 'Inspect Expiry'),
           REJECTED: parseQueueItems(rejectedItems, 'REJECTED', 'Inspect Rejection'),
         },
@@ -2827,8 +2930,8 @@ export class RealDashboardRepository implements IDashboardRepository {
       const rawList = Array.isArray(res.data?.data)
         ? res.data.data
         : Array.isArray(res.data)
-        ? (res.data as unknown as Array<Record<string, unknown>>)
-        : [];
+          ? (res.data as unknown as Array<Record<string, unknown>>)
+          : [];
       const meta = res.data?.meta;
 
       const items: OperationalAlertItem[] = rawList.map((a) => ({

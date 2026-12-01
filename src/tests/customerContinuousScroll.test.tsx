@@ -135,7 +135,8 @@ describe('Customer Management — Continuous Scrollable Table & Infinite Loading
 
     // Verify sticky headers (Customer ID header has no sticky/frozen positioning, remaining columns have sticky top)
     const headers = screen.getAllByRole('columnheader');
-    expect(headers.length).toBe(8);
+    expect(headers.length).toBe(7);
+    expect(screen.queryByRole('columnheader', { name: /Verification Status/i })).not.toBeInTheDocument();
     expect(headers[0]).not.toHaveStyle({ position: 'sticky' });
     for (let i = 1; i < headers.length; i++) {
       expect(headers[i]).toHaveStyle({ position: 'sticky', top: '0px' });

@@ -15,7 +15,14 @@ import {
 } from '../features/bookings/data/bookingRepository';
 import { BookingAttendanceEntry, BookingDetail } from '../features/bookings/domain/types';
 import { AttendanceLogsPage } from '../features/attendance/presentation/AttendanceLogsPage';
-import { getTodayISTDate } from '../features/attendance/utils/attendanceHelpers';
+import {
+  calculateAttendanceSummary,
+  deduplicateAttendanceEntries,
+  formatAttendanceTimestamp,
+  formatRecordedBy,
+  getTodayISTDate,
+  hasAuditedCorrection,
+} from '../features/attendance/utils/attendanceHelpers';
 
 const UUID_ACTIVE = '01a11ef8-6593-7737-a1f2-95764ebbf14d';
 const UUID_CONFIRMED = '01a11ef8-7694-8848-b2e3-06875fcc25e1';
@@ -180,14 +187,14 @@ describe('Attendance & Daily Logs — Redesigned Attendance-First View & Backend
     expect(screen.getAllByText('Ananya Rao').length).toBeGreaterThan(0);
     expect(screen.getByText('Vikram Singh')).toBeInTheDocument();
 
-    // 6 comprehensive summary cards (Total Recorded = 2, Present = 1, Late = 0, Absent = 0, Leave = 0, Exceptions = 1)
+    // 5 comprehensive summary cards (Total Recorded = 2, Present = 1, Late = 0, Absent = 0, Leave = 0)
     const summarySection = screen.getByRole('region', { name: /Attendance summary/i });
     expect(within(summarySection).getByText('Total Recorded')).toBeInTheDocument();
     expect(within(summarySection).getByText('Present')).toBeInTheDocument();
     expect(within(summarySection).getByText('Late')).toBeInTheDocument();
     expect(within(summarySection).getByText('Absent')).toBeInTheDocument();
     expect(within(summarySection).getByText('Leave')).toBeInTheDocument();
-    expect(within(summarySection).getByText('Exceptions')).toBeInTheDocument();
+    expect(within(summarySection).queryByText('Exceptions')).not.toBeInTheDocument();
     expect(within(summarySection).getByText('2')).toBeInTheDocument();
 
     // Ineligible CONFIRMED booking (Rohan Mehta) NEVER renders a contextual Record Attendance row
@@ -209,15 +216,13 @@ describe('Attendance & Daily Logs — Redesigned Attendance-First View & Backend
 
     expect(await screen.findByText('Vikram Singh')).toBeInTheDocument();
 
-    // Narrow to 2026-10-15 -> Summary reflects filtered scope (Total = 1, Exceptions = 1)
-    const fromInput = screen.getByLabelText('Filter logs from date');
-    const toInput = screen.getByLabelText('Filter logs to date');
-    fireEvent.change(fromInput, { target: { value: '2026-10-15' } });
-    fireEvent.change(toInput, { target: { value: '2026-10-15' } });
+    // Narrow to 2026-10-15 -> Summary reflects filtered service date scope (Total = 1)
+    const serviceDateInput = screen.getByLabelText('Filter logs by service date');
+    fireEvent.change(serviceDateInput, { target: { value: '2026-10-15' } });
 
     const summarySection = screen.getByRole('region', { name: /Attendance summary/i });
     await waitFor(() => {
-      expect(within(summarySection).getAllByText('1').length).toBeGreaterThanOrEqual(2);
+      expect(within(summarySection).getAllByText('1').length).toBeGreaterThanOrEqual(1);
     });
 
     // Filtering status to EXCEPTION hides contextual NOT_RECORDED row for Ananya Rao
@@ -233,15 +238,13 @@ describe('Attendance & Daily Logs — Redesigned Attendance-First View & Backend
     expect(await screen.findAllByText('Ananya Rao')).not.toHaveLength(0);
 
     // Selecting 2026-11-10 (already recorded for Ananya Rao) hides Record Attendance to prevent duplicate entry
-    fireEvent.change(fromInput, { target: { value: '2026-11-10' } });
-    fireEvent.change(toInput, { target: { value: '2026-11-10' } });
+    fireEvent.change(serviceDateInput, { target: { value: '2026-11-10' } });
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: /Record Attendance/i })).not.toBeInTheDocument();
     });
 
     // Filter to a date before all bookings with no records -> honest filtered empty state
-    fireEvent.change(fromInput, { target: { value: '2026-08-01' } });
-    fireEvent.change(toInput, { target: { value: '2026-08-02' } });
+    fireEvent.change(serviceDateInput, { target: { value: '2026-08-01' } });
     expect(await screen.findByText(/No attendance records match the selected filters/i)).toBeInTheDocument();
   });
 
@@ -331,9 +334,9 @@ describe('Attendance & Daily Logs — Redesigned Attendance-First View & Backend
     expect(await screen.findByRole('alert')).toHaveTextContent(/Failed to fetch attendance for 2 bookings/i);
     expect(screen.getByText(/Page 1 of 2/i)).toBeInTheDocument();
 
-    // Summary shows "—" rather than misleading incomplete totals across all 6 cards
+    // Summary shows "—" rather than misleading incomplete totals across all 5 cards
     const summarySection = screen.getByRole('region', { name: /Attendance summary/i });
-    expect(within(summarySection).getAllByText('—')).toHaveLength(6);
+    expect(within(summarySection).getAllByText('—')).toHaveLength(5);
 
     await user.click(screen.getByRole('button', { name: /Next page/i }));
     expect(await screen.findByText(/Page 2 of 2/i)).toBeInTheDocument();
@@ -805,17 +808,17 @@ describe('Attendance & Daily Logs — Customer Name Resolution & Enrichment', ()
 
       expect(await screen.findByRole('heading', { name: /Attendance & Daily Logs/i })).toBeInTheDocument();
 
-      // Check-in and check-out cells should render formatted IST times
-      expect(await screen.findByText(/10 Nov 2026, 09:00 AM IST/i)).toBeInTheDocument();
-      expect(screen.getByText(/10 Nov 2026, 05:00 PM IST/i)).toBeInTheDocument();
+      // Check-in and check-out cells should render formatted IST times in hh:mm A format
+      expect(await screen.findByText('09:00 AM')).toBeInTheDocument();
+      expect(screen.getByText('05:00 PM')).toBeInTheDocument();
 
       // Click Details button to check the modal display
       const detailsBtn = screen.getByRole('button', { name: /^Details$/i });
       fireEvent.click(detailsBtn);
 
       expect(await screen.findByRole('heading', { name: /Attendance Log Details/i })).toBeInTheDocument();
-      expect(screen.getAllByText(/10 Nov 2026, 09:00 AM IST/i).length).toBeGreaterThanOrEqual(1);
-      expect(screen.getAllByText(/10 Nov 2026, 05:00 PM IST/i).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText('09:00 AM').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText('05:00 PM').length).toBeGreaterThanOrEqual(1);
     });
 
     it('displays "Not captured" without fabricating times when checkInTime and checkOutTime are missing for PRESENT record', async () => {
@@ -855,12 +858,15 @@ describe('Attendance & Daily Logs — Customer Name Resolution & Enrichment', ()
       expect(notCapturedBadges.length).toBe(2); // One for check-in, one for check-out
 
       // Verify check-in and check-out cells do not fabricate times from updatedAt or service date
+      // Order: [0] Booking Ref, [1] Customer, [2] Worker, [3] Service Date, [4] Check-In, [5] Check-Out, [6] Attendance, [7] Recorded By, [8] Actions
       const entryRow = notCapturedBadges[0].closest('tr')!;
       const cells = within(entryRow).getAllByRole('cell');
-      expect(cells[5]).toHaveTextContent('Not captured'); // Check-in column
-      expect(cells[6]).toHaveTextContent('Not captured'); // Check-out column
+      expect(cells[4]).toHaveTextContent('Not captured'); // Check-in column
+      expect(cells[5]).toHaveTextContent('Not captured'); // Check-out column
+      expect(cells[4]).not.toHaveTextContent(/IST/i);
       expect(cells[5]).not.toHaveTextContent(/IST/i);
-      expect(cells[6]).not.toHaveTextContent(/IST/i);
+      expect(cells[6]).toHaveTextContent('PRESENT'); // Attendance status column
+      expect(cells[7]).toHaveTextContent('Operations Admin'); // Recorded By column
 
       // Summary counts should still accurately reflect 1 Present
       const summarySection = screen.getByRole('region', { name: 'Attendance summary' });
@@ -1299,5 +1305,431 @@ describe('Attendance & Daily Logs — Customer Name Resolution & Enrichment', ()
         expect(screen.getByRole('heading', { name: /Correct Attendance/i })).toBeInTheDocument();
       });
     });
+  });
+});
+
+describe('Attendance & Daily Logs — Section 10: 18 Comprehensive Verification Areas', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    useAuthStore.getState().setSession(
+      {
+        id: 'ops-1',
+        name: 'Operations Manager',
+        email: 'operations.manager@sevanest.example.com',
+        role: 'OPERATIONS_ADMIN',
+        permissions: [
+          PERMISSIONS.DASHBOARD_VIEW,
+          PERMISSIONS.BOOKINGS_VIEW,
+          PERMISSIONS.ATTENDANCE_VIEW,
+          PERMISSIONS.ATTENDANCE_MANAGE,
+        ],
+      },
+      'tok'
+    );
+  });
+
+  // Area 1: Summary calculations for the 5 cards
+  it('Area 1: correctly calculates the 5 standard summary cards (Total Recorded, Present, Late, Absent, Leave)', () => {
+    const testEntries: BookingAttendanceEntry[] = [
+      { id: '1', bookingId: 'b1', workerId: 'w1', date: '2026-11-26', status: 'PRESENT', history: [] },
+      { id: '2', bookingId: 'b2', workerId: 'w2', date: '2026-11-26', status: 'LATE', history: [] },
+      { id: '3', bookingId: 'b3', workerId: 'w3', date: '2026-11-26', status: 'ABSENT', history: [] },
+      { id: '4', bookingId: 'b4', workerId: 'w4', date: '2026-11-26', status: 'LEAVE', history: [] },
+      { id: '5', bookingId: 'b5', workerId: 'w5', date: '2026-11-27', status: 'PRESENT', history: [] },
+    ];
+
+    const globalSummary = calculateAttendanceSummary(testEntries);
+    expect(globalSummary).toEqual({
+      totalRecorded: 5,
+      present: 2,
+      late: 1,
+      absent: 1,
+      leave: 1,
+    });
+
+    const dateScoped = calculateAttendanceSummary(testEntries, '2026-11-26');
+    expect(dateScoped).toEqual({
+      totalRecorded: 4,
+      present: 1,
+      late: 1,
+      absent: 1,
+      leave: 1,
+    });
+  });
+
+  // Area 2-5: Present, Late, Absent, Approved Leave representation
+  it('Areas 2-5: correctly displays Present, Late, Absent, and Approved Leave status badges and metrics in UI', async () => {
+    const multiStatusEntries: BookingAttendanceEntry[] = [
+      { id: 'att-p', bookingId: UUID_ACTIVE, workerId: 'WRK-101', date: '2026-11-10', status: 'PRESENT', history: [] },
+      { id: 'att-l', bookingId: UUID_CONFIRMED, workerId: 'WRK-102', date: '2026-11-10', status: 'LATE', history: [] },
+      { id: 'att-a', bookingId: UUID_COMPLETED, workerId: 'WRK-103', date: '2026-11-10', status: 'ABSENT', history: [] },
+      { id: 'att-lv', bookingId: UUID_ACTIVE, workerId: 'WRK-101', date: '2026-11-11', status: 'LEAVE', history: [] },
+    ];
+
+    vi.spyOn(bookingRepository as Required<typeof bookingRepository>, 'getAllAttendanceOverview').mockResolvedValue({
+      entries: multiStatusEntries,
+      bookings: SAMPLE_BOOKINGS,
+      isComplete: true,
+      failedBookingsCount: 0,
+    });
+
+    renderPage();
+
+    const summarySection = await screen.findByRole('region', { name: /Attendance summary/i });
+    expect(within(summarySection).getByText('Total Recorded')).toBeInTheDocument();
+    expect(within(summarySection).getByText('Present')).toBeInTheDocument();
+    expect(within(summarySection).getByText('Late')).toBeInTheDocument();
+    expect(within(summarySection).getByText('Absent')).toBeInTheDocument();
+    expect(within(summarySection).getByText('Leave')).toBeInTheDocument();
+
+    expect(await screen.findByText('PRESENT')).toBeInTheDocument();
+    expect(screen.getByText('LATE')).toBeInTheDocument();
+    expect(screen.getByText('ABSENT')).toBeInTheDocument();
+    expect(screen.getByText('LEAVE')).toBeInTheDocument();
+  });
+
+  // Area 6 & 7: Missing check-in and check-out display "Not captured"
+  it('Areas 6-7: renders "Not captured" when check-in and check-out timestamps are null or undefined', () => {
+    expect(formatAttendanceTimestamp(null)).toBe('Not captured');
+    expect(formatAttendanceTimestamp(undefined)).toBe('Not captured');
+    expect(formatAttendanceTimestamp('')).toBe('Not captured');
+  });
+
+  // Area 8: Correct local timezone formatting (IST) in hh:mm A format
+  it('Area 8: formats UTC ISO timestamps into Indian Standard Time (IST) hh:mm A strings accurately', () => {
+    // 03:30 UTC + 05:30 IST = 09:00 AM
+    expect(formatAttendanceTimestamp('2026-11-10T03:30:00.000Z')).toBe('09:00 AM');
+    // 11:30 UTC + 05:30 IST = 05:00 PM
+    expect(formatAttendanceTimestamp('2026-11-10T11:30:00.000Z')).toBe('05:00 PM');
+    // 24-hour time strings
+    expect(formatAttendanceTimestamp('09:15:00')).toBe('09:15 AM');
+    expect(formatAttendanceTimestamp('18:45')).toBe('06:45 PM');
+    // Already formatted 12-hour strings
+    expect(formatAttendanceTimestamp('09:12 AM')).toBe('09:12 AM');
+    expect(formatAttendanceTimestamp('05:30 PM')).toBe('05:30 PM');
+    // Null, empty, or unparseable values
+    expect(formatAttendanceTimestamp(null)).toBe('Not captured');
+    expect(formatAttendanceTimestamp(undefined)).toBe('Not captured');
+    expect(formatAttendanceTimestamp('')).toBe('Not captured');
+    expect(formatAttendanceTimestamp('null')).toBe('Not captured');
+    expect(formatAttendanceTimestamp('—')).toBe('Not captured');
+  });
+
+  it('verifies multiple real-world attendance record variants and timestamp handling', () => {
+    // 1. PRESENT with actual check-in and check-out
+    const presentBoth: BookingAttendanceEntry = {
+      id: 'att-p1',
+      bookingId: 'b1',
+      workerId: 'w1',
+      date: '2026-11-30',
+      status: 'PRESENT',
+      checkInTime: '2026-11-30T03:42:00.000Z', // 09:12 AM IST
+      checkOutTime: '2026-11-30T12:00:00.000Z', // 05:30 PM IST
+      history: [],
+    };
+    expect(formatAttendanceTimestamp(presentBoth.checkInTime)).toBe('09:12 AM');
+    expect(formatAttendanceTimestamp(presentBoth.checkOutTime)).toBe('05:30 PM');
+
+    // 2. PRESENT with only check-in
+    const presentOnlyCheckIn: BookingAttendanceEntry = {
+      id: 'att-p2',
+      bookingId: 'b1',
+      workerId: 'w1',
+      date: '2026-11-30',
+      status: 'PRESENT',
+      checkInTime: '2026-11-30T03:30:00.000Z', // 09:00 AM IST
+      checkOutTime: null,
+      history: [],
+    };
+    expect(formatAttendanceTimestamp(presentOnlyCheckIn.checkInTime)).toBe('09:00 AM');
+    expect(formatAttendanceTimestamp(presentOnlyCheckIn.checkOutTime)).toBe('Not captured');
+
+    // 3. LATE with actual timestamps
+    const lateWithTime: BookingAttendanceEntry = {
+      id: 'att-l1',
+      bookingId: 'b1',
+      workerId: 'w1',
+      date: '2026-11-30',
+      status: 'LATE',
+      checkInTime: '2026-11-30T04:15:00.000Z', // 09:45 AM IST
+      checkOutTime: '2026-11-30T12:15:00.000Z', // 05:45 PM IST
+      history: [],
+    };
+    expect(formatAttendanceTimestamp(lateWithTime.checkInTime)).toBe('09:45 AM');
+    expect(formatAttendanceTimestamp(lateWithTime.checkOutTime)).toBe('05:45 PM');
+
+    // 4. ABSENT without timestamps
+    const absentNoTime: BookingAttendanceEntry = {
+      id: 'att-a1',
+      bookingId: 'b1',
+      workerId: 'w1',
+      date: '2026-11-30',
+      status: 'ABSENT',
+      checkInTime: null,
+      checkOutTime: null,
+      history: [],
+    };
+    expect(formatAttendanceTimestamp(absentNoTime.checkInTime)).toBe('Not captured');
+    expect(formatAttendanceTimestamp(absentNoTime.checkOutTime)).toBe('Not captured');
+
+    // 5. LEAVE without timestamps
+    const leaveNoTime: BookingAttendanceEntry = {
+      id: 'att-lv1',
+      bookingId: 'b1',
+      workerId: 'w1',
+      date: '2026-11-30',
+      status: 'LEAVE',
+      checkInTime: null,
+      checkOutTime: null,
+      history: [],
+    };
+    expect(formatAttendanceTimestamp(leaveNoTime.checkInTime)).toBe('Not captured');
+    expect(formatAttendanceTimestamp(leaveNoTime.checkOutTime)).toBe('Not captured');
+  });
+
+  // Area 9: Multiple service occurrences for one recurring booking
+  it('Area 9: preserves distinct service date occurrences for a single recurring booking', () => {
+    const recurringBookingEntries: BookingAttendanceEntry[] = [
+      { id: 'rec-1', bookingId: 'booking-recurring-1', workerId: 'wrk-1', date: '2026-11-26', status: 'PRESENT', history: [] },
+      { id: 'rec-2', bookingId: 'booking-recurring-1', workerId: 'wrk-1', date: '2026-11-27', status: 'PRESENT', history: [] },
+      { id: 'rec-3', bookingId: 'booking-recurring-1', workerId: 'wrk-1', date: '2026-11-28', status: 'LATE', history: [] },
+    ];
+
+    const deduplicated = deduplicateAttendanceEntries(recurringBookingEntries);
+    expect(deduplicated).toHaveLength(3);
+    expect(deduplicated.map((e) => e.date)).toEqual(['2026-11-26', '2026-11-27', '2026-11-28']);
+  });
+
+  // Area 10: Duplicate attendance prevention
+  it('Area 10: eliminates duplicate entries sharing identical id or (bookingId + date)', () => {
+    const duplicates: BookingAttendanceEntry[] = [
+      { id: 'dup-1', bookingId: 'b1', workerId: 'w1', date: '2026-11-26', status: 'PRESENT', history: [] },
+      { id: 'dup-1', bookingId: 'b1', workerId: 'w1', date: '2026-11-26', status: 'PRESENT', history: [] },
+      { id: 'dup-2', bookingId: 'b1', workerId: 'w1', date: '2026-11-26', status: 'LATE', history: [] },
+    ];
+
+    const deduplicated = deduplicateAttendanceEntries(duplicates);
+    expect(deduplicated).toHaveLength(1);
+    expect(deduplicated[0].id).toBe('dup-1');
+  });
+
+  // Area 11: Customer and worker mapping
+  it('Area 11: maps customer name, customer locality, worker name, and worker ID correctly in table rows', async () => {
+    vi.spyOn(bookingRepository as Required<typeof bookingRepository>, 'getAllAttendanceOverview').mockResolvedValue({
+      entries: [
+        {
+          id: 'map-1',
+          bookingId: UUID_ACTIVE,
+          workerId: 'WRK-101',
+          date: '2026-11-10',
+          status: 'PRESENT',
+          history: [],
+        },
+      ],
+      bookings: SAMPLE_BOOKINGS,
+      isComplete: true,
+      failedBookingsCount: 0,
+    });
+
+    renderPage();
+
+    expect((await screen.findAllByText('Ananya Rao')).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Madhapur').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Lakshmi Devi').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('ID: WRK-101').length).toBeGreaterThanOrEqual(1);
+  });
+
+  // Area 12: Correct Recorded By
+  it('Area 12: maps backend actors to user-facing labels via formatRecordedBy', () => {
+    expect(formatRecordedBy({ markedByRole: 'WORKER' } as BookingAttendanceEntry)).toBe('Worker App');
+    expect(formatRecordedBy({ markedByRole: 'ADMIN' } as BookingAttendanceEntry)).toBe('Operations Admin');
+    expect(formatRecordedBy({ markedByRole: 'CUSTOMER' } as BookingAttendanceEntry)).toBe('Customer');
+    expect(formatRecordedBy({ markedByRole: 'SYSTEM' } as BookingAttendanceEntry)).toBe('System');
+    expect(formatRecordedBy({ markedByRole: undefined } as unknown as BookingAttendanceEntry)).toBe('Not captured');
+  });
+
+  // Area 13: Search and filter decoupling from summary calculations
+  it('Area 13: ensures summary card values remain unchanged when searching or filtering by status', async () => {
+    vi.spyOn(bookingRepository as Required<typeof bookingRepository>, 'getAllAttendanceOverview').mockResolvedValue({
+      entries: [
+        { id: 'e1', bookingId: UUID_ACTIVE, workerId: 'WRK-101', date: '2026-11-10', status: 'PRESENT', history: [] },
+        { id: 'e2', bookingId: UUID_COMPLETED, workerId: 'WRK-103', date: '2026-11-10', status: 'ABSENT', history: [] },
+      ],
+      bookings: SAMPLE_BOOKINGS,
+      isComplete: true,
+      failedBookingsCount: 0,
+    });
+
+    renderPage();
+
+    const summarySection = await screen.findByRole('region', { name: /Attendance summary/i });
+    expect(within(summarySection).getByText('Total Recorded')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(summarySection).getByText('2')).toBeInTheDocument();
+    });
+
+    const searchInput = screen.getByLabelText(/Search attendance records/i);
+    fireEvent.change(searchInput, { target: { value: 'Ananya' } });
+
+    await waitFor(() => {
+      expect(screen.queryByText('Vikram Singh')).not.toBeInTheDocument();
+    });
+    expect(within(summarySection).getByText('2')).toBeInTheDocument();
+
+    const statusSelect = screen.getByRole('combobox', { name: /Filter by attendance status/i });
+    fireEvent.change(statusSelect, { target: { value: 'PRESENT' } });
+
+    expect(within(summarySection).getByText('2')).toBeInTheDocument();
+  });
+
+  // Area 14: Service date selection
+  it('Area 14: synchronizes header and filter date selectors and updates scoped metrics', async () => {
+    vi.spyOn(bookingRepository as Required<typeof bookingRepository>, 'getAllAttendanceOverview').mockResolvedValue({
+      entries: [
+        { id: 'd1', bookingId: UUID_ACTIVE, workerId: 'WRK-101', date: '2026-11-10', status: 'PRESENT', history: [] },
+        { id: 'd2', bookingId: UUID_COMPLETED, workerId: 'WRK-103', date: '2026-11-15', status: 'PRESENT', history: [] },
+      ],
+      bookings: SAMPLE_BOOKINGS,
+      isComplete: true,
+      failedBookingsCount: 0,
+    });
+
+    renderPage();
+
+    const headerDateInput = await screen.findByLabelText(/Select service date/i);
+    const filterDateInput = screen.getByLabelText(/Filter logs by service date/i);
+
+    fireEvent.change(headerDateInput, { target: { value: '2026-11-10' } });
+    expect(filterDateInput).toHaveValue('2026-11-10');
+
+    fireEvent.change(filterDateInput, { target: { value: '2026-11-15' } });
+    expect(headerDateInput).toHaveValue('2026-11-15');
+
+    const allDatesBtn = await screen.findByRole('button', { name: /All Dates/i });
+    fireEvent.click(allDatesBtn);
+    expect(headerDateInput).toHaveValue('');
+    expect(filterDateInput).toHaveValue('');
+  });
+
+  // Area 15: Correction history (only shown when genuine audit exists)
+  it('Area 15: distinguishes genuine corrections from initial creation in hasAuditedCorrection', () => {
+    const initialEntry: BookingAttendanceEntry = {
+      id: 'init-1',
+      bookingId: 'b1',
+      workerId: 'w1',
+      date: '2026-11-10',
+      status: 'PRESENT',
+      history: [
+        {
+          id: 'h-init',
+          previousStatus: null as unknown as string,
+          newStatus: 'PRESENT',
+          reason: undefined,
+          actorKind: 'WORKER',
+          changedAt: '2026-11-10T09:00:00.000Z',
+        },
+      ],
+    };
+    expect(hasAuditedCorrection(initialEntry)).toBe(false);
+
+    const auditedEntry: BookingAttendanceEntry = {
+      id: 'aud-1',
+      bookingId: 'b1',
+      workerId: 'w1',
+      date: '2026-11-10',
+      status: 'LATE',
+      history: [
+        {
+          id: 'h-aud',
+          previousStatus: 'PRESENT',
+          newStatus: 'LATE',
+          reason: 'Arrived 30 mins late',
+          actorKind: 'ADMIN',
+          changedAt: '2026-11-10T10:00:00.000Z',
+        },
+      ],
+    };
+    expect(hasAuditedCorrection(auditedEntry)).toBe(true);
+  });
+
+  // Area 16: API failure handling
+  it('Area 16: displays error message and functional Retry button on API failure', async () => {
+    const overviewSpy = vi
+      .spyOn(bookingRepository as Required<typeof bookingRepository>, 'getAllAttendanceOverview')
+      .mockRejectedValueOnce(new ServerFailureError('500 Internal Server Error'))
+      .mockResolvedValueOnce({
+        entries: [],
+        bookings: [],
+        isComplete: true,
+        failedBookingsCount: 0,
+      });
+
+    renderPage();
+
+    expect(await screen.findByText(/500 Internal Server Error/i)).toBeInTheDocument();
+    const retryBtn = screen.getByRole('button', { name: /^Retry$/i });
+    fireEvent.click(retryBtn);
+
+    await waitFor(() => {
+      expect(overviewSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(await screen.findByText(/No attendance records found/i)).toBeInTheDocument();
+  });
+
+  // Area 17: Loading and empty states
+  it('Area 17: displays clean empty state message when no records match', async () => {
+    vi.spyOn(bookingRepository as Required<typeof bookingRepository>, 'getAllAttendanceOverview').mockResolvedValue({
+      entries: [],
+      bookings: [],
+      isComplete: true,
+      failedBookingsCount: 0,
+    });
+
+    renderPage();
+
+    expect(await screen.findByText(/No attendance records found/i)).toBeInTheDocument();
+  });
+
+  // Area 18: Permission restrictions (ATTENDANCE_VIEW, ATTENDANCE_MANAGE)
+  it('Area 18: enforces RBAC access restrictions cleanly across roles', async () => {
+    useAuthStore.getState().setSession(
+      {
+        id: 'no-perm',
+        name: 'No Perm User',
+        email: 'user@sevanest.example.com',
+        role: 'SUPPORT_EXECUTIVE',
+        permissions: [PERMISSIONS.DASHBOARD_VIEW],
+      },
+      'tok'
+    );
+
+    const { unmount } = renderPage();
+    expect(await screen.findByText(/Access Restricted/i)).toBeInTheDocument();
+    unmount();
+
+    useAuthStore.getState().setSession(
+      {
+        id: 'read-only',
+        name: 'Read Only User',
+        email: 'readonly@sevanest.example.com',
+        role: 'SUPPORT_EXECUTIVE',
+        permissions: [PERMISSIONS.DASHBOARD_VIEW, PERMISSIONS.ATTENDANCE_VIEW],
+      },
+      'tok'
+    );
+
+    vi.spyOn(bookingRepository as Required<typeof bookingRepository>, 'getAllAttendanceOverview').mockResolvedValue({
+      entries: SAMPLE_ENTRIES,
+      bookings: SAMPLE_BOOKINGS,
+      isComplete: true,
+      failedBookingsCount: 0,
+    });
+
+    renderPage();
+
+    expect(await screen.findByRole('heading', { name: /Attendance & Daily Logs/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Record Attendance/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Correct/i })).not.toBeInTheDocument();
+    expect((await screen.findAllByRole('button', { name: /^Details$/i })).length).toBeGreaterThan(0);
   });
 });

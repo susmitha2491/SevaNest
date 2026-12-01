@@ -86,16 +86,10 @@ if (typeof window !== 'undefined') {
     // If browser Back navigates into the sign-in page from an authenticated session:
     if (isAuthPage && hasActiveSession) {
       const currentToken = useAuthStore.getState().accessToken;
-      invalidateSessionOnServer(currentToken ?? undefined).finally(() => {
-        useAuthStore.getState().clearSession(true);
-      });
-      useAuthStore.getState().clearSession(false);
-      try {
-        queryClient.cancelQueries();
-        queryClient.clear();
-      } catch {
-        // Ignore
-      }
+      // Clear local session synchronously before firing server logout so an in-flight
+      // logout response never clobbers a fast subsequent login.
+      useAuthStore.getState().clearSession(true);
+      invalidateSessionOnServer(currentToken ?? undefined);
       return;
     }
 
@@ -105,6 +99,14 @@ if (typeof window !== 'undefined') {
 
 export function isPopStateNavigation(): boolean {
   return isPopStateActive;
+}
+
+export function clearPopStateNavigation(): void {
+  isPopStateActive = false;
+  if (popStateResetTimer) {
+    clearTimeout(popStateResetTimer);
+    popStateResetTimer = null;
+  }
 }
 
 export function triggerPopStateForTesting(): void {

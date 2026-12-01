@@ -209,7 +209,16 @@ export const SessionInactivityGuard: React.FC = () => {
 
   // Scheduled timeout deadlines & periodic fallback interval (runs every 1000ms)
   useEffect(() => {
-    if (!isAuthenticated || !autoLogoutEnabled) {
+    if (!isAuthenticated) {
+      isTerminatingRef.current = false;
+      setShowWarningModal(false);
+      showWarningModalRef.current = false;
+      return;
+    }
+
+    isTerminatingRef.current = false;
+
+    if (!autoLogoutEnabled) {
       setShowWarningModal(false);
       showWarningModalRef.current = false;
       return;

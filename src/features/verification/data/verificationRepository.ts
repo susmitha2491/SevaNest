@@ -13,14 +13,16 @@ import {
   VerificationDocumentMetadata,
   isTerminalRejectionCode,
 } from '../domain/types';
+import { deriveCanonicalApplicationStatus, dedupeChecksById } from '../domain/statusDerivation';
+import { fetchStatusQueueChecks, clearVerificationQueueCache } from './verificationQueueClient';
 import { httpClient } from '../../../core/api/httpClient';
+import { findRecordInPaginatedList } from '../../../core/api/entityResolution';
 import { env } from '../../../core/config/env';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
 import { DomainError, ServerFailureError, ValidationError, ConcurrencyConflictError, NotFoundError } from '../../../core/errors/DomainError';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { syncMockWorkerVerification, resolveCategoryId } from '../../workers/data/workerRepository';
 import { validateDocumentSignedUrl, isSafeDocumentUrl } from '../domain/documentUrlValidator';
-import { hasPendingReVerification } from '../domain/recheckHelper';
 import { getDocumentTypeDisplayName, deduplicateSubmittedDocuments } from '../domain/documentUtils';
 import { formatPhoneNumber } from '../../../core/utils/phoneDirectory';
 
@@ -1939,11 +1941,14 @@ interface WorkerEnrichmentInfo {
 }
 
 let cachedWorkerEnrichment: Map<string, WorkerEnrichmentInfo> | null = null;
+let cachedUserIdToWorkerId: Map<string, string> = new Map();
 let lastWorkerEnrichmentFetch = 0;
 
 export function clearWorkerEnrichmentCache(): void {
   cachedWorkerEnrichment = null;
+  cachedUserIdToWorkerId = new Map();
   lastWorkerEnrichmentFetch = 0;
+  clearVerificationQueueCache();
 }
 
 async function getWorkerEnrichmentMap(): Promise<Map<string, WorkerEnrichmentInfo>> {
@@ -1952,50 +1957,53 @@ async function getWorkerEnrichmentMap(): Promise<Map<string, WorkerEnrichmentInf
     return cachedWorkerEnrichment;
   }
   try {
-    const res = await httpClient.get<{
-      data?: Array<{
-        id: string;
-        name?: string;
-        mobile?: string;
-        categories?: Array<{ name?: string }>;
-        locality?: string;
-        applicationStatus?: string;
-        verificationLevel?: string;
-        isFullyVerified?: boolean;
-        signedOffAt?: string | null;
-        activatedAt?: string | null;
-        onboardingStatus?: string;
-      }>;
-      items?: Array<{
-        id: string;
-        name?: string;
-        mobile?: string;
-        categories?: Array<{ name?: string }>;
-        locality?: string;
-        applicationStatus?: string;
-        verificationLevel?: string;
-        isFullyVerified?: boolean;
-        signedOffAt?: string | null;
-        activatedAt?: string | null;
-        onboardingStatus?: string;
-      }>;
-    }>('/admin/workers', { params: { limit: 100 } });
+    const res = await httpClient.get<Record<string, unknown>>('/admin/workers', { params: { limit: 100, page: 1 } });
 
-    const list = Array.isArray(res?.data)
-      ? res.data
-      : Array.isArray(res?.data?.data)
-        ? res.data.data
-        : Array.isArray(res?.data?.items)
-          ? res.data.items
+    const payload = res?.data as Record<string, unknown> | Array<Record<string, unknown>> | undefined;
+    const list: Array<Record<string, unknown>> = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.data)
+        ? (payload.data as Array<Record<string, unknown>>)
+        : Array.isArray(payload?.items)
+          ? (payload.items as Array<Record<string, unknown>>)
           : [];
 
+    const metaRecord = !Array.isArray(payload) ? (payload?.meta as Record<string, unknown> | undefined) : undefined;
+    const metaTotal = !Array.isArray(payload)
+      ? ((metaRecord?.total ?? metaRecord?.totalItems ?? payload?.totalCount) as number | undefined)
+      : undefined;
+
+    if (typeof metaTotal === 'number' && metaTotal > 100) {
+      const totalPages = Math.ceil(metaTotal / 100);
+      for (let p = 2; p <= totalPages; p++) {
+        const nextRes = await httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>(
+          '/admin/workers',
+          { params: { limit: 100, page: p } }
+        ).catch(() => null);
+        if (nextRes?.data) {
+          const more = Array.isArray(nextRes.data)
+            ? nextRes.data
+            : Array.isArray((nextRes.data as { data?: Array<Record<string, unknown>> }).data)
+              ? (nextRes.data as { data: Array<Record<string, unknown>> }).data
+              : [];
+          list.push(...more);
+        }
+      }
+    }
+
     const map = new Map<string, WorkerEnrichmentInfo>();
+    const userToWorker = new Map<string, string>();
     for (const w of list) {
       if (w && w.id) {
-        map.set(w.id, {
-          category: w.categories?.[0]?.name || 'General Help',
-          phoneMasked: w.mobile ? formatPhoneNumber(w.mobile) : undefined,
-          locality: w.locality || 'Hyderabad',
+        const id = String(w.id);
+        if (w.userId) {
+          userToWorker.set(String(w.userId), id);
+        }
+        const cats = Array.isArray(w.categories) ? (w.categories as Array<{ name?: string }>) : [];
+        map.set(id, {
+          category: cats[0]?.name || 'General Help',
+          phoneMasked: w.mobile ? formatPhoneNumber(String(w.mobile)) : undefined,
+          locality: (w.locality as string) || 'Hyderabad',
           applicationStatus: w.applicationStatus ? String(w.applicationStatus).toUpperCase() : undefined,
           verificationLevel: w.verificationLevel ? String(w.verificationLevel).toUpperCase() : undefined,
           isFullyVerified: Boolean(w.isFullyVerified),
@@ -2006,6 +2014,7 @@ async function getWorkerEnrichmentMap(): Promise<Map<string, WorkerEnrichmentInf
       }
     }
     cachedWorkerEnrichment = map;
+    cachedUserIdToWorkerId = userToWorker;
     lastWorkerEnrichmentFetch = now;
     return map;
   } catch {
@@ -2019,7 +2028,7 @@ export class RealVerificationRepository implements IVerificationRepository {
   ): Promise<PaginatedVerificationQueue> {
     try {
       const page = filter?.page || 1;
-      const pageSize = filter?.pageSize || 10;
+      const pageSize = filter?.pageSize || (filter as { limit?: number })?.limit || 10;
       const baseParams: Record<string, unknown> = {
         sortBy: filter?.sortBy || 'submittedAt',
         sortOrder: filter?.sortOrder === 'desc' ? 'desc' : 'asc',
@@ -2047,135 +2056,36 @@ export class RealVerificationRepository implements IVerificationRepository {
 
       let rawItems: Record<string, unknown>[] = [];
 
-      if (filter?.status === 'ALL') {
-        // The backend /admin/verification/queue endpoint defaults to checks waiting for review (SUBMITTED & IN_REVIEW).
-        // It excludes APPROVED, REJECTED, and NOT_SUBMITTED checks unless explicitly queried.
-        // To display all worker applications across all applicable verification statuses,
-        // query the authorized queue across valid status buckets in parallel.
-        const fetchStatusQueue = async (st?: string) => {
-          const statusParams: Record<string, unknown> = {
-            ...baseParams,
-            limit: 100,
-            page: 1,
-          };
-          if (st) statusParams.status = st;
-
-          try {
-            const res = await httpClient.get<
-              | {
-                success?: boolean;
-                data?: Record<string, unknown>[];
-                items?: Record<string, unknown>[];
-                meta?: { total?: number; totalItems?: number; currentPage?: number; itemsPerPage?: number; totalPages?: number };
-                totalCount?: number;
-              }
-              | Record<string, unknown>[]
-            >('/admin/verification/queue', { params: statusParams });
-
-            const payload = res?.data;
-            const items: Record<string, unknown>[] = Array.isArray(payload)
-              ? payload
-              : Array.isArray(payload?.data)
-                ? payload.data
-                : Array.isArray(payload?.items)
-                  ? payload.items
-                  : [];
-
-            const total = !Array.isArray(payload)
-              ? (payload?.meta?.total ?? payload?.meta?.totalItems ?? payload?.totalCount)
-              : undefined;
-
-            if (typeof total === 'number' && total > 100) {
-              const pages = Math.ceil(total / 100);
-              for (let p = 2; p <= pages; p++) {
-                const nextRes = await httpClient.get<{ data?: Record<string, unknown>[] } | Record<string, unknown>[]>(
-                  '/admin/verification/queue',
-                  { params: { ...statusParams, page: p } }
-                ).catch(() => null);
-                if (nextRes?.data) {
-                  const more = Array.isArray(nextRes.data)
-                    ? nextRes.data
-                    : Array.isArray((nextRes.data as { data?: Record<string, unknown>[] }).data)
-                      ? (nextRes.data as { data: Record<string, unknown>[] }).data
-                      : [];
-                  items.push(...more);
-                }
-              }
-            }
-            return items;
-          } catch {
-            return [];
-          }
-        };
-
+      // The backend /admin/verification/queue endpoint filters by individual check status,
+      // not application status. Applications awaiting supervisor sign-off (like Kabir) have
+      // checks marked APPROVED while the application is UNDER_REVIEW.
+      // Therefore, query all status buckets in parallel to aggregate full worker dossiers,
+      // and then apply canonical application status derivation.
+      if (!filter?.status || filter?.status === 'ALL' || filter?.status === 'IN_REVIEW') {
         const [activeChecks, approvedChecks, rejectedChecks, notSubmittedChecks] = await Promise.all([
-          fetchStatusQueue(undefined), // SUBMITTED & IN_REVIEW
-          fetchStatusQueue('APPROVED'),
-          fetchStatusQueue('REJECTED'),
-          fetchStatusQueue('NOT_SUBMITTED'),
+          fetchStatusQueueChecks(undefined, baseParams), // SUBMITTED & IN_REVIEW
+          fetchStatusQueueChecks('APPROVED', baseParams),
+          fetchStatusQueueChecks('REJECTED', baseParams),
+          fetchStatusQueueChecks('NOT_SUBMITTED', baseParams),
         ]);
 
-        rawItems = [...activeChecks, ...approvedChecks, ...rejectedChecks, ...notSubmittedChecks];
+        rawItems = dedupeChecksById([...activeChecks, ...approvedChecks, ...rejectedChecks, ...notSubmittedChecks]);
+      } else if (filter.status === 'PENDING_REVIEW' || (filter.status as string) === 'SUBMITTED') {
+        // Submitted applications can carry individual check rows whose status is still NOT_SUBMITTED.
+        const [submittedChecks, notSubmittedChecks] = await Promise.all([
+          fetchStatusQueueChecks('SUBMITTED', baseParams),
+          fetchStatusQueueChecks('NOT_SUBMITTED', baseParams),
+        ]);
+
+        rawItems = dedupeChecksById([...submittedChecks, ...notSubmittedChecks]);
       } else {
-        // When querying for a specific status (e.g. SUBMITTED for PENDING_REVIEW),
-        // query all available checks in the queue so worker aggregation does not miss
-        // applications whose checks appear on later pages in the backend response.
-        const params: Record<string, unknown> = {
-          ...baseParams,
-          page: 1,
-          limit: 100,
-        };
-
-        if (filter?.status === 'PENDING_REVIEW' || (filter?.status as string) === 'SUBMITTED') {
-          params.status = 'SUBMITTED';
-        } else if (filter?.status === 'RECHECK_DUE') {
-          // Backend returns 400 for RECHECK_DUE; rechecked items transition to IN_REVIEW
-          params.status = 'IN_REVIEW';
-        } else if (filter?.status) {
-          params.status = filter.status;
+        let targetStatus: string | undefined = filter.status;
+        if (filter.status === 'RECHECK_DUE') {
+          targetStatus = 'IN_REVIEW';
+        } else if ((filter.status as string) === 'ACTION_REQUIRED') {
+          targetStatus = 'REJECTED';
         }
-
-        const res = await httpClient.get<
-          | {
-            success?: boolean;
-            data?: Record<string, unknown>[];
-            items?: Record<string, unknown>[];
-            meta?: { total?: number; totalItems?: number; currentPage?: number; itemsPerPage?: number; totalPages?: number };
-            totalCount?: number;
-          }
-          | Record<string, unknown>[]
-        >('/admin/verification/queue', { params });
-
-        const payload = res?.data;
-        rawItems = Array.isArray(payload)
-          ? payload
-          : Array.isArray(payload?.data)
-            ? payload.data
-            : Array.isArray(payload?.items)
-              ? payload.items
-              : [];
-
-        const totalChecks = !Array.isArray(payload)
-          ? (payload?.meta?.total ?? payload?.meta?.totalItems ?? payload?.totalCount)
-          : undefined;
-
-        if (typeof totalChecks === 'number' && totalChecks > 100) {
-          const pages = Math.ceil(totalChecks / 100);
-          for (let p = 2; p <= pages; p++) {
-            const nextRes = await httpClient.get<{ data?: Record<string, unknown>[] } | Record<string, unknown>[]>(
-              '/admin/verification/queue',
-              { params: { ...params, page: p } }
-            ).catch(() => null);
-            if (nextRes?.data) {
-              const more = Array.isArray(nextRes.data)
-                ? nextRes.data
-                : Array.isArray((nextRes.data as { data?: Record<string, unknown>[] }).data)
-                  ? (nextRes.data as { data: Record<string, unknown>[] }).data
-                  : [];
-              rawItems.push(...more);
-            }
-          }
-        }
+        rawItems = await fetchStatusQueueChecks(targetStatus, baseParams);
       }
 
       // Optional worker category / phone enrichment from worker directory
@@ -2333,47 +2243,6 @@ export class RealVerificationRepository implements IVerificationRepository {
         const rawChecks = g.rawList;
         const enriched = g.enriched;
 
-        const isRejectedRaw = (c: Record<string, unknown>) => {
-          const s = String(c.status || '').toUpperCase();
-          return (
-            s === 'REJECTED' ||
-            s === 'CORRECTIONS_REQUIRED' ||
-            s === 'ACTION_REQUIRED' ||
-            s === 'CHANGES_REQUESTED'
-          );
-        };
-        const hasRejected = rawChecks.some(isRejectedRaw);
-
-        const hasInReview = rawChecks.some((c) => {
-          const s = String(c.status || '').toUpperCase();
-          return s === 'IN_REVIEW' || s === 'IN_PROGRESS';
-        });
-
-        const isRecheckRaw = (c: Record<string, unknown>) => {
-          const s = String(c.status || '').toUpperCase();
-          if (s === 'RECHECK_DUE') return true;
-          if (c.isRecheck === true || c.recheck === true || c.pendingRecheck === true) return true;
-          if (String(c.checkType || '').toUpperCase().includes('RECHECK')) return true;
-          if (Array.isArray(c.history)) {
-            const hasRecheckHistory = (c.history as Array<Record<string, unknown>>).some(
-              (ev) => ev && ev.fromStatus === 'APPROVED' && ev.toStatus === 'IN_REVIEW'
-            );
-            if (hasRecheckHistory) return true;
-          }
-          return false;
-        };
-        const hasRecheck =
-          rawChecks.some(isRecheckRaw) ||
-          Object.values(g.checksMap).some(hasPendingReVerification);
-        const hasSubmitted = rawChecks.some((c) => {
-          const s = String(c.status || '').toUpperCase();
-          return s === 'SUBMITTED' || s === 'PENDING' || s === 'PENDING_REVIEW';
-        });
-
-        const allRetrievedChecksApproved =
-          rawChecks.length > 0 &&
-          rawChecks.every((c) => String(c.status || '').toUpperCase() === 'APPROVED');
-
         const rawSignedOffAt = rawChecks.find((c) => c.signedOffAt)?.signedOffAt;
         const rawActivatedAt = rawChecks.find((c) => c.activatedAt)?.activatedAt;
         const rawAppStatusVal = rawChecks.find((c) => c.applicationStatus)?.applicationStatus;
@@ -2387,45 +2256,19 @@ export class RealVerificationRepository implements IVerificationRepository {
           enriched?.activatedAt ||
           (rawActivatedAt ? String(rawActivatedAt) : undefined);
 
-        let status: VerificationDossier['status'] = 'PENDING_REVIEW';
+        const status = deriveCanonicalApplicationStatus({
+          rawChecks,
+          checksMap: g.checksMap,
+          worker: enriched,
+          level: g.level,
+          signedOffAt: derivedSignedOffAt,
+          activatedAt: derivedActivatedAt,
+          applicationStatus: derivedAppStatus,
+          isFullyVerified: enriched?.isFullyVerified,
+        });
+
         let contractInconsistency: string | undefined = undefined;
         let hasContractInconsistency = false;
-
-        const upperLevel = g.level ? g.level.toUpperCase() : (enriched?.verificationLevel ? enriched.verificationLevel.toUpperCase() : '');
-        // Only treat worker as APPROVED when backend confirms final sign-off / activation.
-        // verificationLevel === 'VERIFIED' or isFullyVerified === true only indicate KYC checks passed, not final sign-off.
-        const hasFinalSignOff =
-          Boolean(derivedSignedOffAt) ||
-          Boolean(derivedActivatedAt) ||
-          derivedAppStatus === 'ACTIVE' ||
-          derivedAppStatus === 'VERIFIED' ||
-          upperLevel === 'APPROVED' ||
-          upperLevel === 'LEVEL_3';
-
-        if (
-          hasRejected ||
-          upperLevel === 'REJECTED' ||
-          derivedAppStatus === 'REJECTED' ||
-          derivedAppStatus === 'ACTION_REQUIRED'
-        ) {
-          status = 'REJECTED';
-        } else if (hasFinalSignOff) {
-          status = 'APPROVED';
-        } else if (hasRecheck || upperLevel === 'RECHECK_DUE') {
-          status = 'RECHECK_DUE';
-        } else if (
-          hasInReview ||
-          upperLevel === 'IN_REVIEW' ||
-          upperLevel === 'VERIFIED' ||
-          enriched?.isFullyVerified === true ||
-          (allRetrievedChecksApproved && rawChecks.length >= 4)
-        ) {
-          status = 'IN_REVIEW';
-        } else if (hasSubmitted) {
-          status = 'PENDING_REVIEW';
-        } else {
-          status = 'PENDING_REVIEW';
-        }
 
         const actionableRaw =
           rawChecks.find((c) => {
@@ -2581,14 +2424,41 @@ export class RealVerificationRepository implements IVerificationRepository {
       throw new ValidationError('Invalid workerId: checkId cannot be substituted for workerId.');
     }
     try {
-      const [verifRes, workerRes] = await Promise.all([
-        httpClient.get<{ success?: boolean; data?: Record<string, unknown> } | Record<string, unknown>>(
-          `/admin/workers/${encodeURIComponent(cleanWorkerId)}/verification`
-        ),
-        httpClient.get<{ success?: boolean; data?: Record<string, unknown> } | Record<string, unknown>>(
-          `/admin/workers/${encodeURIComponent(cleanWorkerId)}`
-        ).catch(() => ({ data: undefined })),
-      ]);
+      let resolvedWorkerId = cachedUserIdToWorkerId.get(cleanWorkerId) || cleanWorkerId;
+
+      const fetchVerificationAndWorker = async (targetId: string) =>
+        Promise.all([
+          httpClient.get<{ success?: boolean; data?: Record<string, unknown> } | Record<string, unknown>>(
+            `/admin/workers/${encodeURIComponent(targetId)}/verification`
+          ),
+          httpClient.get<{ success?: boolean; data?: Record<string, unknown> } | Record<string, unknown>>(
+            `/admin/workers/${encodeURIComponent(targetId)}`
+          ).catch(() => ({ data: undefined })),
+        ]);
+
+      let verifRes: { data: { success?: boolean; data?: Record<string, unknown> } | Record<string, unknown> };
+      let workerRes: { data: { success?: boolean; data?: Record<string, unknown> } | Record<string, unknown> | undefined };
+
+      try {
+        [verifRes, workerRes] = await fetchVerificationAndWorker(resolvedWorkerId);
+      } catch (lookupErr) {
+        const domainErr = mapHttpErrorToDomainError(lookupErr);
+        // Notification payloads for WORKER_REGISTERED may pass userId instead of workerId.
+        // If direct lookup returns 404, resolve canonical workerId from /admin/workers once.
+        if (domainErr instanceof NotFoundError && resolvedWorkerId === cleanWorkerId) {
+          const matchedWorker = await findRecordInPaginatedList('/admin/workers', cleanWorkerId).catch(() => null);
+          const mappedId = matchedWorker?.id ? String(matchedWorker.id) : null;
+          if (mappedId && mappedId !== cleanWorkerId) {
+            cachedUserIdToWorkerId.set(cleanWorkerId, mappedId);
+            resolvedWorkerId = mappedId;
+            [verifRes, workerRes] = await fetchVerificationAndWorker(resolvedWorkerId);
+          } else {
+            throw domainErr;
+          }
+        } else {
+          throw domainErr;
+        }
+      }
       const raw = ((verifRes.data as Record<string, unknown>)?.data && typeof (verifRes.data as Record<string, unknown>).data === 'object'
         ? (verifRes.data as Record<string, unknown>).data
         : verifRes.data) as Record<string, unknown>;
@@ -2736,7 +2606,7 @@ export class RealVerificationRepository implements IVerificationRepository {
         } else if (hasRecheck || upperStatus === 'RECHECK_DUE' || upperLevel === 'RECHECK_DUE') {
           status = 'RECHECK_DUE';
         } else if (hasNonTerminalRejection || rawAppStatus === 'ACTION_REQUIRED' || rawAppStatus === 'CORRECTIONS_REQUIRED') {
-          status = 'PENDING_REVIEW';
+          status = 'ACTION_REQUIRED';
         } else if (allRequiredChecksApproved && hasFinalSignOff) {
           if (isWorkerOnboardingDraft) {
             hasContractInconsistency = true;
@@ -2761,7 +2631,7 @@ export class RealVerificationRepository implements IVerificationRepository {
         } else if (backendClaimsApproved) {
           status = 'APPROVED';
         } else if (hasNonTerminalRejection || rawAppStatus === 'ACTION_REQUIRED' || rawAppStatus === 'CORRECTIONS_REQUIRED') {
-          status = 'PENDING_REVIEW';
+          status = 'ACTION_REQUIRED';
         } else if (hasInReview || upperStatus === 'IN_REVIEW' || upperLevel === 'IN_REVIEW' || rawAppStatus === 'UNDER_REVIEW') {
           status = 'IN_REVIEW';
         } else if (hasRecheck || upperStatus === 'RECHECK_DUE' || upperLevel === 'RECHECK_DUE') {

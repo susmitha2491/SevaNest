@@ -7,8 +7,9 @@ import { Lock, Mail, AlertCircle, ArrowRight, Eye, EyeOff, Loader2, RotateCw } f
 import { RequiredIndicator } from '../../../components/common/RequiredIndicator';
 import { authRepository, invalidateSessionOnServer } from '../data/authRepository';
 import { useAuthStore } from '../../../core/auth/authStore';
-import { queryClient } from '../../../core/api/queryClient';
+import { useSessionSecurityStore } from '../../../core/auth/sessionSecurityStore';
 import { getStoredRefreshToken } from '../../../core/auth/tokenStorage';
+import { clearPopStateNavigation } from '../../../app/router/popstateTracker';
 import { normalizeAuthError } from '../../../core/errors/authErrorNormalizer';
 import { getDefaultLandingRoute } from '../../../core/rbac/permissions';
 import { isQuickLoginEnabled, env } from '../../../core/config/env';
@@ -134,21 +135,15 @@ export const SignInPage: React.FC = () => {
 
 
     // When Sign-In page is accessed (e.g. browser Back button from dashboard):
-    // Authoritatively invalidate any existing session on backend and frontend,
-    // clear query caches, and enforce fresh authentication.
+    // Authoritatively invalidate any existing session on backend and frontend synchronously,
+    // clear query caches, and enforce fresh authentication without racing a fast re-login.
     useEffect(() => {
-        const hasActiveSession = useAuthStore.getState().isAuthenticated || Boolean(getStoredRefreshToken());
+        const authState = useAuthStore.getState();
+        const hasActiveSession = authState.isAuthenticated || Boolean(getStoredRefreshToken());
         if (hasActiveSession) {
-            invalidateSessionOnServer().finally(() => {
-                useAuthStore.getState().clearSession(true);
-            });
-            useAuthStore.getState().clearSession(false);
-            try {
-                queryClient.cancelQueries();
-                queryClient.clear();
-            } catch {
-                // Ignore
-            }
+            const tokenToInvalidate = authState.accessToken;
+            authState.clearSession(true);
+            invalidateSessionOnServer(tokenToInvalidate ?? undefined);
         }
     }, []);
 
@@ -196,6 +191,8 @@ export const SignInPage: React.FC = () => {
       setIsRetryableError(false);
 
       const { user: loggedInUser, accessToken, refreshToken } = await authRepository.login(values);
+      clearPopStateNavigation();
+      useSessionSecurityStore.getState().recordActivity();
       setSession(loggedInUser, accessToken, refreshToken);
       const userLanding = getDefaultLandingRoute(loggedInUser);
       // Fresh sign-in navigates to the authenticated user's designated role dashboard,

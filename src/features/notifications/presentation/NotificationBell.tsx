@@ -1,4 +1,4 @@
-/* global HTMLDivElement, HTMLButtonElement, MouseEvent, Node, KeyboardEvent */
+/* global HTMLDivElement, HTMLButtonElement, MouseEvent, Node, KeyboardEvent, CustomEvent */
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -17,8 +17,15 @@ import {
   X,
   ExternalLink,
 } from 'lucide-react';
-import { notificationRepository, resolveNotificationUrl } from '../data/notificationRepository';
-import { NotificationCategory, NotificationItem } from '../domain/types';
+import {
+  notificationRepository,
+  resolveNotificationNavigation,
+} from '../data/notificationRepository';
+import {
+  NotificationCategory,
+  NotificationItem,
+  formatNotificationBadgeCount,
+} from '../domain/types';
 import { useAuthStore } from '../../../core/auth/authStore';
 
 function formatRelativeTime(isoString: string): string {
@@ -62,17 +69,26 @@ export const NotificationBell: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const accessToken = useAuthStore((s) => s.accessToken);
+  const hasActiveAuth = Boolean(user && isAuthenticated && accessToken);
   const [isOpen, setIsOpen] = useState(false);
   const [filterMode, setFilterMode] = useState<'all' | 'unread'>('all');
   const panelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
-  // Queries for unread count and notification list
+  const unreadCountQueryKey = ['notifications', 'unread-count', user?.id, user?.role] as const;
+
+  // Queries for unread count and notification list (scoped strictly per authenticated user & role)
   const { data: unreadCount = 0 } = useQuery({
-    queryKey: ['notifications', 'unread-count', user?.id, user?.role],
+    queryKey: unreadCountQueryKey,
     queryFn: () => notificationRepository.getUnreadCount(),
     staleTime: 10 * 1000,
-    refetchInterval: 30 * 1000,
+    refetchInterval: hasActiveAuth ? 30 * 1000 : false,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    placeholderData: undefined,
+    enabled: hasActiveAuth,
   });
 
   const {
@@ -85,7 +101,8 @@ export const NotificationBell: React.FC = () => {
     queryKey: ['notifications', 'list', user?.id, user?.role, filterMode],
     queryFn: () => notificationRepository.getNotifications({ unreadOnly: filterMode === 'unread' }),
     staleTime: 5 * 1000,
-    enabled: Boolean(user) && isOpen,
+    placeholderData: undefined,
+    enabled: hasActiveAuth && isOpen,
   });
 
   const notifications = notificationsData?.items || [];
@@ -93,14 +110,38 @@ export const NotificationBell: React.FC = () => {
   // Mutations
   const markAsReadMutation = useMutation({
     mutationFn: (id: string) => notificationRepository.markAsRead(id),
-    onSuccess: () => {
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: unreadCountQueryKey });
+      const previousCount = queryClient.getQueryData<number>(unreadCountQueryKey);
+      if (typeof previousCount === 'number' && previousCount > 0) {
+        queryClient.setQueryData<number>(unreadCountQueryKey, Math.max(0, previousCount - 1));
+      }
+      return { previousCount };
+    },
+    onError: (_err, _id, context) => {
+      if (context && typeof context.previousCount === 'number') {
+        queryClient.setQueryData<number>(unreadCountQueryKey, context.previousCount);
+      }
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
     },
   });
 
   const markAllAsReadMutation = useMutation({
     mutationFn: () => notificationRepository.markAllAsRead(),
-    onSuccess: () => {
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: unreadCountQueryKey });
+      const previousCount = queryClient.getQueryData<number>(unreadCountQueryKey);
+      queryClient.setQueryData<number>(unreadCountQueryKey, 0);
+      return { previousCount };
+    },
+    onError: (_err, _vars, context) => {
+      if (context && typeof context.previousCount === 'number') {
+        queryClient.setQueryData<number>(unreadCountQueryKey, context.previousCount);
+      }
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
     },
   });
@@ -145,28 +186,43 @@ export const NotificationBell: React.FC = () => {
       // 2. Close panel
       setIsOpen(false);
 
-      // 3. Resolve target URL and navigate
-      const targetUrl = resolveNotificationUrl(item.route, user?.role);
-      if (targetUrl) {
-        try {
-          navigate(targetUrl);
-        } catch (navError) {
-          console.warn('Notification navigation failed gracefully:', navError);
+      // 3. Resolve target URL (including userId -> workerId/customerId mapping & RBAC check)
+      try {
+        const resolution = await resolveNotificationNavigation(item, user);
+        if (resolution.url) {
+          navigate(resolution.url);
+        } else if (resolution.message && typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+          window.dispatchEvent(
+            new CustomEvent('sevanest:toast', {
+              detail: { message: resolution.message, type: 'error' },
+            })
+          );
         }
+      } catch (navError) {
+        console.warn('Notification navigation failed gracefully:', navError);
       }
     },
-    [markAsReadMutation, navigate, user?.role]
+    [markAsReadMutation, navigate, user]
   );
 
+  if (!hasActiveAuth) {
+    return null;
+  }
+
+  const formattedBadgeCount = formatNotificationBadgeCount(unreadCount);
+
   return (
-    <div className="notification-bell-container" style={{ position: 'relative' }}>
+    <div
+      className="notification-bell-container"
+      style={{ position: 'relative', flexShrink: 0, overflow: 'visible', zIndex: 46 }}
+    >
       {/* Trigger Bell Button */}
       <button
         ref={triggerRef}
         type="button"
         data-testid="notification-bell-button"
         onClick={() => setIsOpen((prev) => !prev)}
-        aria-label={`Notifications${unreadCount > 0 ? ` (${unreadCount} unread)` : ''}`}
+        aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'}
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         style={{
@@ -181,6 +237,7 @@ export const NotificationBell: React.FC = () => {
           border: '1px solid var(--color-border-subtle)',
           color: 'var(--color-text-primary)',
           cursor: 'pointer',
+          overflow: 'visible',
           transition: 'all var(--transition-fast)',
         }}
       >
@@ -188,27 +245,33 @@ export const NotificationBell: React.FC = () => {
         {unreadCount > 0 && (
           <span
             data-testid="notification-badge"
+            aria-hidden="true"
             style={{
               position: 'absolute',
-              top: '-3px',
-              right: '-3px',
+              top: '-5px',
+              right: '-5px',
               minWidth: '18px',
               height: '18px',
-              padding: '0 4px',
-              borderRadius: 'var(--radius-full)',
-              backgroundColor: 'var(--color-status-danger-bg, #ef4444)',
+              padding: '0 5px',
+              borderRadius: 'var(--radius-full, 9999px)',
+              backgroundColor: 'var(--color-error, #dc2626)',
               color: '#ffffff',
               fontSize: '10px',
               fontWeight: 700,
-              display: 'flex',
+              fontVariantNumeric: 'tabular-nums',
+              display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
               lineHeight: 1,
-              boxShadow: '0 1px 2px rgba(0,0,0,0.2)',
+              whiteSpace: 'nowrap',
+              boxSizing: 'border-box',
+              pointerEvents: 'none',
+              zIndex: 2,
+              boxShadow: '0 1px 3px rgba(15, 23, 42, 0.25)',
               border: '2px solid var(--color-bg-surface, #ffffff)',
             }}
           >
-            {unreadCount > 9 ? '9+' : unreadCount}
+            {formattedBadgeCount}
           </span>
         )}
       </button>

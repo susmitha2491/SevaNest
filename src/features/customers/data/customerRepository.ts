@@ -1,10 +1,11 @@
 import { Customer, CustomerDetail, CustomerFilterCriteria, CustomerPageResult, ICustomerRepository, CustomerAddress, CustomerNote, CustomerBookingSummary, CustomerComplaintSummary } from '../domain/types';
 import { httpClient } from '../../../core/api/httpClient';
+import { findRecordInPaginatedList } from '../../../core/api/entityResolution';
 import { formatPhoneNumber, getCustomerPhone, setCustomerPhone, getCustomerEmail, setCustomerEmail, extractSearchMobileDigits, extractCanonicalMobileDigits, matchesPhoneDigits, fetchCustomerUnmaskedPhone } from '../../../core/utils/phoneDirectory';
 
 import { env } from '../../../core/config/env';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
-import { ServerFailureError } from '../../../core/errors/DomainError';
+import { ServerFailureError, NotFoundError } from '../../../core/errors/DomainError';
 
 const MOCK_CUSTOMERS: CustomerDetail[] = [
   {
@@ -272,6 +273,8 @@ export function mapBackendCustomerToCustomer(item: Record<string, unknown>): Cus
     item.totalBookings ??
     item.bookingsCount ??
     item.bookingCount ??
+    (userId ? customerBookingCountCache.get(userId) : undefined) ??
+    customerBookingCountCache.get(id) ??
     (Array.isArray(item.bookings) ? item.bookings.length : 0)
   );
 
@@ -324,7 +327,8 @@ export function mapBackendCustomerDetailToCustomerDetail(
   etag?: string,
   fetchedNotes?: Array<string | CustomerNote>,
   fetchedBookings?: CustomerBookingSummary[],
-  fetchedComplaints?: CustomerComplaintSummary[]
+  fetchedComplaints?: CustomerComplaintSummary[],
+  totalBookingsCount?: number
 ): CustomerDetail {
   const summary = mapBackendCustomerToCustomer(data);
   const profileObj = (data.profile && typeof data.profile === 'object' ? data.profile : {}) as Record<string, unknown>;
@@ -402,7 +406,9 @@ export function mapBackendCustomerDetailToCustomerDetail(
     ['CONFIRMED', 'ACTIVE', 'INTERVIEW_TRIAL_SCHEDULED', 'MATCHED'].includes(String(b.status).toUpperCase())
   ).length || Number(data.activeBookings ?? 0);
 
-  const totalBookings = rawBookings.length || Number(data.totalBookings ?? summary.totalBookings ?? 0);
+  const totalBookings = totalBookingsCount !== undefined
+    ? totalBookingsCount
+    : (rawBookings.length || Number(data.totalBookings ?? summary.totalBookings ?? 0));
 
   const openGrievances = rawComplaints.filter((c) =>
     ['OPEN', 'IN_PROGRESS', 'ESCALATED', 'INVESTIGATION_PENDING'].includes(String(c.status).toUpperCase())
@@ -450,6 +456,77 @@ export function mapBackendCustomerDetailToCustomerDetail(
     bookings: rawBookings,
     complaints: rawComplaints,
   };
+}
+
+const customerBookingCountCache = new Map<string, number>();
+
+export function clearCustomerBookingCountCache(): void {
+  customerBookingCountCache.clear();
+}
+
+export function setCustomerBookingCountCache(id: string, count: number): void {
+  customerBookingCountCache.set(id, count);
+}
+
+export function getCustomerBookingCountFromCache(id: string): number | undefined {
+  return customerBookingCountCache.get(id);
+}
+
+export async function fetchCustomerBookingCount(
+  customerId: string,
+  userId?: string
+): Promise<number> {
+  const targetId = (userId && userId.trim()) ? userId.trim() : (customerId && customerId.trim());
+  if (!targetId) return 0;
+
+  if (customerBookingCountCache.has(targetId)) {
+    return customerBookingCountCache.get(targetId)!;
+  }
+  if (customerBookingCountCache.has(customerId)) {
+    return customerBookingCountCache.get(customerId)!;
+  }
+
+  const response = await httpClient.get<{
+    data?: Array<Record<string, unknown>>;
+    items?: Array<Record<string, unknown>>;
+    meta?: { page?: number; limit?: number; total?: number; count?: number };
+  }>('/admin/bookings', {
+    params: {
+      customerUserId: targetId,
+      limit: 1,
+    },
+  });
+
+  const raw = response.data;
+  let count = 0;
+  if (raw && typeof raw === 'object') {
+    if (raw.meta && typeof raw.meta.total === 'number') {
+      count = raw.meta.total;
+    } else if (raw.meta && typeof raw.meta.count === 'number') {
+      count = raw.meta.count;
+    } else {
+      const list = Array.isArray(raw.data)
+        ? raw.data
+        : Array.isArray(raw.items)
+          ? raw.items
+          : Array.isArray(raw)
+            ? (raw as unknown as Array<Record<string, unknown>>)
+            : [];
+      const uniqueIds = new Set<string>();
+      list.forEach((b: Record<string, unknown>) => {
+        const id = String(b.id || b.bookingId || '');
+        if (id) uniqueIds.add(id);
+      });
+      count = uniqueIds.size || list.length;
+    }
+  }
+
+  customerBookingCountCache.set(targetId, count);
+  if (customerId && customerId !== targetId) {
+    customerBookingCountCache.set(customerId, count);
+  }
+
+  return count;
 }
 
 function isUuidOrCustomerId(str: string): boolean {
@@ -801,7 +878,26 @@ export class RealCustomerRepository implements ICustomerRepository {
   async getCustomerById(id: string): Promise<CustomerDetail | null> {
     try {
       if (!id || typeof id !== 'string') return null;
-      const response = await httpClient.get<Record<string, unknown>>(`/admin/customers/${encodeURIComponent(id)}`);
+      let effectiveId = id;
+      let response: { data?: Record<string, unknown>; headers?: Record<string, unknown> };
+      try {
+        response = await httpClient.get<Record<string, unknown>>(`/admin/customers/${encodeURIComponent(id)}`);
+      } catch (err) {
+        const mappedErr = mapHttpErrorToDomainError(err);
+        if (mappedErr instanceof NotFoundError) {
+          const match = await findRecordInPaginatedList('/admin/customers', id).catch(() => null);
+          if (match?.id && String(match.id) !== id) {
+            effectiveId = String(match.id);
+            response = await httpClient.get<Record<string, unknown>>(
+              `/admin/customers/${encodeURIComponent(effectiveId)}`
+            );
+          } else {
+            throw err;
+          }
+        } else {
+          throw err;
+        }
+      }
       if (!response.data) return null;
       const raw = response.data;
       const target = (raw.customer || (raw.data && typeof raw.data === 'object' && (raw.data as Record<string, unknown>).customer) || raw.data || raw) as Record<string, unknown>;
@@ -812,7 +908,7 @@ export class RealCustomerRepository implements ICustomerRepository {
 
       const [notesRes, bookingsRes, ticketsRes] = await Promise.allSettled([
         httpClient.get<{ data?: unknown; items?: unknown } | unknown[]>(
-          `/admin/customers/${encodeURIComponent(id)}/notes`,
+          `/admin/customers/${encodeURIComponent(effectiveId)}/notes`,
           { params: { limit: 100 } }
         ),
         targetUserId
@@ -844,9 +940,16 @@ export class RealCustomerRepository implements ICustomerRepository {
       }
 
       let fetchedBookings: CustomerBookingSummary[] | undefined;
+      let totalBookingsFromApi: number | undefined;
       if (bookingsRes.status === 'fulfilled' && bookingsRes.value?.data) {
         const bData = bookingsRes.value.data as Record<string, unknown>;
         const rawList = Array.isArray(bData) ? bData : Array.isArray(bData.data) ? bData.data : Array.isArray(bData.items) ? bData.items : [];
+        const meta = (bData.meta && typeof bData.meta === 'object' ? bData.meta : {}) as Record<string, unknown>;
+        if (typeof meta.total === 'number') {
+          totalBookingsFromApi = meta.total;
+          if (targetUserId) customerBookingCountCache.set(targetUserId, meta.total);
+          customerBookingCountCache.set(id, meta.total);
+        }
         if (rawList.length > 0) {
           fetchedBookings = (rawList as Record<string, unknown>[]).map((b) => {
             const cat = (b.category && typeof b.category === 'object' ? b.category : {}) as Record<string, unknown>;
@@ -885,7 +988,8 @@ export class RealCustomerRepository implements ICustomerRepository {
         etag,
         fetchedNotes,
         fetchedBookings,
-        fetchedComplaints
+        fetchedComplaints,
+        totalBookingsFromApi
       );
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
@@ -1008,6 +1112,10 @@ export class RealCustomerRepository implements ICustomerRepository {
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
     }
+  }
+
+  async getCustomerBookingCount(customerId: string, userId?: string): Promise<number> {
+    return fetchCustomerBookingCount(customerId, userId);
   }
 }
 
@@ -1156,6 +1264,11 @@ export class MockCustomerRepository implements ICustomerRepository {
     if (customer) {
       customer.notes.push(note.trim());
     }
+  }
+
+  async getCustomerBookingCount(customerId: string, userId?: string): Promise<number> {
+    const customer = MOCK_CUSTOMERS.find((c) => c.id === customerId || (userId && c.userId === userId));
+    return customer?.totalBookings ?? customer?.bookings?.length ?? 0;
   }
 }
 

@@ -49,3 +49,11 @@ export interface INotificationRepository {
   markAsUnread(notificationId: string): Promise<void>;
   markAllAsRead(): Promise<void>;
 }
+
+/**
+ * Formats unread notification badge display: empty when <= 0, 1..99 verbatim, and 99+ above 99.
+ */
+export function formatNotificationBadgeCount(count: number): string {
+  if (!Number.isFinite(count) || count <= 0) return '';
+  return count > 99 ? '99+' : String(Math.floor(count));
+}

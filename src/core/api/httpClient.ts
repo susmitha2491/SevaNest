@@ -13,6 +13,7 @@ declare module 'axios' {
     entityVersion?: number | string;
     _retry?: boolean;
     _wakeRetryCount?: number;
+    _sessionVersion?: number;
   }
 }
 
@@ -76,8 +77,10 @@ httpClient.interceptors.request.use(
     // 2. Apply context-aware tiered timeout policy
     config.timeout = resolveRequestTimeout(config);
 
-    // 3. Attach In-Memory Bearer Token
-    const token = useAuthStore.getState().accessToken;
+    // 3. Attach In-Memory Bearer Token & track session version to prevent stale 401s clobbering newer logins
+    const authState = useAuthStore.getState();
+    config._sessionVersion = config._sessionVersion ?? authState.sessionVersion;
+    const token = authState.accessToken;
     if (token && !config.headers.Authorization) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -116,8 +119,28 @@ httpClient.interceptors.response.use(
 
       // Do NOT retry authentication endpoints; propagate credentials failure directly
       if (isAuthEndpoint) {
-        if (url.includes('/auth/token/refresh')) {
+        if (
+          url.includes('/auth/token/refresh') &&
+          (originalRequest._sessionVersion === undefined ||
+            originalRequest._sessionVersion === useAuthStore.getState().sessionVersion)
+        ) {
           useAuthStore.getState().clearSession();
+        }
+        return Promise.reject(mapHttpErrorToDomainError(error));
+      }
+
+      // If a newer login or logout occurred after this request was dispatched, never clear the active session
+      const currentAuth = useAuthStore.getState();
+      if (
+        originalRequest._sessionVersion !== undefined &&
+        originalRequest._sessionVersion !== currentAuth.sessionVersion
+      ) {
+        if (!originalRequest._retry && currentAuth.isAuthenticated && currentAuth.accessToken) {
+          originalRequest._retry = true;
+          originalRequest._sessionVersion = currentAuth.sessionVersion;
+          originalRequest.headers = originalRequest.headers ?? ({} as InternalAxiosRequestConfig['headers']);
+          setAuthHeader(originalRequest.headers, currentAuth.accessToken);
+          return httpClient(originalRequest);
         }
         return Promise.reject(mapHttpErrorToDomainError(error));
       }

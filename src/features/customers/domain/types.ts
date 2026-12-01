@@ -97,6 +97,7 @@ export interface ICustomerRepository {
   reactivateCustomer(customerId: string): Promise<void>;
   updateCustomerVerificationStatus(customerId: string, status: 'PENDING' | 'VERIFIED', note?: string): Promise<void>;
   addCustomerNote(customerId: string, note: string): Promise<void>;
+  getCustomerBookingCount(customerId: string, userId?: string): Promise<number>;
 }
 
 

@@ -571,6 +571,7 @@ export const AppShell: React.FC = () => {
             flexWrap: 'wrap',
             gap: '8px',
             flexShrink: 0,
+            overflow: 'visible',
           }}
         >
           {/* Mobile Navigation Trigger & Brand */}

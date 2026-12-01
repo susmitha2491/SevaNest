@@ -142,9 +142,8 @@ describe('Operations Admin Extended Workflows (Alerts, Governance, Matching, Att
     });
   });
 
-  describe('2. Customer Verification Governance', () => {
-    it('renders verification status toggle when customer.manage is held and calls repository', async () => {
-      const user = userEvent.setup();
+  describe('2. Customer Account Governance (KYC Presentation Removed)', () => {
+    it('does not render customer KYC verification toggle or badges and focuses on customer profile and account status', async () => {
       vi.spyOn(customerRepository, 'getCustomerById').mockResolvedValue({
         id: 'CUST-1',
         name: 'Ananya Verma',
@@ -161,21 +160,15 @@ describe('Operations Admin Extended Workflows (Alerts, Governance, Matching, Att
         notes: [],
         bookings: [],
       } as never);
-      const verifySpy = vi.spyOn(customerRepository, 'updateCustomerVerificationStatus').mockResolvedValue();
 
       renderWithProviders(<CustomerDetailModal customerId="CUST-1" onClose={() => { }} />);
 
-      const verifyBtn = await screen.findByRole('button', { name: /Mark Customer Verified/i });
-      await user.click(verifyBtn);
-
-      const noteInput = await screen.findByPlaceholderText(/Enter operational verification note/i);
-      await user.type(noteInput, 'Verified address via callback');
-      const confirmBtn = await screen.findByRole('button', { name: /Confirm Verified/i });
-      await user.click(confirmBtn);
-
-      await waitFor(() => {
-        expect(verifySpy).toHaveBeenCalledWith('CUST-1', 'VERIFIED', 'Verified address via callback');
-      });
+      expect(await screen.findByRole('heading', { name: 'Ananya Verma' })).toBeInTheDocument();
+      expect(screen.getByText('Active')).toBeInTheDocument();
+      // Ensure customer KYC presentation elements are removed
+      expect(screen.queryByRole('button', { name: /Mark Customer Verified|Mark Verification Pending/i })).not.toBeInTheDocument();
+      expect(screen.queryByText('Pending KYC')).not.toBeInTheDocument();
+      expect(screen.queryByText('Verified')).not.toBeInTheDocument();
     });
   });
 

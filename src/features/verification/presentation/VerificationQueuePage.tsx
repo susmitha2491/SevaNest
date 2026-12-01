@@ -63,28 +63,27 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
             : (searchParams.get('tab') as 'all' | 'my-reviews' | 'rechecks' | 'corrections' | 'history') || 'all'
   );
 
-  const isVerificationExecutive = user?.role === 'VERIFICATION_EXECUTIVE';
-
   const rawStatus = searchParams.get('status');
   const normalizedInitialStatus = rawStatus === 'SUBMITTED' ? 'PENDING_REVIEW' : rawStatus;
 
-  const initialStatus = normalizedInitialStatus || propDefaultStatus || (
+  const defaultStatusForMode = propDefaultStatus || (
     effectiveViewMode === 'my-reviews'
       ? 'IN_REVIEW'
       : effectiveViewMode === 'rechecks'
         ? 'RECHECK_DUE'
         : effectiveViewMode === 'corrections'
-          ? 'REJECTED'
-          : isVerificationExecutive
-            ? 'PENDING_REVIEW'
-            : 'ALL'
+          ? 'ACTION_REQUIRED'
+          : 'ALL'
   );
+
+  const initialStatus = normalizedInitialStatus || defaultStatusForMode;
 
   // Filter & Queue State initialized from URL params / viewMode defaults
   const [searchTerm, setSearchTerm] = useState(() => searchParams.get('search') || '');
   const debouncedSearchTerm = useDebounce(searchTerm, 400);
   const lastSyncedSearchRef = useRef<string>(searchTerm);
   const [selectedStatus, setSelectedStatus] = useState<string>(initialStatus);
+  const lastUrlStatusRef = useRef<string | null>(rawStatus);
   const [selectedCategory, setSelectedCategory] = useState<string>(() => searchParams.get('category') || 'ALL');
   const [currentPage, setCurrentPage] = useState<number>(() => {
     const p = searchParams.get('page');
@@ -201,11 +200,15 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
     }
     const urlStatus = searchParams.get('status');
     const normUrlStatus = urlStatus === 'SUBMITTED' ? 'PENDING_REVIEW' : urlStatus;
-    if (normUrlStatus && normUrlStatus !== selectedStatus) {
-      setSelectedStatus(normUrlStatus);
-      setCurrentPage(1);
+    if (urlStatus !== lastUrlStatusRef.current) {
+      lastUrlStatusRef.current = urlStatus;
+      const targetStatus = normUrlStatus || defaultStatusForMode;
+      if (targetStatus !== selectedStatus) {
+        setSelectedStatus(targetStatus);
+        setCurrentPage(1);
+      }
     }
-  }, [searchParams, selectedDossierId, sortOrder, selectedStatus]);
+  }, [searchParams, selectedDossierId, sortOrder, selectedStatus, defaultStatusForMode]);
 
   // Query verification queue with debounced search and keepPreviousData
   const { data: queueData, isLoading, isFetching, isError, error: queueError, refetch } = useQuery({
@@ -555,7 +558,7 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                   { key: 'PENDING_REVIEW', label: 'Pending' },
                   { key: 'IN_REVIEW', label: 'In Review' },
                   { key: 'RECHECK_DUE', label: 'Re-Check Due' },
-                  { key: 'REJECTED', label: 'Corrections / Rejected' },
+                  { key: 'REJECTED', label: 'Rejected' },
                   { key: 'APPROVED', label: 'Approved' },
                 ].map((st) => (
                   <button
@@ -741,7 +744,9 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
             ) : queueData?.items.length === 0 ? (
               <div style={{ padding: 'var(--space-8)', textAlign: 'center', color: 'var(--color-text-secondary)' }}>
                 <ShieldCheck size={48} color="var(--color-brand-600)" style={{ marginBottom: 'var(--space-3)' }} />
-                <p style={{ fontWeight: 600, fontSize: 'var(--font-size-md)' }}>No pending worker dossiers</p>
+                <p style={{ fontWeight: 600, fontSize: 'var(--font-size-md)' }}>
+                  {selectedStatus === 'PENDING_REVIEW' ? 'No pending worker dossiers' : 'No worker dossiers found'}
+                </p>
                 <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)' }}>
                   All verification items in this view are completed or no records match your filter criteria.
                 </p>
@@ -941,7 +946,7 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                               )}
 
                               {/* Rejected / Corrections Required Status Actions */}
-                              {item.status === 'REJECTED' && (
+                              {(item.status === 'REJECTED' || item.status === 'ACTION_REQUIRED') && (
                                 <button
                                   aria-label={`Review Corrections (Inspect Dossier) for ${item.workerName}`}
                                   title="Review applicant corrections and rejected checks"

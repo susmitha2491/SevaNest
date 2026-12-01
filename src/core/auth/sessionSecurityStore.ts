@@ -61,11 +61,23 @@ export const persistPolicy = (policy: { autoLogoutEnabled: boolean; timeoutMinut
 const getInitialActivityTime = (): number => {
   try {
     if (typeof window !== 'undefined') {
-      const stored = window.sessionStorage?.getItem(LAST_ACTIVITY_KEY) || window.localStorage?.getItem(LAST_ACTIVITY_KEY);
-      if (stored) {
-        const parsed = Number(stored);
+      // Activity timestamps from a closed tab in localStorage must not expire a new browser tab session.
+      // Only trust sessionStorage for same-tab reloads, or localStorage if this tab holds a refresh token.
+      const sessionStored = window.sessionStorage?.getItem(LAST_ACTIVITY_KEY);
+      if (sessionStored) {
+        const parsed = Number(sessionStored);
         if (!Number.isNaN(parsed) && parsed > 0) {
           return parsed;
+        }
+      }
+      const hasTabRefreshToken = Boolean(window.sessionStorage?.getItem('sevanest_refresh_token'));
+      if (hasTabRefreshToken) {
+        const localStored = window.localStorage?.getItem(LAST_ACTIVITY_KEY);
+        if (localStored) {
+          const parsed = Number(localStored);
+          if (!Number.isNaN(parsed) && parsed > 0) {
+            return parsed;
+          }
         }
       }
     }

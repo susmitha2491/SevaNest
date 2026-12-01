@@ -1,5 +1,6 @@
 export * from './data/verificationRepository';
 export * from './domain/types';
+export * from './domain/statusDerivation';
 export * from './domain/verificationWorkflow';
 export * from './domain/claimOwnership';
 export * from './domain/documentUrlValidator';

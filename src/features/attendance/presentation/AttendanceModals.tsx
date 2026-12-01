@@ -14,8 +14,9 @@ import {
   ATTENDANCE_STATUS_OPTIONS,
   formatAttendanceTimestamp,
   formatBookingReference,
+  formatRecordedBy,
   getTodayISTDate,
-  isDelayedCorrection,
+  hasAuditedCorrection,
   validateRecordAttendanceInput,
 } from '../utils/attendanceHelpers';
 
@@ -191,7 +192,7 @@ export const AttendanceDetailModal: React.FC<AttendanceDetailModalProps> = ({
             </div>
           </div>
 
-          {isDelayedCorrection(entry) && (
+          {hasAuditedCorrection(entry) && (
             <div
               style={{
                 padding: 'var(--space-3)',
@@ -216,7 +217,7 @@ export const AttendanceDetailModal: React.FC<AttendanceDetailModalProps> = ({
             <div>
               <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>Customer</div>
               <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', marginTop: '2px' }}>
-                {booking?.customerName || 'Not provided by endpoint'}
+                {booking?.customerName || 'Customer Details Unavailable'}
               </div>
               {booking?.customerPhoneMasked && (
                 <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginTop: '1px' }}>
@@ -238,6 +239,18 @@ export const AttendanceDetailModal: React.FC<AttendanceDetailModalProps> = ({
               </div>
             </div>
             <div>
+              <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>Service Date</div>
+              <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', marginTop: '2px' }}>
+                {formatDateIST(entry.date)}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>Attendance Status</div>
+              <div style={{ marginTop: '3px' }}>
+                <StatusBadge status={entry.status} />
+              </div>
+            </div>
+            <div>
               <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>Check-In Timestamp</div>
               <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', marginTop: '2px' }}>
                 {formatAttendanceTimestamp(entry.checkInTime)}
@@ -252,7 +265,17 @@ export const AttendanceDetailModal: React.FC<AttendanceDetailModalProps> = ({
             <div>
               <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>Recorded By</div>
               <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', marginTop: '2px' }}>
-                {entry.markedByRole || 'Not specified'}
+                {formatRecordedBy(entry)}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>Original Record Creation Time</div>
+              <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', marginTop: '2px' }}>
+                {entry.createdAt
+                  ? formatDateTimeIST(entry.createdAt)
+                  : entry.history && entry.history.length > 0 && entry.history[0].changedAt
+                  ? formatDateTimeIST(entry.history[0].changedAt)
+                  : formatDateIST(entry.date)}
               </div>
             </div>
             <div>
@@ -280,55 +303,69 @@ export const AttendanceDetailModal: React.FC<AttendanceDetailModalProps> = ({
           </div>
 
           <div>
-            <div style={fieldLabelStyle}>Audit Change History ({entry.history?.length || 0})</div>
-            {!entry.history?.length ? (
-              <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)' }}>
-                No change history recorded.
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '190px', overflowY: 'auto' }}>
-                {entry.history.map((h) => (
-                  <div
-                    key={h.id}
-                    style={{
-                      padding: '8px 12px',
-                      borderRadius: 'var(--radius-md)',
-                      backgroundColor: '#f8fafc',
-                      border: '1px solid var(--color-border)',
-                      fontSize: '12px',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                      <div>
-                        {h.previousStatus ? (
-                          <>
-                            <span>{h.previousStatus}</span>
-                            <span style={{ margin: '0 4px', color: 'var(--color-text-muted)' }}>→</span>
-                          </>
-                        ) : null}
-                        <strong>{h.newStatus}</strong>
-                        {h.actorKind ? <span style={{ color: 'var(--color-text-muted)' }}> · By {h.actorKind}</span> : null}
+            <div style={fieldLabelStyle}>
+              Audit Change History ({entry.history ? entry.history.filter((h) => (h.previousStatus !== null && h.previousStatus !== undefined) || Boolean(h.reason?.trim())).length : 0})
+            </div>
+            {(() => {
+              const corrections = (entry.history || []).filter(
+                (h) => (h.previousStatus !== null && h.previousStatus !== undefined) || Boolean(h.reason?.trim())
+              );
+              if (corrections.length === 0) {
+                return (
+                  <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)' }}>
+                    No correction history recorded.
+                  </div>
+                );
+              }
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '190px', overflowY: 'auto' }}>
+                  {corrections.map((h, cIdx) => (
+                    <div
+                      key={h.id || `correction-${cIdx}`}
+                      style={{
+                        padding: '8px 12px',
+                        borderRadius: 'var(--radius-md)',
+                        backgroundColor: '#f8fafc',
+                        border: '1px solid var(--color-border)',
+                        fontSize: '12px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <div>
+                          {h.previousStatus ? (
+                            <>
+                              <span>{h.previousStatus}</span>
+                              <span style={{ margin: '0 4px', color: 'var(--color-text-muted)' }}>→</span>
+                            </>
+                          ) : null}
+                          <strong>{h.newStatus}</strong>
+                          {h.actorKind ? (
+                            <span style={{ color: 'var(--color-text-muted)' }}>
+                              {' '}· By {h.actorKind}
+                            </span>
+                          ) : null}
+                        </div>
+                        {h.changedAt && (
+                          <span style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
+                            {formatDateTimeIST(h.changedAt)}
+                          </span>
+                        )}
                       </div>
-                      {h.changedAt && (
-                        <span style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
-                          {formatDateTimeIST(h.changedAt)}
-                        </span>
+                      {h.reason && (
+                        <div style={{ color: 'var(--color-text-secondary)', marginTop: '4px' }}>
+                          Reason: {h.reason}
+                        </div>
+                      )}
+                      {h.note && (
+                        <div style={{ color: 'var(--color-text-muted)', marginTop: '2px' }}>
+                          Note: {h.note}
+                        </div>
                       )}
                     </div>
-                    {h.reason && (
-                      <div style={{ color: 'var(--color-text-secondary)', marginTop: '4px' }}>
-                        Reason: {h.reason}
-                      </div>
-                    )}
-                    {h.note && (
-                      <div style={{ color: 'var(--color-text-muted)', marginTop: '2px' }}>
-                        Note: {h.note}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+                  ))}
+                </div>
+              );
+            })()}
           </div>
         </div>
 

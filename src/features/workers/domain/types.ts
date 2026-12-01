@@ -1,3 +1,5 @@
+import type { WorkerApplicationLifecycleStatus } from '../../verification/domain/statusDerivation';
+
 export interface WorkerVerificationDetail {
   phoneOtpVerified: boolean;
   identityProofStatus: 'VERIFIED' | 'PENDING' | 'REJECTED';
@@ -67,6 +69,7 @@ export interface Worker {
   email?: string;
   onboardingStatus?: 'REGISTERED' | 'APPLIED' | 'IN_REVIEW' | 'VERIFIED' | 'REJECTED' | 'DRAFT' | 'SUBMITTED';
   verificationStatus?: 'PENDING' | 'IN_REVIEW' | 'VERIFIED' | 'REJECTED' | 'RECHECK_DUE';
+  canonicalStatus?: WorkerApplicationLifecycleStatus;
   applicationStatus?: 'SUBMITTED' | 'UNDER_REVIEW' | 'VERIFIED' | 'ACTIVE' | 'REJECTED' | string;
   activatedAt?: string;
   signedOffAt?: string;

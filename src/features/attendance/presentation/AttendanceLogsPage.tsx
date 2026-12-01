@@ -21,17 +21,20 @@ import { NoAccessView } from '../../../shared/components/NoAccessView/NoAccessVi
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { SearchInput } from '../../../components/common/SearchInput';
 import { useDebounce } from '../../../shared/hooks/useDebounce';
-import { formatDateIST, formatDateTimeIST } from '../../../shared/formatters/dateTime';
+import { formatDateIST } from '../../../shared/formatters/dateTime';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
 import {
   ATTENDANCE_STATUS_OPTIONS,
+  calculateAttendanceSummary,
+  deduplicateAttendanceEntries,
   evaluateBookingAttendanceEligibility,
   formatAttendanceTimestamp,
   formatBookingReference,
+  formatRecordedBy,
   generateIdempotencyKey,
   getTodayISTDate,
-  isDelayedCorrection,
+  hasAuditedCorrection,
 } from '../utils/attendanceHelpers';
 import {
   AttendanceDetailModal,
@@ -88,6 +91,7 @@ export const AttendanceLogsPage: React.FC = () => {
 
   const [searchTerm, setSearchTerm] = useState('');
   const debouncedSearch = useDebounce(searchTerm, 250);
+  const [serviceDate, setServiceDate] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | BackendAttendanceStatus>('ALL');
@@ -103,7 +107,7 @@ export const AttendanceLogsPage: React.FC = () => {
   const idempotencyRef = useRef<{ signature: string; key: string } | null>(null);
 
   const hasInvalidDateRange = Boolean(fromDate && toDate && fromDate > toDate);
-  const hasActiveFilters = Boolean(searchTerm.trim() || fromDate || toDate || statusFilter !== 'ALL');
+  const hasActiveFilters = Boolean(searchTerm.trim() || serviceDate || fromDate || toDate || statusFilter !== 'ALL');
 
   const {
     data: overview,
@@ -159,7 +163,14 @@ export const AttendanceLogsPage: React.FC = () => {
 
   useEffect(() => {
     setPage(1);
-  }, [fromDate, toDate, statusFilter, debouncedSearch]);
+  }, [serviceDate, fromDate, toDate, statusFilter, debouncedSearch]);
+
+  const handleServiceDateChange = (val: string) => {
+    setServiceDate(val);
+    setFromDate(val);
+    setToDate(val);
+    setPage(1);
+  };
 
   const bookingsById = useMemo(() => {
     const map = new Map<string, BookingDetail>();
@@ -183,48 +194,57 @@ export const AttendanceLogsPage: React.FC = () => {
   }, [overview?.entries]);
 
   const todayIST = getTodayISTDate();
-  const targetServiceDate =
-    fromDate && (!toDate || fromDate === toDate)
-      ? fromDate
-      : !fromDate && toDate
-      ? toDate
-      : todayIST;
+  const effectiveDateScope =
+    serviceDate || (fromDate && toDate && fromDate === toDate ? fromDate : fromDate || '');
+  const targetServiceDate = effectiveDateScope || todayIST;
 
-  // Filter recorded attendance entries by Date Range and Search first so Summary Cards match active scope
-  const entriesInDateAndSearchScope = useMemo(() => {
+  // Deduplicate attendance entries across bookings and service dates
+  const deduplicatedEntries = useMemo(() => {
+    return deduplicateAttendanceEntries(overview?.entries ?? []);
+  }, [overview?.entries]);
+
+  // Summary counts: exactly 5 metrics derived from deduplicated records in date scope.
+  // Note: decoupled from search term and status filters so summary remains true to date scope.
+  const summaryCounts = useMemo(() => {
+    if (overview && !overview.isComplete) return null;
+    return calculateAttendanceSummary(deduplicatedEntries, effectiveDateScope || undefined);
+  }, [overview, deduplicatedEntries, effectiveDateScope]);
+
+  // Filter entries for the table based on search, status filter, and date boundaries
+  const filteredEntries = useMemo(() => {
     const q = debouncedSearch.trim().toLowerCase();
-    return (overview?.entries ?? []).filter((entry) => {
+    return deduplicatedEntries.filter((entry) => {
       if (hasInvalidDateRange) return false;
-      if (fromDate && entry.date < fromDate) return false;
-      if (toDate && entry.date > toDate) return false;
+      if (serviceDate && entry.date !== serviceDate) return false;
+      if (fromDate && !serviceDate && entry.date < fromDate) return false;
+      if (toDate && !serviceDate && entry.date > toDate) return false;
+      if (statusFilter !== 'ALL' && entry.status !== statusFilter) return false;
       if (!q) return true;
       const booking = bookingsById.get(entry.bookingId);
       const refStr = formatBookingReference(entry.bookingId).toLowerCase();
+      const workerRefStr = formatBookingReference(entry.workerId).toLowerCase();
       return (
         entry.bookingId.toLowerCase().includes(q) ||
         refStr.includes(q) ||
         (booking?.customerName || '').toLowerCase().includes(q) ||
         (booking?.assignedWorkerName || '').toLowerCase().includes(q) ||
         entry.workerId.toLowerCase().includes(q) ||
+        workerRefStr.includes(q) ||
         entry.date.toLowerCase().includes(q) ||
         (entry.note || '').toLowerCase().includes(q) ||
         (entry.markedByRole || '').toLowerCase().includes(q)
       );
     });
-  }, [overview?.entries, hasInvalidDateRange, fromDate, toDate, debouncedSearch, bookingsById]);
-
-  const summaryCounts = useMemo(() => {
-    if (overview && !overview.isComplete) return null;
-    const list = entriesInDateAndSearchScope;
-    return {
-      totalRecorded: list.length,
-      present: list.filter((e) => e.status === 'PRESENT').length,
-      late: list.filter((e) => e.status === 'LATE').length,
-      absent: list.filter((e) => e.status === 'ABSENT').length,
-      leave: list.filter((e) => e.status === 'LEAVE').length,
-      exceptions: list.filter((e) => e.status === 'EXCEPTION').length,
-    };
-  }, [overview, entriesInDateAndSearchScope]);
+  }, [
+    deduplicatedEntries,
+    hasInvalidDateRange,
+    serviceDate,
+    fromDate,
+    toDate,
+    statusFilter,
+    debouncedSearch,
+    bookingsById,
+  ]);
 
   // Build combined table rows: contextual unrecorded active bookings first (when eligible), then recorded entries
   const tableRows = useMemo<AttendanceTableRow[]>(() => {
@@ -270,14 +290,12 @@ export const AttendanceLogsPage: React.FC = () => {
       }
     }
 
-    const entryRows: AttendanceTableRow[] = entriesInDateAndSearchScope
-      .filter((entry) => statusFilter === 'ALL' || entry.status === statusFilter)
-      .map((entry) => ({
-        kind: 'ENTRY',
-        key: entry.id,
-        entry,
-        booking: bookingsById.get(entry.bookingId),
-      }));
+    const entryRows: AttendanceTableRow[] = filteredEntries.map((entry) => ({
+      kind: 'ENTRY',
+      key: entry.id,
+      entry,
+      booking: bookingsById.get(entry.bookingId),
+    }));
 
     return [...pendingRows, ...entryRows];
   }, [
@@ -291,7 +309,7 @@ export const AttendanceLogsPage: React.FC = () => {
     targetServiceDate,
     todayIST,
     recordedDatesByBooking,
-    entriesInDateAndSearchScope,
+    filteredEntries,
     bookingsById,
   ]);
 
@@ -412,40 +430,112 @@ export const AttendanceLogsPage: React.FC = () => {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
       {/* 1. Page Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 'var(--space-3)' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-3)' }}>
         <div>
           <h1 style={{ margin: 0, fontSize: 'var(--font-size-3xl)', fontWeight: 700, color: 'var(--color-navy)' }}>
             Attendance &amp; Daily Logs
           </h1>
           <p style={{ marginTop: 'var(--space-1)', marginBottom: 0, fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)' }}>
-            Monitor worker attendance, daily service records and attendance corrections.
+            Track worker attendance with check-in and check-out details.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => refetch()}
-          disabled={isFetching}
-          aria-label="Refresh"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 'var(--space-2)',
-            padding: '8px 14px',
-            borderRadius: 'var(--radius-md)',
-            backgroundColor: 'var(--color-bg-surface)',
-            color: 'var(--color-text-primary)',
-            fontSize: 'var(--font-size-sm)',
-            fontWeight: 600,
-            border: '1px solid var(--color-border)',
-            cursor: isFetching ? 'not-allowed' : 'pointer',
-            opacity: isFetching ? 0.7 : 1,
-            boxShadow: 'var(--shadow-sm)',
-          }}
-        >
-          <RefreshCw size={14} color="var(--color-primary)" className={isFetching ? 'animate-spin' : ''} />
-          <span>{isFetching ? 'Refreshing...' : 'Refresh'}</span>
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '4px 8px',
+              backgroundColor: 'var(--color-bg-surface)',
+              border: '1px solid var(--color-border)',
+              borderRadius: 'var(--radius-md)',
+              boxShadow: 'var(--shadow-sm)',
+            }}
+          >
+            <Calendar size={14} color="var(--color-text-secondary)" />
+            <span style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600, color: 'var(--color-text-secondary)' }}>
+              Service Date:
+            </span>
+            <input
+              type="date"
+              aria-label="Select service date"
+              value={serviceDate}
+              max={todayIST}
+              onChange={(e) => handleServiceDateChange(e.target.value)}
+              style={{
+                border: '1px solid var(--color-border)',
+                borderRadius: 'var(--radius-sm)',
+                padding: '2px 6px',
+                fontSize: 'var(--font-size-xs)',
+                color: 'var(--color-text-primary)',
+                height: '28px',
+                backgroundColor: '#ffffff',
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => handleServiceDateChange(todayIST)}
+              style={{
+                padding: '2px 8px',
+                borderRadius: 'var(--radius-sm)',
+                border: '1px solid var(--color-border)',
+                backgroundColor: serviceDate === todayIST ? '#eff6ff' : '#ffffff',
+                color: serviceDate === todayIST ? 'var(--color-primary)' : 'var(--color-text-secondary)',
+                fontSize: '11px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                height: '28px',
+              }}
+            >
+              Today
+            </button>
+            {serviceDate && (
+              <button
+                type="button"
+                onClick={() => handleServiceDateChange('')}
+                style={{
+                  padding: '2px 8px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--color-border)',
+                  backgroundColor: '#ffffff',
+                  color: 'var(--color-text-muted)',
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  height: '28px',
+                }}
+              >
+                All Dates
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => refetch()}
+            disabled={isFetching}
+            aria-label="Refresh"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 'var(--space-2)',
+              padding: '8px 14px',
+              borderRadius: 'var(--radius-md)',
+              backgroundColor: 'var(--color-bg-surface)',
+              color: 'var(--color-text-primary)',
+              fontSize: 'var(--font-size-sm)',
+              fontWeight: 600,
+              border: '1px solid var(--color-border)',
+              cursor: isFetching ? 'not-allowed' : 'pointer',
+              opacity: isFetching ? 0.7 : 1,
+              boxShadow: 'var(--shadow-sm)',
+            }}
+          >
+            <RefreshCw size={14} color="var(--color-primary)" className={isFetching ? 'animate-spin' : ''} />
+            <span>{isFetching ? 'Refreshing...' : 'Refresh'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Feedback Banner */}
@@ -498,7 +588,7 @@ export const AttendanceLogsPage: React.FC = () => {
         </div>
       )}
 
-      {/* 2. Comprehensive Status Summary Cards */}
+      {/* 2. Comprehensive Status Summary Cards — Exactly 5 Cards */}
       <section aria-label="Attendance summary" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--space-3)' }}>
         {[
           {
@@ -530,12 +620,6 @@ export const AttendanceLogsPage: React.FC = () => {
             value: summaryCounts ? summaryCounts.leave : null,
             subtitle: 'Approved leaves logged',
             accent: '#4f46e5',
-          },
-          {
-            label: 'Exceptions',
-            value: summaryCounts ? summaryCounts.exceptions : null,
-            subtitle: 'Flagged exceptions',
-            accent: '#b45309',
           },
         ].map((metric) => (
           <div
@@ -602,32 +686,16 @@ export const AttendanceLogsPage: React.FC = () => {
           </div>
 
           <div style={{ flex: '1 1 150px', minWidth: '140px' }}>
-            <label htmlFor="attendance-from-date" style={filterLabelStyle}>
-              From Date
+            <label htmlFor="attendance-service-date" style={filterLabelStyle}>
+              Service Date
             </label>
             <input
-              id="attendance-from-date"
+              id="attendance-service-date"
               type="date"
-              aria-label="Filter logs from date"
-              value={fromDate}
-              max={toDate || todayIST}
-              onChange={(e) => setFromDate(e.target.value)}
-              style={dateInputStyle}
-            />
-          </div>
-
-          <div style={{ flex: '1 1 150px', minWidth: '140px' }}>
-            <label htmlFor="attendance-to-date" style={filterLabelStyle}>
-              To Date
-            </label>
-            <input
-              id="attendance-to-date"
-              type="date"
-              aria-label="Filter logs to date"
-              value={toDate}
-              min={fromDate || undefined}
+              aria-label="Filter logs by service date"
+              value={serviceDate}
               max={todayIST}
-              onChange={(e) => setToDate(e.target.value)}
+              onChange={(e) => handleServiceDateChange(e.target.value)}
               style={dateInputStyle}
             />
           </div>
@@ -718,21 +786,21 @@ export const AttendanceLogsPage: React.FC = () => {
               <thead style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid var(--color-border)' }}>
                 <tr>
                   {[
-                    'Booking Reference',
+                    'Booking Ref',
                     'Customer',
                     'Worker',
                     'Service Date',
-                    'Attendance Status',
-                    'Check-in',
-                    'Check-out',
-                    'Last Updated',
+                    'Check-In',
+                    'Check-Out',
+                    'Attendance',
+                    'Recorded By',
                     'Actions',
                   ].map((heading) => (
                     <th
                       key={heading}
                       style={{
                         padding:
-                          heading === 'Booking Reference'
+                          heading === 'Booking Ref'
                             ? '10px 8px 10px 14px'
                             : heading === 'Actions'
                             ? '10px 14px 10px 8px'
@@ -782,7 +850,7 @@ export const AttendanceLogsPage: React.FC = () => {
                 ) : (
                   visibleRows.map((row) => {
                     if (row.kind === 'PENDING_FOR_DATE') {
-                      const { booking, serviceDate } = row;
+                      const { booking, serviceDate: pendingServiceDate } = row;
                       return (
                         <tr
                           key={row.key}
@@ -814,8 +882,11 @@ export const AttendanceLogsPage: React.FC = () => {
                               formatBookingReference(booking.id)
                             )}
                           </td>
-                          <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                            {booking.customerName}
+                          <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-primary)' }}>
+                            <div style={{ fontWeight: 600 }}>{booking.customerName}</div>
+                            {booking.customerLocality && (
+                              <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>{booking.customerLocality}</div>
+                            )}
                           </td>
                           <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-primary)' }}>
                             <div style={{ fontWeight: 600 }}>
@@ -823,21 +894,21 @@ export const AttendanceLogsPage: React.FC = () => {
                             </div>
                             {booking.assignedWorkerId && (
                               <div style={{ fontSize: '10px', color: 'var(--color-text-muted)', fontFamily: 'monospace' }}>
-                                {formatBookingReference(booking.assignedWorkerId)}
+                                ID: {formatBookingReference(booking.assignedWorkerId)}
                               </div>
                             )}
                           </td>
                           <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', whiteSpace: 'nowrap', fontWeight: 600 }}>
-                            {formatDateIST(serviceDate)}
+                            {formatDateIST(pendingServiceDate)}
+                          </td>
+                          <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
+                            —
+                          </td>
+                          <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
+                            —
                           </td>
                           <td style={{ padding: '10px 8px', whiteSpace: 'nowrap' }}>
                             <StatusBadge status="NOT_RECORDED" />
-                          </td>
-                          <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)' }}>
-                            —
-                          </td>
-                          <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)' }}>
-                            —
                           </td>
                           <td style={{ padding: '10px 8px', fontSize: '11px', color: 'var(--color-text-muted)' }}>
                             Pending entry
@@ -848,7 +919,7 @@ export const AttendanceLogsPage: React.FC = () => {
                               onClick={() => {
                                 setModalError(null);
                                 idempotencyRef.current = null;
-                                setRecordTarget({ booking, date: serviceDate });
+                                setRecordTarget({ booking, date: pendingServiceDate });
                               }}
                               style={{
                                 display: 'inline-flex',
@@ -914,37 +985,35 @@ export const AttendanceLogsPage: React.FC = () => {
                             formatBookingReference(entry.bookingId)
                           )}
                         </td>
-                        <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                          {booking?.customerName || 'Not provided'}
+                        <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-primary)' }}>
+                          <div style={{ fontWeight: 600 }}>{booking?.customerName || 'Customer Details Unavailable'}</div>
+                          {booking?.customerLocality && (
+                            <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>{booking.customerLocality}</div>
+                          )}
                         </td>
                         <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-primary)' }}>
                           <div style={{ fontWeight: 600 }}>
                             {booking?.assignedWorkerName || formatBookingReference(entry.workerId)}
                           </div>
-                          {booking?.assignedWorkerName && (
-                            <div style={{ fontSize: '10px', color: 'var(--color-text-muted)', fontFamily: 'monospace' }}>
-                              {formatBookingReference(entry.workerId)}
-                            </div>
-                          )}
+                          <div style={{ fontSize: '10px', color: 'var(--color-text-muted)', fontFamily: 'monospace' }}>
+                            ID: {formatBookingReference(entry.workerId)}
+                          </div>
                         </td>
                         <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', whiteSpace: 'nowrap', fontWeight: 600 }}>
                           {formatDateIST(entry.date)}
                         </td>
+                        <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: entry.checkInTime ? 'var(--color-text-primary)' : 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
+                          {formatAttendanceTimestamp(entry.checkInTime)}
+                        </td>
+                        <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: entry.checkOutTime ? 'var(--color-text-primary)' : 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
+                          {formatAttendanceTimestamp(entry.checkOutTime)}
+                        </td>
                         <td style={{ padding: '10px 8px', whiteSpace: 'nowrap' }}>
                           <StatusBadge status={entry.status} />
                         </td>
-                        <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                          {formatAttendanceTimestamp(entry.checkInTime)}
-                        </td>
-                        <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                          {formatAttendanceTimestamp(entry.checkOutTime)}
-                        </td>
-                        <td style={{ padding: '10px 8px', fontSize: '11px', color: 'var(--color-text-secondary)' }}>
-                          <div>{entry.updatedAt ? formatDateTimeIST(entry.updatedAt) : formatDateIST(entry.date)}</div>
-                          {entry.markedByRole && (
-                            <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>By: {entry.markedByRole}</div>
-                          )}
-                          {isDelayedCorrection(entry) && (
+                        <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-primary)' }}>
+                          <div style={{ fontWeight: 600 }}>{formatRecordedBy(entry)}</div>
+                          {hasAuditedCorrection(entry) && (
                             <div style={{ marginTop: '3px' }}>
                               <span
                                 style={{

@@ -5,9 +5,12 @@ import { getDefaultLandingRoute } from '../../core/rbac/permissions';
 import { isPopStateNavigation } from '../router/popstateTracker';
 
 export const PublicLayout: React.FC = () => {
-  const { isAuthenticated, user } = useAuthStore();
+  const isInitialized = useAuthStore((state) => state.isInitialized);
+  const isRestoring = useAuthStore((state) => state.isRestoring);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const user = useAuthStore((state) => state.user);
 
-  if (isAuthenticated && user && !isPopStateNavigation()) {
+  if (isInitialized && !isRestoring && isAuthenticated && user && !isPopStateNavigation()) {
     return <Navigate to={getDefaultLandingRoute(user)} replace />;
   }
 

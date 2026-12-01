@@ -187,7 +187,7 @@ export interface VerificationDossier {
   email?: string;
   submissionTime: string;
   applicationSubmittedAt?: string;
-  status: 'PENDING_REVIEW' | 'IN_REVIEW' | 'APPROVED' | 'REJECTED' | 'RECHECK_DUE';
+  status: 'PENDING_REVIEW' | 'IN_REVIEW' | 'APPROVED' | 'REJECTED' | 'RECHECK_DUE' | 'ACTION_REQUIRED';
   assignedReviewer?: string;
   reviewerUserId?: string;
   claimedAt?: string;
@@ -252,7 +252,7 @@ export interface VerificationDossier {
 
 export interface VerificationFilterCriteria {
   searchTerm?: string;
-  status?: 'ALL' | 'PENDING_REVIEW' | 'IN_REVIEW' | 'RECHECK_DUE' | 'APPROVED' | 'REJECTED';
+  status?: 'ALL' | 'PENDING_REVIEW' | 'IN_REVIEW' | 'RECHECK_DUE' | 'APPROVED' | 'REJECTED' | 'ACTION_REQUIRED';
   category?: string;
   categoryId?: string;
   assignedTo?: 'me';

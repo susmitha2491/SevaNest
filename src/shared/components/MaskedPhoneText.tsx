@@ -132,16 +132,17 @@ export const MaskedPhoneText: React.FC<MaskedPhoneTextProps> = ({
   }, [getInitialClean, entityId, entityType]);
 
   const rawFallback = phone || maskedPhone || '';
-  const displayText = resolvedUnmasked || (rawFallback ? formatPhoneNumber(rawFallback) : (fallbackText !== undefined ? fallbackText : 'Phone not on file'));
+  const cleanFallback = rawFallback && !rawFallback.includes('*') ? formatPhoneNumber(rawFallback) : undefined;
+  const displayText = resolvedUnmasked || cleanFallback || (fallbackText !== undefined ? fallbackText : '—');
 
-  if (!resolvedUnmasked && !rawFallback && !unmaskedPhone) {
+  if (!resolvedUnmasked && !cleanFallback && !unmaskedPhone) {
     return (
       <span
         data-testid={testId || 'masked-phone-container'}
         className={className}
         style={{ display: 'inline-block', ...style, ...textStyle }}
       >
-        {fallbackText !== undefined ? fallbackText : 'Phone not on file'}
+        {fallbackText !== undefined ? fallbackText : '—'}
       </span>
     );
   }

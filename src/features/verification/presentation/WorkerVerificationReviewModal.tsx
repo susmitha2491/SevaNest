@@ -26,7 +26,7 @@ import {
   History,
   ArrowLeft,
 } from 'lucide-react';
-import { ValidationError } from '../../../core/errors/DomainError';
+import { ValidationError, NotFoundError, ForbiddenError } from '../../../core/errors/DomainError';
 import { evaluateVerificationWorkflow, VerificationStepDefinition } from '../domain/verificationWorkflow';
 import { formatDocumentVaultError } from '../domain/documentVaultErrorFormatter';
 import {
@@ -60,7 +60,7 @@ import {
   VerificationDocumentMetadata,
   isTerminalRejectionCode,
 } from '../domain/types';
-import { verificationRepository } from '../data/verificationRepository';
+import { verificationRepository, clearWorkerEnrichmentCache } from '../data/verificationRepository';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
 import { CustomSelect } from '../../../components/common/CustomSelect';
@@ -310,11 +310,18 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     initialData: initialDossier && (initialDossier.checks || initialDossier.submittedDocuments?.length) ? initialDossier : undefined,
     placeholderData: undefined,
     staleTime: 0,
+    retry: (failureCount, err) => {
+      if (err instanceof NotFoundError || err instanceof ForbiddenError || err instanceof ValidationError) {
+        return false;
+      }
+      return failureCount < 1;
+    },
     enabled: !!dossierId,
   });
 
   // Cross-entity cache invalidation helper
   const invalidateRelated = useCallback(() => {
+    clearWorkerEnrichmentCache();
     queryClient.invalidateQueries({ queryKey: ['verification'] });
     queryClient.invalidateQueries({ queryKey: ['workers'] });
     queryClient.invalidateQueries({ queryKey: ['dashboard'] });
@@ -1614,8 +1621,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
           </div>
         )}
 
-        {/* Error State */}
-        {isError && !isLoading && !dossier && (
+        {/* Error or Not Found State */}
+        {(isError || !dossier) && !isLoading && (
           <div
             style={{
               padding: 'var(--space-10)',

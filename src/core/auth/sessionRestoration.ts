@@ -41,6 +41,7 @@ export async function restoreSession(): Promise<boolean> {
   }
 
   restoreSessionPromise = (async () => {
+    const startSessionVersion = useAuthStore.getState().sessionVersion;
     useAuthStore.getState().setRestoring(true);
 
     const storedRefreshToken = getStoredRefreshToken();
@@ -58,6 +59,10 @@ export async function restoreSession(): Promise<boolean> {
       // 1. Obtain fresh access token using the stored refresh token
       const { accessToken, refreshToken: newRefreshToken, user: refreshedUser } = await authRepository.refreshToken(storedRefreshToken);
 
+      if (useAuthStore.getState().sessionVersion !== startSessionVersion) {
+        return useAuthStore.getState().isAuthenticated;
+      }
+
       if (!accessToken) {
         throw new Error('No access token received during session restoration.');
       }
@@ -73,6 +78,10 @@ export async function restoreSession(): Promise<boolean> {
         user = await authRepository.getCurrentSession(accessToken);
       }
 
+      if (useAuthStore.getState().sessionVersion !== startSessionVersion) {
+        return useAuthStore.getState().isAuthenticated;
+      }
+
       if (!user) {
         throw new Error('Unable to retrieve authoritative user profile.');
       }
@@ -82,6 +91,11 @@ export async function restoreSession(): Promise<boolean> {
       useAuthStore.getState().setRestorationError(null);
       return true;
     } catch (err: unknown) {
+      // Abort overwriting auth state if user explicitly logged in or logged out while restoration was in flight
+      if (useAuthStore.getState().sessionVersion !== startSessionVersion) {
+        return useAuthStore.getState().isAuthenticated;
+      }
+
       const domainError = mapHttpErrorToDomainError(err);
       const isTemporaryFailure =
         domainError instanceof RateLimitExceededError ||

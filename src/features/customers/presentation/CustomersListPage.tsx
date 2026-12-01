@@ -3,10 +3,9 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { useInfiniteQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { Ban, RefreshCw, CheckCircle, X, ChevronLeft, Eye } from 'lucide-react';
-import { customerRepository } from '../data/customerRepository';
+import { customerRepository, clearCustomerBookingCountCache, fetchCustomerBookingCount } from '../data/customerRepository';
 import { Customer } from '../domain/types';
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
-import { VerificationBadge } from '../../../shared/components/VerificationBadge/VerificationBadge';
 import { ConfirmDialog } from '../../../shared/components/ConfirmDialog/ConfirmDialog';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import { PermissionGate } from '../../../core/rbac/PermissionGate';
@@ -22,6 +21,12 @@ import { SearchInput } from '../../../components/common/SearchInput';
 import { extractSearchMobileDigits, getCustomerPhone, matchesPhoneDigits, formatPhoneNumber, fetchCustomerUnmaskedPhone } from '../../../core/utils/phoneDirectory';
 
 
+
+export interface CustomerBookingCountState {
+  count?: number;
+  isLoading: boolean;
+  isError: boolean;
+}
 
 type CustomerSortField = 'registeredDate' | 'name' | 'id' | 'totalBookings';
 
@@ -50,9 +55,6 @@ export const CustomersListPage: React.FC = () => {
   const lastSyncedSearchRef = useRef<string>(searchTerm);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'SUSPENDED'>(
     () => (searchParams.get('status') as 'ALL' | 'ACTIVE' | 'SUSPENDED') || 'ALL'
-  );
-  const [verificationFilter, setVerificationFilter] = useState<'ALL' | 'VERIFIED' | 'PENDING'>(
-    () => (searchParams.get('verification') as 'ALL' | 'VERIFIED' | 'PENDING') || 'ALL'
   );
   const [localityFilter, setLocalityFilter] = useState(() => searchParams.get('locality') || 'ALL');
   const [sortField, setSortField] = useState<CustomerSortField>('registeredDate');
@@ -114,15 +116,11 @@ export const CustomersListPage: React.FC = () => {
     if (stat && stat !== statusFilter) {
       setStatusFilter(stat as 'ALL' | 'ACTIVE' | 'SUSPENDED');
     }
-    const verif = searchParams.get('verification');
-    if (verif && verif !== verificationFilter) {
-      setVerificationFilter(verif as 'ALL' | 'VERIFIED' | 'PENDING');
-    }
     const loc = searchParams.get('locality');
     if (loc && loc !== localityFilter) {
       setLocalityFilter(loc);
     }
-  }, [searchParams, detailModalId, statusFilter, verificationFilter, localityFilter]);
+  }, [searchParams, detailModalId, statusFilter, localityFilter]);
 
   const handleOpenDetailModal = (id: string) => {
     if (!canView) return;
@@ -155,14 +153,13 @@ export const CustomersListPage: React.FC = () => {
     isFetchingNextPage,
     isFetching,
   } = useInfiniteQuery({
-    queryKey: ['customers', 'infinite', debouncedSearchTerm, statusFilter, verificationFilter, localityFilter],
+    queryKey: ['customers', 'infinite', debouncedSearchTerm, statusFilter, localityFilter],
     queryFn: async ({ pageParam = 1 }) => {
       if (typeof customerRepository.getCustomersPage === 'function') {
         return customerRepository.getCustomersPage(
           {
             searchTerm: debouncedSearchTerm,
             status: statusFilter,
-            verificationStatus: verificationFilter,
             locality: localityFilter,
           },
           pageParam,
@@ -172,7 +169,6 @@ export const CustomersListPage: React.FC = () => {
       const all = await customerRepository.getCustomers({
         searchTerm: debouncedSearchTerm,
         status: statusFilter,
-        verificationStatus: verificationFilter,
         locality: localityFilter,
       });
       return {
@@ -250,6 +246,76 @@ export const CustomersListPage: React.FC = () => {
     };
   }, [allCustomers, resolvedPhones]);
 
+  const [bookingCounts, setBookingCounts] = useState<Record<string, CustomerBookingCountState>>({});
+  const bookingCountsRef = useRef<Record<string, CustomerBookingCountState>>({});
+  bookingCountsRef.current = bookingCounts;
+  const inFlightBookingCountsRef = useRef<Set<string>>(new Set());
+  const [bookingCountsTrigger, setBookingCountsTrigger] = useState(0);
+
+  useEffect(() => {
+    let isMounted = true;
+    const unresolved = allCustomers.filter((c) => {
+      const state = bookingCountsRef.current[c.id];
+      return !state && !inFlightBookingCountsRef.current.has(c.id) && Boolean(c.id);
+    });
+
+    if (unresolved.length === 0) return;
+
+    unresolved.forEach((c) => inFlightBookingCountsRef.current.add(c.id));
+    setBookingCounts((prev) => {
+      const next = { ...prev };
+      unresolved.forEach((c) => {
+        if (!next[c.id]) {
+          next[c.id] = { isLoading: true, isError: false };
+        }
+      });
+      return next;
+    });
+
+    (async () => {
+      const batchSize = 5;
+      for (let i = 0; i < unresolved.length; i += batchSize) {
+        if (!isMounted) break;
+        const chunk = unresolved.slice(i, i + batchSize);
+        const results = await Promise.allSettled(
+          chunk.map(async (c) => {
+            if (typeof customerRepository.getCustomerBookingCount === 'function') {
+              const count = await customerRepository.getCustomerBookingCount(c.id, c.userId);
+              return { id: c.id, count };
+            }
+            const count = await fetchCustomerBookingCount(c.id, c.userId);
+            return { id: c.id, count };
+          })
+        );
+        if (!isMounted) break;
+        setBookingCounts((prev) => {
+          const next = { ...prev };
+          results.forEach((res, index) => {
+            const customerId = chunk[index].id;
+            inFlightBookingCountsRef.current.delete(customerId);
+            if (res.status === 'fulfilled') {
+              next[customerId] = {
+                count: res.value.count,
+                isLoading: false,
+                isError: false,
+              };
+            } else {
+              next[customerId] = {
+                isLoading: false,
+                isError: true,
+              };
+            }
+          });
+          return next;
+        });
+      }
+    })();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [allCustomers, bookingCountsTrigger]);
+
   // Client-side filtering and sorting on accumulated records
   const filteredAndSortedCustomers = useMemo(() => {
     let result = [...allCustomers];
@@ -300,10 +366,6 @@ export const CustomersListPage: React.FC = () => {
       result = result.filter((c) => c.status === statusFilter);
     }
 
-    if (verificationFilter !== 'ALL') {
-      result = result.filter((c) => c.verificationStatus === verificationFilter);
-    }
-
     if (localityFilter !== 'ALL') {
       result = result.filter((c) => c.locality === localityFilter);
     }
@@ -325,13 +387,15 @@ export const CustomersListPage: React.FC = () => {
       } else if (sortField === 'id') {
         comparison = a.id.localeCompare(b.id);
       } else if (sortField === 'totalBookings') {
-        comparison = a.totalBookings - b.totalBookings;
+        const countA = bookingCounts[a.id]?.count ?? a.totalBookings ?? 0;
+        const countB = bookingCounts[b.id]?.count ?? b.totalBookings ?? 0;
+        comparison = countA - countB;
       }
       return sortOrder === 'asc' ? comparison : -comparison;
     });
 
     return result;
-  }, [allCustomers, resolvedPhones, searchTerm, statusFilter, verificationFilter, localityFilter, sortField, sortOrder]);
+  }, [allCustomers, resolvedPhones, bookingCounts, searchTerm, statusFilter, localityFilter, sortField, sortOrder]);
 
   const totalCount = data?.pages[0]?.total ?? filteredAndSortedCustomers.length;
 
@@ -608,6 +672,11 @@ export const CustomersListPage: React.FC = () => {
         <button
           type="button"
           onClick={async () => {
+            inFlightBookingCountsRef.current.clear();
+            clearCustomerBookingCountCache();
+            bookingCountsRef.current = {};
+            setBookingCounts({});
+            setBookingCountsTrigger((prev) => prev + 1);
             await refetch();
             setSuccessBanner('Customer directory refreshed successfully with latest records.');
             setTimeout(() => setSuccessBanner(null), 3000);
@@ -725,31 +794,6 @@ export const CustomersListPage: React.FC = () => {
           minWidth="140px"
         />
 
-        {/* Verification Status Filter */}
-        <CustomSelect
-          value={verificationFilter}
-          onChange={(val) => {
-            const nextVal = val as 'ALL' | 'VERIFIED' | 'PENDING';
-            setVerificationFilter(nextVal);
-            setSearchParams((prev) => {
-              const next = new window.URLSearchParams(prev);
-              if (nextVal !== 'ALL') {
-                next.set('verification', nextVal);
-              } else {
-                next.delete('verification');
-              }
-              return next;
-            }, { replace: true });
-          }}
-          options={[
-            { value: 'ALL', label: 'Verification: All' },
-            { value: 'VERIFIED', label: 'Verified' },
-            { value: 'PENDING', label: 'Pending Verification' },
-          ]}
-          ariaLabel="Filter by customer verification status"
-          minWidth="175px"
-        />
-
         {/* Locality Filter */}
         <CustomSelect
           value={localityFilter}
@@ -814,7 +858,7 @@ export const CustomersListPage: React.FC = () => {
         <table
           style={{
             width: '100%',
-            minWidth: '1060px',
+            minWidth: '960px',
             borderCollapse: 'separate',
             borderSpacing: 0,
             textAlign: 'left',
@@ -858,9 +902,6 @@ export const CustomersListPage: React.FC = () => {
                 Cluster Locality
               </th>
               <th style={{ position: 'sticky', top: 0, backgroundColor: 'var(--color-bg-subtle)', padding: '10px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
-                Verification Status
-              </th>
-              <th style={{ position: 'sticky', top: 0, backgroundColor: 'var(--color-bg-subtle)', padding: '10px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
                 Account Status
               </th>
               <th style={{ position: 'sticky', top: 0, backgroundColor: 'var(--color-bg-subtle)', padding: '10px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', textAlign: 'center', whiteSpace: 'nowrap' }}>
@@ -874,13 +915,13 @@ export const CustomersListPage: React.FC = () => {
           <tbody>
             {isLoading && !data ? (
               <tr>
-                <td colSpan={8} style={{ textAlign: 'center', padding: 'var(--space-8)' }}>
+                <td colSpan={7} style={{ textAlign: 'center', padding: 'var(--space-8)' }}>
                   <LoadingSpinner message="Loading customer directory..." />
                 </td>
               </tr>
             ) : isError ? (
               <tr>
-                <td colSpan={8} style={{ textAlign: 'center', padding: 'var(--space-8)', color: 'var(--color-status-danger-text)' }}>
+                <td colSpan={7} style={{ textAlign: 'center', padding: 'var(--space-8)', color: 'var(--color-status-danger-text)' }}>
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--space-2)' }}>
                     <span>{error instanceof Error ? error.message : 'Failed to search customer records.'}</span>
                     <button
@@ -912,7 +953,7 @@ export const CustomersListPage: React.FC = () => {
               </tr>
             ) : filteredAndSortedCustomers.length === 0 ? (
               <tr>
-                <td colSpan={8} style={{ textAlign: 'center', padding: 'var(--space-8)', color: 'var(--color-text-muted)' }}>
+                <td colSpan={7} style={{ textAlign: 'center', padding: 'var(--space-8)', color: 'var(--color-text-muted)' }}>
                   No customer accounts match your search and filter criteria.
                 </td>
               </tr>
@@ -1010,16 +1051,52 @@ export const CustomersListPage: React.FC = () => {
                     {customer.locality}
                   </td>
                   <td style={{ padding: '8px 12px', whiteSpace: 'nowrap' }}>
-                    <VerificationBadge
-                      isFullyVerified={customer.verificationStatus === 'VERIFIED'}
-                      status={customer.verificationStatus || 'PENDING'}
-                    />
-                  </td>
-                  <td style={{ padding: '8px 12px', whiteSpace: 'nowrap' }}>
                     <StatusBadge status={customer.status} />
                   </td>
                   <td style={{ padding: '8px 12px', color: 'var(--color-text-primary)', fontWeight: 600, textAlign: 'center', whiteSpace: 'nowrap' }}>
-                    {customer.totalBookings}
+                    {(() => {
+                      const bookingState = bookingCounts[customer.id];
+                      if (bookingState?.isError) {
+                        return (
+                          <span
+                            data-testid={`customer-booking-count-error-${customer.id}`}
+                            title="Failed to load booking count from server"
+                            style={{
+                              color: 'var(--color-status-danger-text, #ef4444)',
+                              fontSize: 'var(--font-size-xs, 12px)',
+                              fontWeight: 600,
+                            }}
+                          >
+                            —
+                          </span>
+                        );
+                      }
+                      if (bookingState?.isLoading || (!bookingState && customer.totalBookings === undefined)) {
+                        return (
+                          <span
+                            data-testid={`customer-booking-count-loading-${customer.id}`}
+                            aria-label="Loading booking count"
+                            style={{
+                              color: 'var(--color-text-muted, #94a3b8)',
+                              fontSize: 'var(--font-size-xs, 12px)',
+                            }}
+                          >
+                            ...
+                          </span>
+                        );
+                      }
+                      const count = bookingState?.count ?? customer.totalBookings ?? 0;
+                      return (
+                        <span
+                          data-testid={`customer-booking-count-${customer.id}`}
+                          style={{
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {count}
+                        </span>
+                      );
+                    })()}
                   </td>
                   <td style={{ padding: '8px 12px', textAlign: 'right', whiteSpace: 'nowrap', width: '1%' }}>
                     <div

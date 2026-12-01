@@ -300,7 +300,7 @@ describe('BUG 007 Regression Suite: Pending Applications KPI and Verification Qu
     });
   });
 
-  it('6. Verification Executive navigating to /verification without params defaults to PENDING_REVIEW', async () => {
+  it('6. Verification Executive navigating to /verification without params defaults to ALL', async () => {
     const queueSpy = vi.spyOn(verificationRepository, 'getVerificationQueue').mockResolvedValue({
       items: [mockPendingDossier],
       totalCount: 1,
@@ -313,7 +313,7 @@ describe('BUG 007 Regression Suite: Pending Applications KPI and Verification Qu
 
     await waitFor(() => {
       expect(queueSpy).toHaveBeenCalledWith(expect.objectContaining({
-        status: 'PENDING_REVIEW',
+        status: 'ALL',
       }));
     });
 

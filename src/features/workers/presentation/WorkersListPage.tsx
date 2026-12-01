@@ -71,6 +71,78 @@ function getPrimarySkillDisplay(worker: Worker): { primarySkill: string; extraCo
 }
 
 function getVerificationBadgeSpec(worker: Worker) {
+  if (worker.canonicalStatus === 'REJECTED') {
+    return {
+      key: 'REJECTED' as const,
+      label: 'Rejected',
+      bg: 'var(--color-status-danger-bg)',
+      border: 'var(--color-status-danger-border)',
+      color: 'var(--color-status-danger-text)',
+      testId: 'verification-badge-rejected',
+      Icon: AlertTriangle,
+    };
+  }
+  if (worker.canonicalStatus === 'ACTION_REQUIRED') {
+    return {
+      key: 'ACTION_REQUIRED' as const,
+      label: 'Corrections Required',
+      bg: 'var(--color-status-warning-bg)',
+      border: 'var(--color-status-warning-border)',
+      color: 'var(--color-status-warning-text)',
+      Icon: AlertTriangle,
+    };
+  }
+  if (worker.canonicalStatus === 'RECHECK_DUE') {
+    return {
+      key: 'RECHECK_DUE' as const,
+      label: 'Re-check Due',
+      bg: 'var(--color-status-warning-bg)',
+      border: 'var(--color-status-warning-border)',
+      color: 'var(--color-status-warning-text)',
+      Icon: RefreshCw,
+    };
+  }
+  if (worker.canonicalStatus === 'APPROVED') {
+    return {
+      key: 'VERIFIED' as const,
+      label: 'Verified',
+      bg: 'var(--color-status-success-bg)',
+      border: 'var(--color-status-success-border)',
+      color: 'var(--color-status-success-text)',
+      Icon: CheckCircle2,
+    };
+  }
+  if (worker.canonicalStatus === 'IN_REVIEW') {
+    return {
+      key: 'IN_REVIEW' as const,
+      label: 'In Review',
+      bg: 'var(--color-status-info-bg)',
+      border: 'var(--color-status-info-border)',
+      color: 'var(--color-status-info-text)',
+      Icon: Clock,
+    };
+  }
+  if (worker.canonicalStatus === 'PENDING_REVIEW') {
+    return {
+      key: 'PENDING' as const,
+      label: 'Pending',
+      bg: 'var(--color-status-warning-bg)',
+      border: 'var(--color-status-warning-border)',
+      color: 'var(--color-status-warning-text)',
+      Icon: AlertCircle,
+    };
+  }
+  if (worker.canonicalStatus === 'UNSUBMITTED') {
+    return {
+      key: 'UNSUBMITTED' as const,
+      label: 'Not Submitted',
+      bg: 'var(--color-bg-subtle)',
+      border: 'var(--color-border-subtle)',
+      color: 'var(--color-text-secondary)',
+      Icon: AlertCircle,
+    };
+  }
+
   const isRejected =
     worker.verificationStatus === 'REJECTED' ||
     worker.applicationStatus === 'REJECTED' ||
@@ -272,14 +344,14 @@ export const WorkersListPage: React.FC = () => {
       let verifiedParam: boolean | undefined = undefined;
       if (verificationFilter === 'VERIFIED') {
         verifiedParam = true;
-      } else if (verificationFilter === 'PENDING' || verificationFilter === 'IN_REVIEW') {
+      } else if (verificationFilter === 'PENDING') {
         verifiedParam = false;
       }
 
       const criteria: WorkerFilterCriteria = {
         searchTerm: debouncedSearchTerm,
         category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
-        verificationStatus: verificationFilter !== 'ALL' ? verificationFilter : undefined,
+        verificationStatus: verificationFilter,
         verified: verifiedParam,
       };
 
@@ -339,39 +411,48 @@ export const WorkersListPage: React.FC = () => {
 
     if (verificationFilter !== 'ALL') {
       if (verificationFilter === 'VERIFIED') {
-        result = result.filter(
-          (w) =>
-            w.isFullyVerified === true &&
-            (w.status === 'ACTIVE' || w.status === 'VERIFIED') &&
-            w.matchingEligible === true &&
-            w.applicationStatus !== 'DRAFT' &&
-            w.applicationStatus !== 'UNDER_REVIEW' &&
-            w.applicationStatus !== 'SUBMITTED'
+        result = result.filter((w) =>
+          w.canonicalStatus
+            ? w.canonicalStatus === 'APPROVED' &&
+              w.matchingEligible === true &&
+              (w.status === 'ACTIVE' || w.status === 'VERIFIED')
+            : w.isFullyVerified === true &&
+              (w.status === 'ACTIVE' || w.status === 'VERIFIED') &&
+              w.matchingEligible === true &&
+              w.applicationStatus !== 'DRAFT' &&
+              w.applicationStatus !== 'UNDER_REVIEW' &&
+              w.applicationStatus !== 'SUBMITTED'
         );
       } else if (verificationFilter === 'PENDING') {
-        result = result.filter(
-          (w) =>
-            w.verificationStatus === 'PENDING' &&
-            !w.isFullyVerified &&
-            w.verificationLevel !== 'IN_PROGRESS' &&
-            w.applicationStatus !== 'UNDER_REVIEW' &&
-            w.applicationStatus !== 'ACTION_REQUIRED'
+        result = result.filter((w) =>
+          w.canonicalStatus
+            ? w.canonicalStatus === 'PENDING_REVIEW'
+            : w.verificationStatus === 'PENDING' &&
+              !w.isFullyVerified &&
+              w.verificationLevel !== 'IN_PROGRESS' &&
+              w.applicationStatus !== 'UNDER_REVIEW' &&
+              w.applicationStatus !== 'ACTION_REQUIRED'
         );
       } else if (verificationFilter === 'IN_REVIEW') {
-        result = result.filter(
-          (w) =>
-            (w.verificationStatus === 'IN_REVIEW' ||
-             w.verificationLevel === 'IN_PROGRESS' ||
-             w.applicationStatus === 'UNDER_REVIEW' ||
-             w.applicationStatus === 'ACTION_REQUIRED') &&
-            !w.isFullyVerified
+        result = result.filter((w) =>
+          w.canonicalStatus
+            ? w.canonicalStatus === 'IN_REVIEW'
+            : (w.verificationStatus === 'IN_REVIEW' ||
+                w.verificationLevel === 'IN_PROGRESS' ||
+                w.applicationStatus === 'UNDER_REVIEW' ||
+                w.applicationStatus === 'ACTION_REQUIRED') &&
+              !w.isFullyVerified
         );
       } else if (verificationFilter === 'REJECTED') {
-        result = result.filter(
-          (w) => w.verificationStatus === 'REJECTED' || w.applicationStatus === 'REJECTED'
+        result = result.filter((w) =>
+          w.canonicalStatus
+            ? w.canonicalStatus === 'REJECTED' || w.canonicalStatus === 'ACTION_REQUIRED'
+            : w.verificationStatus === 'REJECTED' || w.applicationStatus === 'REJECTED'
         );
       } else if (verificationFilter === 'RECHECK_DUE') {
-        result = result.filter((w) => w.verificationStatus === 'RECHECK_DUE');
+        result = result.filter((w) =>
+          w.canonicalStatus ? w.canonicalStatus === 'RECHECK_DUE' : w.verificationStatus === 'RECHECK_DUE'
+        );
       }
     }
 

@@ -153,7 +153,7 @@ describe('Global Role-Based Notifications Specification Suite', () => {
       expect(await screen.findByTestId('notification-panel')).toBeInTheDocument();
 
       // Operations Admin MUST see:
-      expect(screen.getByText('New customer registered')).toBeInTheDocument();
+      expect(await screen.findByText('New customer registered')).toBeInTheDocument();
       expect(screen.getByText('Anand Sharma has joined SevaNest.')).toBeInTheDocument();
       expect(screen.getByText('New worker registered')).toBeInTheDocument();
       expect(screen.getByText('Ravi Kumar has joined SevaNest.')).toBeInTheDocument();
@@ -186,7 +186,7 @@ describe('Global Role-Based Notifications Specification Suite', () => {
       expect(await screen.findByTestId('notification-panel')).toBeInTheDocument();
 
       // Verification Executive MUST see:
-      expect(screen.getByText('Worker application awaiting verification')).toBeInTheDocument();
+      expect(await screen.findByText('Worker application awaiting verification')).toBeInTheDocument();
       expect(screen.getByText('Documents submitted for verification')).toBeInTheDocument();
       expect(screen.getByText('Re-check due')).toBeInTheDocument();
 
@@ -216,7 +216,7 @@ describe('Global Role-Based Notifications Specification Suite', () => {
       expect(await screen.findByTestId('notification-panel')).toBeInTheDocument();
 
       // Support Executive MUST see:
-      expect(screen.getByText('New customer support ticket')).toBeInTheDocument();
+      expect(await screen.findByText('New customer support ticket')).toBeInTheDocument();
       expect(screen.getByText('Customer complaint escalated')).toBeInTheDocument();
       expect(screen.getByText('Support SLA breach warning')).toBeInTheDocument();
 
@@ -246,7 +246,7 @@ describe('Global Role-Based Notifications Specification Suite', () => {
       expect(await screen.findByTestId('notification-panel')).toBeInTheDocument();
 
       // Super Admin sees global notifications including system platform alerts:
-      expect(screen.getByText('Platform configuration synchronized')).toBeInTheDocument();
+      expect(await screen.findByText('Platform configuration synchronized')).toBeInTheDocument();
       expect(screen.getByText('New customer registered')).toBeInTheDocument();
     });
   });

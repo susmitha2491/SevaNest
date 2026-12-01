@@ -81,7 +81,7 @@ describe('Customer & Worker Management Workflows', () => {
     it('opens customer detail modal and renders historical bookings', async () => {
       renderApp('/customers');
 
-      const customerRow = await screen.findByRole('button', { name: /View profile for Anand Sharma/i });
+      const [customerRow] = await screen.findAllByRole('button', { name: /View profile for Anand Sharma/i });
       fireEvent.click(customerRow);
 
       expect(await screen.findByText('Household Contact & Locality Details')).toBeInTheDocument();
