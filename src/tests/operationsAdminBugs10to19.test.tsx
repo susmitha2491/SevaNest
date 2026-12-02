@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { useAuthStore } from '../core/auth/authStore';
 import { PERMISSIONS } from '../core/rbac/permissions';
 import { httpClient } from '../core/api/httpClient';
+import { formatDateIST } from '../shared/formatters/dateTime';
 import {
   formatAttendanceTimestamp,
   getAttendanceUpdateDelayDays,
@@ -184,7 +185,7 @@ describe('Operations Admin Sheet Bugs (BUG-10 to BUG-19)', () => {
 
   // BUG-11: Attendance Summary Cards
   describe('BUG-11: Attendance Summary Cards account for all statuses', () => {
-    it('displays 6 summary cards including Present, Late, Absent, Leave, and Exceptions', async () => {
+    it('displays 5 summary cards, omits Exceptions card, includes EXCEPTION in Total Recorded, and supports EXCEPTION filtering', async () => {
       const mockEntries: BookingAttendanceEntry[] = [
         { id: '1', bookingId: 'b-1', workerId: 'w-1', date: '2026-11-01', status: 'PRESENT' },
         { id: '2', bookingId: 'b-1', workerId: 'w-1', date: '2026-11-02', status: 'LATE' },
@@ -203,12 +204,22 @@ describe('Operations Admin Sheet Bugs (BUG-10 to BUG-19)', () => {
       renderWithProviders(<AttendanceLogsPage />, '/attendance');
 
       const summarySection = await screen.findByLabelText('Attendance summary');
+      expect(await within(summarySection).findByText('5')).toBeInTheDocument();
       expect(within(summarySection).getByText('Total Recorded')).toBeInTheDocument();
       expect(within(summarySection).getByText('Present')).toBeInTheDocument();
       expect(within(summarySection).getByText('Late')).toBeInTheDocument();
       expect(within(summarySection).getByText('Absent')).toBeInTheDocument();
       expect(within(summarySection).getByText('Leave')).toBeInTheDocument();
-      expect(within(summarySection).getByText('Exceptions')).toBeInTheDocument();
+      expect(within(summarySection).queryByText('Exceptions')).not.toBeInTheDocument();
+
+      // Verify EXCEPTION records remain supported in status filtering and table rows
+      const statusSelect = screen.getByRole('combobox', { name: 'Filter by attendance status' });
+      fireEvent.change(statusSelect, { target: { value: 'EXCEPTION' } });
+
+      await waitFor(() => {
+        expect(screen.getByText(formatDateIST('2026-11-05'))).toBeInTheDocument();
+        expect(screen.queryByText(formatDateIST('2026-11-01'))).not.toBeInTheDocument();
+      });
     });
   });
 
