@@ -73,7 +73,7 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
       : effectiveViewMode === 'rechecks'
         ? 'RECHECK_DUE'
         : effectiveViewMode === 'corrections'
-          ? 'ACTION_REQUIRED'
+          ? 'CORRECTIONS'
           : 'ALL'
   );
 
@@ -100,7 +100,8 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
     setSearchParams((prev) => {
       const next = new window.URLSearchParams(prev);
       Object.entries(updates).forEach(([k, v]) => {
-        if (v === null || v === undefined || v === '' || v === 'ALL') {
+        const omitAll = k !== 'status' || defaultStatusForMode === 'ALL';
+        if (v === null || v === undefined || v === '' || (v === 'ALL' && omitAll)) {
           next.delete(k);
         } else {
           next.set(k, String(v));
@@ -108,7 +109,7 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
       });
       return next;
     }, { replace: true });
-  }, [setSearchParams]);
+  }, [setSearchParams, defaultStatusForMode]);
 
   // Reset page when debounced search term changes
   useEffect(() => {
@@ -559,6 +560,9 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                   { key: 'PENDING_REVIEW', label: 'Pending' },
                   { key: 'IN_REVIEW', label: 'In Review' },
                   { key: 'RECHECK_DUE', label: 'Re-Check Due' },
+                  ...(effectiveViewMode === 'corrections'
+                    ? [{ key: 'CORRECTIONS', label: 'Corrections Required' }]
+                    : []),
                   { key: 'REJECTED', label: 'Rejected' },
                   { key: 'APPROVED', label: 'Approved' },
                 ].map((st) => (
@@ -573,11 +577,15 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                       padding: '6px 12px',
                       border: 'none',
                       backgroundColor:
-                        (selectedStatus === st.key || (st.key === 'PENDING_REVIEW' && selectedStatus === 'SUBMITTED'))
+                        (selectedStatus === st.key ||
+                          (st.key === 'PENDING_REVIEW' && selectedStatus === 'SUBMITTED') ||
+                          (st.key === 'CORRECTIONS' && selectedStatus === 'ACTION_REQUIRED'))
                           ? 'var(--color-brand-600)'
                           : 'var(--color-surface)',
                       color:
-                        (selectedStatus === st.key || (st.key === 'PENDING_REVIEW' && selectedStatus === 'SUBMITTED'))
+                        (selectedStatus === st.key ||
+                          (st.key === 'PENDING_REVIEW' && selectedStatus === 'SUBMITTED') ||
+                          (st.key === 'CORRECTIONS' && selectedStatus === 'ACTION_REQUIRED'))
                           ? '#ffffff'
                           : 'var(--color-text-secondary)',
                       fontSize: 'var(--font-size-xs)',

@@ -163,7 +163,7 @@ export const routes: RouteObject[] = [
         element: (
           <ProtectedRoute permission={PERMISSIONS.VERIFICATION_REVIEW}>
             <LazyRoute label="Loading corrections required workstation...">
-              <VerificationQueuePage viewMode="corrections" defaultStatus="REJECTED" />
+              <VerificationQueuePage viewMode="corrections" defaultStatus="CORRECTIONS" />
             </LazyRoute>
           </ProtectedRoute>
         ),

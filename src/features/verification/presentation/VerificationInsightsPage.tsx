@@ -27,7 +27,7 @@ export const VerificationInsightsPage: React.FC = () => {
         verificationRepository.getVerificationQueue({ status: 'PENDING_REVIEW', page: 1, pageSize: 50 }),
         verificationRepository.getVerificationQueue({ status: 'IN_REVIEW', page: 1, pageSize: 50 }),
         verificationRepository.getVerificationQueue({ status: 'RECHECK_DUE', page: 1, pageSize: 50 }),
-        verificationRepository.getVerificationQueue({ status: 'REJECTED', page: 1, pageSize: 50 }),
+        verificationRepository.getVerificationQueue({ status: 'CORRECTIONS', page: 1, pageSize: 50 }),
         verificationRepository.getVerificationQueue({ status: 'APPROVED', page: 1, pageSize: 50 }),
       ]);
 

@@ -16,15 +16,17 @@ export function clearVerificationQueueCache(): void {
   lastQueueFetchAt = 0;
 }
 
-function extractQueueItemsAndTotal(payload: unknown): {
+function extractQueuePagination(payload: unknown, firstPageCount: number): {
   items: Record<string, unknown>[];
   total: number | undefined;
+  pageSize: number;
+  totalPages: number | undefined;
 } {
   if (Array.isArray(payload)) {
-    return { items: payload as Record<string, unknown>[], total: undefined };
+    return { items: payload as Record<string, unknown>[], total: undefined, pageSize: 100, totalPages: undefined };
   }
   if (!payload || typeof payload !== 'object') {
-    return { items: [], total: undefined };
+    return { items: [], total: undefined, pageSize: 100, totalPages: undefined };
   }
   const rec = payload as Record<string, unknown>;
   const items: Record<string, unknown>[] = Array.isArray(rec.data)
@@ -34,8 +36,12 @@ function extractQueueItemsAndTotal(payload: unknown): {
       : [];
   const meta = (rec.meta && typeof rec.meta === 'object' ? rec.meta : undefined) as Record<string, unknown> | undefined;
   const rawTotal = meta?.total ?? meta?.totalItems ?? rec.totalCount;
+  const rawTotalPages = meta?.totalPages ?? rec.totalPages;
+  const rawLimit = meta?.limit ?? meta?.pageSize;
   const total = typeof rawTotal === 'number' ? rawTotal : undefined;
-  return { items, total };
+  const totalPages = typeof rawTotalPages === 'number' ? rawTotalPages : undefined;
+  const pageSize = typeof rawLimit === 'number' && rawLimit > 0 ? rawLimit : (firstPageCount > 0 ? firstPageCount : 100);
+  return { items, total, pageSize, totalPages };
 }
 
 /**
@@ -59,18 +65,25 @@ export async function fetchStatusQueueChecks(
       '/admin/verification/queue',
       { params: statusParams }
     );
-    const { items, total } = extractQueueItemsAndTotal(res?.data);
+    const { items, total, pageSize, totalPages: metaTotalPages } = extractQueuePagination(res?.data, 0);
+    const effectiveLimit = pageSize > 0 ? pageSize : 100;
+    const totalPages =
+      typeof metaTotalPages === 'number' && metaTotalPages > 1
+        ? metaTotalPages
+        : typeof total === 'number' && total > items.length
+          ? Math.ceil(total / effectiveLimit)
+          : 1;
 
-    if (typeof total === 'number' && total > 100) {
-      const pages = Math.ceil(total / 100);
-      for (let p = 2; p <= pages; p++) {
+    if (totalPages > 1) {
+      for (let p = 2; p <= totalPages; p++) {
         const nextRes = await httpClient
           .get<Record<string, unknown> | Record<string, unknown>[]>('/admin/verification/queue', {
             params: { ...statusParams, page: p },
           })
           .catch(() => null);
         if (nextRes?.data) {
-          const nextParsed = extractQueueItemsAndTotal(nextRes.data);
+          const nextParsed = extractQueuePagination(nextRes.data, items.length);
+          if (nextParsed.items.length === 0) break;
           items.push(...nextParsed.items);
         }
       }

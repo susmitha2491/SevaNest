@@ -688,8 +688,12 @@ export class MockVerificationRepository implements IVerificationRepository {
     let result = [...this.dossiers];
 
     if (filter?.status && filter.status !== 'ALL') {
-      const targetStatus = ((filter.status as string) === 'SUBMITTED' || filter.status === 'PENDING_REVIEW') ? 'PENDING_REVIEW' : filter.status;
-      result = result.filter((item) => item.status === targetStatus);
+      if ((filter.status as string) === 'CORRECTIONS') {
+        result = result.filter((item) => item.status === 'ACTION_REQUIRED' || item.status === 'REJECTED');
+      } else {
+        const targetStatus = ((filter.status as string) === 'SUBMITTED' || filter.status === 'PENDING_REVIEW') ? 'PENDING_REVIEW' : filter.status;
+        result = result.filter((item) => item.status === targetStatus);
+      }
     }
 
     if (filter?.categoryId) {
@@ -2235,7 +2239,14 @@ export class RealVerificationRepository implements IVerificationRepository {
       // checks marked APPROVED while the application is UNDER_REVIEW.
       // Therefore, query all status buckets in parallel to aggregate full worker dossiers,
       // and then apply canonical application status derivation.
-      if (!filter?.status || filter?.status === 'ALL' || filter?.status === 'IN_REVIEW') {
+      if (
+        !filter?.status ||
+        filter?.status === 'ALL' ||
+        filter?.status === 'IN_REVIEW' ||
+        (filter.status as string) === 'CORRECTIONS' ||
+        (filter.status as string) === 'ACTION_REQUIRED' ||
+        filter.status === 'REJECTED'
+      ) {
         const [activeChecks, approvedChecks, rejectedChecks, notSubmittedChecks] = await Promise.all([
           fetchStatusQueueChecks(undefined, baseParams), // SUBMITTED & IN_REVIEW
           fetchStatusQueueChecks('APPROVED', baseParams),
@@ -2259,8 +2270,6 @@ export class RealVerificationRepository implements IVerificationRepository {
         let targetStatus: string | undefined = filter.status;
         if (filter.status === 'RECHECK_DUE') {
           targetStatus = 'IN_REVIEW';
-        } else if ((filter.status as string) === 'ACTION_REQUIRED') {
-          targetStatus = 'REJECTED';
         }
         rawItems = await fetchStatusQueueChecks(targetStatus, baseParams);
       }
@@ -2531,6 +2540,8 @@ export class RealVerificationRepository implements IVerificationRepository {
       // Authoritative status filter (removes approved/verified workers from pending queue)
       if (filter?.status === 'PENDING_REVIEW' || (filter?.status as string) === 'SUBMITTED') {
         filtered = filtered.filter((item) => item.status === 'PENDING_REVIEW');
+      } else if ((filter?.status as string) === 'CORRECTIONS') {
+        filtered = filtered.filter((item) => item.status === 'ACTION_REQUIRED' || item.status === 'REJECTED');
       } else if (filter?.status && filter.status !== 'ALL') {
         filtered = filtered.filter((item) => item.status === filter.status);
       }

@@ -263,7 +263,7 @@ export interface VerificationDossier {
 
 export interface VerificationFilterCriteria {
   searchTerm?: string;
-  status?: 'ALL' | 'PENDING_REVIEW' | 'IN_REVIEW' | 'RECHECK_DUE' | 'APPROVED' | 'REJECTED' | 'ACTION_REQUIRED';
+  status?: 'ALL' | 'PENDING_REVIEW' | 'IN_REVIEW' | 'RECHECK_DUE' | 'APPROVED' | 'REJECTED' | 'ACTION_REQUIRED' | 'CORRECTIONS';
   category?: string;
   categoryId?: string;
   assignedTo?: 'me';
