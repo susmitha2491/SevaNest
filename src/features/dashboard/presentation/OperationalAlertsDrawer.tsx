@@ -107,7 +107,11 @@ export const OperationalAlertsDrawer: React.FC<OperationalAlertsDrawerProps> = (
 
   const getEntityRoute = (alert: OperationalAlertItem): { label: string; path: string } | null => {
     const entityType = (alert.entityType || '').toLowerCase();
+    const alertType = (alert.type || '').toUpperCase();
     const id = alert.entityId || '';
+    if ((entityType.includes('payment') || entityType.includes('refund') || alertType.includes('REFUND')) && canViewPayments) {
+      return { label: 'Open Payment', path: id ? `/payments?search=${encodeURIComponent(id)}` : '/payments?tab=refunds' };
+    }
     if (!id) return null;
     if (entityType.includes('booking') && canViewBookings) {
       return { label: 'Open Booking', path: `/bookings?search=${encodeURIComponent(id)}` };
@@ -117,9 +121,6 @@ export const OperationalAlertsDrawer: React.FC<OperationalAlertsDrawerProps> = (
     }
     if (entityType.includes('worker') && canViewWorkers) {
       return { label: 'Open Worker', path: `/workers?workerId=${encodeURIComponent(id)}` };
-    }
-    if (entityType.includes('payment') && canViewPayments) {
-      return { label: 'Open Payment', path: `/payments?search=${encodeURIComponent(id)}` };
     }
     return null;
   };

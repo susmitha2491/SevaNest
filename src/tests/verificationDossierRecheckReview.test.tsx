@@ -9,6 +9,7 @@ import { useAuthStore } from '../core/auth/authStore';
 import { PERMISSIONS } from '../core/rbac/permissions';
 import { VerificationDossier } from '../features/verification/domain/types';
 import { ConcurrencyConflictError } from '../core/errors/DomainError';
+import { validateReVerificationReason } from '../features/verification/domain/recheckHelper';
 
 const createTestDossier = (overrides?: Partial<VerificationDossier>): VerificationDossier => ({
   id: 'dossier-recheck-test',
@@ -351,5 +352,145 @@ describe('Verification Dossier — Documents Review UI & Re-verification Lifecyc
     expect(
       within(idCard).queryByTestId('request-reverification-doc-01a21b4a-c2ce-769c-b1de-1a444a023b96')
     ).not.toBeInTheDocument();
+  });
+
+  it('5. validates Re-verification Reason live while typing, rejects numeric-only and numeric-spam inputs, and trims valid reasons', async () => {
+    const user = userEvent.setup();
+    const dossier = createTestDossier();
+    vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(dossier);
+    const recheckSpy = vi.spyOn(verificationRepository, 'requestReVerification').mockResolvedValue({
+      workerId: dossier.workerId,
+      level: 'IN_PROGRESS',
+      requiredChecks: ['IDENTITY', 'ADDRESS'],
+      checks: [],
+    });
+
+    // Direct helper assertions for edge cases
+    expect(validateReVerificationReason('')).not.toBeNull();
+    expect(validateReVerificationReason('    ')).not.toBeNull();
+    expect(validateReVerificationReason('123456')).not.toBeNull();
+    expect(validateReVerificationReason('123-456-789')).not.toBeNull();
+    expect(validateReVerificationReason('2123555555555555555555')).not.toBeNull();
+    expect(validateReVerificationReason('check 5555555555')).not.toBeNull();
+    expect(validateReVerificationReason('reason 12121212')).not.toBeNull();
+    expect(validateReVerificationReason('doc 55 55 55 55')).not.toBeNull();
+    expect(validateReVerificationReason('test 123456789012')).not.toBeNull();
+
+    // Legitimate reasons with letters, punctuation, and contextual numbers must be accepted
+    expect(validateReVerificationReason('Address proof scan is blurry; please upload front & back.')).toBeNull();
+    expect(validateReVerificationReason('  Address PIN 500081 mismatch on utility bill.  ')).toBeNull();
+    expect(validateReVerificationReason('Issue date 12/05/2024 is illegible on ID card.')).toBeNull();
+    expect(validateReVerificationReason('Policy coverage amount 100000 does not match certificate.')).toBeNull();
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <WorkerVerificationReviewModal
+            dossierId={dossier.workerId}
+            initialDossier={dossier}
+            onClose={vi.fn()}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await user.click(await screen.findByTestId('step-bubble-2'));
+    const addrCard = screen.getByTestId('document-box-01a21b4a-cb14-742c-b773-4f6a87fb438b');
+    await user.click(within(addrCard).getByTestId('request-reverification-doc-01a21b4a-cb14-742c-b773-4f6a87fb438b'));
+
+    const reasonInput = await screen.findByPlaceholderText(/Enter reason \/ instructions for re-verification/i);
+    const confirmBtn = screen.getByRole('button', { name: /Confirm Re-verification/i });
+    expect(confirmBtn).toBeDisabled();
+
+    // Numeric-only input triggers live inline validation and keeps submission blocked
+    await user.type(reasonInput, '9876543210');
+    expect(await screen.findByTestId('remarks-validation-error')).toHaveTextContent(/cannot be numeric-only/i);
+    expect(reasonInput).toHaveAttribute('aria-invalid', 'true');
+    expect(confirmBtn).toBeDisabled();
+    expect(recheckSpy).not.toHaveBeenCalled();
+
+    // Repeated-number / numeric-spam with a word also triggers inline validation and blocks submission
+    await user.clear(reasonInput);
+    await user.type(reasonInput, 'doc 5555555555');
+    expect(await screen.findByTestId('remarks-validation-error')).toHaveTextContent(/repeated numbers|numeric spam/i);
+    expect(confirmBtn).toBeDisabled();
+    expect(recheckSpy).not.toHaveBeenCalled();
+
+    // Replacing with valid human-readable reason (with leading/trailing spaces) clears error and submits trimmed string
+    await user.clear(reasonInput);
+    await user.type(reasonInput, '   Aadhaar address on page 2 is cropped; please re-upload.   ');
+    expect(screen.queryByTestId('remarks-validation-error')).not.toBeInTheDocument();
+    expect(reasonInput).toHaveAttribute('aria-invalid', 'false');
+    expect(confirmBtn).toBeEnabled();
+
+    await user.click(confirmBtn);
+    await waitFor(() => {
+      expect(recheckSpy).toHaveBeenCalledWith(
+        'chk-address-001',
+        ['ADDRESS'],
+        'Aadhaar address on page 2 is cropped; please re-upload.'
+      );
+    });
+  });
+
+  it('6. wraps long human-readable text cleanly inside both the Re-verification Reason input and document card without overflow', async () => {
+    const user = userEvent.setup();
+    const longUnbrokenReason =
+      'PleaseUploadAClearHighResolutionScanBecauseTheCurrentUploadedUtilityBillAddressSectionIsTooBlurryToVerify12345';
+    const dossier = createTestDossier();
+    dossier.checks.IDENTITY.history = [
+      {
+        fromStatus: 'APPROVED',
+        toStatus: 'IN_REVIEW',
+        actorUserId: 'admin-1',
+        actorName: 'Verification Executive',
+        remarks: longUnbrokenReason,
+        createdAt: '2026-11-21T10:00:00Z',
+      },
+    ];
+    vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(dossier);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <WorkerVerificationReviewModal
+            dossierId={dossier.workerId}
+            initialDossier={dossier}
+            onClose={vi.fn()}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await user.click(await screen.findByTestId('step-bubble-2'));
+
+    // Card renders long reason with overflow-wrap: anywhere and min-width: 0
+    const idCard = screen.getByTestId('document-box-01a21b4a-c2ce-769c-b1de-1a444a023b96');
+    const cardReason = within(idCard).getByTestId('recheck-reason-01a21b4a-c2ce-769c-b1de-1a444a023b96');
+    expect(cardReason).toHaveTextContent(longUnbrokenReason);
+    expect(cardReason).toHaveStyle({
+      minWidth: '0',
+      maxWidth: '100%',
+      overflowWrap: 'anywhere',
+      wordBreak: 'break-word',
+      whiteSpace: 'pre-wrap',
+    });
+
+    // Open Re-verification Reason input dialog and verify textarea wrapping & sizing styles
+    const addrCard = screen.getByTestId('document-box-01a21b4a-cb14-742c-b773-4f6a87fb438b');
+    await user.click(within(addrCard).getByTestId('request-reverification-doc-01a21b4a-cb14-742c-b773-4f6a87fb438b'));
+
+    const reasonInput = await screen.findByPlaceholderText(/Enter reason \/ instructions for re-verification/i);
+    await user.type(reasonInput, longUnbrokenReason);
+
+    expect(reasonInput).toHaveStyle({
+      width: '100%',
+      minWidth: '0',
+      maxWidth: '100%',
+      boxSizing: 'border-box',
+      overflowWrap: 'anywhere',
+      wordBreak: 'break-word',
+      whiteSpace: 'pre-wrap',
+    });
   });
 });

@@ -198,15 +198,10 @@ export class RealRatingRepository implements IRatingRepository {
       if (filter?.workerId) serverParams.workerId = filter.workerId;
       if (filter?.bookingId) serverParams.bookingId = filter.bookingId;
 
-      const [allForOverviewRes, filteredRawRes, visibleMetaRes, hiddenMetaRes] = await Promise.all([
+      const hasServerFilter = Object.keys(serverParams).length > 0;
+      const [allForOverviewRes, filteredRawRes] = await Promise.all([
         this.fetchAllRawRatings({}),
-        Object.keys(serverParams).length > 0 ? this.fetchAllRawRatings(serverParams) : Promise.resolve(null),
-        httpClient
-          .get<{ meta?: { total?: number } }>('/admin/ratings', { params: { status: 'VISIBLE', limit: 1 } })
-          .catch(() => null),
-        httpClient
-          .get<{ meta?: { total?: number } }>('/admin/ratings', { params: { status: 'HIDDEN', limit: 1 } })
-          .catch(() => null),
+        hasServerFilter ? this.fetchAllRawRatings(serverParams) : Promise.resolve(null),
         this.ensureNameRegistries(),
       ]);
 
@@ -215,6 +210,21 @@ export class RealRatingRepository implements IRatingRepository {
       const allOverviewItems = allForOverviewRes.rows.map((raw) =>
         mapRawRating(raw, this.workerNameCache, this.customerNameCache)
       );
+
+      let visibleCount = allOverviewItems.filter((r) => r.status === 'VISIBLE').length;
+      let hiddenCount = allOverviewItems.filter((r) => r.status === 'HIDDEN').length;
+      if (allForOverviewRes.total > allForOverviewRes.rows.length) {
+        const [visibleMetaRes, hiddenMetaRes] = await Promise.all([
+          httpClient
+            .get<{ meta?: { total?: number } }>('/admin/ratings', { params: { status: 'VISIBLE', limit: 1 } })
+            .catch(() => null),
+          httpClient
+            .get<{ meta?: { total?: number } }>('/admin/ratings', { params: { status: 'HIDDEN', limit: 1 } })
+            .catch(() => null),
+        ]);
+        if (visibleMetaRes?.data?.meta?.total !== undefined) visibleCount = Number(visibleMetaRes.data.meta.total);
+        if (hiddenMetaRes?.data?.meta?.total !== undefined) hiddenCount = Number(hiddenMetaRes.data.meta.total);
+      }
 
       // Apply exact secondary filters on the complete dataset when supported filters aren't on backend
       if (filter?.score && filter.score !== 'ALL') {
@@ -250,12 +260,6 @@ export class RealRatingRepository implements IRatingRepository {
       const paginated = items.slice((page - 1) * limit, page * limit);
 
       const totalCount = allForOverviewRes.total;
-      const visibleCount = Number(
-        visibleMetaRes?.data?.meta?.total ?? allOverviewItems.filter((r) => r.status === 'VISIBLE').length
-      );
-      const hiddenCount = Number(
-        hiddenMetaRes?.data?.meta?.total ?? allOverviewItems.filter((r) => r.status === 'HIDDEN').length
-      );
 
       return {
         items: paginated,

@@ -132,9 +132,10 @@ describe('Phase 2: Correct Worker Verification Decision and Activation Flows', (
       expect(await screen.findByText(/KYC Verification & Compliance/i)).toBeInTheDocument();
       expect(screen.getByText(/Level: LEVEL_3/i)).toBeInTheDocument();
 
-      // Navigate to Final Approval to find Sign-Off
-      const nextFinalBtn = await screen.findByRole('button', { name: /Next: Final Worker Approval|Next: Final Approval/i });
-      await user.click(nextFinalBtn);
+      // Navigate to Final Approval via tab (worker is already signed off)
+      expect(await screen.findByTestId('next-final-approval-btn')).toBeDisabled();
+      const stage3Tab = screen.getByRole('tab', { name: /3\. Final Worker Approval/i });
+      await user.click(stage3Tab);
       expect(screen.getByText(/Supervisor Verification Sign-Off/i)).toBeInTheDocument();
     });
 
@@ -218,9 +219,10 @@ describe('Phase 2: Correct Worker Verification Decision and Activation Flows', (
       const nextBtn = await screen.findByRole('button', { name: /Next: Verify KYC/i });
       await user.click(nextBtn);
 
-      // Navigate through to Stage 4 (Final Approval)
-      const nextFinalBtn = await screen.findByRole('button', { name: /Next: Final Worker Approval|Next: Final Approval/i });
-      await user.click(nextFinalBtn);
+      // Navigate through to Stage 4 (Final Approval) via tab (worker is already signed off)
+      expect(await screen.findByTestId('next-final-approval-btn')).toBeDisabled();
+      const stage3Tab = screen.getByRole('tab', { name: /3\. Final Worker Approval/i });
+      await user.click(stage3Tab);
 
       expect(await screen.findByRole('heading', { name: 'Commercial Platform Activation' })).toBeInTheDocument();
       expect(updateStatusSpy).not.toHaveBeenCalled();

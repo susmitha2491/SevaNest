@@ -301,14 +301,12 @@ describe('Workers Management in Verification Executive Sidebar', () => {
       });
     });
 
-    it('renders Directory in sidebar and omits Workers Management', () => {
+    it('omits Directory in Support Executive sidebar and keeps Worker Management accessible', () => {
       renderPortal('/dashboard');
 
-      expect(screen.getByRole('link', { name: /^Directory$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Directory$/i })).toHaveAttribute('href', '/directory');
-
+      expect(screen.queryByRole('link', { name: /^Directory$/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /Workers Directory/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: /^Workers Management$/i })).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /^Worker Management$/i })).toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /^Verification$/i })).not.toBeInTheDocument();
     });
   });

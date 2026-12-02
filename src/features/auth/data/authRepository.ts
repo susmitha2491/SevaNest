@@ -48,7 +48,6 @@ export const DEMO_ADMIN_ACCOUNTS: Record<
       PERMISSIONS.WORKERS_MANAGE_STATUS,
       PERMISSIONS.WORKER_ACTIVATE,
       'verification.reassign',
-      PERMISSIONS.VERIFICATION_SIGNOFF,
       PERMISSIONS.BOOKINGS_VIEW,
       PERMISSIONS.BOOKINGS_MANAGE,
       PERMISSIONS.PAYMENTS_VIEW,
@@ -71,6 +70,7 @@ export const DEMO_ADMIN_ACCOUNTS: Record<
       PERMISSIONS.VERIFICATION_REVIEW,
       PERMISSIONS.VERIFICATION_DECIDE,
       PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
+      PERMISSIONS.VERIFICATION_SIGNOFF,
     ],
     aliases: ['verification.executive@sevanest.example.com', 'verification.exec@sevanest.internal'],
     password: 'Verification@2026',
@@ -85,6 +85,7 @@ export const DEMO_ADMIN_ACCOUNTS: Record<
       PERMISSIONS.VERIFICATION_REVIEW,
       PERMISSIONS.VERIFICATION_DECIDE,
       PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
+      PERMISSIONS.VERIFICATION_SIGNOFF,
     ],
     aliases: ['verif.exec@sevanest.internal', 'verif@sevanest.internal', 'verification.restricted@sevanest.internal', 'verif.restricted@sevanest.internal'],
     password: 'Verification@2026',
@@ -140,7 +141,6 @@ export function getDefaultPermissionsForRole(role: AdminRole): string[] {
         PERMISSIONS.WORKERS_MANAGE_STATUS,
         PERMISSIONS.WORKER_ACTIVATE,
         'verification.reassign',
-        PERMISSIONS.VERIFICATION_SIGNOFF,
         PERMISSIONS.BOOKINGS_VIEW,
         PERMISSIONS.BOOKINGS_MANAGE,
         PERMISSIONS.PAYMENTS_VIEW,
@@ -157,6 +157,7 @@ export function getDefaultPermissionsForRole(role: AdminRole): string[] {
         PERMISSIONS.VERIFICATION_REVIEW,
         PERMISSIONS.VERIFICATION_DECIDE,
         PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
+        PERMISSIONS.VERIFICATION_SIGNOFF,
       ];
     case 'VERIFICATION_SUPERVISOR':
       return [
@@ -434,12 +435,13 @@ export class RealAuthRepository implements IAuthRepository {
           throw new ServerFailureError('Unexpected response from authentication server.');
         }
 
-        // Safely support both flat responses and nested envelopes ({ data: ... } or { tokens: ... })
-        const payload = (rawData.data && typeof rawData.data === 'object' && !Array.isArray(rawData.data))
+        // Safely support both flat responses and nested envelopes ({ data: ... } or { tokens: ... } or { data: { tokens: ... } })
+        const dataEnvelope = (rawData.data && typeof rawData.data === 'object' && !Array.isArray(rawData.data))
           ? (rawData.data as Record<string, unknown>)
-          : (rawData.tokens && typeof rawData.tokens === 'object' && !Array.isArray(rawData.tokens))
-          ? (rawData.tokens as Record<string, unknown>)
           : rawData;
+        const payload = (dataEnvelope.tokens && typeof dataEnvelope.tokens === 'object' && !Array.isArray(dataEnvelope.tokens))
+          ? { ...dataEnvelope, ...(dataEnvelope.tokens as Record<string, unknown>) }
+          : dataEnvelope;
 
         const accessToken = (payload.accessToken || payload.token || payload.access_token || rawData.accessToken) as string | undefined;
         const refreshToken = (payload.refreshToken || payload.refresh_token || rawData.refreshToken) as string | undefined;
@@ -475,6 +477,7 @@ export class RealAuthRepository implements IAuthRepository {
             headers: {
               Authorization: `Bearer ${accessToken}`,
             },
+            _skipAuthRefresh: true,
           });
           user = mapBackendUserToAdminUser(meResponse.data, email);
         }
@@ -495,7 +498,7 @@ export class RealAuthRepository implements IAuthRepository {
           !isOffline &&
           domainErr instanceof ServerFailureError &&
           (domainErr.errorCode === 'BACKEND_WAKING_UP' ||
-           domainErr.message.toLowerCase().includes('waking up on render'));
+            domainErr.message.toLowerCase().includes('waking up on render'));
 
         if (isWakingUp && wakeAttempts < maxWakeRetries) {
           wakeAttempts++;
@@ -691,20 +694,33 @@ export class RealAuthRepository implements IAuthRepository {
    * Calls authoritative endpoint GET /api/v1/admin/me/profile.
    */
   async getAdminProfile(): Promise<AdminUser> {
+    const unwrapProfileEnvelope = (raw: unknown): Record<string, unknown> => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+      let obj = { ...(raw as Record<string, unknown>) };
+      for (const key of ['data', 'profile', 'user', 'admin', 'account'] as const) {
+        const nested = obj[key];
+        if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+          obj = { ...obj, ...(nested as Record<string, unknown>) };
+        }
+      }
+      return obj;
+    };
+
     try {
       const [profileRes, meRes] = await Promise.allSettled([
         httpClient.get('/admin/me/profile'),
         httpClient.get('/users/me'),
       ]);
-      const profileData = profileRes.status === 'fulfilled' ? (profileRes.value.data as Record<string, unknown>) : {};
-      const meData = meRes.status === 'fulfilled' ? (meRes.value.data as Record<string, unknown>) : {};
+      const profileData = profileRes.status === 'fulfilled' ? unwrapProfileEnvelope(profileRes.value.data) : {};
+      const meData = meRes.status === 'fulfilled' ? unwrapProfileEnvelope(meRes.value.data) : {};
       const merged: Record<string, unknown> = { ...meData, ...profileData };
       if (profileData.fullName) {
         merged.name = profileData.fullName;
       }
-      if (profileData.phoneNumber) {
-        merged.phone = profileData.phoneNumber;
-        merged.mobile = profileData.phoneNumber;
+      const profilePhone = profileData.phoneNumber || profileData.phone || profileData.mobile || profileData.phone_number;
+      if (profilePhone) {
+        merged.phone = profilePhone;
+        merged.mobile = profilePhone;
       }
       if (Array.isArray(meData.permissions) && meData.permissions.length > 0) {
         merged.permissions = meData.permissions;
@@ -712,6 +728,9 @@ export class RealAuthRepository implements IAuthRepository {
       const existingUser = useAuthStore.getState().user;
       if (!merged.permissions && existingUser?.permissions?.length) {
         merged.permissions = existingUser.permissions;
+      }
+      if (!merged.phone && !merged.mobile && !merged.phoneNumber && (existingUser?.phone || existingUser?.mobile)) {
+        merged.phone = existingUser.phone || existingUser.mobile;
       }
       const user = mapBackendUserToAdminUser(merged);
       useAuthStore.getState().setUser(user);
@@ -803,9 +822,16 @@ export class RealAuthRepository implements IAuthRepository {
 
       // Preserve existing in-memory permissions or fields if backend response omits them
       const currentUser = useAuthStore.getState().user;
-      const backendData = (response.data && typeof response.data === 'object')
-        ? (response.data as Record<string, unknown>)
-        : {};
+      let backendData =
+        response.data && typeof response.data === 'object' && !Array.isArray(response.data)
+          ? { ...(response.data as Record<string, unknown>) }
+          : {};
+      for (const key of ['data', 'profile', 'user', 'admin', 'account'] as const) {
+        const nested = backendData[key];
+        if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+          backendData = { ...backendData, ...(nested as Record<string, unknown>) };
+        }
+      }
 
       const merged: Record<string, unknown> = {
         ...(currentUser || {}),
@@ -814,9 +840,13 @@ export class RealAuthRepository implements IAuthRepository {
       if (backendData.fullName) {
         merged.name = backendData.fullName;
       }
-      if (backendData.phoneNumber) {
-        merged.phone = backendData.phoneNumber;
-        merged.mobile = backendData.phoneNumber;
+      const responsePhone = backendData.phoneNumber || backendData.phone || backendData.mobile || backendData.phone_number;
+      if (responsePhone) {
+        merged.phone = responsePhone;
+        merged.mobile = responsePhone;
+      } else if (payload.phone) {
+        merged.phone = payload.phone;
+        merged.mobile = payload.phone;
       }
       if (currentUser?.permissions?.length && (!backendData.permissions || !Array.isArray(backendData.permissions))) {
         merged.permissions = currentUser.permissions;

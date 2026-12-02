@@ -14,6 +14,7 @@ declare module 'axios' {
     _retry?: boolean;
     _wakeRetryCount?: number;
     _sessionVersion?: number;
+    _skipAuthRefresh?: boolean;
   }
 }
 
@@ -111,6 +112,10 @@ httpClient.interceptors.response.use(
 
     // Check if error is 401 Unauthorized and request is eligible for token refresh
     if (error.response?.status === 401 && originalRequest) {
+      if (originalRequest._skipAuthRefresh) {
+        return Promise.reject(mapHttpErrorToDomainError(error));
+      }
+
       const url = originalRequest.url || '';
       const isAuthEndpoint =
         url.includes('/auth/admin/login') ||

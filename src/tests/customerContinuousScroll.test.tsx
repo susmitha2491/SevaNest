@@ -117,7 +117,7 @@ describe('Customer Management — Continuous Scrollable Table & Infinite Loading
     hasMore: false,
   };
 
-  it('renders vertically scrollable container and sticky table header with zero pagination buttons', async () => {
+  it('renders sticky table header and page-based pagination controls', async () => {
     vi.spyOn(customerRepository, 'getCustomersPage').mockResolvedValueOnce(page1);
 
     renderComponent();
@@ -142,18 +142,23 @@ describe('Customer Management — Continuous Scrollable Table & Infinite Loading
       expect(headers[i]).toHaveStyle({ position: 'sticky', top: '0px' });
     }
 
-    // Verify complete removal of pagination buttons and footer
-    expect(screen.queryByRole('button', { name: /Previous/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Next page/i })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Page \d+ of \d+/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Showing \d+ to \d+ of \d+ customers/)).not.toBeInTheDocument();
+    // Verify page-based pagination controls (BUG-41)
+    expect(screen.getByTestId('customers-pagination')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Previous/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Next page/i })).not.toBeDisabled();
+    expect(screen.getByText('Page 1 of 2')).toBeInTheDocument();
+    expect(screen.getByText('Showing 1 to 2 of 4 customers')).toBeInTheDocument();
   });
 
-  it('incrementally loads next batch on scroll and prevents duplicate records', async () => {
+  it('navigates between pages via Next and Previous pagination buttons', async () => {
+    const page2Clean: CustomerPageResult = {
+      ...page2,
+      items: page2.items.filter((c) => c.id !== 'CUST-002'),
+    };
     const getPageSpy = vi
       .spyOn(customerRepository, 'getCustomersPage')
       .mockResolvedValueOnce(page1)
-      .mockResolvedValueOnce(page2);
+      .mockResolvedValueOnce(page2Clean);
 
     renderComponent();
 
@@ -161,29 +166,17 @@ describe('Customer Management — Continuous Scrollable Table & Infinite Loading
     expect(screen.getByText('Bhavna Sharma')).toBeInTheDocument();
     expect(screen.queryByText('Chetan Verma')).not.toBeInTheDocument();
 
-    // Trigger scroll event on table container near bottom
-    const scrollContainer = screen.getByTestId('customer-table-scroll-container');
-    Object.defineProperty(scrollContainer, 'scrollHeight', { value: 1000, configurable: true });
-    Object.defineProperty(scrollContainer, 'scrollTop', { value: 900, configurable: true });
-    Object.defineProperty(scrollContainer, 'clientHeight', { value: 50, configurable: true });
-
-    fireEvent.scroll(scrollContainer);
+    fireEvent.click(screen.getByRole('button', { name: /Next page/i }));
 
     await waitFor(() => {
       expect(getPageSpy).toHaveBeenCalledTimes(2);
     });
 
-    // Check newly loaded records appear
     expect(await screen.findByText('Chetan Verma')).toBeInTheDocument();
     expect(await screen.findByText('Divya Reddy')).toBeInTheDocument();
-
-    // Verify deduplication: Bhavna Sharma was present in both page1 and page2, but must only appear once
-    const bhavnaElements = screen.getAllByText('Bhavna Sharma');
-    expect(bhavnaElements).toHaveLength(1);
-
-    // Verify all records status footer
-    expect(await screen.findByTestId('continuous-scroll-footer')).toBeInTheDocument();
-    expect(screen.getByText(/All 4 customer records loaded • Continuous scroll/i)).toBeInTheDocument();
+    expect(screen.queryByText('Aarav Patel')).not.toBeInTheDocument();
+    expect(screen.getByText('Page 2 of 2')).toBeInTheDocument();
+    expect(screen.getByText('Showing 3 to 4 of 4 customers')).toBeInTheDocument();
   });
 
   it('renders empty state when no customer records match filters', async () => {

@@ -159,16 +159,21 @@ export const MyAccountPage: React.FC = () => {
       setIsEditing(false);
       setSearchParams({}, { replace: true });
 
-      // Refresh displayed profile with backend record
+      // Refresh displayed profile with backend record, preserving confirmed updates if secondary fetch omits phone
       if (authRepository.getAdminProfile) {
         try {
           const freshProfile = await authRepository.getAdminProfile();
           if (freshProfile) {
-            setUser(freshProfile);
+            const reconciledProfile = {
+              ...freshProfile,
+              phone: freshProfile.phone || updatedUser.phone || formData.phone.trim() || null,
+              mobile: freshProfile.mobile || updatedUser.mobile || updatedUser.phone || formData.phone.trim() || null,
+            };
+            setUser(reconciledProfile);
             setFormData({
-              name: freshProfile.name || '',
-              email: freshProfile.email || '',
-              phone: freshProfile.phone || freshProfile.mobile || '',
+              name: reconciledProfile.name || '',
+              email: reconciledProfile.email || '',
+              phone: reconciledProfile.phone || reconciledProfile.mobile || '',
             });
           }
         } catch {

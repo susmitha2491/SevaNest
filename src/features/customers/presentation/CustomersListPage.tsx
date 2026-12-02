@@ -1,8 +1,8 @@
-/* global HTMLDivElement, IntersectionObserver */
+/* global HTMLDivElement */
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
-import { useInfiniteQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
-import { Ban, RefreshCw, CheckCircle, X, ChevronLeft, Eye } from 'lucide-react';
+import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
+import { Ban, RefreshCw, CheckCircle, X, ChevronLeft, ChevronRight, Eye } from 'lucide-react';
 import { customerRepository, clearCustomerBookingCountCache, fetchCustomerBookingCount } from '../data/customerRepository';
 import { Customer } from '../domain/types';
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
@@ -59,6 +59,7 @@ export const CustomersListPage: React.FC = () => {
   const [localityFilter, setLocalityFilter] = useState(() => searchParams.get('locality') || 'ALL');
   const [sortField, setSortField] = useState<CustomerSortField>('registeredDate');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [page, setPage] = useState<number>(1);
 
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [detailModalId, setDetailModalId] = useState<string | null>(() => searchParams.get('customerId') || null);
@@ -71,7 +72,6 @@ export const CustomersListPage: React.FC = () => {
   const tableContainerRef = useRef<HTMLDivElement>(null);
   const viewportScrollbarRef = useRef<HTMLDivElement>(null);
   const isSyncingScrollRef = useRef<boolean>(false);
-  const sentinelRef = useRef<HTMLDivElement>(null);
 
   const [scrollbarStyle, setScrollbarStyle] = useState<React.CSSProperties>({
     display: 'none',
@@ -141,20 +141,23 @@ export const CustomersListPage: React.FC = () => {
     }, { replace: true });
   };
 
-  // Continuous infinite scrolling query using documented pagination contract
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearchTerm, statusFilter, localityFilter]);
+
+  const pageSize = 20;
+
+  // Server-backed paginated query using documented pagination contract
   const {
     data,
     isLoading,
     isError,
     error,
     refetch,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
     isFetching,
-  } = useInfiniteQuery({
-    queryKey: ['customers', 'infinite', debouncedSearchTerm, statusFilter, localityFilter],
-    queryFn: async ({ pageParam = 1 }) => {
+  } = useQuery({
+    queryKey: ['customers', 'paged', page, debouncedSearchTerm, statusFilter, localityFilter],
+    queryFn: async () => {
       if (typeof customerRepository.getCustomersPage === 'function') {
         return customerRepository.getCustomersPage(
           {
@@ -162,8 +165,8 @@ export const CustomersListPage: React.FC = () => {
             status: statusFilter,
             locality: localityFilter,
           },
-          pageParam,
-          20
+          page,
+          pageSize
         );
       }
       const all = await customerRepository.getCustomers({
@@ -171,35 +174,33 @@ export const CustomersListPage: React.FC = () => {
         status: statusFilter,
         locality: localityFilter,
       });
+      const start = (page - 1) * pageSize;
+      const items = all.slice(start, start + pageSize);
       return {
-        items: all,
+        items,
         total: all.length,
-        page: 1,
-        limit: all.length,
-        hasMore: false,
+        page,
+        limit: pageSize,
+        hasMore: start + pageSize < all.length,
       };
     },
-    initialPageParam: 1,
-    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
     placeholderData: keepPreviousData,
     enabled: canView,
   });
 
-  // Deduplicate customer records across loaded batches
+  // Deduplicate customer records in current page
   const allCustomers = useMemo(() => {
-    if (!data?.pages) return [];
+    if (!data?.items) return [];
     const seen = new Set<string>();
     const list: Customer[] = [];
-    for (const page of data.pages) {
-      for (const customer of page.items) {
-        if (!seen.has(customer.id)) {
-          seen.add(customer.id);
-          list.push(customer);
-        }
+    for (const customer of data.items) {
+      if (!seen.has(customer.id)) {
+        seen.add(customer.id);
+        list.push(customer);
       }
     }
     return list;
-  }, [data?.pages]);
+  }, [data?.items]);
 
   const [resolvedPhones, setResolvedPhones] = useState<Record<string, string>>({});
 
@@ -397,7 +398,14 @@ export const CustomersListPage: React.FC = () => {
     return result;
   }, [allCustomers, resolvedPhones, bookingCounts, searchTerm, statusFilter, localityFilter, sortField, sortOrder]);
 
-  const totalCount = data?.pages[0]?.total ?? filteredAndSortedCustomers.length;
+  const currentLimit = data?.limit || pageSize;
+  const totalCount = data?.total ?? filteredAndSortedCustomers.length;
+  const totalPages = Math.max(1, Math.ceil(totalCount / currentLimit));
+  const startItem = totalCount === 0 || filteredAndSortedCustomers.length === 0 ? 0 : (page - 1) * currentLimit + 1;
+  const endItem =
+    totalCount === 0 || filteredAndSortedCustomers.length === 0
+      ? 0
+      : Math.min((page - 1) * currentLimit + filteredAndSortedCustomers.length, totalCount);
 
   // Viewport-anchored horizontal scrollbar positioning & bidirectional synchronization
   useEffect(() => {
@@ -453,14 +461,9 @@ export const CustomersListPage: React.FC = () => {
     };
   }, [filteredAndSortedCustomers.length, isLoading]);
 
-  // Scroll event listener on the table container (for continuous background loading & scrollbar sync)
+  // Synchronize horizontal scroll on the table container
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    const { scrollTop, scrollHeight, clientHeight, scrollLeft } = e.currentTarget;
-    if (scrollHeight - scrollTop - clientHeight < 150) {
-      if (hasNextPage && !isFetchingNextPage) {
-        fetchNextPage();
-      }
-    }
+    const { scrollLeft } = e.currentTarget;
 
     // Synchronize to viewport-anchored horizontal scrollbar
     if (viewportScrollbarRef.current && Math.abs(viewportScrollbarRef.current.scrollLeft - scrollLeft) > 1) {
@@ -483,40 +486,6 @@ export const CustomersListPage: React.FC = () => {
       }
     }
   };
-
-  // IntersectionObserver for continuous background loading on natural page scroll
-  useEffect(() => {
-    if (!sentinelRef.current || !hasNextPage || isFetchingNextPage) return;
-    if (typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting && hasNextPage && !isFetchingNextPage) {
-          fetchNextPage();
-        }
-      },
-      {
-        root: null, // natural page/viewport vertical scroll
-        rootMargin: '250px',
-      }
-    );
-    observer.observe(sentinelRef.current);
-    return () => observer.disconnect();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
-
-  // Window scroll fallback for natural page vertical scrolling
-  useEffect(() => {
-    const handleWindowScroll = () => {
-      if (!hasNextPage || isFetchingNextPage) return;
-      const scrollY = window.scrollY || window.pageYOffset;
-      const windowHeight = window.innerHeight;
-      const documentHeight = document.documentElement.scrollHeight;
-      if (documentHeight - scrollY - windowHeight < 350) {
-        fetchNextPage();
-      }
-    };
-    window.addEventListener('scroll', handleWindowScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleWindowScroll);
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   // Auto-dismiss success notification
   useEffect(() => {
@@ -858,7 +827,7 @@ export const CustomersListPage: React.FC = () => {
         <table
           style={{
             width: '100%',
-            minWidth: '960px',
+            minWidth: '680px',
             borderCollapse: 'separate',
             borderSpacing: 0,
             textAlign: 'left',
@@ -885,9 +854,7 @@ export const CustomersListPage: React.FC = () => {
                   color: 'var(--color-text-muted)',
                   textTransform: 'uppercase',
                   whiteSpace: 'nowrap',
-                  width: '130px',
-                  minWidth: '130px',
-                  maxWidth: '130px',
+                  width: '110px',
                 }}
               >
                 Customer ID
@@ -1191,45 +1158,75 @@ export const CustomersListPage: React.FC = () => {
           </tbody>
         </table>
 
-        {/* Sentinel element for infinite scroll */}
-        <div ref={sentinelRef} style={{ height: '1px' }} />
-
-        {/* Loading indicator when fetching additional records */}
-        {isFetchingNextPage && (
+        {/* Page-based Pagination Controls */}
+        {totalCount > 0 && (
           <div
-            data-testid="loading-more-customers"
+            data-testid="customers-pagination"
             style={{
               display: 'flex',
+              justifyContent: 'space-between',
               alignItems: 'center',
-              justifyContent: 'center',
+              flexWrap: 'wrap',
               gap: 'var(--space-2)',
-              padding: 'var(--space-3)',
-              color: 'var(--color-primary)',
-              fontSize: 'var(--font-size-xs)',
-              fontWeight: 600,
-              backgroundColor: 'var(--color-bg-subtle)',
-              borderTop: '1px dashed var(--color-border-subtle)',
-            }}
-          >
-            <RefreshCw size={14} className="animate-spin" />
-            <span>Loading more customer records...</span>
-          </div>
-        )}
-
-        {/* Continuous scroll status indicator when all records are loaded */}
-        {!hasNextPage && filteredAndSortedCustomers.length > 0 && (
-          <div
-            data-testid="continuous-scroll-footer"
-            style={{
-              padding: 'var(--space-2) var(--space-4)',
-              textAlign: 'center',
-              fontSize: '11px',
-              color: 'var(--color-text-muted)',
+              padding: 'var(--space-3) var(--space-4)',
               borderTop: '1px solid var(--color-border-subtle)',
               backgroundColor: 'var(--color-bg-subtle)',
+              fontSize: 'var(--font-size-xs)',
+              color: 'var(--color-text-secondary)',
             }}
           >
-            All {totalCount} customer records loaded • Continuous scroll
+            <span>
+              Showing {startItem} to {endItem} of {totalCount} customers
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={page <= 1 || isFetching}
+                aria-label="Previous page"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '5px 10px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--color-border)',
+                  backgroundColor: page <= 1 || isFetching ? 'var(--color-bg-disabled)' : 'var(--color-bg-surface)',
+                  color: page <= 1 || isFetching ? 'var(--color-text-disabled)' : 'var(--color-text-primary)',
+                  fontSize: 'var(--font-size-xs)',
+                  fontWeight: 600,
+                  cursor: page <= 1 || isFetching ? 'not-allowed' : 'pointer',
+                }}
+              >
+                <ChevronLeft size={14} />
+                <span>Previous</span>
+              </button>
+              <span style={{ fontWeight: 600, color: 'var(--color-navy)', minWidth: '80px', textAlign: 'center' }}>
+                Page {page} of {totalPages}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPage((p) => p + 1)}
+                disabled={(page >= totalPages && !data?.hasMore) || isFetching}
+                aria-label="Next page"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '5px 10px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--color-border)',
+                  backgroundColor: (page >= totalPages && !data?.hasMore) || isFetching ? 'var(--color-bg-disabled)' : 'var(--color-bg-surface)',
+                  color: (page >= totalPages && !data?.hasMore) || isFetching ? 'var(--color-text-disabled)' : 'var(--color-text-primary)',
+                  fontSize: 'var(--font-size-xs)',
+                  fontWeight: 600,
+                  cursor: (page >= totalPages && !data?.hasMore) || isFetching ? 'not-allowed' : 'pointer',
+                }}
+              >
+                <span>Next</span>
+                <ChevronRight size={14} />
+              </button>
+            </div>
           </div>
         )}
       </div>

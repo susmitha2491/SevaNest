@@ -13,7 +13,7 @@ import {
   VerificationDocumentMetadata,
   isTerminalRejectionCode,
 } from '../domain/types';
-import { deriveCanonicalApplicationStatus, dedupeChecksById } from '../domain/statusDerivation';
+import { deriveCanonicalApplicationStatus, deriveWorkerDisplayState, dedupeChecksById } from '../domain/statusDerivation';
 import { fetchStatusQueueChecks, clearVerificationQueueCache } from './verificationQueueClient';
 import { httpClient } from '../../../core/api/httpClient';
 import { findRecordInPaginatedList } from '../../../core/api/entityResolution';
@@ -21,10 +21,21 @@ import { env } from '../../../core/config/env';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
 import { DomainError, ServerFailureError, ValidationError, ConcurrencyConflictError, NotFoundError } from '../../../core/errors/DomainError';
 import { useAuthStore } from '../../../core/auth/authStore';
-import { syncMockWorkerVerification, resolveCategoryId } from '../../workers/data/workerRepository';
+import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
+import { getMockWorkerById, syncMockWorkerVerification, resolveCategoryId } from '../../workers/data/workerRepository';
 import { validateDocumentSignedUrl, isSafeDocumentUrl } from '../domain/documentUrlValidator';
 import { getDocumentTypeDisplayName, deduplicateSubmittedDocuments } from '../domain/documentUtils';
-import { formatPhoneNumber } from '../../../core/utils/phoneDirectory';
+import { extractWorkerProfilePhoto } from '../domain/profilePhoto';
+import { isRejectionHistoryEvent } from '../domain/rejectionDetails';
+import { resolveEffectiveRequiredCheckKeys, deriveEffectiveKycLevel } from '../domain/kycPolicy';
+import { formatPhoneNumber, getWorkerExperience, setWorkerExperience } from '../../../core/utils/phoneDirectory';
+import { extractWorkerExperience } from '../../../shared/formatters/experience';
+import {
+  extractWorkerCategoriesAndSkills,
+  parseWorkerAvailabilitySchedule,
+  formatAvailabilitySummary,
+  extractWorkerDemographics,
+} from '../../../shared/formatters/workerProfile';
 
 /**
  * Maps frontend rejection categories to backend-supported RejectCheck reason codes.
@@ -1064,6 +1075,7 @@ export class MockVerificationRepository implements IVerificationRepository {
             dossier.applicationStatus = 'REJECTED';
           } else {
             dossier.status = 'PENDING_REVIEW';
+            dossier.level = 'IN_PROGRESS';
             dossier.applicationStatus = 'ACTION_REQUIRED';
           }
           dossier.overallRemarks = cleanRemarks;
@@ -1324,8 +1336,25 @@ export class MockVerificationRepository implements IVerificationRepository {
       );
     }
 
+    const mockWorker = getMockWorkerById(dossier.workerId || cleanWorkerId);
+    if (
+      mockWorker?.status === 'SUSPENDED' ||
+      mockWorker?.status === 'BLACKLISTED' ||
+      mockWorker?.accountStatus === 'SUSPENDED' ||
+      dossier.accountStatus === 'SUSPENDED' ||
+      Boolean(mockWorker?.blacklistInfo)
+    ) {
+      throw new ConcurrencyConflictError(
+        `Worker account is ${mockWorker?.status || dossier.accountStatus || 'RESTRICTED'} and cannot be signed off.`,
+        undefined,
+        409,
+        'ACCOUNT_RESTRICTED'
+      );
+    }
+
     dossier.status = 'APPROVED';
     dossier.level = 'VERIFIED';
+    dossier.applicationStatus = 'VERIFIED';
     dossier.overallRemarks = remarks || 'Verification signed off by supervisor';
     dossier.signedOffAt = new Date().toISOString();
     if (!dossier.approvalHistory) {
@@ -1595,7 +1624,77 @@ export class MockVerificationRepository implements IVerificationRepository {
       throw new NotFoundError(`Verification dossier for worker '${workerId}' not found.`);
     }
 
-    if (dossier.status !== 'APPROVED' && dossier.level !== 'VERIFIED') {
+    const mockWorker = getMockWorkerById(dossier.workerId || cleanWorkerId);
+    const displayState = deriveWorkerDisplayState({
+      worker: {
+        status: mockWorker?.status,
+        accountStatus: dossier.accountStatus || mockWorker?.accountStatus,
+        blacklistInfo: mockWorker?.blacklistInfo,
+        applicationStatus: dossier.applicationStatus,
+        verificationLevel: dossier.level,
+        signedOffAt: dossier.signedOffAt,
+        activatedAt: dossier.activatedAt,
+      },
+      dossier,
+    });
+
+    if (displayState.isSuspendedOrBlacklisted) {
+      throw new ConcurrencyConflictError(
+        `Worker account is ${displayState.headerStatus} and cannot be activated.`,
+        undefined,
+        409,
+        'ACCOUNT_RESTRICTED'
+      );
+    }
+    if (displayState.isRejected) {
+      throw new ConcurrencyConflictError(
+        'Worker application is rejected and cannot be activated.',
+        undefined,
+        409,
+        'WORKER_DISQUALIFIED'
+      );
+    }
+    const hasSignedOffEvidence = Boolean(
+      dossier.signedOffAt ||
+        dossier.activatedAt ||
+        dossier.applicationStatus === 'VERIFIED' ||
+        dossier.applicationStatus === 'ACTIVE' ||
+        dossier.status === 'APPROVED' ||
+        dossier.level === 'VERIFIED'
+    );
+    if (!hasSignedOffEvidence) {
+      throw new ConcurrencyConflictError(
+        'Worker must complete verification sign-off before platform activation.',
+        undefined,
+        409,
+        'NOT_SIGNED_OFF'
+      );
+    }
+    if (displayState.hasActionRequired) {
+      throw new ConcurrencyConflictError(
+        'Worker has rejected checks or corrections required and cannot be activated.',
+        undefined,
+        409,
+        'ACTION_REQUIRED'
+      );
+    }
+    if (displayState.isRecheckDue) {
+      throw new ConcurrencyConflictError(
+        'Worker has pending re-verification and cannot be activated until re-check is approved.',
+        undefined,
+        409,
+        'RECHECK_DUE'
+      );
+    }
+    if (displayState.hasIncompleteMandatoryChecks || dossier.preCheckOtpVerified === false) {
+      throw new ConcurrencyConflictError(
+        'Cannot activate: all mandatory KYC verification checks must be approved first.',
+        undefined,
+        409,
+        'NOT_FULLY_VERIFIED'
+      );
+    }
+    if (!displayState.isSignedOff) {
       throw new ConcurrencyConflictError(
         'Worker must complete verification sign-off before platform activation.',
         undefined,
@@ -1607,6 +1706,13 @@ export class MockVerificationRepository implements IVerificationRepository {
     dossier.accountStatus = 'ACTIVE';
     dossier.applicationStatus = 'ACTIVE';
     dossier.activatedAt = new Date().toISOString();
+    if (mockWorker) {
+      mockWorker.status = 'ACTIVE';
+      mockWorker.accountStatus = 'ACTIVE';
+      mockWorker.applicationStatus = 'ACTIVE';
+      mockWorker.activatedAt = dossier.activatedAt;
+      mockWorker.matchingEligible = true;
+    }
 
     return {
       workerId: dossier.workerId,
@@ -1786,14 +1892,43 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
       });
     }
 
+    let previousDocs: VerificationDocumentMetadata[] = [];
+
     // 1. Extract from backend document records: documents: [{ id: "..." }]
     if (checkDocs.length > 0) {
-      // Prioritize confirmed REVIEWABLE and available document over discarded draft attempts
+      // Pick the latest confirmed REVIEWABLE and available document (by timestamp, then array order)
+      const pickLatestDoc = (candidates: VerificationDocumentMetadata[]): VerificationDocumentMetadata | undefined => {
+        if (candidates.length === 0) return undefined;
+        return candidates.reduce((latest, candidate) => {
+          const latestTs = new Date(latest.submittedAt || latest.createdAt || 0).getTime();
+          const candTs = new Date(candidate.submittedAt || candidate.createdAt || 0).getTime();
+          if (!Number.isNaN(candTs) && !Number.isNaN(latestTs) && candTs !== 0 && latestTs !== 0) {
+            return candTs >= latestTs ? candidate : latest;
+          }
+          // When timestamps are missing, later item in backend array supersedes earlier item
+          return candidate;
+        });
+      };
+
+      const reviewableAvailable = checkDocs.filter(
+        (d) => d.reviewable === true && d.available !== false && d.availability !== 'DISCARDED' && d.status !== 'PENDING_UPLOAD'
+      );
+      const fallbackAvailable = checkDocs.filter(
+        (d) => d.available !== false && d.availability !== 'DISCARDED' && d.status !== 'PENDING_UPLOAD'
+      );
       const activeDoc =
-        checkDocs.find((d) => d.reviewable === true && d.available !== false && d.availability !== 'DISCARDED' && d.status !== 'PENDING_UPLOAD') ||
-        checkDocs.find((d) => d.available !== false && d.availability !== 'DISCARDED' && d.status !== 'PENDING_UPLOAD') ||
+        pickLatestDoc(reviewableAvailable) ||
+        pickLatestDoc(fallbackAvailable) ||
         checkDocs[checkDocs.length - 1];
       rawDocId = activeDoc.documentId;
+      previousDocs = checkDocs.filter(
+        (d) =>
+          d.documentId &&
+          d.documentId !== rawDocId &&
+          d.available !== false &&
+          d.availability !== 'DISCARDED' &&
+          d.status !== 'PENDING_UPLOAD'
+      );
       if (activeDoc.docNumberMasked) docNumberMasked = activeDoc.docNumberMasked;
       if (activeDoc.nameOnDoc) nameOnDoc = activeDoc.nameOnDoc;
       if (activeDoc.issueDate) issueDate = activeDoc.issueDate;
@@ -1851,28 +1986,51 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
       };
     }
 
-    const rawRejectionCode = (item.rejectionCode || item.rejectionCategory)
-      ? String(item.rejectionCode || item.rejectionCategory)
+    const historyEvents = Array.isArray(item.history)
+      ? (item.history as VerificationCheck['history'])
+      : Array.isArray(item.events)
+        ? (item.events as VerificationCheck['history'])
+        : undefined;
+    const latestRejectionEvent = historyEvents
+      ? [...historyEvents].reverse().find((ev) => isRejectionHistoryEvent(ev))
       : undefined;
-    const isTerminal = item.terminal === true || isTerminalRejectionCode(rawRejectionCode);
+
+    const mappedStatus = mapCheckStatus(item.status);
+    const isRejectedCheck = mappedStatus === 'REJECTED';
+    const isApprovedCheck = mappedStatus === 'APPROVED';
+
+    const rawRejectionCode = !isApprovedCheck && (item.rejectionCode || item.rejectionCategory || latestRejectionEvent?.rejectionCode)
+      ? String(item.rejectionCode || item.rejectionCategory || latestRejectionEvent?.rejectionCode)
+      : undefined;
+    const isTerminal = !isApprovedCheck && (item.terminal === true || isTerminalRejectionCode(rawRejectionCode));
+    // Backend AdminCheckView shares `remarks` across approvals, rechecks, and rejections.
+    // Only treat `item.remarks` as a rejection reason when the check is actually REJECTED.
+    const rawRejectionRemarks = isRejectedCheck
+      ? (item.rejectionRemarks || item.remarks || item.rejectionMessage || latestRejectionEvent?.remarks)
+      : isApprovedCheck
+        ? undefined
+        : (item.rejectionRemarks || item.rejectionMessage || latestRejectionEvent?.remarks);
+    const resolvedRejectionRemarks = rawRejectionRemarks ? String(rawRejectionRemarks) : undefined;
 
     const checkObj: VerificationCheck = {
       id: checkId,
       checkId,
       type: typeKey,
       title: String(item.title || result[typeKey].title),
-      status: mapCheckStatus(item.status),
+      status: mappedStatus,
       required: typeof item.required === 'boolean' ? item.required : undefined,
       evaluationMethod: (item.evaluationMethod as VerificationCheck['evaluationMethod']) || result[typeKey].evaluationMethod,
       documentMetadata: docMeta,
       documents: checkDocs.length > 0 ? deduplicateSubmittedDocuments(checkDocs) : (docMeta?.documentId ? [docMeta] : undefined),
+      previousDocuments: previousDocs.length > 0 ? previousDocs : undefined,
       contactDetails: item.contactDetails as VerificationCheck['contactDetails'],
       rejectionCategory: (rawRejectionCode ? mapToBackendReasonCode(rawRejectionCode) : undefined) as VerificationCheck['rejectionCategory'],
       rejectionCode: rawRejectionCode ? mapToBackendReasonCode(rawRejectionCode) : undefined,
-      rejectionMessage: item.rejectionMessage ? String(item.rejectionMessage) : undefined,
+      rejectionMessage: !isApprovedCheck && item.rejectionMessage ? String(item.rejectionMessage) : undefined,
       terminal: isTerminal,
-      rejectionRemarks: (item.rejectionRemarks || item.remarks || item.rejectionMessage) ? String(item.rejectionRemarks || item.remarks || item.rejectionMessage) : undefined,
-      verifiedAt: (item.verifiedAt || item.reviewedAt) ? String(item.verifiedAt || item.reviewedAt) : undefined,
+      rejectionRemarks: resolvedRejectionRemarks,
+      verifiedAt: (item.verifiedAt || item.reviewedAt || item.decidedAt) ? String(item.verifiedAt || item.reviewedAt || item.decidedAt) : undefined,
+      decidedAt: (item.decidedAt || item.reviewedAt || item.verifiedAt) ? String(item.decidedAt || item.reviewedAt || item.verifiedAt) : undefined,
       verifiedBy: (item.verifiedBy || item.reviewerUserId) ? String(item.verifiedBy || item.reviewerUserId) : undefined,
       reviewerUserId: item.reviewerUserId ? String(item.reviewerUserId) : undefined,
       claimedAt: item.claimedAt ? String(item.claimedAt) : undefined,
@@ -1882,11 +2040,7 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
       notes: Array.isArray(item.notes)
         ? item.notes.map((n) => typeof n === 'string' ? n : (n as { body?: string })?.body || JSON.stringify(n))
         : undefined,
-      history: Array.isArray(item.history)
-        ? (item.history as VerificationCheck['history'])
-        : Array.isArray(item.events)
-          ? (item.events as VerificationCheck['history'])
-          : undefined,
+      history: historyEvents,
     };
 
     result[typeKey] = checkObj;
@@ -1930,8 +2084,14 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
 
 interface WorkerEnrichmentInfo {
   category: string;
+  categories?: string[];
+  skills?: string[];
+  availabilitySchedule?: VerificationDossier['availabilitySchedule'];
+  availability?: string;
   phoneMasked?: string;
   locality?: string;
+  experienceYears?: number;
+  experienceMonths?: number | null;
   applicationStatus?: string;
   verificationLevel?: string;
   isFullyVerified?: boolean;
@@ -1999,11 +2159,25 @@ async function getWorkerEnrichmentMap(): Promise<Map<string, WorkerEnrichmentInf
         if (w.userId) {
           userToWorker.set(String(w.userId), id);
         }
-        const cats = Array.isArray(w.categories) ? (w.categories as Array<{ name?: string }>) : [];
+        const extracted = extractWorkerCategoriesAndSkills([w]);
+        const availSchedule = parseWorkerAvailabilitySchedule([w.availabilitySchedule, w.workerAvailability, w.availability]);
+        const availSummary = formatAvailabilitySummary(availSchedule, w.availability);
+        const listExp = extractWorkerExperience([w]);
+        const cachedExp = listExp.experienceMonths === null ? getWorkerExperience(id) : undefined;
+        const resolvedMonths = listExp.experienceMonths !== null ? listExp.experienceMonths : (cachedExp ?? null);
+        if (listExp.experienceMonths !== null) {
+          setWorkerExperience(id, listExp.experienceMonths);
+        }
         map.set(id, {
-          category: cats[0]?.name || 'General Help',
+          category: extracted.category || 'General Help',
+          categories: extracted.categories.length > 0 ? extracted.categories : undefined,
+          skills: extracted.skills,
+          availabilitySchedule: availSchedule,
+          availability: availSummary,
           phoneMasked: w.mobile ? formatPhoneNumber(String(w.mobile)) : undefined,
           locality: (w.locality as string) || 'Hyderabad',
+          experienceYears: resolvedMonths !== null ? Math.floor(resolvedMonths / 12) : undefined,
+          experienceMonths: resolvedMonths,
           applicationStatus: w.applicationStatus ? String(w.applicationStatus).toUpperCase() : undefined,
           verificationLevel: w.verificationLevel ? String(w.verificationLevel).toUpperCase() : undefined,
           isFullyVerified: Boolean(w.isFullyVerified),
@@ -2071,13 +2245,16 @@ export class RealVerificationRepository implements IVerificationRepository {
 
         rawItems = dedupeChecksById([...activeChecks, ...approvedChecks, ...rejectedChecks, ...notSubmittedChecks]);
       } else if (filter.status === 'PENDING_REVIEW' || (filter.status as string) === 'SUBMITTED') {
-        // Submitted applications can carry individual check rows whose status is still NOT_SUBMITTED.
-        const [submittedChecks, notSubmittedChecks] = await Promise.all([
+        // Fetch all check buckets so worker-level canonical status matches ALL without splitting multi-status dossiers.
+        const [submittedChecks, activeChecks, approvedChecks, rejectedChecks, notSubmittedChecks] = await Promise.all([
           fetchStatusQueueChecks('SUBMITTED', baseParams),
+          fetchStatusQueueChecks(undefined, baseParams),
+          fetchStatusQueueChecks('APPROVED', baseParams),
+          fetchStatusQueueChecks('REJECTED', baseParams),
           fetchStatusQueueChecks('NOT_SUBMITTED', baseParams),
         ]);
 
-        rawItems = dedupeChecksById([...submittedChecks, ...notSubmittedChecks]);
+        rawItems = dedupeChecksById([...submittedChecks, ...activeChecks, ...approvedChecks, ...rejectedChecks, ...notSubmittedChecks]);
       } else {
         let targetStatus: string | undefined = filter.status;
         if (filter.status === 'RECHECK_DUE') {
@@ -2099,7 +2276,8 @@ export class RealVerificationRepository implements IVerificationRepository {
         applicationId: string;
         category: string;
         locality: string;
-        experienceYears: number;
+        experienceYears?: number;
+        experienceMonths?: number | null;
         phoneMasked: string;
         applicationSubmittedAt?: string;
         submissionTime: string;
@@ -2162,13 +2340,11 @@ export class RealVerificationRepository implements IVerificationRepository {
             'Hyderabad'
           );
 
-          const experienceYears = Number(
-            raw.experienceYears ??
-            raw.experience ??
-            worker?.experienceYears ??
-            worker?.experience ??
-            0
-          );
+          const { experienceYears, experienceMonths } = extractWorkerExperience([
+            raw,
+            worker,
+            enriched as unknown as Record<string, unknown>,
+          ]);
 
           const phoneMasked = String(
             raw.phoneMasked ||
@@ -2200,6 +2376,7 @@ export class RealVerificationRepository implements IVerificationRepository {
             category,
             locality,
             experienceYears,
+            experienceMonths,
             phoneMasked,
             applicationSubmittedAt,
             submissionTime,
@@ -2323,8 +2500,13 @@ export class RealVerificationRepository implements IVerificationRepository {
           workerId: g.workerId,
           workerName: g.workerName,
           category: g.category,
+          categories: enriched?.categories,
+          skills: enriched?.skills,
+          availability: enriched?.availability,
+          availabilitySchedule: enriched?.availabilitySchedule,
           locality: g.locality,
           experienceYears: g.experienceYears,
+          experienceMonths: g.experienceMonths,
           phoneMasked: g.phoneMasked,
           submissionTime: g.submissionTime,
           applicationSubmittedAt: g.applicationSubmittedAt,
@@ -2434,13 +2616,17 @@ export class RealVerificationRepository implements IVerificationRepository {
           httpClient.get<{ success?: boolean; data?: Record<string, unknown> } | Record<string, unknown>>(
             `/admin/workers/${encodeURIComponent(targetId)}`
           ).catch(() => ({ data: undefined })),
+          httpClient.get<{ success?: boolean; data?: Record<string, unknown> } | Record<string, unknown>>(
+            `/admin/workers/${encodeURIComponent(targetId)}/availability`
+          ).catch(() => ({ data: undefined })),
         ]);
 
       let verifRes: { data: { success?: boolean; data?: Record<string, unknown> } | Record<string, unknown> };
       let workerRes: { data: { success?: boolean; data?: Record<string, unknown> } | Record<string, unknown> | undefined };
+      let availRes: { data: { success?: boolean; data?: Record<string, unknown> } | Record<string, unknown> | undefined };
 
       try {
-        [verifRes, workerRes] = await fetchVerificationAndWorker(resolvedWorkerId);
+        [verifRes, workerRes, availRes] = await fetchVerificationAndWorker(resolvedWorkerId);
       } catch (lookupErr) {
         const domainErr = mapHttpErrorToDomainError(lookupErr);
         // Notification payloads for WORKER_REGISTERED may pass userId instead of workerId.
@@ -2451,7 +2637,7 @@ export class RealVerificationRepository implements IVerificationRepository {
           if (mappedId && mappedId !== cleanWorkerId) {
             cachedUserIdToWorkerId.set(cleanWorkerId, mappedId);
             resolvedWorkerId = mappedId;
-            [verifRes, workerRes] = await fetchVerificationAndWorker(resolvedWorkerId);
+            [verifRes, workerRes, availRes] = await fetchVerificationAndWorker(resolvedWorkerId);
           } else {
             throw domainErr;
           }
@@ -2467,6 +2653,10 @@ export class RealVerificationRepository implements IVerificationRepository {
       const workerData = ((workerRes.data as Record<string, unknown>)?.data && typeof (workerRes.data as Record<string, unknown>).data === 'object'
         ? (workerRes.data as Record<string, unknown>).data
         : workerRes.data) as Record<string, unknown> | undefined;
+
+      const availData = ((availRes.data as Record<string, unknown>)?.data && typeof (availRes.data as Record<string, unknown>).data === 'object'
+        ? (availRes.data as Record<string, unknown>).data
+        : availRes.data) as Record<string, unknown> | undefined;
 
       const worker = (raw.worker || raw.workerProfile || raw.applicant || workerData) as Record<string, unknown> | undefined;
       const reviewer = (raw.reviewer || raw.assignedTo || raw.assignedReviewer) as Record<string, unknown> | undefined;
@@ -2520,11 +2710,22 @@ export class RealVerificationRepository implements IVerificationRepository {
             .map((c) => c.checkType as string)
           : [];
 
-      // If backend explicitly specifies required checks, evaluate against them;
-      // otherwise, evaluate against standard operational requirements.
-      const effectiveRequiredCheckKeys = rawRequiredChecks.length > 0
-        ? rawRequiredChecks
-        : ['IDENTITY', 'ADDRESS', 'EMERGENCY_CONTACT', 'REFERENCE', 'POLICE_CLEARANCE'];
+      const rawCategory = String(raw.category || raw.serviceCategory || worker?.category || workerData?.category || '');
+      const rawCategories = Array.isArray(workerData?.categories)
+        ? workerData.categories.map((c) =>
+            typeof c === 'object' && c !== null
+              ? String((c as { name?: string; code?: string }).name || (c as { code?: string }).code || '')
+              : String(c)
+          )
+        : undefined;
+
+      // Enforce approved core verification checks plus backend and category-specific requirements
+      const effectiveRequiredCheckKeys = resolveEffectiveRequiredCheckKeys({
+        checks: mappedChecks,
+        backendRequiredChecks: rawRequiredChecks,
+        category: rawCategory,
+        categories: rawCategories,
+      });
 
       const checkLabelMap: Record<string, string> = {
         IDENTITY: 'Identity Proof',
@@ -2550,7 +2751,24 @@ export class RealVerificationRepository implements IVerificationRepository {
         return chk?.status === 'APPROVED';
       };
 
-      const incompleteRequiredChecks = effectiveRequiredCheckKeys
+      const rawAppStatus = raw.applicationStatus ? String(raw.applicationStatus).toUpperCase() : undefined;
+      const upperStatus = String(raw.status || '').toUpperCase();
+      const upperLevel = level ? level.toUpperCase() : '';
+      const hasFinalSignOff =
+        Boolean(raw.signedOffAt) ||
+        Boolean(raw.activatedAt) ||
+        rawAppStatus === 'VERIFIED' ||
+        rawAppStatus === 'ACTIVE' ||
+        upperStatus === 'APPROVED' ||
+        upperLevel === 'APPROVED' ||
+        upperLevel === 'LEVEL_3';
+
+      const checksToValidate =
+        hasFinalSignOff && rawRequiredChecks.length > 0
+          ? rawRequiredChecks
+          : effectiveRequiredCheckKeys;
+
+      const incompleteRequiredChecks = checksToValidate
         .filter((k) => !isCheckTypeApproved(k))
         .map((k) => checkLabelMap[k] || k);
 
@@ -2571,17 +2789,6 @@ export class RealVerificationRepository implements IVerificationRepository {
       let contractInconsistency: string | undefined = undefined;
       let hasContractInconsistency = false;
 
-      const upperStatus = String(raw.status || '').toUpperCase();
-      const upperLevel = level ? level.toUpperCase() : '';
-      const rawAppStatus = raw.applicationStatus ? String(raw.applicationStatus).toUpperCase() : undefined;
-      const hasFinalSignOff =
-        Boolean(raw.signedOffAt) ||
-        Boolean(raw.activatedAt) ||
-        rawAppStatus === 'VERIFIED' ||
-        rawAppStatus === 'ACTIVE' ||
-        upperStatus === 'APPROVED' ||
-        upperLevel === 'APPROVED' ||
-        upperLevel === 'LEVEL_3';
       const backendClaimsApproved =
         hasFinalSignOff ||
         upperStatus === 'VERIFIED' ||
@@ -2691,53 +2898,47 @@ export class RealVerificationRepository implements IVerificationRepository {
           ? (raw.languages as string[])
           : ['Hindi', 'Telugu'];
 
-      const skills = Array.isArray(workerData?.skills)
-        ? workerData.skills.map(String)
-        : Array.isArray(raw.skills)
-          ? (raw.skills as string[])
-          : undefined;
+      const extractedCatSkills = extractWorkerCategoriesAndSkills([workerData, worker, raw]);
+      const categories = extractedCatSkills.categories.length > 0 ? extractedCatSkills.categories : undefined;
+      const skills = extractedCatSkills.skills;
 
-      const availability = workerData?.availability ? String(workerData.availability) : raw.availability ? String(raw.availability) : undefined;
+      const availabilitySchedule = parseWorkerAvailabilitySchedule([
+        availData,
+        workerData?.availabilitySchedule,
+        workerData?.workerAvailability,
+        workerData?.availability,
+        raw.availabilitySchedule,
+        raw.workerAvailability,
+        raw.availability,
+        worker?.availabilitySchedule,
+        worker?.availability,
+      ]);
+      const availability = formatAvailabilitySummary(
+        availabilitySchedule,
+        workerData?.availability ?? raw.availability ?? worker?.availability
+      );
       const expectedSalary = workerData?.expectedSalary || workerData?.expectedCompensation ? String(workerData.expectedSalary || workerData.expectedCompensation) : raw.expectedSalary ? String(raw.expectedSalary) : undefined;
 
       const emergencyContact = (workerData?.emergencyContact || raw.emergencyContact) as VerificationDossier['emergencyContact'];
       const previousEmployer = (workerData?.previousEmployer || workerData?.employerReference || raw.previousEmployer) as VerificationDossier['previousEmployer'];
+      const resolvedDemographics = extractWorkerDemographics([
+        workerData,
+        workerData?.profile as Record<string, unknown> | undefined,
+        workerData?.user as Record<string, unknown> | undefined,
+        worker,
+        raw,
+      ]);
 
       // Extract profile photo information if exposed by backend
-      const rawPhotoUrl =
-        typeof workerData?.photo === 'string'
-          ? workerData.photo
-          : typeof workerData?.photo === 'object' && workerData.photo !== null && 'url' in (workerData.photo as Record<string, unknown>)
-            ? String(((workerData.photo as Record<string, unknown>).url))
-            : workerData?.photoUrl
-              ? String(workerData.photoUrl)
-              : workerData?.avatarUrl
-                ? String(workerData.avatarUrl)
-                : workerData?.profilePhotoUrl
-                  ? String(workerData.profilePhotoUrl)
-                  : typeof raw.photo === 'string'
-                    ? raw.photo
-                    : typeof raw.photo === 'object' && raw.photo !== null && 'url' in (raw.photo as Record<string, unknown>)
-                      ? String(((raw.photo as Record<string, unknown>).url))
-                      : raw.photoUrl
-                        ? String(raw.photoUrl)
-                        : undefined;
-
-      const photoObj =
-        typeof workerData?.photo === 'object' && workerData.photo !== null && 'url' in (workerData.photo as Record<string, unknown>)
-          ? (workerData.photo as { url: string; expiresAt?: string })
-          : typeof raw.photo === 'object' && raw.photo !== null && 'url' in (raw.photo as Record<string, unknown>)
-            ? (raw.photo as { url: string; expiresAt?: string })
-            : rawPhotoUrl
-              ? { url: rawPhotoUrl }
-              : undefined;
-
-      const hasProfilePhoto = Boolean(
-        workerData?.hasProfilePhoto ??
-        raw.hasProfilePhoto ??
-        (worker as Record<string, unknown>)?.hasProfilePhoto ??
-        rawPhotoUrl
-      );
+      const {
+        photoUrl: rawPhotoUrl,
+        photo: photoObj,
+        hasProfilePhoto,
+      } = extractWorkerProfilePhoto([
+        workerData,
+        raw,
+        worker as Record<string, unknown> | undefined,
+      ]);
 
       // (mappedChecks already mapped above)
 
@@ -2826,6 +3027,24 @@ export class RealVerificationRepository implements IVerificationRepository {
       });
 
       const dedupedSubmittedDocuments = deduplicateSubmittedDocuments(submittedDocuments);
+      const { experienceYears, experienceMonths } = extractWorkerExperience([raw, worker, workerData]);
+      if (returnedWorkerId && workerData) {
+        setWorkerExperience(returnedWorkerId, experienceMonths);
+      }
+
+      const preCheckOtpVerified = Boolean(raw.preCheckOtpVerified ?? true);
+      const approvedOpsCount = checksToValidate.filter((k) => isCheckTypeApproved(k)).length;
+      const effectiveLevel =
+        hasFinalSignOff && allRequiredChecksApproved && level
+          ? level
+          : deriveEffectiveKycLevel({
+              backendLevel: level,
+              allMandatoryPassed: preCheckOtpVerified && allRequiredChecksApproved,
+              hasRejectedCheck: hasTerminalRejection || hasNonTerminalRejection,
+              isApplicationRejected: rawAppStatus === 'REJECTED' || upperStatus === 'REJECTED',
+              approvedChecksCount: approvedOpsCount + (preCheckOtpVerified ? 1 : 0),
+              hasInReviewOrSubmitted: hasInReview || hasSubmitted || hasRecheck,
+            });
 
       return {
         id: returnedWorkerId,
@@ -2836,13 +3055,16 @@ export class RealVerificationRepository implements IVerificationRepository {
         hasProfilePhoto,
         photoUrl: rawPhotoUrl,
         photo: photoObj,
-        category: String(raw.category || raw.serviceCategory || worker?.category || workerData?.category || 'General'),
+        category: extractedCatSkills.category || String(raw.category || raw.serviceCategory || worker?.category || workerData?.category || 'General'),
         locality: String(raw.locality || raw.area || worker?.locality || workerData?.locality || 'Hyderabad'),
-        experienceYears: Number(raw.experienceYears ?? raw.experience ?? worker?.experienceYears ?? workerData?.experienceYears ?? 0),
+        experienceYears,
+        experienceMonths,
         phoneMasked: String(raw.phone || workerData?.phone || worker?.phone || raw.phoneMasked || worker?.phoneMasked || workerData?.phoneMasked || ''),
         phone: (workerData?.phone || raw.phone || worker?.phone || workerData?.mobile || raw.mobile || workerData?.mobileNumber || raw.mobileNumber)
           ? String(workerData?.phone || raw.phone || worker?.phone || workerData?.mobile || raw.mobile || workerData?.mobileNumber || raw.mobileNumber)
           : undefined,
+        dateOfBirth: resolvedDemographics.dateOfBirth,
+        gender: resolvedDemographics.gender,
         submissionTime,
         applicationSubmittedAt,
         status,
@@ -2851,14 +3073,16 @@ export class RealVerificationRepository implements IVerificationRepository {
         assignedReviewer,
         reviewerUserId,
         claimedAt,
-        level,
-        preCheckOtpVerified: Boolean(raw.preCheckOtpVerified ?? true),
+        level: effectiveLevel,
+        preCheckOtpVerified,
         checks: mappedChecks,
         submittedDocuments: dedupedSubmittedDocuments,
         address,
         languages,
+        categories,
         skills,
         availability,
+        availabilitySchedule,
         expectedSalary,
         emergencyContact,
         previousEmployer,
@@ -2867,7 +3091,7 @@ export class RealVerificationRepository implements IVerificationRepository {
         activatedAt: raw.activatedAt ? String(raw.activatedAt) : undefined,
         signedOffAt: raw.signedOffAt ? String(raw.signedOffAt) : undefined,
         signedOffBy: raw.signedOffBy ? String(raw.signedOffBy) : undefined,
-        requiredChecks: Array.isArray(raw.requiredChecks) ? (raw.requiredChecks as string[]) : effectiveRequiredCheckKeys,
+        requiredChecks: effectiveRequiredCheckKeys,
       };
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
@@ -3654,6 +3878,18 @@ export class RealVerificationRepository implements IVerificationRepository {
     notes?: string
   ): Promise<FinalOnboardingResult> {
     const signOffRes = await this.signOffVerification(workerId, notes);
+    const currentUser = useAuthStore.getState().user;
+    if (currentUser && !hasPermission(currentUser.permissions, PERMISSIONS.WORKER_ACTIVATE)) {
+      return {
+        success: true,
+        workerId: signOffRes.workerId || workerId,
+        status: 'VERIFIED',
+        activated: false,
+        signedOff: true,
+        message: 'Verification sign-off completed cleanly. Platform activation remains a separate lifecycle step.',
+        acceptedAt: new Date().toISOString(),
+      };
+    }
     try {
       await this.activateWorker(workerId);
       return {

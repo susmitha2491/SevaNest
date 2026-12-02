@@ -25,6 +25,7 @@ import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { SearchInput } from '../../../components/common/SearchInput';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
+import { formatExperienceShort } from '../../../shared/formatters/experience';
 
 
 
@@ -416,7 +417,7 @@ export const WorkersDirectoryPage: React.FC = () => {
                       <td style={{ padding: '6px 8px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '3px', fontSize: '11px' }}>
                           <Briefcase size={11} style={{ color: 'var(--color-text-muted)', flexShrink: 0 }} />
-                          <span>{worker.experienceYears || 0} yrs</span>
+                          <span>{formatExperienceShort(worker)}</span>
                           <span style={{ color: 'var(--color-border)' }}>•</span>
                           <Star size={11} style={{ color: '#f59e0b', fill: '#f59e0b', flexShrink: 0 }} />
                           <span style={{ fontWeight: 600 }}>{worker.ratingAverage ? Number(worker.ratingAverage).toFixed(1) : 'New'}</span>

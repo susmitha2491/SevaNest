@@ -77,18 +77,6 @@ export function getAccessibleNavigation(user: AdminUser | null | undefined): Nav
         end: false,
       });
     }
-    if (hasPermission(permissions, PERMISSIONS.WORKER_VIEW) || hasPermission(permissions, PERMISSIONS.CUSTOMER_VIEW)) {
-      modules.push({
-        id: 'directory',
-        name: 'Directory',
-        path: '/directory',
-        icon: Users,
-        requiredPermission: hasPermission(permissions, PERMISSIONS.WORKER_VIEW)
-          ? PERMISSIONS.WORKER_VIEW
-          : PERMISSIONS.CUSTOMER_VIEW,
-        end: true,
-      });
-    }
     if (hasPermission(permissions, PERMISSIONS.WORKER_VIEW)) {
       modules.push({
         id: 'workers',
@@ -136,11 +124,9 @@ export function getAccessibleNavigation(user: AdminUser | null | undefined): Nav
     });
   }
 
-  // 3. Worker Management & Directory
+  // 3. Worker Management
   if (hasPermission(permissions, PERMISSIONS.WORKER_VIEW)) {
     const hasWorkerManage = isSuperAdmin || isOpsAdmin || hasPermission(permissions, PERMISSIONS.WORKER_MANAGE);
-    const hasVerificationReview = hasPermission(permissions, PERMISSIONS.VERIFICATION_REVIEW);
-    const isVerifExecutive = hasVerificationReview && !hasWorkerManage;
 
     if (hasWorkerManage) {
       modules.push({
@@ -148,28 +134,6 @@ export function getAccessibleNavigation(user: AdminUser | null | undefined): Nav
         name: 'Worker Management',
         path: '/workers',
         icon: Briefcase,
-        requiredPermission: PERMISSIONS.WORKER_VIEW,
-        end: true,
-      });
-
-      // Super Admin sees Directory (unified Workers & Customers) and Worker Management directly in primary navigation
-      if (isSuperAdmin) {
-        modules.push({
-          id: 'directory',
-          name: 'Directory',
-          path: '/directory',
-          icon: Users,
-          requiredPermission: PERMISSIONS.WORKER_VIEW,
-          end: true,
-        });
-      }
-    } else if (!isVerifExecutive) {
-      // Unified Directory (Workers & Customers) for Support Executive
-      modules.push({
-        id: 'directory',
-        name: 'Directory',
-        path: '/directory',
-        icon: Users,
         requiredPermission: PERMISSIONS.WORKER_VIEW,
         end: true,
       });
@@ -190,21 +154,8 @@ export function getAccessibleNavigation(user: AdminUser | null | undefined): Nav
       end: true,
     });
 
-    // For Verification Executive, place Directory below Verification, followed by Workers Management, then Reviews History
+    // For Verification Executive, place Verification, Workers Management, then Reviews History
     if (isVerifExecutive) {
-      if (hasPermission(permissions, PERMISSIONS.WORKER_VIEW) || hasPermission(permissions, PERMISSIONS.CUSTOMER_VIEW)) {
-        modules.push({
-          id: 'directory',
-          name: 'Directory',
-          path: '/directory',
-          icon: Users,
-          requiredPermission: hasPermission(permissions, PERMISSIONS.WORKER_VIEW)
-            ? PERMISSIONS.WORKER_VIEW
-            : PERMISSIONS.CUSTOMER_VIEW,
-          end: true,
-        });
-      }
-
       if (hasPermission(permissions, PERMISSIONS.WORKER_VIEW)) {
         modules.push({
           id: 'workers',
@@ -349,8 +300,6 @@ export function getRequiredPermissionForRoute(pathname: string): string {
   if (normalized === '/dashboard') return PERMISSIONS.DASHBOARD_VIEW;
   if (normalized === '/customers') return PERMISSIONS.CUSTOMER_VIEW;
   if (normalized === '/workers') return PERMISSIONS.WORKER_VIEW;
-  if (normalized === '/workers/directory') return PERMISSIONS.WORKER_VIEW;
-  if (normalized === '/directory') return PERMISSIONS.WORKER_VIEW;
   if (normalized.startsWith('/verification') || normalized === '/reviews-history') return PERMISSIONS.VERIFICATION_REVIEW;
   if (normalized === '/bookings') return PERMISSIONS.BOOKINGS_VIEW;
   if (normalized === '/replacements') return PERMISSIONS.BOOKINGS_VIEW;
@@ -378,26 +327,26 @@ export function isRouteAccessibleForUser(
   }
 
   const permissions = user.permissions;
+  const normalized = pathname.toLowerCase().split('?')[0].replace(/\/+$/, '') || '/';
 
-  // Wildcard permissions (Super Admin) grants unrestricted operational access
+  // Directory module is decommissioned across all roles (including Super Admin)
+  if (
+    normalized === '/directory' ||
+    normalized.startsWith('/directory/') ||
+    normalized === '/workers/directory' ||
+    normalized.startsWith('/workers/directory/')
+  ) {
+    return false;
+  }
+
+  // Wildcard permissions (Super Admin) grants unrestricted access to active modules
   if (permissions.includes('*') || user.role === 'SUPER_ADMIN') {
     return true;
   }
 
-  const normalized = pathname.toLowerCase().split('?')[0].replace(/\/+$/, '') || '/';
-
   // Public / non-module routes
   if (normalized === '/' || normalized.startsWith('/auth') || normalized === '/account') {
     return true;
-  }
-
-  // Directory route is accessible to Super Admin, Support Executive, and Verification Executive (users with worker.view or customer.view without worker.manage)
-  if (normalized === '/directory') {
-    const hasWorkerManage = hasPermission(permissions, PERMISSIONS.WORKER_MANAGE);
-    if (hasWorkerManage) {
-      return false;
-    }
-    return hasPermission(permissions, PERMISSIONS.WORKER_VIEW) || hasPermission(permissions, PERMISSIONS.CUSTOMER_VIEW);
   }
 
   // 1. Dashboard
@@ -411,7 +360,7 @@ export function isRouteAccessibleForUser(
   }
 
   // 3. Workers
-  if (normalized === '/workers' || normalized === '/workers/directory') {
+  if (normalized === '/workers') {
     return hasPermission(permissions, PERMISSIONS.WORKER_VIEW);
   }
 

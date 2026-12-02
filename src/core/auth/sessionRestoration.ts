@@ -4,7 +4,7 @@ import { authRepository } from '../../features/auth/data/authRepository';
 import { getStoredRefreshToken, clearStoredRefreshToken, setStoredRefreshToken } from './tokenStorage';
 import { logger } from '../logging/logger';
 import { mapHttpErrorToDomainError } from '../errors/errorMapper';
-import { UnauthorizedError, ForbiddenError, RateLimitExceededError, ServerFailureError, NetworkError } from '../errors/DomainError';
+import { UnauthorizedError, ForbiddenError, RateLimitExceededError, ServerFailureError, NetworkError, TimeoutError } from '../errors/DomainError';
 
 let restoreSessionPromise: Promise<boolean> | null = null;
 
@@ -100,7 +100,10 @@ export async function restoreSession(): Promise<boolean> {
       const isTemporaryFailure =
         domainError instanceof RateLimitExceededError ||
         domainError instanceof NetworkError ||
+        domainError instanceof ServerFailureError ||
+        domainError instanceof TimeoutError ||
         err instanceof ServerFailureError ||
+        err instanceof TimeoutError ||
         (axios.isAxiosError(err) &&
           (!err.response || err.response.status === 429 || err.response.status >= 500));
 

@@ -89,7 +89,9 @@ if (typeof window !== 'undefined') {
       // Clear local session synchronously before firing server logout so an in-flight
       // logout response never clobbers a fast subsequent login.
       useAuthStore.getState().clearSession(true);
-      invalidateSessionOnServer(currentToken ?? undefined);
+      if (currentToken) {
+        invalidateSessionOnServer(currentToken);
+      }
       return;
     }
 

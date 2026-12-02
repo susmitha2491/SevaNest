@@ -150,6 +150,7 @@ export interface AlertsSectionBreakdown {
   open: number;
   critical: number;
   warning: number;
+  info?: number;
 }
 
 export interface CollectionMetricItem {
@@ -402,6 +403,7 @@ export interface VerificationExecutiveDashboardData {
   overview?: VerificationExecutiveDashboardOverview;
   statusDistribution?: VerificationStatusDistributionItem[];
   recentAttentionApplications?: VerificationAttentionApplication[];
+  totalActionableApplications?: number;
   slaOverview?: VerificationSLAOverview;
   kpis: VerificationExecutiveKPIs;
   queues: Record<'PENDING_REVIEW' | 'IN_REVIEW' | 'RECHECK_DUE' | 'REJECTED', VerificationDashboardQueueItem[]>;

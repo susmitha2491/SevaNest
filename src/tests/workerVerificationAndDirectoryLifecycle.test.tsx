@@ -544,7 +544,7 @@ describe('Worker Verification, Final Approval & Workers Directory Lifecycle', ()
         </QueryClientProvider>
       );
 
-      expect(screen.getByRole('link', { name: /^Directory$/i })).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /^Directory$/i })).not.toBeInTheDocument();
       expect(screen.getByRole('link', { name: /^Worker Management$/i })).toBeInTheDocument();
     });
 

@@ -36,8 +36,11 @@ export const RatingsReviewsPage: React.FC = () => {
   const queryClient = useQueryClient();
   const navigationContext = useContext(UNSAFE_NavigationContext);
   const user = useAuthStore((s) => s.user);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const accessToken = useAuthStore((s) => s.accessToken);
 
   const canView = hasPermission(user?.permissions, PERMISSIONS.RATING_VIEW);
+  const canQueryRatings = canView && isAuthenticated && Boolean(accessToken);
   const canModerate = hasPermission(user?.permissions, PERMISSIONS.RATING_MODERATE);
   const canViewBookings = hasPermission(user?.permissions, PERMISSIONS.BOOKINGS_VIEW);
 
@@ -50,7 +53,12 @@ export const RatingsReviewsPage: React.FC = () => {
   const [dateError, setDateError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
 
-  const todayDateString = new Date().toISOString().split('T')[0];
+  const todayDateString = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+  const hasInvalidDateRange = Boolean(
+    (fromDate && fromDate > todayDateString) ||
+    (toDate && toDate > todayDateString) ||
+    (fromDate && toDate && fromDate > toDate)
+  );
 
   const handleFromDateChange = (val: string) => {
     if (val && val > todayDateString) {
@@ -126,14 +134,14 @@ export const RatingsReviewsPage: React.FC = () => {
         page,
         limit: 15,
       }),
-    enabled: canView,
+    enabled: canQueryRatings && !hasInvalidDateRange,
     staleTime: 30_000,
   });
 
   const { data: detailRating, isLoading: isDetailLoading } = useQuery({
     queryKey: ['ratings', 'detail', detailRatingId],
     queryFn: () => (detailRatingId ? ratingRepository.getRatingById(detailRatingId) : Promise.resolve(null)),
-    enabled: canView && Boolean(detailRatingId),
+    enabled: canQueryRatings && Boolean(detailRatingId),
   });
 
   const { data: workerSummary } = useQuery({
@@ -142,7 +150,7 @@ export const RatingsReviewsPage: React.FC = () => {
       detailRating?.workerId
         ? ratingRepository.getWorkerRatingSummary(detailRating.workerId)
         : Promise.resolve(null),
-    enabled: canView && Boolean(detailRating?.workerId),
+    enabled: canQueryRatings && Boolean(detailRating?.workerId),
   });
 
   const moderateMutation = useMutation({

@@ -213,9 +213,17 @@ export const OperationsAdminDashboard: React.FC = () => {
   const registeredWorkersVal = sections?.workers?.registered ?? kpis.totalWorkers ?? null;
   const verifiedAndActiveWorkersVal =
     sections?.workers?.verifiedAndActive ?? kpis.verifiedAndActiveWorkers ?? null;
-  const availableWorkersVal = operationsOverview?.availableWorkers ?? verifiedAndActiveWorkersVal;
+  const verifiedPoolCount =
+    verifiedAndActiveWorkersVal ?? operationsOverview?.workersVerifiedCount ?? null;
+  const availableWorkersVal =
+    verifiedPoolCount !== null && operationsOverview?.workersWithActiveBooking != null
+      ? Math.max(0, verifiedPoolCount - operationsOverview.workersWithActiveBooking)
+      : (operationsOverview?.availableWorkers ?? verifiedAndActiveWorkersVal);
 
   const alertsSection = sections?.alerts ?? null;
+  const alertInfoCount = alertsSection
+    ? (alertsSection.info ?? Math.max(0, alertsSection.open - alertsSection.critical - alertsSection.warning))
+    : 0;
   const primaryCollection =
     sections?.collections && sections.collections.length > 0 ? sections.collections[0] : null;
 
@@ -238,7 +246,11 @@ export const OperationsAdminDashboard: React.FC = () => {
 
   const getAlertDeepLink = (alert: OperationalAlertItem): string | null => {
     const t = (alert.entityType || '').toLowerCase();
+    const alertType = (alert.type || '').toUpperCase();
     const id = alert.entityId || '';
+    if ((t.includes('payment') || t.includes('refund') || alertType.includes('REFUND')) && canViewPayments) {
+      return id ? `/payments?search=${encodeURIComponent(id)}` : '/payments?tab=refunds';
+    }
     if (!id) return null;
     if (t.includes('booking') && canViewBookings) return `/bookings?search=${encodeURIComponent(id)}`;
     if (t.includes('ticket') && canViewSupport) return `/support?ticketId=${encodeURIComponent(id)}`;
@@ -352,8 +364,8 @@ export const OperationsAdminDashboard: React.FC = () => {
               title="Available Workers"
               value={availableWorkersVal}
               subtitle={
-                operationsOverview?.workersVerifiedCount != null
-                  ? `${operationsOverview.workersWithActiveBooking ?? 0} assigned of ${operationsOverview.workersVerifiedCount} verified`
+                verifiedPoolCount !== null && operationsOverview?.workersWithActiveBooking != null
+                  ? `${operationsOverview.workersWithActiveBooking} assigned of ${verifiedPoolCount} verified & active`
                   : `${registeredWorkersVal ?? 0} total registered`
               }
               icon={UserCheck}
@@ -365,7 +377,7 @@ export const OperationsAdminDashboard: React.FC = () => {
             <KPICard
               title="Open Alerts"
               value={alertsSection.open}
-              subtitle={`${alertsSection.critical} critical · ${alertsSection.warning} warning`}
+              subtitle={`${alertsSection.critical} critical · ${alertsSection.warning} warning${alertInfoCount > 0 ? ` · ${alertInfoCount} info` : ''}`}
               icon={AlertTriangle}
               onClick={() => navigate('/alerts?from=dashboard', { state: { fromDashboard: true } })}
             />

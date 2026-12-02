@@ -310,26 +310,19 @@ describe('Operations Admin Bug Fixes Verification', () => {
     });
   });
 
-  // Bug 6: Company logo size & legibility
+  // Bug 6: Company logo size & legibility (with duplicate header logo removed)
   describe('Bug 6 — Company logo size in AppShell', () => {
-    it('renders sidebar and mobile header logos with enhanced height and width styling', () => {
+    it('renders single sidebar logo with enhanced height and width styling', () => {
       renderWithProviders(<AppShell />, '/');
 
       const logos = screen.getAllByAltText('SevaNest logo');
-      expect(logos.length).toBeGreaterThanOrEqual(2);
+      expect(logos).toHaveLength(1);
 
       // Check expanded sidebar logo styling
       const sidebarLogo = logos[0];
       expect(sidebarLogo).toHaveStyle({
         height: '56px',
         maxWidth: '170px',
-      });
-
-      // Check mobile header logo styling
-      const mobileHeaderLogo = logos[1];
-      expect(mobileHeaderLogo).toHaveStyle({
-        height: '48px',
-        maxWidth: '160px',
         objectFit: 'contain',
       });
     });

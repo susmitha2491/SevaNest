@@ -287,7 +287,7 @@ describe('All Role Dashboards: Real Data Handling & Strict Contract Policy', () 
       expect(screen.getAllByText('28').length).toBeGreaterThanOrEqual(1);
       expect(screen.getAllByText('30').length).toBeGreaterThanOrEqual(1);
       expect(screen.getByText('₹3,500.00')).toBeInTheDocument();
-      expect(screen.getByText('2 critical · 20 warning')).toBeInTheDocument();
+      expect(screen.getByText('2 critical · 20 warning · 8 info')).toBeInTheDocument();
       expect(screen.getByText('Unassigned')).toBeInTheDocument();
       expect(screen.queryByText('Pending KYC')).not.toBeInTheDocument();
     });

@@ -315,7 +315,6 @@ describe('Operations Admin Role — End-to-End Workflow & Boundary Suite', () =>
             'user.view',
             'alert.view',
             'alert.manage',
-            'verification.signoff',
             'verification.reassign',
             'worker.activate',
           ],

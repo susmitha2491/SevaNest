@@ -17,6 +17,7 @@ import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge'
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import { NoAccessView } from '../../../shared/components/NoAccessView/NoAccessView';
 import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
+import { formatExperienceBadge } from '../../../shared/formatters/experience';
 import { VerificationFilterCriteria, VerificationDossier } from '../domain/types';
 import { getVerificationProgressStage, getNextActionDescription } from '../domain/verificationWorkflow';
 import { verificationRepository } from '../data/verificationRepository';
@@ -853,7 +854,7 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                               {item.category || '—'}
                             </div>
                             <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                              {item.locality || '—'} • {item.experienceYears != null ? `${item.experienceYears} Yrs Exp` : '—'}
+                              {item.locality || '—'} • {formatExperienceBadge(item)}
                             </div>
                           </td>
                           <td style={{ padding: 'var(--space-4)' }}>

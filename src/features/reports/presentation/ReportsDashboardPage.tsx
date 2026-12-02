@@ -342,13 +342,16 @@ export const ReportsDashboardPage: React.FC = () => {
   const dateRangeValidationError = useMemo(() => {
     if (selectedPeriod !== 'CUSTOM') return null;
     if (!customFrom || !customTo) return 'Select both start and end dates.';
+    if (customFrom > todayIST || customTo > todayIST) {
+      return 'Dates cannot be in the future.';
+    }
     if (customFrom > customTo) return 'Start date must be on or before end date.';
     const diffDays = Math.round(
       (Date.parse(`${customTo}T00:00:00Z`) - Date.parse(`${customFrom}T00:00:00Z`)) / 86400000
     );
     if (diffDays > 366) return 'Custom reporting range cannot exceed 366 days.';
     return null;
-  }, [selectedPeriod, customFrom, customTo]);
+  }, [selectedPeriod, customFrom, customTo, todayIST]);
 
   const {
     data: activeReport,

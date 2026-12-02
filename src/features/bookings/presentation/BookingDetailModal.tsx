@@ -36,6 +36,7 @@ import { workerRepository } from '../../workers/data/workerRepository';
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
 import { ConfirmDialog } from '../../../shared/components/ConfirmDialog/ConfirmDialog';
 import { formatCurrencyINR } from '../../../shared/formatters/currency';
+import { formatExperienceFull, hasExperienceValue } from '../../../shared/formatters/experience';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 
 import { formatDateTimeIST, formatDateIST } from '../../../shared/formatters/dateTime';
@@ -1782,7 +1783,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                     <div>
                       <div style={{ color: '#64748b', fontSize: '11px', fontWeight: 600 }}>EXPERIENCE & RATING</div>
                       <div style={{ fontWeight: 700, color: '#0f172a', marginTop: '4px' }}>
-                        {workerData?.experienceYears !== undefined ? `${workerData.experienceYears} Years Experience` : 'Experience on file'} • {workerData?.ratingAverage !== undefined ? `${workerData.ratingAverage} ★` : 'Rating on file'}
+                        {workerData && hasExperienceValue(workerData) ? `${formatExperienceFull(workerData)} Experience` : 'Not provided'} • {workerData?.ratingAverage !== undefined ? `${workerData.ratingAverage} ★` : 'Rating on file'}
                       </div>
                     </div>
 

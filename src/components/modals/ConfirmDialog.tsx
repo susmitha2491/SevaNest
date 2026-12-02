@@ -14,6 +14,7 @@ interface ConfirmDialogProps {
   showRemarks?: boolean;
   remarksLabel?: string;
   remarksPlaceholder?: string;
+  validateRemarks?: (remarks: string) => string | null;
   errorMessage?: string | null;
   onConfirm: (remarks?: string) => void;
   onCancel: () => void;
@@ -37,6 +38,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   showRemarks = false,
   remarksLabel,
   remarksPlaceholder = 'Enter mandatory operational rationale / remarks...',
+  validateRemarks,
   errorMessage = null,
   onConfirm,
   onCancel,
@@ -45,6 +47,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   zIndex = 1400,
 }) => {
   const [remarks, setRemarks] = useState('');
+  const [hasEditedRemarks, setHasEditedRemarks] = useState(false);
   const [isConfirmedCheckbox, setIsConfirmedCheckbox] = useState(!isDestructive);
 
   // Global reference-counted modal scroll lock
@@ -53,19 +56,31 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   React.useEffect(() => {
     if (isOpen) {
       setRemarks('');
+      setHasEditedRemarks(false);
       setIsConfirmedCheckbox(!isDestructive);
     }
   }, [isOpen, isDestructive]);
 
   if (!isOpen) return null;
 
+  const trimmedRemarks = remarks.trim();
+  const remarksValidationError =
+    (requireRemarks || showRemarks) && validateRemarks ? validateRemarks(remarks) : null;
+  const visibleRemarksValidationError = hasEditedRemarks ? remarksValidationError : null;
+
   const handleConfirm = () => {
-    if (requireRemarks && !remarks.trim()) return;
+    setHasEditedRemarks(true);
+    if (requireRemarks && !trimmedRemarks) return;
+    if (remarksValidationError) return;
     if (isDestructive && !isConfirmedCheckbox) return;
-    onConfirm(remarks.trim());
+    onConfirm(trimmedRemarks);
   };
 
-  const isSubmitDisabled = isLoading || (requireRemarks && !remarks.trim()) || (isDestructive && !isConfirmedCheckbox);
+  const isSubmitDisabled =
+    isLoading ||
+    (requireRemarks && !trimmedRemarks) ||
+    Boolean(remarksValidationError) ||
+    (isDestructive && !isConfirmedCheckbox);
 
   return (
     <div
@@ -99,8 +114,11 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           borderRadius: 'var(--radius-xl)',
           width: '100%',
           maxWidth: '520px',
+          minWidth: 0,
+          boxSizing: 'border-box',
           maxHeight: 'min(90vh, calc(100vh - 32px))',
           overflowY: 'auto',
+          overflowX: 'hidden',
           padding: 'var(--space-6)',
           display: 'flex',
           flexDirection: 'column',
@@ -157,14 +175,14 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             }}
           >
             <AlertTriangle size={16} style={{ flexShrink: 0 }} />
-            <span>{errorMessage}</span>
+            <span style={{ minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>{errorMessage}</span>
           </div>
         )}
 
         {children}
 
         {(requireRemarks || showRemarks) && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)', minWidth: 0, maxWidth: '100%' }}>
             <label htmlFor="remarks-input" style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600, color: 'var(--color-text-muted)' }}>
               {remarksLabel ? (
                 <>
@@ -181,22 +199,53 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             <textarea
               id="remarks-input"
               value={remarks}
-              onChange={(e) => setRemarks(e.target.value)}
+              onChange={(e) => {
+                setRemarks(e.target.value);
+                if (!hasEditedRemarks) setHasEditedRemarks(true);
+              }}
               placeholder={remarksPlaceholder}
               rows={3}
               disabled={isLoading}
+              aria-invalid={Boolean(visibleRemarksValidationError)}
+              aria-describedby={visibleRemarksValidationError ? 'remarks-validation-error' : undefined}
               style={{
+                width: '100%',
+                minWidth: 0,
+                maxWidth: '100%',
+                boxSizing: 'border-box',
                 backgroundColor: 'var(--color-bg-app)',
-                border: '1px solid var(--color-border)',
+                border: `1px solid ${visibleRemarksValidationError ? 'var(--color-error, #dc2626)' : 'var(--color-border)'}`,
                 borderRadius: 'var(--radius-md)',
                 color: 'var(--color-text-primary)',
                 padding: 'var(--space-3)',
                 fontSize: 'var(--font-size-sm)',
                 fontFamily: 'inherit',
+                lineHeight: 1.5,
                 resize: 'vertical',
+                overflowWrap: 'anywhere',
+                wordBreak: 'break-word',
+                whiteSpace: 'pre-wrap',
+                overflowX: 'hidden',
                 opacity: isLoading ? 0.7 : 1,
               }}
             />
+            {visibleRemarksValidationError && (
+              <p
+                id="remarks-validation-error"
+                data-testid="remarks-validation-error"
+                role="alert"
+                style={{
+                  margin: 0,
+                  fontSize: 'var(--font-size-xs)',
+                  color: 'var(--color-status-danger-text, #b91c1c)',
+                  lineHeight: 1.4,
+                  overflowWrap: 'anywhere',
+                  wordBreak: 'break-word',
+                }}
+              >
+                {visibleRemarksValidationError}
+              </p>
+            )}
           </div>
         )}
 

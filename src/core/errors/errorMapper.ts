@@ -37,6 +37,64 @@ export function readHeaderValue(headers: unknown, targetName: string): string | 
   return undefined;
 }
 
+/**
+ * Parses backend rate-limit retry delay (in positive whole seconds) from standard headers
+ * (`Retry-After` seconds or HTTP-date, `X-RateLimit-Reset` seconds or epoch timestamp)
+ * and structured error body fields without inventing artificial fallbacks.
+ */
+export function parseRetryAfterSeconds(headers: unknown, payload?: unknown): number | null {
+  const retryAfter = readHeaderValue(headers, 'retry-after');
+  const rateReset = readHeaderValue(headers, 'x-ratelimit-reset');
+
+  for (const [headerName, raw] of [
+    ['retry-after', retryAfter],
+    ['x-ratelimit-reset', rateReset],
+  ] as const) {
+    if (!raw) continue;
+    const trimmed = raw.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const numeric = Number(trimmed);
+      if (numeric <= 0) continue;
+      if (headerName === 'x-ratelimit-reset' && numeric > 1_000_000_000) {
+        const delta = Math.ceil(numeric - Date.now() / 1000);
+        if (delta > 0) return delta;
+        continue;
+      }
+      return numeric;
+    }
+    const parsedDateMs = Date.parse(trimmed);
+    if (Number.isFinite(parsedDateMs)) {
+      const delta = Math.ceil((parsedDateMs - Date.now()) / 1000);
+      if (delta > 0) return delta;
+    }
+  }
+
+  if (payload && typeof payload === 'object') {
+    const obj = payload as Record<string, unknown>;
+    for (const candidate of [obj.retryAfterSeconds, obj.retryAfter]) {
+      if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0) {
+        return Math.ceil(candidate);
+      }
+      if (typeof candidate === 'string' && /^\d+$/.test(candidate.trim())) {
+        const numeric = Number(candidate.trim());
+        if (numeric > 0) return numeric;
+      }
+    }
+    if (Array.isArray(obj.details)) {
+      const detailRetry = obj.details.find(
+        (d): d is { field?: string; messages?: string[] } =>
+          Boolean(d && typeof d === 'object' && (d as { field?: string }).field === 'retryAfterSeconds')
+      )?.messages?.[0];
+      if (detailRetry && /^\d+$/.test(detailRetry.trim())) {
+        const numeric = Number(detailRetry.trim());
+        if (numeric > 0) return numeric;
+      }
+    }
+  }
+
+  return null;
+}
+
 export function mapHttpErrorToDomainError(error: unknown): DomainError {
   if (error instanceof DomainError) {
     return error;
@@ -227,21 +285,14 @@ export function mapHttpErrorToDomainError(error: unknown): DomainError {
           payload?.code
         );
       case 429: {
-        const retryHeader =
-          readHeaderValue(headers, 'retry-after') ||
-          readHeaderValue(headers, 'x-ratelimit-reset');
-        const detailRetry = Array.isArray(payload?.details)
-          ? payload.details.find((d) => d?.field === 'retryAfterSeconds')?.messages?.[0]
-          : undefined;
-        const retrySecRaw = retryHeader || detailRetry;
-        const retrySec = retrySecRaw && /^\d+$/.test(retrySecRaw.trim()) ? Number(retrySecRaw.trim()) : null;
+        const retrySec = parseRetryAfterSeconds(headers, payload);
 
         if (isCfChallenge) {
           return new RateLimitExceededError(
             'Blocked by Cloudflare security challenge at the backend gateway. Please wait a moment and try again.',
             correlationId,
             'CLOUDFLARE_CHALLENGE',
-            retrySec ?? 60
+            retrySec ?? undefined
           );
         }
 

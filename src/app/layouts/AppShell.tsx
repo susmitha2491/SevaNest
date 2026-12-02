@@ -1,6 +1,7 @@
 /* global Event, CustomEvent */
 import React, { useState, useEffect, useRef } from 'react';
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   LogOut,
   Menu,
@@ -13,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../../core/auth/authStore';
 import { authRepository } from '../../features/auth/data/authRepository';
-import { getRoleLabel } from '../../core/rbac/permissions';
+import { getRoleLabel, getDefaultLandingRoute } from '../../core/rbac/permissions';
 import { getAccessibleNavigation } from '../../core/rbac/navigationRegistry';
 import { SessionInactivityGuard } from '../../core/auth/SessionInactivityGuard';
 import { NotificationBell } from '../../features/notifications/presentation/NotificationBell';
@@ -29,6 +30,21 @@ export const AppShell: React.FC = () => {
   const clearSession = useAuthStore((state) => state.clearSession);
   const navigate = useNavigate();
   const location = useLocation();
+  const queryClient = useQueryClient();
+
+  const handleBrandClick = () => {
+    const landingRoute = getDefaultLandingRoute(user);
+    setMobileMenuOpen(false);
+    setProfileMenuOpen(false);
+    if (mainViewportRef.current) {
+      mainViewportRef.current.scrollTop = 0;
+    }
+    if (location.pathname === landingRoute) {
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    } else {
+      navigate(landingRoute);
+    }
+  };
 
   const accessibleModules = getAccessibleNavigation(user);
 
@@ -145,20 +161,37 @@ export const AppShell: React.FC = () => {
       >
         {/* Brand Header */}
         <div
+          className="sidebar-brand-header"
+          data-testid="sidebar-brand-header"
           style={{
             height: 'var(--header-height)',
             display: 'flex',
             alignItems: 'center',
-            justifyContent: sidebarOpen ? 'space-between' : 'space-between',
-            padding: sidebarOpen ? '0 var(--space-3)' : '0 6px',
+            justifyContent: 'space-between',
+            padding: sidebarOpen ? '0 12px' : '0 8px',
             borderBottom: '1px solid var(--color-border-subtle)',
-            gap: sidebarOpen ? 'var(--space-2)' : '4px',
+            gap: '8px',
             flexShrink: 0,
             boxSizing: 'border-box',
           }}
         >
           {sidebarOpen ? (
-            <div style={{ display: 'flex', alignItems: 'center', minWidth: 0, overflow: 'hidden' }}>
+            <button
+              type="button"
+              onClick={handleBrandClick}
+              aria-label="Go to Dashboard"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                minWidth: 0,
+                flex: '0 1 auto',
+                overflow: 'hidden',
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                cursor: 'pointer',
+              }}
+            >
               <img
                 src="/SevaNest_logo-removebg-preview.png"
                 alt="SevaNest logo"
@@ -170,34 +203,45 @@ export const AppShell: React.FC = () => {
                   display: 'block',
                 }}
               />
-            </div>
+            </button>
           ) : (
-            <div
+            <button
+              type="button"
+              onClick={handleBrandClick}
+              aria-label="Go to Dashboard"
+              title="Go to Dashboard"
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                height: '34px',
-                width: '34px',
+                height: '32px',
+                width: '28px',
                 flexShrink: 0,
                 overflow: 'hidden',
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                cursor: 'pointer',
               }}
             >
               <img
                 src="/SevaNest_logo-removebg-preview.png"
                 alt="SevaNest logo"
                 style={{
-                  height: '34px',
-                  maxWidth: '34px',
+                  height: '28px',
+                  maxWidth: '28px',
                   width: 'auto',
                   objectFit: 'contain',
                   display: 'block',
                 }}
               />
-            </div>
+            </button>
           )}
 
           <button
+            type="button"
+            className="sidebar-toggle-btn"
+            data-testid="sidebar-toggle-btn"
             onClick={() => {
               if (typeof window !== 'undefined' && window.innerWidth < 1024) {
                 setMobileMenuOpen(false);
@@ -205,21 +249,11 @@ export const AppShell: React.FC = () => {
                 setSidebarOpen(!sidebarOpen);
               }
             }}
-            style={{
-              color: 'var(--color-text-muted)',
-              padding: '4px',
-              background: 'none',
-              border: 'none',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-              borderRadius: 'var(--radius-sm)',
-            }}
             aria-label="Toggle sidebar"
+            aria-expanded={sidebarOpen}
+            title={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
           >
-            {sidebarOpen ? <X size={16} /> : <Menu size={16} />}
+            {sidebarOpen ? <X size={18} strokeWidth={2} /> : <Menu size={20} strokeWidth={2} />}
           </button>
         </div>
 
@@ -256,9 +290,7 @@ export const AppShell: React.FC = () => {
                     (location.pathname.startsWith('/verification/history') || location.pathname.startsWith('/reviews-history'))) ||
                   (mod.path === '/bookings' && (location.pathname.startsWith('/bookings') || location.pathname.startsWith('/replacements'))) ||
                   (mod.path === '/support' && (location.pathname.startsWith('/support') || location.pathname === '/support')) ||
-                  (mod.path === '/workers' && (location.pathname === '/workers' || (location.pathname.startsWith('/workers') && !location.pathname.startsWith('/workers/directory')))) ||
-                  (mod.path === '/workers/directory' && location.pathname.startsWith('/workers/directory')) ||
-                  (mod.path === '/directory' && location.pathname.startsWith('/directory')) ||
+                  (mod.path === '/workers' && (location.pathname === '/workers' || location.pathname.startsWith('/workers'))) ||
                   (mod.path === '/customers' && location.pathname.startsWith('/customers')) ||
                   (mod.path === '/payments' && location.pathname.startsWith('/payments')) ||
                   (mod.path === '/reports' && location.pathname.startsWith('/reports')) ||
@@ -574,30 +606,15 @@ export const AppShell: React.FC = () => {
             overflow: 'visible',
           }}
         >
-          {/* Mobile Navigation Trigger & Brand */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <button
-              type="button"
-              className="mobile-hamburger-btn"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open Navigation Menu"
-            >
-              <Menu size={20} />
-            </button>
-            <div className="mobile-header-brand">
-              <img
-                src="/SevaNest_logo-removebg-preview.png"
-                alt="SevaNest logo"
-                style={{
-                  height: '48px',
-                  maxWidth: '160px',
-                  width: 'auto',
-                  objectFit: 'contain',
-                  display: 'block',
-                }}
-              />
-            </div>
-          </div>
+          {/* Mobile Navigation Trigger */}
+          <button
+            type="button"
+            className="mobile-hamburger-btn"
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="Open Navigation Menu"
+          >
+            <Menu size={20} />
+          </button>
 
           {/* Header Utilities */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', marginLeft: 'auto' }}>

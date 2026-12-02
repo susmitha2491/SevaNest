@@ -420,7 +420,7 @@ export const SuperAdminDashboard: React.FC = () => {
               : 'Metric unavailable in backend response'
           }
           icon={CalendarCheck}
-          onClick={() => navigate('/bookings')}
+          onClick={() => navigate('/bookings?status=INTERVIEW_SCHEDULED')}
         />
         <KPICard
           title="Police Verif Due"
@@ -865,6 +865,14 @@ export const SuperAdminDashboard: React.FC = () => {
                       {sections.alerts.warning}
                     </strong>
                   </div>
+                  {(sections.alerts.info ?? Math.max(0, sections.alerts.open - sections.alerts.critical - sections.alerts.warning)) > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--font-size-sm)', padding: '4px 0', borderBottom: '1px dashed var(--color-border)' }}>
+                      <span style={{ color: 'var(--color-text-secondary)' }}>Info Alerts</span>
+                      <strong style={{ color: 'var(--color-navy)' }}>
+                        {sections.alerts.info ?? Math.max(0, sections.alerts.open - sections.alerts.critical - sections.alerts.warning)}
+                      </strong>
+                    </div>
+                  )}
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 'var(--font-size-sm)', padding: '4px 0' }}>
                     <span style={{ color: 'var(--color-text-secondary)' }}>Health State</span>
                     <span
@@ -1184,7 +1192,7 @@ export const SuperAdminDashboard: React.FC = () => {
           >
             <div style={moduleCardHeaderStyle}>
               <Users size={18} color="var(--color-primary)" />
-              <span style={moduleCardBadgeStyle}>Directory</span>
+              <span style={moduleCardBadgeStyle}>Customers</span>
             </div>
             <div style={moduleCardTitleStyle}>Customer Management</div>
             <div style={moduleCardDescStyle}>Customer directory, verification flags, bookings & case notes</div>

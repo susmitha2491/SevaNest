@@ -31,6 +31,7 @@ import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 import { getDocumentTypeDisplayName } from '../../verification/domain/documentUtils';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
+import { formatExperienceFull, hasExperienceValue } from '../../../shared/formatters/experience';
 
 
 interface WorkerDirectoryModalProps {
@@ -342,7 +343,7 @@ export const WorkerDirectoryModal: React.FC<WorkerDirectoryModalProps> = ({ work
                     color: 'var(--color-text-secondary, #64748b)',
                   }}
                 >
-                  {worker?.category || 'Household Staff'} • {worker?.locality || 'Hyderabad'} • {worker?.experienceYears || 0} Years Experience
+                  {worker?.category || 'Household Staff'} • {worker?.locality || 'Hyderabad'} • {worker && hasExperienceValue(worker) ? `${formatExperienceFull(worker)} Experience` : 'Experience: Not provided'}
                 </p>
               </div>
             </div>
@@ -532,7 +533,7 @@ export const WorkerDirectoryModal: React.FC<WorkerDirectoryModalProps> = ({ work
                         EXPERIENCE
                       </div>
                       <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--color-text-primary, #0f172a)', marginTop: '4px' }}>
-                        {worker.experienceYears || 0} Years
+                        {formatExperienceFull(worker)}
                       </div>
                       <div style={{ fontSize: '11px', color: 'var(--color-text-muted, #94a3b8)', marginTop: '2px' }}>
                         Professional service

@@ -1,6 +1,6 @@
 /* global HTMLElement */
 import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, Link } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AppShell } from '../app/layouts/AppShell';
@@ -180,8 +180,8 @@ describe('Independent Sidebar & Main Content Scrolling Layout Architecture', () 
       expect(navScroll).toHaveTextContent('Customer Management');
       expect(navScroll).toHaveTextContent('Worker Management');
 
-      // Middle items
-      expect(navScroll).toHaveTextContent('Directory');
+      // Middle items (Directory removed)
+      expect(navScroll).not.toHaveTextContent('Directory');
       expect(navScroll).toHaveTextContent('Verification');
       expect(navScroll).toHaveTextContent('Attendance & Daily Logs');
       expect(navScroll).toHaveTextContent('Payments');
@@ -235,6 +235,67 @@ describe('Independent Sidebar & Main Content Scrolling Layout Architecture', () 
       // Viewport scroll must be reset to top
       expect(screen.getByTestId('page-audit')).toBeInTheDocument();
       expect(mainViewport.scrollTop).toBe(0);
+    });
+  });
+
+  describe('5. Sidebar Header & Hamburger Toggle Layout (Expanded & Collapsed)', () => {
+    it('renders consistent header height, logo spacing, and adequately sized toggle icon across expanded and collapsed states', () => {
+      Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1280 });
+      const { container } = renderAppWithRoute('/dashboard');
+      const sidebar = container.querySelector('aside.portal-sidebar') as HTMLElement;
+      const brandHeader = screen.getByTestId('sidebar-brand-header');
+      const toggleBtn = screen.getByTestId('sidebar-toggle-btn');
+
+      const mainColumn = container.querySelector('.app-main-column') as HTMLElement;
+      const topHeader = mainColumn.querySelector('header') as HTMLElement;
+
+      // Expanded state: single SevaNest logo only inside sidebar header, none in main top header
+      expect(screen.getAllByAltText('SevaNest logo')).toHaveLength(1);
+      expect(within(brandHeader).getByAltText('SevaNest logo')).toBeInTheDocument();
+      expect(within(topHeader).queryByAltText('SevaNest logo')).not.toBeInTheDocument();
+      expect(screen.getByTestId('header-profile-button')).toBeInTheDocument();
+
+      expect(sidebar.style.width).toBe('var(--sidebar-width)');
+      expect(brandHeader.style.height).toBe('var(--header-height)');
+      expect(brandHeader.style.gap).toBe('8px');
+      expect(brandHeader.style.padding).toBe('0px 12px');
+      expect(toggleBtn).toHaveClass('sidebar-toggle-btn');
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+      expect(toggleBtn).toHaveAttribute('title', 'Collapse sidebar');
+      const expandedIcon = toggleBtn.querySelector('svg');
+      expect(expandedIcon).toHaveAttribute('width', '18');
+      expect(expandedIcon).toHaveAttribute('height', '18');
+
+      // Collapse sidebar -> Hamburger icon must be larger (20px) and clearly spaced from logo
+      act(() => {
+        toggleBtn.click();
+      });
+
+      expect(screen.getAllByAltText('SevaNest logo')).toHaveLength(1);
+      expect(within(brandHeader).getByAltText('SevaNest logo')).toBeInTheDocument();
+      expect(within(topHeader).queryByAltText('SevaNest logo')).not.toBeInTheDocument();
+
+      expect(sidebar.style.width).toBe('var(--sidebar-collapsed-width)');
+      expect(brandHeader.style.height).toBe('var(--header-height)');
+      expect(brandHeader.style.gap).toBe('8px');
+      expect(brandHeader.style.padding).toBe('0px 8px');
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+      expect(toggleBtn).toHaveAttribute('title', 'Expand sidebar');
+
+      const collapsedIcon = toggleBtn.querySelector('svg');
+      expect(collapsedIcon).toHaveAttribute('width', '20');
+      expect(collapsedIcon).toHaveAttribute('height', '20');
+
+      const logoBtn = within(brandHeader).getByRole('button', { name: 'Go to Dashboard' });
+      expect(logoBtn.style.width).toBe('28px');
+      expect(logoBtn.style.flexShrink).toBe('0');
+
+      // Re-expand sidebar -> returns cleanly to expanded state
+      act(() => {
+        toggleBtn.click();
+      });
+      expect(sidebar.style.width).toBe('var(--sidebar-width)');
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
     });
   });
 });

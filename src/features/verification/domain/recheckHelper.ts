@@ -60,3 +60,44 @@ export function formatCheckTypeLabel(checkType?: VerificationCheckType | string)
   return getDocumentTypeDisplayName(checkType);
 }
 
+/**
+ * Validates human-readable Re-verification Reason input.
+ * Rejects blank, symbol-only, numeric-only, and obvious repeated-number / numeric-spam text
+ * while accepting normal explanations containing letters, spaces, punctuation, and contextual numbers.
+ */
+export function validateReVerificationReason(rawReason: string): string | null {
+  const trimmed = rawReason.trim();
+  if (!trimmed) {
+    return 'Re-verification reason is required.';
+  }
+
+  const letterMatches = trimmed.match(/\p{L}/gu) ?? [];
+  if (letterMatches.length === 0) {
+    if (/\d/.test(trimmed)) {
+      return 'Re-verification reason cannot be numeric-only. Please enter a clear explanation using words.';
+    }
+    return 'Please enter a valid re-verification reason using words.';
+  }
+
+  if (letterMatches.length < 3) {
+    return 'Please enter a descriptive re-verification reason with at least 3 letters.';
+  }
+
+  const digitCount = (trimmed.match(/\d/g) ?? []).length;
+  const hasRepeatedDigitSpam =
+    /([1-9])\1{4,}/.test(trimmed) ||
+    /0{7,}/.test(trimmed) ||
+    /(\d{2,3})\1{2,}/.test(trimmed) ||
+    /(\b\d+\b)(?:[\s,;-]+\1){2,}/.test(trimmed);
+
+  if (hasRepeatedDigitSpam) {
+    return 'Re-verification reason appears to contain repeated numbers or numeric spam. Please describe the actual issue.';
+  }
+
+  if (digitCount >= 8 && digitCount >= letterMatches.length * 2) {
+    return 'Re-verification reason contains excessive numbers. Please provide a clear human-readable explanation.';
+  }
+
+  return null;
+}
+

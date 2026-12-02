@@ -55,7 +55,13 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
   const debouncedSearchTerm = useDebounce(searchTerm, 400);
   const lastSyncedSearchRef = useRef<string>(searchTerm);
 
-  const [selectedStatus, setSelectedStatus] = useState<string>(() => searchParams.get('status') || defaultStatus || 'ALL');
+  const normalizeTabStatus = (raw: string | null | undefined): string => {
+    const val = (raw || '').trim();
+    if (val === 'INTERVIEW_TRIAL_SCHEDULED') return 'INTERVIEW_SCHEDULED';
+    return val;
+  };
+
+  const [selectedStatus, setSelectedStatus] = useState<string>(() => normalizeTabStatus(searchParams.get('status')) || defaultStatus || 'ALL');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [selectedLocality, setSelectedLocality] = useState('ALL');
   const [currentPage, setCurrentPage] = useState(1);
@@ -94,7 +100,7 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
   useEffect(() => {
     const statusParam = searchParams.get('status');
     if (statusParam) {
-      setSelectedStatus(statusParam);
+      setSelectedStatus(normalizeTabStatus(statusParam));
     } else if (defaultStatus) {
       setSelectedStatus(defaultStatus);
     }
@@ -438,7 +444,7 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
               minWidth="130px"
             />
 
-            {/* Locality Dropdown (populated from backend service areas + loaded rows) */}
+            {/* Locality Dropdown (populated from backend service areas + loaded rows, normalized deduplication) */}
             <CustomSelect
               value={selectedLocality}
               onChange={(val) => {
@@ -448,12 +454,24 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
               options={[
                 { value: 'ALL', label: 'All Localities' },
                 ...Array.from(
-                  new Set([
-                    ...(areasCatalog.length > 0
-                      ? areasCatalog.map((a) => a.name)
-                      : ['Kondapur', 'Gachibowli', 'Madhapur', 'Hitec City', 'Jubilee Hills', 'Banjara Hills']),
-                    ...(bookingsData?.items || []).map((b) => b.customerLocality).filter(Boolean),
-                  ])
+                  (() => {
+                    const deduped = new Map<string, string>();
+                    const candidates = [
+                      ...(areasCatalog.length > 0
+                        ? areasCatalog.map((a) => a.name)
+                        : ['Kondapur', 'Gachibowli', 'Madhapur', 'HITEC City', 'Jubilee Hills', 'Banjara Hills']),
+                      ...(bookingsData?.items || []).map((b) => b.customerLocality).filter(Boolean),
+                    ];
+                    for (const rawLoc of candidates) {
+                      const trimmed = String(rawLoc).trim();
+                      if (!trimmed) continue;
+                      const key = trimmed.toLowerCase().replace(/\s+/g, ' ').replace(/\bhitech\b/g, 'hitec');
+                      if (!deduped.has(key)) {
+                        deduped.set(key, trimmed);
+                      }
+                    }
+                    return deduped.values();
+                  })()
                 ).map((loc) => ({ value: loc, label: loc })),
               ]}
               ariaLabel="Filter by locality cluster"
@@ -858,8 +876,13 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
                           </button>
                         )}
 
-                        {/* Process Replacement (for REPLACEMENT_REQUESTED state or active replacement case) */}
-                        {canManageReplacement && (booking.status === 'REPLACEMENT_REQUESTED' || booking.replacement) && (
+                        {/* Process Replacement (only when booking and replacement are active, never when CANCELLED/REJECTED/COMPLETED) */}
+                        {canManageReplacement &&
+                          booking.status !== 'CANCELLED' &&
+                          booking.replacement?.status !== 'CANCELLED' &&
+                          booking.replacement?.status !== 'REJECTED' &&
+                          booking.replacement?.status !== 'COMPLETED' &&
+                          (booking.status === 'REPLACEMENT_REQUESTED' || Boolean(booking.replacement)) && (
                           <button
                             onClick={() => {
                               setSelectedBooking(booking);

@@ -449,19 +449,23 @@ export const ConfigurationMastersPage: React.FC = () => {
   // Create Category State & Mutation
   const [isCreateCategoryModalOpen, setIsCreateCategoryModalOpen] = useState(false);
   const [createCategoryDraft, setCreateCategoryDraft] = useState({ code: '', name: '', description: '' });
+  const [createCategoryError, setCreateCategoryError] = useState<string | null>(null);
   const createCategoryMutation = useMutation({
     mutationFn: (dto: { code: string; name: string; description?: string }) =>
       configurationRepository.createCategory!(dto),
+    onMutate: () => {
+      setCreateCategoryError(null);
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['config', 'categories'] });
       setIsCreateCategoryModalOpen(false);
+      setCreateCategoryError(null);
       setCreateCategoryDraft({ code: '', name: '', description: '' });
       setSuccessToast('Service category provisioned successfully.');
       setTimeout(() => setSuccessToast(null), 4000);
     },
     onError: (err: unknown) => {
-      setErrorToast(err instanceof Error ? err.message : 'Failed to create category.');
-      setTimeout(() => setErrorToast(null), 5000);
+      setCreateCategoryError(err instanceof Error ? err.message : 'Failed to create category.');
     },
   });
 
@@ -1505,7 +1509,10 @@ export const ConfigurationMastersPage: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => setIsCreateCategoryModalOpen(true)}
+              onClick={() => {
+                setCreateCategoryError(null);
+                setIsCreateCategoryModalOpen(true);
+              }}
               style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '6px 12px', backgroundColor: 'var(--color-brand-600, #0d9488)', color: '#ffffff', border: 'none', borderRadius: 'var(--radius-md, 6px)', fontSize: 'var(--font-size-xs, 12px)', fontWeight: 600, cursor: 'pointer' }}
             >
               <Plus size={14} /> Add Service Category
@@ -1588,8 +1595,14 @@ export const ConfigurationMastersPage: React.FC = () => {
                   <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)' }}>
                     Min Experience: <strong>{cat.minExperienceMonths} Months</strong>
                   </span>
-                  <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-success-dark)' }}>
-                    ● {cat.status}
+                  <span
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      color: cat.status === 'ARCHIVED' ? 'var(--color-text-muted)' : 'var(--color-success-dark)',
+                    }}
+                  >
+                    ● {cat.status === 'ARCHIVED' ? 'ARCHIVED (Disabled)' : cat.status}
                   </span>
                 </div>
               </div>
@@ -3831,54 +3844,81 @@ export const ConfigurationMastersPage: React.FC = () => {
             <div
               style={{
                 display: 'flex',
-                justifyContent: 'flex-end',
+                justifyContent: 'space-between',
                 alignItems: 'center',
                 gap: '8px',
                 padding: '12px 20px',
                 borderTop: '1px solid var(--color-border)',
                 backgroundColor: 'var(--color-bg-subtle, #f8fafc)',
+                flexWrap: 'wrap',
               }}
             >
-              <button
-                type="button"
-                onClick={() => setIsCategoryModalOpen(false)}
-                disabled={saveCategoryMutation.isPending}
-                style={{
-                  padding: '7px 14px',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--color-border)',
-                  backgroundColor: 'var(--color-surface)',
-                  fontSize: 'var(--font-size-xs, 12px)',
-                  fontWeight: 600,
-                  color: 'var(--color-text-secondary)',
-                  cursor: 'pointer',
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={saveCategoryMutation.isPending}
-                onClick={() => {
-                  if (categoryDraft) {
+              {categoryDraft && (
+                <button
+                  type="button"
+                  data-testid="toggle-category-status-btn"
+                  disabled={saveCategoryMutation.isPending}
+                  onClick={() => {
+                    const nextStatus = categoryDraft.status === 'ARCHIVED' ? 'ACTIVE' : 'ARCHIVED';
+                    setCategoryDraft({ ...categoryDraft, status: nextStatus });
                     setIsCategoryPublishOpen(true);
-                  }
-                }}
-                style={{
-                  padding: '7px 16px',
-                  borderRadius: 'var(--radius-md)',
-                  backgroundColor: 'var(--color-brand-600)',
-                  color: '#ffffff',
-                  fontSize: 'var(--font-size-xs, 12px)',
-                  fontWeight: 600,
-                  border: 'none',
-                  cursor: saveCategoryMutation.isPending ? 'not-allowed' : 'pointer',
-                  opacity: saveCategoryMutation.isPending ? 0.7 : 1,
-                  boxShadow: 'var(--shadow-sm)',
-                }}
-              >
-                {saveCategoryMutation.isPending ? 'Saving...' : 'Save Category Draft'}
-              </button>
+                  }}
+                  style={{
+                    padding: '7px 14px',
+                    borderRadius: 'var(--radius-md)',
+                    border: categoryDraft.status === 'ARCHIVED' ? '1px solid var(--color-success-border)' : '1px solid var(--color-danger-border)',
+                    backgroundColor: categoryDraft.status === 'ARCHIVED' ? 'var(--color-success-bg)' : 'var(--color-danger-bg)',
+                    color: categoryDraft.status === 'ARCHIVED' ? 'var(--color-success-dark)' : 'var(--color-danger-dark)',
+                    fontSize: 'var(--font-size-xs, 12px)',
+                    fontWeight: 600,
+                    cursor: saveCategoryMutation.isPending ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  {categoryDraft.status === 'ARCHIVED' ? 'Reactivate Category' : 'Archive / Deactivate'}
+                </button>
+              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginLeft: 'auto' }}>
+                <button
+                  type="button"
+                  onClick={() => setIsCategoryModalOpen(false)}
+                  disabled={saveCategoryMutation.isPending}
+                  style={{
+                    padding: '7px 14px',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1px solid var(--color-border)',
+                    backgroundColor: 'var(--color-surface)',
+                    fontSize: 'var(--font-size-xs, 12px)',
+                    fontWeight: 600,
+                    color: 'var(--color-text-secondary)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={saveCategoryMutation.isPending}
+                  onClick={() => {
+                    if (categoryDraft) {
+                      setIsCategoryPublishOpen(true);
+                    }
+                  }}
+                  style={{
+                    padding: '7px 16px',
+                    borderRadius: 'var(--radius-md)',
+                    backgroundColor: 'var(--color-brand-600)',
+                    color: '#ffffff',
+                    fontSize: 'var(--font-size-xs, 12px)',
+                    fontWeight: 600,
+                    border: 'none',
+                    cursor: saveCategoryMutation.isPending ? 'not-allowed' : 'pointer',
+                    opacity: saveCategoryMutation.isPending ? 0.7 : 1,
+                    boxShadow: 'var(--shadow-sm)',
+                  }}
+                >
+                  {saveCategoryMutation.isPending ? 'Saving...' : 'Save Category Draft'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -5043,12 +5083,37 @@ export const ConfigurationMastersPage: React.FC = () => {
                 type="button"
                 aria-label="Close modal"
                 title="Close modal"
-                onClick={() => setIsCreateCategoryModalOpen(false)}
+                onClick={() => {
+                  setCreateCategoryError(null);
+                  setIsCreateCategoryModalOpen(false);
+                }}
                 className="modal-close-btn"
               >
                 <X size={18} />
               </button>
             </div>
+
+            {createCategoryError && (
+              <div
+                role="alert"
+                data-testid="create-category-error"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 'var(--space-2)',
+                  backgroundColor: 'var(--color-danger-bg)',
+                  border: '1px solid var(--color-danger-border)',
+                  color: 'var(--color-danger-dark)',
+                  padding: 'var(--space-3)',
+                  borderRadius: 'var(--radius-md)',
+                  fontSize: 'var(--font-size-xs)',
+                  fontWeight: 600,
+                }}
+              >
+                <AlertCircle size={15} style={{ flexShrink: 0 }} />
+                <span>{createCategoryError}</span>
+              </div>
+            )}
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
               <label style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600 }}>Category Machine Code (e.g. COOK, CHEF)</label>
@@ -5056,7 +5121,10 @@ export const ConfigurationMastersPage: React.FC = () => {
                 type="text"
                 placeholder="COOK"
                 value={createCategoryDraft.code}
-                onChange={(e) => setCreateCategoryDraft({ ...createCategoryDraft, code: e.target.value.toUpperCase() })}
+                onChange={(e) => {
+                  setCreateCategoryError(null);
+                  setCreateCategoryDraft({ ...createCategoryDraft, code: e.target.value.toUpperCase() });
+                }}
                 style={{ padding: '8px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', fontSize: 'var(--font-size-sm)' }}
               />
             </div>
@@ -5067,7 +5135,10 @@ export const ConfigurationMastersPage: React.FC = () => {
                 type="text"
                 placeholder="Cook & Chef"
                 value={createCategoryDraft.name}
-                onChange={(e) => setCreateCategoryDraft({ ...createCategoryDraft, name: e.target.value })}
+                onChange={(e) => {
+                  setCreateCategoryError(null);
+                  setCreateCategoryDraft({ ...createCategoryDraft, name: e.target.value });
+                }}
                 style={{ padding: '8px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', fontSize: 'var(--font-size-sm)' }}
               />
             </div>
@@ -5078,7 +5149,10 @@ export const ConfigurationMastersPage: React.FC = () => {
                 type="text"
                 placeholder="Professional meal prep and home chef services"
                 value={createCategoryDraft.description}
-                onChange={(e) => setCreateCategoryDraft({ ...createCategoryDraft, description: e.target.value })}
+                onChange={(e) => {
+                  setCreateCategoryError(null);
+                  setCreateCategoryDraft({ ...createCategoryDraft, description: e.target.value });
+                }}
                 style={{ padding: '8px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', fontSize: 'var(--font-size-sm)' }}
               />
             </div>
@@ -5086,7 +5160,10 @@ export const ConfigurationMastersPage: React.FC = () => {
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-2)', marginTop: 'var(--space-3)' }}>
               <button
                 type="button"
-                onClick={() => setIsCreateCategoryModalOpen(false)}
+                onClick={() => {
+                  setCreateCategoryError(null);
+                  setIsCreateCategoryModalOpen(false);
+                }}
                 style={{ padding: '8px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', backgroundColor: 'transparent', fontSize: 'var(--font-size-xs)', cursor: 'pointer' }}
               >
                 Cancel

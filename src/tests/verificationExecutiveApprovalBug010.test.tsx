@@ -3,10 +3,14 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { WorkerVerificationReviewModal } from '../features/verification/presentation/WorkerVerificationReviewModal';
-import { verificationRepository } from '../features/verification/data/verificationRepository';
+import {
+  verificationRepository,
+  VerificationRepositoryImpl,
+} from '../features/verification/data/verificationRepository';
+import { httpClient } from '../core/api/httpClient';
 import { useAuthStore } from '../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../core/rbac/permissions';
-import { getDefaultPermissionsForRole } from '../features/auth/data/authRepository';
+import { getDefaultPermissionsForRole, mapBackendUserToAdminUser } from '../features/auth/data/authRepository';
 import { VerificationDossier } from '../features/verification/domain/types';
 
 function renderModal(props: {
@@ -110,24 +114,23 @@ describe('BUG 010 — Verification Executive Final Approval Authorization & RBAC
     vi.clearAllMocks();
   });
 
-  it('1. Blocks final approval and renders permission callout when user lacks verification.signoff (Verification Executive)', async () => {
+  it('1. Blocks final approval and renders permission callout when user lacks verification.signoff (Operations Admin)', async () => {
     useAuthStore.setState({
       user: {
-        id: 'exec-01',
-        name: 'Verification Executive',
-        email: 'verification.executive@sevanest.example.com',
-        role: 'VERIFICATION_EXECUTIVE',
-        // Authoritative backend-issued permissions for Verification Executive
+        id: 'ops-admin-01',
+        name: 'Operations Manager',
+        email: 'operations.manager@sevanest.example.com',
+        role: 'OPERATIONS_ADMIN',
+        // Authoritative backend-issued permissions for Operations Admin (no verification.signoff)
         permissions: [
           'alert.view',
           PERMISSIONS.WORKER_VIEW,
-          PERMISSIONS.VERIFICATION_REVIEW,
-          PERMISSIONS.VERIFICATION_DECIDE,
-          PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
+          PERMISSIONS.WORKER_MANAGE,
+          PERMISSIONS.WORKER_ACTIVATE,
         ],
       },
       isAuthenticated: true,
-      accessToken: 'exec-token',
+      accessToken: 'ops-token',
     });
 
     const dossier = createMockFullyApprovedDossier();
@@ -141,11 +144,12 @@ describe('BUG 010 — Verification Executive Final Approval Authorization & RBAC
 
     expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
 
-    // Verify permission restriction callout is rendered citing verification.signoff
+    // Verify permission restriction callout is rendered citing verification.signoff and authorized roles
     expect(
       screen.getByText(/Permission Restricted: You do not have the required permission/i)
     ).toBeInTheDocument();
-    expect(screen.getByText(/verification\.signoff/i)).toBeInTheDocument();
+    expect(screen.getByText(/Only Verification Executive and Super Admin accounts/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/verification\.signoff/i).length).toBeGreaterThanOrEqual(1);
 
     // Verify Approve Verification Worker button is disabled
     const approveBtn = screen.getByRole('button', { name: /Approve Verification Worker/i });
@@ -153,24 +157,24 @@ describe('BUG 010 — Verification Executive Final Approval Authorization & RBAC
     expect(approveBtn).toHaveAttribute('title', 'Missing permission to approve worker');
   });
 
-  it('2. Authorizes final approval when user has verification.signoff permission', async () => {
+  it('2. Authorizes final approval when Verification Executive has server-issued verification.signoff permission', async () => {
     useAuthStore.setState({
       user: {
-        id: 'ops-admin-01',
-        name: 'Operations Manager',
-        email: 'operations.manager@sevanest.example.com',
-        role: 'OPERATIONS_ADMIN',
+        id: 'exec-01',
+        name: 'Verification Executive',
+        email: 'verification.executive@sevanest.example.com',
+        role: 'VERIFICATION_EXECUTIVE',
         permissions: [
           'alert.view',
           PERMISSIONS.WORKER_VIEW,
           PERMISSIONS.VERIFICATION_REVIEW,
           PERMISSIONS.VERIFICATION_DECIDE,
+          PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
           PERMISSIONS.VERIFICATION_SIGNOFF,
-          PERMISSIONS.WORKER_ACTIVATE,
         ],
       },
       isAuthenticated: true,
-      accessToken: 'ops-token',
+      accessToken: 'exec-token',
     });
 
     const dossier = createMockFullyApprovedDossier();
@@ -368,20 +372,26 @@ describe('BUG 010 — Verification Executive Final Approval Authorization & RBAC
     window.removeEventListener('sevanest:toast', toastListener);
   });
 
-  it('7. Session permission restoration derives baseline permissions by role', () => {
-    // Verification Executive defaults do NOT grant verification.signoff
+  it('7. Session permission restoration derives baseline permissions restricting verification.signoff to VERIFICATION_EXECUTIVE and SUPER_ADMIN', () => {
+    // Verification Executive defaults grant verification.signoff WITHOUT worker.activate
     const vePermissions = getDefaultPermissionsForRole('VERIFICATION_EXECUTIVE');
     expect(vePermissions).toContain(PERMISSIONS.VERIFICATION_DECIDE);
     expect(vePermissions).toContain(PERMISSIONS.VERIFICATION_REVIEW);
-    expect(vePermissions).not.toContain(PERMISSIONS.VERIFICATION_SIGNOFF);
+    expect(vePermissions).toContain(PERMISSIONS.VERIFICATION_SIGNOFF);
+    expect(vePermissions).not.toContain(PERMISSIONS.WORKER_ACTIVATE);
 
-    // Operations Admin and Verification Supervisor defaults include verification.signoff
+    // Operations Admin retains worker.activate but NOT verification.signoff
     const opsPermissions = getDefaultPermissionsForRole('OPERATIONS_ADMIN');
-    expect(opsPermissions).toContain(PERMISSIONS.VERIFICATION_SIGNOFF);
+    expect(opsPermissions).not.toContain(PERMISSIONS.VERIFICATION_SIGNOFF);
     expect(opsPermissions).toContain(PERMISSIONS.WORKER_ACTIVATE);
 
-    const supervPermissions = getDefaultPermissionsForRole('VERIFICATION_SUPERVISOR');
-    expect(supervPermissions).toContain(PERMISSIONS.VERIFICATION_SIGNOFF);
+    // Support Executive has neither verification.signoff nor worker.activate
+    const supPermissions = getDefaultPermissionsForRole('SUPPORT_EXECUTIVE');
+    expect(supPermissions).not.toContain(PERMISSIONS.VERIFICATION_SIGNOFF);
+    expect(supPermissions).not.toContain(PERMISSIONS.WORKER_ACTIVATE);
+
+    // Super Admin wildcard grants full access
+    expect(getDefaultPermissionsForRole('SUPER_ADMIN')).toContain('*');
   });
 
   it('8. RBAC helper hasPermission does NOT conflate verification.decide with verification.signoff', () => {
@@ -394,5 +404,221 @@ describe('BUG 010 — Verification Executive Final Approval Authorization & RBAC
     // With verification.signoff
     const opsPermissions = [...vePermissions, 'verification.signoff'];
     expect(hasPermission(opsPermissions, PERMISSIONS.VERIFICATION_SIGNOFF)).toBe(true);
+  });
+
+  it('9. Preserves server-issued verification.signoff for VERIFICATION_EXECUTIVE without fabricating activation when backend signs off without activating', async () => {
+    const mappedExec = mapBackendUserToAdminUser({
+      id: 'exec-signoff-01',
+      name: 'Verification Executive',
+      email: 'verification.executive@sevanest.example.com',
+      roles: ['VERIFICATION_EXECUTIVE'],
+      permissions: [
+        'alert.view',
+        PERMISSIONS.WORKER_VIEW,
+        PERMISSIONS.VERIFICATION_REVIEW,
+        PERMISSIONS.VERIFICATION_DECIDE,
+        PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
+        PERMISSIONS.VERIFICATION_SIGNOFF,
+      ],
+    });
+    expect(mappedExec.role).toBe('VERIFICATION_EXECUTIVE');
+    expect(mappedExec.permissions).toContain(PERMISSIONS.VERIFICATION_SIGNOFF);
+
+    useAuthStore.setState({
+      user: mappedExec,
+      isAuthenticated: true,
+      accessToken: 'exec-signoff-token',
+    });
+
+    const dossier = createMockFullyApprovedDossier();
+    vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(dossier);
+    const approveSpy = vi.spyOn(verificationRepository, 'approveApplicationAndOnboardWorker').mockResolvedValue({
+      success: true,
+      workerId: dossier.workerId,
+      status: 'VERIFIED',
+      activated: false,
+      signedOff: true,
+      message: 'Verification signed off successfully, but worker activation could not be completed.',
+      activationError: 'HTTP 403 Forbidden: Missing worker.activate permission',
+    });
+
+    const user = userEvent.setup();
+    renderModal({ dossierId: dossier.workerId, initialDossier: dossier });
+
+    await user.click(await screen.findByTestId('step-bubble-5'));
+    expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Permission Restricted: You do not have the required permission/i)
+    ).not.toBeInTheDocument();
+
+    const approveBtn = screen.getByRole('button', { name: /Approve Verification Worker/i });
+    expect(approveBtn).toBeEnabled();
+    await user.click(approveBtn);
+
+    await user.click(await screen.findByRole('button', { name: /Confirm Final Approval/i }));
+    await waitFor(() => {
+      expect(approveSpy).toHaveBeenCalledWith(dossier.workerId, expect.any(String));
+    });
+
+    // Activation must NOT be fabricated when data.activated === false
+    expect(await screen.findByText('ACTIVATION_PENDING')).toBeInTheDocument();
+    expect(screen.queryByText(/^ACTIVE$/)).not.toBeInTheDocument();
+  });
+
+  it('10. Blocks VERIFICATION_EXECUTIVE with verification.signoff when KYC checks are incomplete or rejected', async () => {
+    useAuthStore.setState({
+      user: mapBackendUserToAdminUser({
+        id: 'exec-signoff-02',
+        email: 'verification.executive@sevanest.example.com',
+        roles: ['VERIFICATION_EXECUTIVE'],
+        permissions: [
+          'alert.view',
+          PERMISSIONS.WORKER_VIEW,
+          PERMISSIONS.VERIFICATION_REVIEW,
+          PERMISSIONS.VERIFICATION_DECIDE,
+          PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
+          PERMISSIONS.VERIFICATION_SIGNOFF,
+        ],
+      }),
+      isAuthenticated: true,
+      accessToken: 'exec-signoff-token',
+    });
+
+    const incompleteDossier = createMockFullyApprovedDossier();
+    incompleteDossier.checks.IDENTITY.status = 'SUBMITTED';
+    vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(incompleteDossier);
+
+    const user = userEvent.setup();
+    const { unmount } = renderModal({ dossierId: incompleteDossier.workerId, initialDossier: incompleteDossier });
+
+    await user.click(await screen.findByTestId('step-bubble-3'));
+    expect(screen.getByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
+
+    // Step 3 Next is blocked when mandatory checks are incomplete
+    const nextBtn = screen.getByRole('button', { name: /^Next$/i });
+    expect(nextBtn).toBeDisabled();
+
+    // Step 5 cannot be reached while KYC checks are incomplete
+    await user.click(screen.getByTestId('step-bubble-5'));
+    expect(screen.queryByText(/Step 5 — Final Approval/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Approve Verification Worker/i })).not.toBeInTheDocument();
+    unmount();
+
+    // Also verify rejected check blocks final approval even with verification.signoff
+    const rejectedDossier = createMockFullyApprovedDossier();
+    rejectedDossier.checks.IDENTITY.status = 'REJECTED';
+    rejectedDossier.checks.IDENTITY.rejectionCode = 'BLURRY_IMAGE';
+    vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(rejectedDossier);
+
+    renderModal({ dossierId: rejectedDossier.workerId, initialDossier: rejectedDossier });
+    await user.click(await screen.findByTestId('step-bubble-5'));
+    expect(await screen.findByText(/Prerequisites Incomplete — Candidate Correction Required/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Approve Verification Worker/i })).toBeDisabled();
+  });
+
+  it('11. Blocks SUPPORT_EXECUTIVE from executing final sign-off', async () => {
+    useAuthStore.setState({
+      user: {
+        id: 'sup-exec-01',
+        name: 'Support Executive',
+        email: 'support.executive@sevanest.example.com',
+        role: 'SUPPORT_EXECUTIVE',
+        permissions: getDefaultPermissionsForRole('SUPPORT_EXECUTIVE'),
+      },
+      isAuthenticated: true,
+      accessToken: 'sup-token',
+    });
+
+    const dossier = createMockFullyApprovedDossier();
+    vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(dossier);
+
+    const user = userEvent.setup();
+    renderModal({ dossierId: dossier.workerId, initialDossier: dossier });
+
+    await user.click(await screen.findByTestId('step-bubble-5'));
+    expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Permission Restricted: You do not have the required permission/i)
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Approve Verification Worker/i })).toBeDisabled();
+  });
+
+  it('12. Authorizes SUPER_ADMIN for final approval and ensures RealVerificationRepository calls sign-off without /activate when caller lacks worker.activate', async () => {
+    // Part A: SUPER_ADMIN can open Step 5 and execute full approval + activation
+    useAuthStore.setState({
+      user: mapBackendUserToAdminUser({
+        id: 'super-01',
+        name: 'Super Admin',
+        email: 'sevanest@admin.in',
+        roles: ['SUPER_ADMIN'],
+        permissions: ['verification.review', 'verification.decide', 'verification.signoff', 'worker.activate'],
+      }),
+      isAuthenticated: true,
+      accessToken: 'super-token',
+    });
+
+    const dossier = createMockFullyApprovedDossier();
+    vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(dossier);
+
+    const postSpy = vi.spyOn(httpClient, 'post').mockImplementation(async (url: string) => {
+      if (url.endsWith('/verification/sign-off')) {
+        return { data: { workerId: dossier.workerId, level: 'VERIFIED', signedOffAt: '2026-12-01T16:00:00Z' } };
+      }
+      if (url.endsWith('/activate')) {
+        return { data: { workerId: dossier.workerId, status: 'ACTIVE', activatedAt: '2026-12-01T16:00:01Z' } };
+      }
+      return { data: {} };
+    });
+
+    const realRepo = new VerificationRepositoryImpl();
+    const superResult = await realRepo.approveApplicationAndOnboardWorker(dossier.workerId, 'Super Admin sign-off');
+    expect(superResult.signedOff).toBe(true);
+    expect(superResult.activated).toBe(true);
+    expect(superResult.status).toBe('ACTIVE');
+    expect(postSpy).toHaveBeenCalledWith(`/admin/workers/${dossier.workerId}/verification/sign-off`, {
+      remarks: 'Super Admin sign-off',
+    });
+    expect(postSpy).toHaveBeenCalledWith(`/admin/workers/${dossier.workerId}/activate`, {});
+
+    postSpy.mockClear();
+
+    // Part B: VERIFICATION_EXECUTIVE with verification.signoff and NO worker.activate calls /sign-off ONLY (never /activate)
+    useAuthStore.setState({
+      user: mapBackendUserToAdminUser({
+        id: 'exec-01',
+        email: 'verification.executive@sevanest.example.com',
+        roles: ['VERIFICATION_EXECUTIVE'],
+        permissions: ['worker.view', 'verification.review', 'verification.decide', 'verification.document.view', 'verification.signoff'],
+      }),
+      isAuthenticated: true,
+      accessToken: 'exec-token',
+    });
+
+    const execResult = await realRepo.approveApplicationAndOnboardWorker(dossier.workerId, 'VE sign-off');
+    expect(execResult.signedOff).toBe(true);
+    expect(execResult.activated).toBe(false);
+    expect(execResult.status).toBe('VERIFIED');
+    expect(postSpy).toHaveBeenCalledTimes(1);
+    expect(postSpy).toHaveBeenCalledWith(`/admin/workers/${dossier.workerId}/verification/sign-off`, {
+      remarks: 'VE sign-off',
+    });
+    expect(postSpy).not.toHaveBeenCalledWith(`/admin/workers/${dossier.workerId}/activate`, {});
+
+    // Verify SUPER_ADMIN Step 5 button is enabled in modal
+    const user = userEvent.setup();
+    useAuthStore.setState({
+      user: mapBackendUserToAdminUser({
+        id: 'super-01',
+        name: 'Super Admin',
+        email: 'sevanest@admin.in',
+        roles: ['SUPER_ADMIN'],
+        permissions: ['*'],
+      }),
+      isAuthenticated: true,
+      accessToken: 'super-token',
+    });
+    renderModal({ dossierId: dossier.workerId, initialDossier: dossier });
+    await user.click(await screen.findByTestId('step-bubble-5'));
+    expect(await screen.findByRole('button', { name: /Approve Verification Worker/i })).toBeEnabled();
   });
 });

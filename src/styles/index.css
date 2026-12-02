@@ -85,7 +85,7 @@
 
   /* Layout Dimensions */
   --sidebar-width: 216px;
-  --sidebar-collapsed-width: 58px;
+  --sidebar-collapsed-width: 90px;
   --header-height: 64px;
 
   /* 2. Official Typography Scale (Font: Inter) */
@@ -711,6 +711,37 @@ aside.portal-sidebar {
   z-index: 40;
 }
 
+/* Desktop Sidebar Collapse/Expand Toggle Button */
+.sidebar-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 6px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg-surface);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.sidebar-toggle-btn:hover {
+  background-color: var(--color-bg-subtle);
+  border-color: var(--color-border-muted);
+  color: var(--color-text-primary);
+}
+
+.sidebar-toggle-btn:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
 /* Dedicated Independent Sidebar Navigation Scroll Container */
 .sidebar-nav-scroll {
   flex: 1;
@@ -1176,10 +1207,6 @@ html:has(body.modal-scroll-locked) {
   display: none;
 }
 
-.mobile-header-brand {
-  display: none;
-}
-
 .mobile-sidebar-backdrop {
   display: none;
 }
@@ -1203,13 +1230,6 @@ html:has(body.modal-scroll-locked) {
 
   .mobile-hamburger-btn:hover {
     background-color: var(--color-bg-subtle);
-  }
-
-  .mobile-header-brand {
-    display: flex !important;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
   }
 
   .mobile-sidebar-backdrop {

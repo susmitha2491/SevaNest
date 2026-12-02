@@ -12,6 +12,7 @@ const envSchema = z.object({
     z.boolean()
   ).default(isTestEnv),
   VITE_API_TIMEOUT_MS: z.coerce.number().default(45000),
+  VITE_NOTIFICATION_POLL_INTERVAL_MS: z.coerce.number().int().min(3000).max(300000).default(10000),
   VITE_ENABLE_TELEMETRY: z.coerce.boolean().default(false),
   VITE_ENABLE_QUICK_LOGIN: z.preprocess((val) => {
     if (val === undefined || val === '') return true;
@@ -34,6 +35,7 @@ export const env: AppEnv = parsedEnv.success
       VITE_APP_ENV: isDev ? 'development' : 'production',
       VITE_USE_MOCK_AUTH: isTestEnv,
       VITE_API_TIMEOUT_MS: 45000,
+      VITE_NOTIFICATION_POLL_INTERVAL_MS: 10000,
       VITE_ENABLE_TELEMETRY: false,
       VITE_ENABLE_QUICK_LOGIN: true,
     };

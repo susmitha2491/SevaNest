@@ -1,3 +1,5 @@
+import type { WorkerAvailabilitySchedule } from '../../workers/domain/types';
+
 export type VerificationCheckType =
   | 'IDENTITY'
   | 'ADDRESS'
@@ -134,12 +136,14 @@ export interface VerificationCheckEvent {
   action?: string;
   checkType?: string;
   fromStatus?: string | null;
-  toStatus: string;
+  toStatus?: string;
   rejectionCode?: string | null;
-  actorUserId: string;
+  actorUserId?: string;
   actorName?: string;
   remarks?: string | null;
-  createdAt: string;
+  createdAt?: string;
+  eventCode?: string;
+  params?: string[];
 }
 
 export interface VerificationCheck {
@@ -152,6 +156,7 @@ export interface VerificationCheck {
   evaluationMethod: 'DOCUMENT_INSPECTION' | 'TELEPHONIC_VETTING' | 'CERTIFICATE_TRACKING';
   documentMetadata?: VerificationDocumentMetadata;
   documents?: VerificationDocumentMetadata[];
+  previousDocuments?: VerificationDocumentMetadata[];
   contactDetails?: VerificationContactDetails;
   mockDocumentUrl?: string;
   rejectionCategory?: RejectionReasonCategory;
@@ -160,6 +165,7 @@ export interface VerificationCheck {
   terminal?: boolean;
   rejectionRemarks?: string;
   verifiedAt?: string;
+  decidedAt?: string;
   verifiedBy?: string;
   recheckDueDate?: string;
   notes?: string[];
@@ -178,13 +184,16 @@ export interface VerificationDossier {
   workerName: string;
   hasProfilePhoto?: boolean;
   photoUrl?: string;
-  photo?: { url: string; expiresAt?: string } | string;
+  photo?: { url?: string; largeUrl?: string; expiresAt?: string; cacheKey?: string } | string;
   category: string;
   locality: string;
-  experienceYears: number;
+  experienceYears?: number;
+  experienceMonths?: number | null;
   phoneMasked: string;
   phone?: string;
   email?: string;
+  dateOfBirth?: string | null;
+  gender?: string | null;
   submissionTime: string;
   applicationSubmittedAt?: string;
   status: 'PENDING_REVIEW' | 'IN_REVIEW' | 'APPROVED' | 'REJECTED' | 'RECHECK_DUE' | 'ACTION_REQUIRED';
@@ -205,8 +214,10 @@ export interface VerificationDossier {
     locality?: string;
   };
   languages?: string[];
+  categories?: string[];
   skills?: string[];
   availability?: string;
+  availabilitySchedule?: WorkerAvailabilitySchedule | null;
   expectedSalary?: number | string;
   emergencyContact?: {
     name?: string;
@@ -312,6 +323,7 @@ export interface AdminWorkerVerificationResponse {
 }
 
 export interface IVerificationRepository {
+  readonly supportsReopenRejectedCheck?: boolean;
   getVerificationQueue(filter?: VerificationFilterCriteria): Promise<PaginatedVerificationQueue>;
   getDossierById(workerId: string): Promise<VerificationDossier | null>;
   claimDossier(workerId: string, checkId?: string): Promise<void>;
