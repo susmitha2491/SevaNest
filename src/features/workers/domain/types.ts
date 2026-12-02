@@ -55,7 +55,8 @@ export interface Worker {
   name: string;
   category: string;
   categories?: string[];
-  experienceYears: number;
+  experienceYears?: number;
+  experienceMonths?: number | null;
   ratingAverage: number;
   totalReviews: number;
   locality: string;

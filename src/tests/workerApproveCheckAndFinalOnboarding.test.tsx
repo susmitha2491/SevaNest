@@ -46,7 +46,7 @@ const mockWorkerBase = {
   languages: ['Hindi', 'Telugu'],
   bio: 'Experienced cook',
   isFullyVerified: false,
-  status: 'SUSPENDED' as const,
+  status: 'UNDER_REVIEW' as const,
   onboardingStatus: 'IN_REVIEW' as const,
   documents: [
     {
@@ -675,9 +675,11 @@ describe('Worker Approve Check Behavior and Final Worker Onboarding', () => {
         isAuthenticated: true,
       });
 
-      // Signed off worker
+      // Signed off worker (active account status, verified and awaiting platform activation)
       const signedOffWorker = {
         ...mockWorkerBase,
+        status: 'VERIFIED' as const,
+        accountStatus: 'ACTIVE' as const,
         isFullyVerified: true,
         applicationStatus: 'VERIFIED' as const,
         signedOffAt: '2026-10-27T08:00:00Z',
@@ -718,8 +720,10 @@ describe('Worker Approve Check Behavior and Final Worker Onboarding', () => {
 
       const nextBtn = await screen.findByRole('button', { name: /Next: Verify KYC/i });
       await user.click(nextBtn);
-      const nextFinalBtn = await screen.findByRole('button', { name: /Next: Final Worker Approval|Next: Final Approval/i });
-      await user.click(nextFinalBtn);
+      // After final sign-off is complete, Next: Final Approval is disabled and Next: Platform Activation advances to Stage 3
+      expect(await screen.findByTestId('next-final-approval-btn')).toBeDisabled();
+      const nextActivateBtn = await screen.findByRole('button', { name: /Next: Platform Activation/i });
+      await user.click(nextActivateBtn);
 
       // Activation button should be enabled because worker is signed off and user has worker.activate
       const activateBtn = screen.getByRole('button', { name: /Activate Worker on Platform/i });
@@ -790,11 +794,12 @@ describe('Worker Approve Check Behavior and Final Worker Onboarding', () => {
       expect(await screen.findByText(/App: ACTIVE/i)).toBeInTheDocument();
       expect(screen.getByText(/Matching: ELIGIBLE/i)).toBeInTheDocument();
 
-      // Navigate to Step 4: Final Worker Approval
+      // Navigate to Step 4: Final Worker Approval via Stage 3 tab (worker is already signed off & active)
       const nextBtn = await screen.findByRole('button', { name: /Next: Verify KYC/i });
       await user.click(nextBtn);
-      const nextFinalBtn = await screen.findByRole('button', { name: /Next: Final Worker Approval|Next: Final Approval/i });
-      await user.click(nextFinalBtn);
+      expect(await screen.findByTestId('next-final-approval-btn')).toBeDisabled();
+      const stage3Tab = screen.getByRole('tab', { name: /3\. Final Worker Approval/i });
+      await user.click(stage3Tab);
       expect(screen.getByText(/ACTIVE & ONBOARDED/i)).toBeInTheDocument();
       expect(screen.getByText(/Eligible for Customer Matching & Allocation/i)).toBeInTheDocument();
     });

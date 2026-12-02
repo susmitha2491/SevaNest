@@ -672,6 +672,16 @@ export class RealSupportRepository implements ISupportRepository {
       const items = Array.isArray(payload.data) ? payload.data : [];
       let mapped = items.map((item) => mapBackendSupportTicketToDomain(item));
 
+      if (filter?.status === 'CREATED' || filter?.status === 'UNASSIGNED') {
+        mapped = mapped.filter(
+          (t) =>
+            !t.assignedToStaffId &&
+            !t.assignedToStaffName &&
+            t.status !== 'CLOSED' &&
+            t.status !== 'RESOLVED'
+        );
+      }
+
       if (filter?.searchTerm) {
         const q = filter.searchTerm.toLowerCase();
         mapped = mapped.filter(
@@ -728,7 +738,10 @@ export class RealSupportRepository implements ISupportRepository {
       ).length;
 
       const escalatedCount = allRawTickets.filter(
-        (t) => t.status === 'ESCALATED' || t.status === 'REPLACEMENT_INITIATED' || Boolean(t.escalatedAt)
+        (t) =>
+          t.status === 'ESCALATED' ||
+          t.status === 'REPLACEMENT_INITIATED' ||
+          (Boolean(t.escalatedAt) && t.status !== 'CLOSED' && t.status !== 'RESOLVED')
       ).length;
 
       const resolvedTodayCount = allRawTickets.filter(

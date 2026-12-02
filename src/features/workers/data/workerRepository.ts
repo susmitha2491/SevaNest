@@ -17,14 +17,15 @@ import {
 } from '../domain/types';
 import { httpClient } from '../../../core/api/httpClient';
 import { findRecordInPaginatedList } from '../../../core/api/entityResolution';
-import { formatPhoneNumber, getWorkerPhone, setWorkerPhone, setWorkerName, getWorkerLocality, setWorkerLocality, extractSearchMobileDigits, extractCanonicalMobileDigits, matchesPhoneDigits, fetchWorkerUnmaskedPhone, preloadWorkerPhones } from '../../../core/utils/phoneDirectory';
+import { formatPhoneNumber, getWorkerPhone, setWorkerPhone, setWorkerName, getWorkerLocality, setWorkerLocality, getWorkerExperience, setWorkerExperience, hasWorkerExperience, extractSearchMobileDigits, extractCanonicalMobileDigits, matchesPhoneDigits, fetchWorkerUnmaskedPhone, preloadWorkerPhones } from '../../../core/utils/phoneDirectory';
+import { extractWorkerExperience } from '../../../shared/formatters/experience';
 import { env } from '../../../core/config/env';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { hasPermission, PERMISSIONS } from '../../../core/rbac/permissions';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
 import { DomainError, ValidationError, NotFoundError, ConcurrencyConflictError } from '../../../core/errors/DomainError';
 import { mapToBackendReasonCode } from '../../verification/data/verificationRepository';
-import { deriveWorkerLifecycleStatus } from '../../verification/domain/statusDerivation';
+import { deriveWorkerDisplayState, deriveWorkerLifecycleStatus } from '../../verification/domain/statusDerivation';
 import { fetchAllVerificationQueueChecks } from '../../verification/data/verificationQueueClient';
 
 async function enrichWorkersWithCanonicalStatus(workers: Worker[]): Promise<Worker[]> {
@@ -58,6 +59,11 @@ async function enrichWorkersWithCanonicalStatus(workers: Worker[]): Promise<Work
       queueHasData: true,
     });
 
+    const display = deriveWorkerDisplayState({
+      worker: { ...w, canonicalStatus },
+      rawChecks,
+    });
+
     const mappedVerifStatus: Worker['verificationStatus'] =
       canonicalStatus === 'APPROVED'
         ? 'VERIFIED'
@@ -71,10 +77,17 @@ async function enrichWorkersWithCanonicalStatus(workers: Worker[]): Promise<Work
                 ? 'PENDING'
                 : w.verificationStatus;
 
+    const syncedStatus =
+      w.status === 'BLACKLISTED' || w.status === 'SUSPENDED' || canonicalStatus === 'REJECTED' || canonicalStatus === 'UNSUBMITTED'
+        ? (canonicalStatus === 'REJECTED' ? 'REJECTED' : w.status)
+        : (display.headerStatus as Worker['status']);
+
     return {
       ...w,
       canonicalStatus,
       verificationStatus: mappedVerifStatus,
+      status: syncedStatus,
+      matchingEligible: display.isMatchingEligible,
     };
   });
 }
@@ -88,14 +101,14 @@ function filterWorkersByVerificationStatus(
     return workers.filter((w) =>
       w.canonicalStatus
         ? w.canonicalStatus === 'APPROVED' &&
-          w.matchingEligible === true &&
-          (w.status === 'ACTIVE' || w.status === 'VERIFIED')
+        w.matchingEligible === true &&
+        (w.status === 'ACTIVE' || w.status === 'VERIFIED')
         : w.isFullyVerified === true &&
-          (w.status === 'ACTIVE' || w.status === 'VERIFIED') &&
-          w.matchingEligible === true &&
-          w.applicationStatus !== 'DRAFT' &&
-          w.applicationStatus !== 'UNDER_REVIEW' &&
-          w.applicationStatus !== 'SUBMITTED'
+        (w.status === 'ACTIVE' || w.status === 'VERIFIED') &&
+        w.matchingEligible === true &&
+        w.applicationStatus !== 'DRAFT' &&
+        w.applicationStatus !== 'UNDER_REVIEW' &&
+        w.applicationStatus !== 'SUBMITTED'
     );
   }
   if (vStatus === 'PENDING') {
@@ -103,10 +116,10 @@ function filterWorkersByVerificationStatus(
       w.canonicalStatus
         ? w.canonicalStatus === 'PENDING_REVIEW'
         : w.verificationStatus === 'PENDING' &&
-          !w.isFullyVerified &&
-          w.verificationLevel !== 'IN_PROGRESS' &&
-          w.applicationStatus !== 'UNDER_REVIEW' &&
-          w.applicationStatus !== 'ACTION_REQUIRED'
+        !w.isFullyVerified &&
+        w.verificationLevel !== 'IN_PROGRESS' &&
+        w.applicationStatus !== 'UNDER_REVIEW' &&
+        w.applicationStatus !== 'ACTION_REQUIRED'
     );
   }
   if (vStatus === 'IN_REVIEW') {
@@ -114,10 +127,10 @@ function filterWorkersByVerificationStatus(
       w.canonicalStatus
         ? w.canonicalStatus === 'IN_REVIEW'
         : (w.verificationStatus === 'IN_REVIEW' ||
-            w.verificationLevel === 'IN_PROGRESS' ||
-            w.applicationStatus === 'UNDER_REVIEW' ||
-            w.applicationStatus === 'ACTION_REQUIRED') &&
-          !w.isFullyVerified
+          w.verificationLevel === 'IN_PROGRESS' ||
+          w.applicationStatus === 'UNDER_REVIEW' ||
+          w.applicationStatus === 'ACTION_REQUIRED') &&
+        !w.isFullyVerified
     );
   }
   if (vStatus === 'REJECTED') {
@@ -732,22 +745,16 @@ export function mapBackendWorkerToWorker(item: Record<string, unknown>): Worker 
   const categoriesList = Array.isArray(item.categories)
     ? (item.categories as Array<{ name?: string } | string>).map((c) => (typeof c === 'object' && c !== null ? (c as { name?: string }).name || String(c) : String(c)))
     : item.category
-    ? [String(item.category)]
-    : ['Domestic Worker'];
+      ? [String(item.category)]
+      : ['Domestic Worker'];
 
   const categoryStr = categoriesList.join(', ') || 'Domestic Worker';
 
-  const expMonths = typeof item.experienceMonths === 'number'
-    ? item.experienceMonths
-    : typeof item.experienceYears === 'number'
-    ? item.experienceYears * 12
-    : 0;
-  const expYears = Math.round(expMonths / 12);
   const ratingAvg = typeof item.rating === 'object' && item.rating !== null && 'average' in item.rating
     ? Number((item.rating as { average: number }).average)
     : typeof item.ratingAverage === 'number'
-    ? item.ratingAverage
-    : 0;
+      ? item.ratingAverage
+      : 0;
 
   const rawOnboardingStatus = String(item.onboardingStatus || '').toUpperCase();
   const rawVerificationStatus = String(item.verificationStatus || '').toUpperCase();
@@ -763,16 +770,35 @@ export function mapBackendWorkerToWorker(item: Record<string, unknown>): Worker 
     item.verification === 'REJECTED' ||
     String(item.applicationStatus || '').toUpperCase() === 'REJECTED';
 
+  const rawAppStatus = String(item.applicationStatus || '').toUpperCase();
+  const isDraftApp = rawOnboardingStatus === 'DRAFT' || rawAppStatus === 'DRAFT';
+  const isSubmittedApp = rawAppStatus === 'SUBMITTED';
+  const hasUnderReviewOrDraftApp =
+    rawAppStatus === 'UNDER_REVIEW' ||
+    rawAppStatus === 'SUBMITTED' ||
+    rawAppStatus === 'ACTION_REQUIRED' ||
+    rawAppStatus === 'DRAFT';
+  const hasExplicitSignOff =
+    !isRejected &&
+    (Boolean(item.signedOffAt) ||
+      Boolean(item.activatedAt) ||
+      (!hasUnderReviewOrDraftApp && (rawAppStatus === 'VERIFIED' || rawAppStatus === 'ACTIVE')));
+  const hasExplicitActivation =
+    !isRejected &&
+    (Boolean(item.activatedAt) || (!hasUnderReviewOrDraftApp && rawAppStatus === 'ACTIVE'));
+
   // Rule: A worker must not be displayed as fully KYC approved if onboardingStatus is DRAFT
-  // or if required verification checks remain incomplete.
-  const isStatusIncomplete = (
-    rawOnboardingStatus === 'DRAFT' ||
-    rawVerificationStatus === 'PENDING' ||
-    rawVerificationStatus === 'IN_REVIEW'
-  );
+  // or if required verification checks remain incomplete — unless authoritative sign-off /
+  // activation is already confirmed by backend timestamps or terminal VERIFIED/ACTIVE status.
+  const isStatusIncomplete =
+    !hasExplicitSignOff &&
+    (rawOnboardingStatus === 'DRAFT' ||
+      rawVerificationStatus === 'PENDING' ||
+      rawVerificationStatus === 'IN_REVIEW');
 
   const isExplicitlyVerified = item.isFullyVerified === true || item.verified === true;
   const isVerified = !isStatusIncomplete && !isRejected && (
+    hasExplicitSignOff ||
     isExplicitlyVerified ||
     (rawOnboardingStatus !== 'SUBMITTED' && (
       item.verification === 'VERIFIED' ||
@@ -792,21 +818,33 @@ export function mapBackendWorkerToWorker(item: Record<string, unknown>): Worker 
   const cachedPhone = getWorkerPhone(rawId) || getWorkerPhone(String(item.userId || ''));
   const userObj = (item.user && typeof item.user === 'object' ? item.user : {}) as Record<string, unknown>;
   const profileObj = (item.profile && typeof item.profile === 'object' ? item.profile : {}) as Record<string, unknown>;
+  const inlineExp = extractWorkerExperience([item, profileObj, userObj]);
+  const cachedExpMonths = inlineExp.experienceMonths === null
+    ? (getWorkerExperience(rawId) ?? (item.userId ? getWorkerExperience(String(item.userId)) : undefined))
+    : undefined;
+  const expMonths = inlineExp.experienceMonths !== null
+    ? inlineExp.experienceMonths
+    : (cachedExpMonths !== undefined ? cachedExpMonths : null);
+  const expYears = expMonths !== null ? Math.floor(expMonths / 12) : undefined;
+  if (inlineExp.experienceMonths !== null && rawId) {
+    setWorkerExperience(rawId, inlineExp.experienceMonths);
+    if (item.userId) setWorkerExperience(String(item.userId), inlineExp.experienceMonths);
+  }
   const rawPhoneCandidate = item.phone
     ? String(item.phone)
     : item.mobile
-    ? String(item.mobile)
-    : item.phoneNumber
-    ? String(item.phoneNumber)
-    : userObj.phone
-    ? String(userObj.phone)
-    : userObj.mobile
-    ? String(userObj.mobile)
-    : profileObj.phone
-    ? String(profileObj.phone)
-    : profileObj.mobile
-    ? String(profileObj.mobile)
-    : undefined;
+      ? String(item.mobile)
+      : item.phoneNumber
+        ? String(item.phoneNumber)
+        : userObj.phone
+          ? String(userObj.phone)
+          : userObj.mobile
+            ? String(userObj.mobile)
+            : profileObj.phone
+              ? String(profileObj.phone)
+              : profileObj.mobile
+                ? String(profileObj.mobile)
+                : undefined;
   const rawCleanPhone = cachedPhone || (rawPhoneCandidate && !rawPhoneCandidate.includes('*') ? formatPhoneNumber(rawPhoneCandidate) : undefined);
   if (rawCleanPhone) {
     setWorkerPhone(rawId, rawCleanPhone);
@@ -841,42 +879,40 @@ export function mapBackendWorkerToWorker(item: Record<string, unknown>): Worker 
     typeof item.photo === 'string'
       ? item.photo
       : typeof item.photo === 'object' && item.photo !== null && 'url' in item.photo
-      ? String((item.photo as { url?: string }).url)
-      : item.photoUrl
-      ? String(item.photoUrl)
-      : item.avatarUrl
-      ? String(item.avatarUrl)
-      : item.profilePhotoUrl
-      ? String(item.profilePhotoUrl)
-      : undefined;
+        ? String((item.photo as { url?: string }).url)
+        : item.photoUrl
+          ? String(item.photoUrl)
+          : item.avatarUrl
+            ? String(item.avatarUrl)
+            : item.profilePhotoUrl
+              ? String(item.profilePhotoUrl)
+              : undefined;
 
   const photoObj =
     typeof item.photo === 'object' && item.photo !== null && 'url' in item.photo
       ? (item.photo as { url: string; expiresAt?: string })
       : rawPhotoUrl
-      ? { url: rawPhotoUrl }
-      : undefined;
+        ? { url: rawPhotoUrl }
+        : undefined;
 
-    const isBlacklisted = Boolean(item.blacklist || item.blacklistInfo || item.status === 'BLACKLISTED');
+  const isBlacklisted = Boolean(item.blacklist || item.blacklistInfo || item.status === 'BLACKLISTED');
   const isSuspended = (item.accountStatus === 'SUSPENDED' || item.status === 'SUSPENDED') && !isBlacklisted;
   const isTerminalRejected =
     isRejected ||
     rawVerificationStatus === 'REJECTED' ||
     rawOnboardingStatus === 'REJECTED' ||
-    String(item.applicationStatus || '').toUpperCase() === 'REJECTED';
-  const isDraftApp = rawOnboardingStatus === 'DRAFT' || String(item.applicationStatus || '').toUpperCase() === 'DRAFT';
-  const isSubmittedApp = String(item.applicationStatus || '').toUpperCase() === 'SUBMITTED';
+    rawAppStatus === 'REJECTED';
   const isUnderReviewApp =
-    String(item.applicationStatus || '').toUpperCase() === 'UNDER_REVIEW' ||
-    String(item.applicationStatus || '').toUpperCase() === 'ACTION_REQUIRED' ||
+    rawAppStatus === 'UNDER_REVIEW' ||
+    rawAppStatus === 'ACTION_REQUIRED' ||
     String(item.status || '').toUpperCase() === 'UNDER_REVIEW' ||
     rawOnboardingStatus === 'IN_REVIEW' ||
     levelUpper === 'IN_PROGRESS' ||
     rawVerificationStatus === 'IN_REVIEW' ||
     rawVerificationStatus === 'UNDER_REVIEW' ||
     rawVerificationStatus === 'PENDING_REVIEW';
-  const isSignedOff = Boolean(item.signedOffAt);
-  const isActivated = Boolean(item.activatedAt) || String(item.applicationStatus || '').toUpperCase() === 'ACTIVE';
+  const isSignedOff = Boolean(item.signedOffAt) || hasExplicitSignOff;
+  const isActivated = Boolean(item.activatedAt) || hasExplicitActivation;
 
   let calculatedStatus: Worker['status'];
   if (isBlacklisted) {
@@ -887,27 +923,29 @@ export function mapBackendWorkerToWorker(item: Record<string, unknown>): Worker 
     calculatedStatus = 'REJECTED';
   } else if (isDraftApp) {
     calculatedStatus = 'DRAFT';
+  } else if (isActivated && (isSignedOff || isVerified)) {
+    calculatedStatus = 'ACTIVE';
+  } else if (isSignedOff) {
+    calculatedStatus = 'VERIFIED';
   } else if (isSubmittedApp) {
     calculatedStatus = 'SUBMITTED';
   } else if (isUnderReviewApp) {
     calculatedStatus = 'UNDER_REVIEW';
   } else if (!isVerified && rawVerificationStatus === 'PENDING') {
     calculatedStatus = 'UNDER_REVIEW';
-  } else if (isVerified && (!isSignedOff || !isActivated)) {
+  } else if (isVerified) {
     calculatedStatus = 'VERIFIED';
-  } else if (isVerified && isActivated && (item.accountStatus === 'ACTIVE' || !item.accountStatus)) {
-    calculatedStatus = 'ACTIVE';
   } else {
     calculatedStatus = (item.applicationStatus as Worker['status']) || 'UNDER_REVIEW';
   }
 
   let derivedVerificationStatus: Worker['verificationStatus'];
-  if (isVerified) {
-    derivedVerificationStatus = 'VERIFIED';
-  } else if (isTerminalRejected) {
+  if (isTerminalRejected) {
     derivedVerificationStatus = 'REJECTED';
   } else if (rawVerificationStatus === 'RECHECK_DUE' || item.recheckDueDate) {
     derivedVerificationStatus = 'RECHECK_DUE';
+  } else if (isSignedOff || isVerified) {
+    derivedVerificationStatus = 'VERIFIED';
   } else if (
     rawVerificationStatus === 'IN_REVIEW' ||
     rawVerificationStatus === 'UNDER_REVIEW' ||
@@ -932,6 +970,7 @@ export function mapBackendWorkerToWorker(item: Record<string, unknown>): Worker 
     category: categoryStr,
     categories: categoriesList,
     experienceYears: expYears,
+    experienceMonths: expMonths,
     ratingAverage: ratingAvg,
     totalReviews: Number(item.totalReviews || 0),
     locality: cachedLocality ||
@@ -1056,8 +1095,8 @@ export function mapBackendWorkerDetailToWorkerDetail(
       rawStatus === 'VERIFIED' || rawStatus === 'APPROVED'
         ? 'VERIFIED'
         : rawStatus === 'REJECTED' || rawStatus === 'FAILED'
-        ? 'REJECTED'
-        : 'SUBMITTED';
+          ? 'REJECTED'
+          : 'SUBMITTED';
 
     documents.push({
       id: rawId,
@@ -1196,11 +1235,11 @@ export function mapBackendWorkerDetailToWorkerDetail(
   const rawAddress = unwrappedData.address as Record<string, unknown> | undefined;
   const address: WorkerAddress | null = rawAddress && typeof rawAddress === 'object' && (rawAddress.line || rawAddress.area || rawAddress.city || rawAddress.pincode)
     ? {
-        line: String(rawAddress.line || ''),
-        area: String(rawAddress.area || ''),
-        city: String(rawAddress.city || ''),
-        pincode: String(rawAddress.pincode || ''),
-      }
+      line: String(rawAddress.line || ''),
+      area: String(rawAddress.area || ''),
+      city: String(rawAddress.city || ''),
+      pincode: String(rawAddress.pincode || ''),
+    }
     : null;
 
   if (address?.area && (!summary.locality || summary.locality === 'Hyderabad')) {
@@ -1211,19 +1250,19 @@ export function mapBackendWorkerDetailToWorkerDetail(
   const rawPrevEmp = unwrappedData.previousEmployer as Record<string, unknown> | undefined;
   const previousEmployer: WorkerPreviousEmployer | null = rawPrevEmp && typeof rawPrevEmp === 'object' && (rawPrevEmp.name || rawPrevEmp.mobile)
     ? {
-        name: String(rawPrevEmp.name || ''),
-        mobile: String(rawPrevEmp.mobile || ''),
-      }
+      name: String(rawPrevEmp.name || ''),
+      mobile: String(rawPrevEmp.mobile || ''),
+    }
     : null;
 
   // Criminal declaration parsing
   const rawCrim = unwrappedData.criminalDeclaration as Record<string, unknown> | undefined;
   const criminalDeclaration: WorkerCriminalDeclaration | null = rawCrim && typeof rawCrim === 'object'
     ? {
-        hasCriminalRecord: Boolean(rawCrim.hasCriminalRecord),
-        details: rawCrim.details ? String(rawCrim.details) : null,
-        acceptedAt: String(rawCrim.acceptedAt || ''),
-      }
+      hasCriminalRecord: Boolean(rawCrim.hasCriminalRecord),
+      details: rawCrim.details ? String(rawCrim.details) : null,
+      acceptedAt: String(rawCrim.acceptedAt || ''),
+    }
     : null;
 
   // Third-party references parsing
@@ -1258,22 +1297,22 @@ export function mapBackendWorkerDetailToWorkerDetail(
 
   const availabilitySchedule: WorkerAvailabilitySchedule | null = rawAvail && typeof rawAvail === 'object'
     ? {
-        engagementPreference: rawAvail.engagementPreference ? String(rawAvail.engagementPreference) : null,
-        areas: Array.isArray(rawAvail.areas)
-          ? (rawAvail.areas as Record<string, unknown>[]).map((a) => ({
-              id: String(a.id || ''),
-              name: String(a.name || ''),
-              city: String(a.city || ''),
-              isEnabled: typeof a.isEnabled === 'boolean' ? a.isEnabled : true,
-            }))
-          : [],
-        timeWindows: Array.isArray(rawAvail.timeWindows)
-          ? (rawAvail.timeWindows as Record<string, unknown>[]).map((tw) => ({
-              start: String(tw.start || ''),
-              end: String(tw.end || ''),
-            }))
-          : [],
-      }
+      engagementPreference: rawAvail.engagementPreference ? String(rawAvail.engagementPreference) : null,
+      areas: Array.isArray(rawAvail.areas)
+        ? (rawAvail.areas as Record<string, unknown>[]).map((a) => ({
+          id: String(a.id || ''),
+          name: String(a.name || ''),
+          city: String(a.city || ''),
+          isEnabled: typeof a.isEnabled === 'boolean' ? a.isEnabled : true,
+        }))
+        : [],
+      timeWindows: Array.isArray(rawAvail.timeWindows)
+        ? (rawAvail.timeWindows as Record<string, unknown>[]).map((tw) => ({
+          start: String(tw.start || ''),
+          end: String(tw.end || ''),
+        }))
+        : [],
+    }
     : null;
 
   // Missing for submission
@@ -1285,28 +1324,30 @@ export function mapBackendWorkerDetailToWorkerDetail(
   const rawBlacklist = unwrappedData.blacklist as Record<string, unknown> | undefined;
   const blacklistInfo: WorkerBlacklistInfo | null = rawBlacklist && typeof rawBlacklist === 'object'
     ? {
-        at: String(rawBlacklist.at || ''),
-        reason: String(rawBlacklist.reason || ''),
-        byUserId: rawBlacklist.byUserId ? String(rawBlacklist.byUserId) : null,
-      }
+      at: String(rawBlacklist.at || ''),
+      reason: String(rawBlacklist.reason || ''),
+      byUserId: rawBlacklist.byUserId ? String(rawBlacklist.byUserId) : null,
+    }
     : null;
 
   // Emergency contact (direct or null)
   const rawEmergency = unwrappedData.emergencyContact as Record<string, unknown> | undefined;
   const emergencyContact = rawEmergency && typeof rawEmergency === 'object'
     ? {
-        name: String(rawEmergency.name || ''),
-        mobile: String(rawEmergency.mobile || ''),
-        relationship: rawEmergency.relationship ? String(rawEmergency.relationship) : null,
-      }
+      name: String(rawEmergency.name || ''),
+      mobile: String(rawEmergency.mobile || ''),
+      relationship: rawEmergency.relationship ? String(rawEmergency.relationship) : null,
+    }
     : null;
 
   const expectedSalary = typeof unwrappedData.expectedSalary === 'number' ? unwrappedData.expectedSalary : null;
-  const experienceMonths = typeof unwrappedData.experienceMonths === 'number'
-    ? unwrappedData.experienceMonths
-    : typeof unwrappedData.experienceYears === 'number'
-    ? unwrappedData.experienceYears * 12
-    : null;
+  const extractedDetailExp = extractWorkerExperience([unwrappedData, summary as unknown as Record<string, unknown>]);
+  const experienceMonths = extractedDetailExp.experienceMonths;
+  const experienceYears = extractedDetailExp.experienceYears;
+  if (summary.id) {
+    setWorkerExperience(summary.id, experienceMonths);
+    if (summary.userId) setWorkerExperience(summary.userId, experienceMonths);
+  }
 
   let expectedCompString: string | undefined = undefined;
   if (unwrappedData.expectedCompensation) {
@@ -1319,9 +1360,56 @@ export function mapBackendWorkerDetailToWorkerDetail(
     ? availabilitySchedule.areas.map((a) => a.name).join(', ')
     : String(unwrappedData.preferredServiceArea || summary.locality || '');
 
+  const displayState = deriveWorkerDisplayState({
+    worker: {
+      ...summary,
+      isFullyVerified: effectiveFullyVerified,
+      verificationLevel: levelStr || summary.verificationLevel,
+      level: levelStr || summary.level,
+      signedOffAt: (unwrappedVerif?.signedOffAt ? String(unwrappedVerif.signedOffAt) : summary.signedOffAt) || undefined,
+      activatedAt: (unwrappedVerif?.activatedAt ? String(unwrappedVerif.activatedAt) : summary.activatedAt) || undefined,
+      applicationStatus: (unwrappedVerif?.applicationStatus ? String(unwrappedVerif.applicationStatus) : summary.applicationStatus) as Worker['applicationStatus'],
+      blacklistInfo,
+    },
+    dossier: unwrappedVerif
+      ? {
+        status: unwrappedVerif.status ? String(unwrappedVerif.status) : undefined,
+        applicationStatus: unwrappedVerif.applicationStatus ? String(unwrappedVerif.applicationStatus) : undefined,
+        accountStatus: unwrappedVerif.accountStatus ? String(unwrappedVerif.accountStatus) : undefined,
+        level: levelStr,
+        signedOffAt: unwrappedVerif.signedOffAt ? String(unwrappedVerif.signedOffAt) : undefined,
+        activatedAt: unwrappedVerif.activatedAt ? String(unwrappedVerif.activatedAt) : undefined,
+      }
+      : undefined,
+    rawChecks: checksList,
+  });
+
+  const resolvedVerificationStatus: Worker['verificationStatus'] =
+    displayState.isRejected
+      ? 'REJECTED'
+      : displayState.isRecheckDue
+        ? 'RECHECK_DUE'
+        : displayState.isVerificationVerified
+          ? 'VERIFIED'
+          : displayState.canonicalStatus === 'IN_REVIEW'
+            ? 'IN_REVIEW'
+            : 'PENDING';
+
+  const resolvedWorkerStatus: Worker['status'] =
+    summary.status === 'BLACKLISTED' || summary.status === 'SUSPENDED'
+      ? summary.status
+      : (displayState.headerStatus as Worker['status']);
+
   return {
     ...summary,
-    isFullyVerified: effectiveFullyVerified,
+    status: resolvedWorkerStatus,
+    verificationStatus: resolvedVerificationStatus,
+    applicationStatus: (displayState.currentAppStatus as Worker['applicationStatus']) || summary.applicationStatus,
+    canonicalStatus: displayState.canonicalStatus,
+    signedOffAt: displayState.effectiveSignedOffAt || undefined,
+    activatedAt: displayState.effectiveActivatedAt || undefined,
+    matchingEligible: displayState.isMatchingEligible,
+    isFullyVerified: effectiveFullyVerified || displayState.isSignedOff,
     serviceRadiusKm: Number(unwrappedData.serviceRadiusKm || 8),
     languages: Array.isArray(unwrappedData.languages) ? unwrappedData.languages.map(String) : [],
     preferredLanguage: unwrappedData.preferredLanguage ? String(unwrappedData.preferredLanguage) : null,
@@ -1330,6 +1418,7 @@ export function mapBackendWorkerDetailToWorkerDetail(
     preferredServiceArea: preferredAreaString,
     expectedCompensation: expectedCompString,
     expectedSalary,
+    experienceYears,
     experienceMonths,
     availability: String(unwrappedData.availability || (summary.status === 'ACTIVE' ? 'Available for Allocation' : 'Unavailable')),
     registeredAt: summary.registeredAt || (unwrappedData.createdAt ? String(unwrappedData.createdAt) : undefined),
@@ -1341,10 +1430,10 @@ export function mapBackendWorkerDetailToWorkerDetail(
       typeof unwrappedData.photo === 'string'
         ? unwrappedData.photo
         : typeof unwrappedData.photo === 'object' && unwrappedData.photo !== null && 'url' in unwrappedData.photo
-        ? String((unwrappedData.photo as { url?: string }).url)
-        : unwrappedData.photoUrl
-        ? String(unwrappedData.photoUrl)
-        : summary.photoUrl,
+          ? String((unwrappedData.photo as { url?: string }).url)
+          : unwrappedData.photoUrl
+            ? String(unwrappedData.photoUrl)
+            : summary.photoUrl,
     photo:
       typeof unwrappedData.photo === 'object' && unwrappedData.photo !== null && 'url' in unwrappedData.photo
         ? (unwrappedData.photo as { url: string; expiresAt?: string })
@@ -1384,6 +1473,10 @@ export function mapBackendWorkerDetailToWorkerDetail(
     recentEngagements: Array.isArray(unwrappedData.recentEngagements) ? (unwrappedData.recentEngagements as WorkerDetail['recentEngagements']) : [],
     internalNotes: Array.isArray(unwrappedData.internalNotes) ? unwrappedData.internalNotes.map(String) : [],
   };
+}
+
+export function getMockWorkerById(workerId: string): WorkerDetail | undefined {
+  return MOCK_WORKERS.find((w) => w.id === workerId);
 }
 
 export function syncMockWorkerVerification(
@@ -1429,12 +1522,21 @@ export function isPotentialMobileNumber(term: string): boolean {
   return extractCanonicalMobileDigits(term) !== null;
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function isWorkerIdFormat(term: string): boolean {
   const trimmed = term.trim();
-  return /^(W-\d+|APP-\d+)$/i.test(trimmed);
+  return /^(W-\d+|APP-\d+)$/i.test(trimmed) || UUID_REGEX.test(trimmed);
 }
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Identifies partial worker IDs or UUID fragments (min 4 chars with hex letters or ID prefixes) while preserving name/mobile searches. */
+export function isPartialWorkerIdSearch(term: string): boolean {
+  const trimmed = term.trim();
+  if (!trimmed || trimmed.includes(' ') || isWorkerIdFormat(trimmed)) return false;
+  if (/^(W-|APP-)[0-9a-z-]*$/i.test(trimmed)) return trimmed.length >= 2;
+  if (isPotentialMobileNumber(trimmed)) return false;
+  return /^[0-9a-f-]+$/i.test(trimmed) && /[a-f]/i.test(trimmed) && /[0-9]/.test(trimmed) && trimmed.length >= 4;
+}
 
 export const KNOWN_CATEGORY_UUIDS: Record<string, string> = {
   // House Maid
@@ -1642,15 +1744,16 @@ export function skillMatchesCategory(skill: string, category?: string): boolean 
 }
 
 export class RealWorkerRepository implements IWorkerRepository {
-  private async searchWorkersByPartialMobile(
-    searchDigits: string,
+  private buildBaseListParams(
     filter?: WorkerFilterCriteria,
-    verifiedParam?: boolean
-  ): Promise<Worker[]> {
+    verifiedParam?: boolean,
+    extra: Record<string, unknown> = {}
+  ): { params: Record<string, unknown>; unsupportedFilter: boolean } {
     const params: Record<string, unknown> = {
       limit: 100,
       page: 1,
       verified: verifiedParam,
+      ...extra,
     };
     if (filter?.category && filter.category !== 'ALL') {
       const catUuid = resolveCategoryId(filter.category);
@@ -1667,30 +1770,101 @@ export class RealWorkerRepository implements IWorkerRepository {
       const areaUuid = resolveAreaId(filter.locality);
       if (areaUuid) params.areaId = areaUuid;
     }
+    return { params, unsupportedFilter: false };
+  }
 
+  private extractListAndMeta(rawResponse: unknown): { list: Record<string, unknown>[]; meta?: Record<string, unknown> } {
+    if (Array.isArray(rawResponse)) {
+      return { list: rawResponse as Record<string, unknown>[] };
+    }
+    const rawData = rawResponse as Record<string, unknown> | undefined;
+    if (!rawData) return { list: [] };
+    let meta = rawData.meta && typeof rawData.meta === 'object' ? (rawData.meta as Record<string, unknown>) : undefined;
+    let list: Record<string, unknown>[] = [];
+    if (Array.isArray(rawData.items)) {
+      list = rawData.items as Record<string, unknown>[];
+    } else if (Array.isArray(rawData.data)) {
+      list = rawData.data as Record<string, unknown>[];
+    } else if (rawData.data && typeof rawData.data === 'object') {
+      const inner = rawData.data as Record<string, unknown>;
+      if (inner.meta && typeof inner.meta === 'object') meta = inner.meta as Record<string, unknown>;
+      if (Array.isArray(inner.items)) list = inner.items as Record<string, unknown>[];
+      else if (Array.isArray(inner.workers)) list = inner.workers as Record<string, unknown>[];
+    }
+    return { list, meta };
+  }
+
+  private async fetchAllFilteredRawWorkers(params: Record<string, unknown>): Promise<Record<string, unknown>[]> {
+    const firstRes = await httpClient.get<{
+      items?: Array<Record<string, unknown>>;
+      data?: unknown;
+      meta?: Record<string, unknown>;
+    } | Array<Record<string, unknown>>>('/admin/workers', { params });
+    const { list, meta } = this.extractListAndMeta(firstRes.data);
+    let combined = [...list];
+    const total = Number(meta?.total ?? meta?.totalItems ?? combined.length);
+    let nextPage = 2;
+    while (combined.length < total && list.length > 0 && nextPage <= 10) {
+      const nextRes = await httpClient.get('/admin/workers', { params: { ...params, page: nextPage, limit: 100 } });
+      const { list: nextItems } = this.extractListAndMeta(nextRes.data);
+      if (nextItems.length === 0) break;
+      combined = combined.concat(nextItems);
+      nextPage++;
+    }
+    return combined;
+  }
+
+  private async searchWorkersByPartialId(
+    fragment: string,
+    filter?: WorkerFilterCriteria,
+    verifiedParam?: boolean
+  ): Promise<Worker[]> {
+    const { params } = this.buildBaseListParams(filter, verifiedParam);
+    const list = await this.fetchAllFilteredRawWorkers(params);
+    const q = fragment.trim().toLowerCase();
+    const matched = list.filter((item) => {
+      const id = String(item.id || item.workerId || '').toLowerCase();
+      const appRef = String(item.applicationReference || '').toLowerCase();
+      const userId = String(item.userId || '').toLowerCase();
+      return id.includes(q) || appRef.includes(q) || userId.includes(q);
+    });
+
+    let result = matched
+      .map((item) => mapBackendWorkerToWorker(item))
+      .filter((w) => w.onboardingStatus !== 'DRAFT' && w.applicationStatus !== 'DRAFT');
+    const catFilter = filter?.category;
+    const locFilter = filter?.locality;
+    const statusFilter = filter?.status;
+    if (catFilter && catFilter !== 'ALL') {
+      result = result.filter((w) => workerMatchesCategory(w, catFilter));
+    }
+    if (locFilter && locFilter !== 'ALL') {
+      result = result.filter((w) => w.locality.toLowerCase().includes(locFilter.toLowerCase()));
+    }
+    if (statusFilter && statusFilter !== 'ALL') {
+      result = result.filter((w) => w.status === statusFilter);
+    }
+    if (filter?.verificationStatus && filter.verificationStatus !== 'ALL') {
+      result = await enrichWorkersWithCanonicalStatus(result);
+      result = filterWorkersByVerificationStatus(result, filter.verificationStatus);
+    }
+    return result;
+  }
+
+  private async searchWorkersByPartialMobile(
+    searchDigits: string,
+    filter?: WorkerFilterCriteria,
+    verifiedParam?: boolean
+  ): Promise<Worker[]> {
+    const { params } = this.buildBaseListParams(filter, verifiedParam);
     const response = await httpClient.get<{
       items?: Array<Record<string, unknown>>;
       data?: unknown;
       meta?: Record<string, unknown>;
     } | Array<Record<string, unknown>>>('/admin/workers', { params });
+    const { list } = this.extractListAndMeta(response.data);
 
-    const rawData = response.data as Record<string, unknown>;
-    let list: Record<string, unknown>[] = [];
-    if (Array.isArray(response.data)) {
-      list = response.data;
-    } else if (rawData) {
-      if (Array.isArray(rawData.items)) {
-        list = rawData.items as Record<string, unknown>[];
-      } else if (Array.isArray(rawData.data)) {
-        list = rawData.data as Record<string, unknown>[];
-      } else if (rawData.data && typeof rawData.data === 'object') {
-        const inner = rawData.data as Record<string, unknown>;
-        if (Array.isArray(inner.items)) list = inner.items as Record<string, unknown>[];
-        else if (Array.isArray(inner.workers)) list = inner.workers as Record<string, unknown>[];
-      }
-    }
-
-    await preloadWorkerPhones().catch(() => {});
+    await preloadWorkerPhones().catch(() => { });
 
     const matchedList = (
       await Promise.all(
@@ -1757,8 +1931,14 @@ export class RealWorkerRepository implements IWorkerRepository {
 
             return matchesCategory && matchesStatus && matchesVerified ? [single] : [];
           }
+          if (/^(W-|APP-)/i.test(trimmedSearch)) {
+            return this.searchWorkersByPartialId(trimmedSearch, filter, verifiedParam);
+          }
           return [];
         } catch {
+          if (/^(W-|APP-)/i.test(trimmedSearch)) {
+            return this.searchWorkersByPartialId(trimmedSearch, filter, verifiedParam);
+          }
           return [];
         }
       }
@@ -1774,6 +1954,8 @@ export class RealWorkerRepository implements IWorkerRepository {
           params.mobile = canonicalMobile;
         } else if (partialMobile) {
           return this.searchWorkersByPartialMobile(partialMobile, filter, verifiedParam);
+        } else if (isPartialWorkerIdSearch(trimmedSearch)) {
+          return this.searchWorkersByPartialId(trimmedSearch, filter, verifiedParam);
         } else {
           // Documented backend query parameter for partial name search
           params.name = trimmedSearch;
@@ -1853,10 +2035,10 @@ export class RealWorkerRepository implements IWorkerRepository {
           const vList = Array.isArray(verifiedRes.data)
             ? verifiedRes.data
             : Array.isArray(vData?.items)
-            ? (vData.items as Record<string, unknown>[])
-            : Array.isArray(vData?.data)
-            ? (vData.data as Record<string, unknown>[])
-            : [];
+              ? (vData.items as Record<string, unknown>[])
+              : Array.isArray(vData?.data)
+                ? (vData.data as Record<string, unknown>[])
+                : [];
           vList.forEach((w: Record<string, unknown>) => {
             const id = String(w.id || w.workerId || '');
             if (id) verifiedIds.add(id);
@@ -1889,25 +2071,25 @@ export class RealWorkerRepository implements IWorkerRepository {
 
       const baseResult = verifiedParam === true
         ? filteredResult.filter((w) => {
-            const isVerified = Boolean(
-              w.isFullyVerified ||
-              w.verificationLevel === 'VERIFIED' ||
-              w.verificationStatus === 'VERIFIED' ||
-              w.applicationStatus === 'VERIFIED' ||
-              w.applicationStatus === 'ACTIVE' ||
-              Boolean(w.signedOffAt)
-            );
-            const isNotRejected =
-              w.verificationStatus !== 'REJECTED' &&
-              w.applicationStatus !== 'REJECTED';
-            const isNotDraft =
-              w.onboardingStatus !== 'DRAFT' &&
-              w.applicationStatus !== 'DRAFT';
-            const isNotUnderReview =
-              w.applicationStatus !== 'UNDER_REVIEW' &&
-              w.applicationStatus !== 'SUBMITTED';
-            return isVerified && isNotRejected && isNotDraft && isNotUnderReview;
-          })
+          const isVerified = Boolean(
+            w.isFullyVerified ||
+            w.verificationLevel === 'VERIFIED' ||
+            w.verificationStatus === 'VERIFIED' ||
+            w.applicationStatus === 'VERIFIED' ||
+            w.applicationStatus === 'ACTIVE' ||
+            Boolean(w.signedOffAt)
+          );
+          const isNotRejected =
+            w.verificationStatus !== 'REJECTED' &&
+            w.applicationStatus !== 'REJECTED';
+          const isNotDraft =
+            w.onboardingStatus !== 'DRAFT' &&
+            w.applicationStatus !== 'DRAFT';
+          const isNotUnderReview =
+            w.applicationStatus !== 'UNDER_REVIEW' &&
+            w.applicationStatus !== 'SUBMITTED';
+          return isVerified && isNotRejected && isNotDraft && isNotUnderReview;
+        })
         : filteredResult.filter((w) => w.onboardingStatus !== 'DRAFT' && w.applicationStatus !== 'DRAFT');
 
       if (filter?.verificationStatus && filter.verificationStatus !== 'ALL') {
@@ -1983,6 +2165,18 @@ export class RealWorkerRepository implements IWorkerRepository {
               };
             }
           }
+          if (/^(W-|APP-)/i.test(trimmedSearch)) {
+            const allMatched = await this.searchWorkersByPartialId(trimmedSearch, filter, verifiedParam);
+            const total = allMatched.length;
+            const startIndex = (page - 1) * limit;
+            return {
+              items: allMatched.slice(startIndex, startIndex + limit),
+              total,
+              page,
+              limit,
+              hasMore: startIndex + limit < total,
+            };
+          }
           return {
             items: [],
             total: 0,
@@ -1992,6 +2186,18 @@ export class RealWorkerRepository implements IWorkerRepository {
           };
         } catch (err) {
           if (err instanceof NotFoundError) {
+            if (/^(W-|APP-)/i.test(trimmedSearch)) {
+              const allMatched = await this.searchWorkersByPartialId(trimmedSearch, filter, verifiedParam);
+              const total = allMatched.length;
+              const startIndex = (page - 1) * limit;
+              return {
+                items: allMatched.slice(startIndex, startIndex + limit),
+                total,
+                page,
+                limit,
+                hasMore: startIndex + limit < total,
+              };
+            }
             return {
               items: [],
               total: 0,
@@ -2025,6 +2231,17 @@ export class RealWorkerRepository implements IWorkerRepository {
           const items = allMatched.slice(startIndex, startIndex + limit);
           return {
             items,
+            total,
+            page,
+            limit,
+            hasMore: startIndex + limit < total,
+          };
+        } else if (isPartialWorkerIdSearch(trimmedSearch)) {
+          const allMatched = await this.searchWorkersByPartialId(trimmedSearch, filter, verifiedParam);
+          const total = allMatched.length;
+          const startIndex = (page - 1) * limit;
+          return {
+            items: allMatched.slice(startIndex, startIndex + limit),
             total,
             page,
             limit,
@@ -2121,10 +2338,10 @@ export class RealWorkerRepository implements IWorkerRepository {
           const nextItems = Array.isArray(nextRes.data)
             ? nextRes.data
             : Array.isArray(nextData?.items)
-            ? (nextData.items as Record<string, unknown>[])
-            : Array.isArray(nextData?.data)
-            ? (nextData.data as Record<string, unknown>[])
-            : [];
+              ? (nextData.items as Record<string, unknown>[])
+              : Array.isArray(nextData?.data)
+                ? (nextData.data as Record<string, unknown>[])
+                : [];
           if (nextItems.length === 0) break;
           list = list.concat(nextItems);
           nextPage++;
@@ -2153,10 +2370,10 @@ export class RealWorkerRepository implements IWorkerRepository {
           const vList = Array.isArray(verifiedRes.data)
             ? verifiedRes.data
             : Array.isArray(vData?.items)
-            ? (vData.items as Record<string, unknown>[])
-            : Array.isArray(vData?.data)
-            ? (vData.data as Record<string, unknown>[])
-            : [];
+              ? (vData.items as Record<string, unknown>[])
+              : Array.isArray(vData?.data)
+                ? (vData.data as Record<string, unknown>[])
+                : [];
           vList.forEach((w: Record<string, unknown>) => {
             const id = String(w.id || w.workerId || '');
             if (id) verifiedIds.add(id);
@@ -2166,12 +2383,13 @@ export class RealWorkerRepository implements IWorkerRepository {
         }
       }
 
-      // Enrich any workers on the current page that don't have an unmasked phone cached yet
+      // Enrich workers on the current page when phone is masked/missing or experienceMonths is omitted from AdminWorkerSummary
       if (!fetchFullList) {
         const uncachedWorkers = list.filter((item) => {
           const id = String(item.id || item.workerId || '');
           const phone = getWorkerPhone(id);
-          return id && (!phone || phone.includes('*'));
+          const hasInlineExp = extractWorkerExperience([item]).experienceMonths !== null;
+          return id && ((!phone || phone.includes('*')) || (!hasInlineExp && !hasWorkerExperience(id)));
         });
 
         if (uncachedWorkers.length > 0) {
@@ -2204,25 +2422,25 @@ export class RealWorkerRepository implements IWorkerRepository {
 
       const finalItems = verifiedParam === true
         ? mappedItems.filter((w) => {
-            const isVerified = Boolean(
-              w.isFullyVerified ||
-              w.verificationLevel === 'VERIFIED' ||
-              w.verificationStatus === 'VERIFIED' ||
-              w.applicationStatus === 'VERIFIED' ||
-              w.applicationStatus === 'ACTIVE' ||
-              Boolean(w.signedOffAt)
-            );
-            const isNotRejected =
-              w.verificationStatus !== 'REJECTED' &&
-              w.applicationStatus !== 'REJECTED';
-            const isNotDraft =
-              w.onboardingStatus !== 'DRAFT' &&
-              w.applicationStatus !== 'DRAFT';
-            const isNotUnderReview =
-              w.applicationStatus !== 'UNDER_REVIEW' &&
-              w.applicationStatus !== 'SUBMITTED';
-            return isVerified && isNotRejected && isNotDraft && isNotUnderReview;
-          })
+          const isVerified = Boolean(
+            w.isFullyVerified ||
+            w.verificationLevel === 'VERIFIED' ||
+            w.verificationStatus === 'VERIFIED' ||
+            w.applicationStatus === 'VERIFIED' ||
+            w.applicationStatus === 'ACTIVE' ||
+            Boolean(w.signedOffAt)
+          );
+          const isNotRejected =
+            w.verificationStatus !== 'REJECTED' &&
+            w.applicationStatus !== 'REJECTED';
+          const isNotDraft =
+            w.onboardingStatus !== 'DRAFT' &&
+            w.applicationStatus !== 'DRAFT';
+          const isNotUnderReview =
+            w.applicationStatus !== 'UNDER_REVIEW' &&
+            w.applicationStatus !== 'SUBMITTED';
+          return isVerified && isNotRejected && isNotDraft && isNotUnderReview;
+        })
         : mappedItems.filter((w) => w.onboardingStatus !== 'DRAFT' && w.applicationStatus !== 'DRAFT');
 
       let pageItems = finalItems;
@@ -2292,10 +2510,36 @@ export class RealWorkerRepository implements IWorkerRepository {
         };
       }
 
-      const effectiveTotal =
-        filter?.status === 'BLACKLISTED' || (filter?.accountStatus as string) === 'BLACKLISTED' || (filter?.locality && !params.areaId)
+      const hasClientSubsetFilter =
+        filter?.status === 'BLACKLISTED' ||
+        (filter?.accountStatus as string) === 'BLACKLISTED' ||
+        Boolean(filter?.locality && !params.areaId);
+
+      // When the backend returns incomplete DRAFT registrations alongside meta.total,
+      // re-slice across non-DRAFT records when dataset fits bounded pagination so counts match rows.
+      if (!fetchFullList && !hasClientSubsetFilter && mappedItems.length > finalItems.length && hasMore && total <= 200) {
+        const allRaw = await this.fetchAllFilteredRawWorkers({ ...params, page: 1, limit: 100 });
+        const allNonDraft = allRaw
+          .map((item) => mapBackendWorkerToWorker(item))
+          .filter((w) => w.onboardingStatus !== 'DRAFT' && w.applicationStatus !== 'DRAFT');
+        const exactTotal = allNonDraft.length;
+        const startIdx = (page - 1) * limit;
+        const exactItems = allNonDraft.slice(startIdx, startIdx + limit);
+        return {
+          items: exactItems,
+          total: exactTotal,
+          page,
+          limit,
+          hasMore: startIdx + limit < exactTotal,
+        };
+      }
+
+      const draftsStrippedHere = Math.max(0, mappedItems.length - finalItems.length);
+      const effectiveTotal = hasClientSubsetFilter
+        ? pageItems.length
+        : !hasMore && currentPage === 1
           ? pageItems.length
-          : total;
+          : Math.max(pageItems.length, total - draftsStrippedHere);
 
       return {
         items: pageItems,
@@ -2364,8 +2608,8 @@ export class RealWorkerRepository implements IWorkerRepository {
       const [verifRes, refRes, availRes] = await Promise.all([
         canViewVerification
           ? httpClient
-              .get<Record<string, unknown>>(`/admin/workers/${encodeURIComponent(effectiveId)}/verification`)
-              .catch(() => ({ data: undefined }))
+            .get<Record<string, unknown>>(`/admin/workers/${encodeURIComponent(effectiveId)}/verification`)
+            .catch(() => ({ data: undefined }))
           : Promise.resolve({ data: undefined }),
         httpClient
           .get<Array<Record<string, unknown>> | { data?: Array<Record<string, unknown>> }>(
@@ -2617,17 +2861,17 @@ export class RealWorkerRepository implements IWorkerRepository {
         engagementPreference: raw.engagementPreference ? String(raw.engagementPreference) : null,
         areas: Array.isArray(raw.areas)
           ? (raw.areas as Array<Record<string, unknown>>).map((a) => ({
-              id: String(a.id || ''),
-              name: String(a.name || ''),
-              city: String(a.city || 'Hyderabad'),
-              isEnabled: typeof a.isEnabled === 'boolean' ? a.isEnabled : true,
-            }))
+            id: String(a.id || ''),
+            name: String(a.name || ''),
+            city: String(a.city || 'Hyderabad'),
+            isEnabled: typeof a.isEnabled === 'boolean' ? a.isEnabled : true,
+          }))
           : [],
         timeWindows: Array.isArray(raw.timeWindows)
           ? (raw.timeWindows as Array<Record<string, unknown>>).map((tw) => ({
-              start: String(tw.start || ''),
-              end: String(tw.end || ''),
-            }))
+            start: String(tw.start || ''),
+            end: String(tw.end || ''),
+          }))
           : [],
       };
     } catch (err) {
@@ -2779,9 +3023,9 @@ export class MockWorkerRepository implements IWorkerRepository {
         result = result.filter(
           (w) =>
             (w.verificationStatus === 'IN_REVIEW' ||
-             w.verificationLevel === 'IN_PROGRESS' ||
-             w.applicationStatus === 'UNDER_REVIEW' ||
-             w.applicationStatus === 'ACTION_REQUIRED') &&
+              w.verificationLevel === 'IN_PROGRESS' ||
+              w.applicationStatus === 'UNDER_REVIEW' ||
+              w.applicationStatus === 'ACTION_REQUIRED') &&
             !w.isFullyVerified
         );
       } else if (filter.verificationStatus === 'REJECTED') {

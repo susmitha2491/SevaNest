@@ -8,7 +8,7 @@ import {
   TimeoutError,
   OfflineError,
 } from './DomainError';
-import { readHeaderValue } from './errorMapper';
+import { readHeaderValue, parseRetryAfterSeconds } from './errorMapper';
 
 export const AUTH_ERROR_MESSAGES = {
   INVALID_CREDENTIALS: 'Invalid email id or password',
@@ -32,6 +32,9 @@ export interface NormalizedAuthError {
  * (Managed Challenge, Bot Fight Mode, or Turnstile gate).
  */
 export function isCloudflareChallengeResponse(error: unknown): boolean {
+  if (error instanceof OfflineError || error instanceof NetworkError || error instanceof TimeoutError) {
+    return false;
+  }
   if (error instanceof RateLimitExceededError && error.errorCode === 'CLOUDFLARE_CHALLENGE') {
     return true;
   }
@@ -63,7 +66,11 @@ export function isCloudflareChallengeResponse(error: unknown): boolean {
 
   if (error instanceof Error) {
     const lower = error.message.toLowerCase();
-    if (lower.includes('cloudflare') || lower.includes('security challenge')) {
+    if (
+      lower.includes('cloudflare security challenge') ||
+      lower.includes('blocked by cloudflare') ||
+      lower.includes('challenges.cloudflare.com')
+    ) {
       return true;
     }
   }
@@ -79,22 +86,7 @@ export function isCloudflareChallengeResponse(error: unknown): boolean {
  * - Does not disclose whether the email address exists in the system.
  */
 export function normalizeAuthError(error: unknown): NormalizedAuthError {
-  // 1. Cloudflare / Bot Protection Challenge
-  if (isCloudflareChallengeResponse(error)) {
-    const cfCooldown =
-      error instanceof RateLimitExceededError && error.retryAfterSeconds
-        ? error.retryAfterSeconds
-        : 10;
-    return {
-      userMessage: AUTH_ERROR_MESSAGES.CLOUDFLARE_CHALLENGE,
-      isRetryable: true,
-      cooldownSeconds: cfCooldown,
-      isCredentialError: false,
-      errorCode: 'CLOUDFLARE_CHALLENGE',
-    };
-  }
-
-  // Extract HTTP status and domain error code if present
+  // Extract HTTP status, domain error code, and raw message if present
   let status: number | undefined;
   let code: string | undefined;
   let rawMessage = '';
@@ -113,13 +105,56 @@ export function normalizeAuthError(error: unknown): NormalizedAuthError {
   if (error instanceof DomainError) {
     code = error.errorCode || error.code;
     rawMessage = error.message || '';
-  } else if (error instanceof Error) {
+  } else if (error instanceof Error && !rawMessage) {
     rawMessage = error.message || '';
   }
 
   const rawLower = rawMessage.toLowerCase();
 
-  // 2. Invalid Credentials / Unauthorized
+  // 1. Offline checks take precedence so lost connectivity never displays a rate-limit timer
+  const isOffline =
+    error instanceof OfflineError ||
+    (error instanceof DomainError && error.code === 'OFFLINE_ERROR') ||
+    (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+    rawLower.includes('no internet connection');
+
+  if (isOffline) {
+    return {
+      userMessage: 'No internet connection. Please check your network and try again.',
+      isRetryable: true,
+      cooldownSeconds: 0,
+      isCredentialError: false,
+      errorCode: 'OFFLINE',
+    };
+  }
+
+  // 2. Pure network / timeout transport errors never start rate-limit timers
+  if (error instanceof NetworkError || error instanceof TimeoutError) {
+    return {
+      userMessage: AUTH_ERROR_MESSAGES.BACKEND_UNAVAILABLE,
+      isRetryable: true,
+      cooldownSeconds: 0,
+      isCredentialError: false,
+      errorCode: 'BACKEND_UNAVAILABLE',
+    };
+  }
+
+  // 3. Cloudflare / Bot Protection Challenge
+  if (isCloudflareChallengeResponse(error)) {
+    const cfCooldown =
+      error instanceof RateLimitExceededError && error.retryAfterSeconds
+        ? error.retryAfterSeconds
+        : 10;
+    return {
+      userMessage: AUTH_ERROR_MESSAGES.CLOUDFLARE_CHALLENGE,
+      isRetryable: true,
+      cooldownSeconds: cfCooldown,
+      isCredentialError: false,
+      errorCode: 'CLOUDFLARE_CHALLENGE',
+    };
+  }
+
+  // 4. Invalid Credentials / Unauthorized
   // Backend returns 401 with INVALID_CREDENTIALS or 400 with BAD_REQUEST: "Invalid request"
   const isCredentialFailure =
     error instanceof UnauthorizedError ||
@@ -151,27 +186,51 @@ export function normalizeAuthError(error: unknown): NormalizedAuthError {
     };
   }
 
-  // 3. Backend Unavailable / Offline / Network Error
-  const isOffline =
-    error instanceof OfflineError ||
-    (error instanceof DomainError && error.code === 'OFFLINE_ERROR') ||
-    (typeof navigator !== 'undefined' && navigator.onLine === false) ||
-    rawLower.includes('no internet connection');
+  // 5. Rate Limiting (HTTP 429, RateLimitExceededError, or ADMIN_LOGIN_LOCKED)
+  // Evaluated before generic substring checks so 429 messages mentioning "unavailable"/"timeout" retain Retry-After.
+  if (
+    status === 429 ||
+    error instanceof RateLimitExceededError ||
+    code === 'RATE_LIMIT_EXCEEDED' ||
+    code === 'ADMIN_LOGIN_LOCKED'
+  ) {
+    let parsedCooldown =
+      error instanceof RateLimitExceededError && error.retryAfterSeconds
+        ? error.retryAfterSeconds
+        : undefined;
 
-  if (isOffline) {
+    if (!parsedCooldown && axios.isAxiosError(error)) {
+      parsedCooldown = parseRetryAfterSeconds(error.response?.headers, error.response?.data) ?? undefined;
+    }
+
+    if (!parsedCooldown) {
+      const match = rawMessage.match(/(?:try again in|retry available in)\s+(\d+)\s*s/i);
+      if (match && match[1]) {
+        parsedCooldown = Number(match[1]);
+      }
+    }
+
+    const effectiveCooldown = parsedCooldown && parsedCooldown > 0 ? parsedCooldown : 0;
+    const isAccountLockout = rawLower.includes('account locked');
+    const rateLimitMessage =
+      isAccountLockout
+        ? rawMessage
+        : effectiveCooldown > 0
+        ? `Too many login attempts. Authentication service is temporarily unavailable. Try again in ${effectiveCooldown}s.`
+        : 'Too many login attempts. Authentication service is temporarily unavailable. Please wait a moment before trying again.';
+
     return {
-      userMessage: 'No internet connection. Please check your network and try again.',
+      userMessage: rateLimitMessage,
       isRetryable: true,
-      cooldownSeconds: 0,
-      isCredentialError: false,
-      errorCode: 'OFFLINE',
+      cooldownSeconds: effectiveCooldown,
+      isCredentialError: isAccountLockout && effectiveCooldown === 0,
+      errorCode: code || 'RATE_LIMIT_EXCEEDED',
     };
   }
 
+  // 6. Backend Unavailable / Server Failure (never starts a countdown timer)
   const isBackendUnavailable =
     error instanceof ServerFailureError ||
-    error instanceof NetworkError ||
-    error instanceof TimeoutError ||
     (status !== undefined && (status === 500 || status === 502 || status === 503 || status === 504)) ||
     code === 'BACKEND_WAKING_UP' ||
     code === 'NETWORK_ERROR' ||
@@ -193,53 +252,7 @@ export function normalizeAuthError(error: unknown): NormalizedAuthError {
     };
   }
 
-  // 4. Rate Limiting (standard non-Cloudflare 429, RateLimitExceededError, or ADMIN_LOGIN_LOCKED)
-  if (
-    status === 429 ||
-    error instanceof RateLimitExceededError ||
-    code === 'RATE_LIMIT_EXCEEDED' ||
-    code === 'ADMIN_LOGIN_LOCKED'
-  ) {
-    let parsedCooldown =
-      error instanceof RateLimitExceededError && error.retryAfterSeconds
-        ? error.retryAfterSeconds
-        : undefined;
-
-    if (!parsedCooldown && axios.isAxiosError(error)) {
-      const respHeaders = error.response?.headers;
-      const hRetry =
-        readHeaderValue(respHeaders, 'retry-after') ||
-        readHeaderValue(respHeaders, 'x-ratelimit-reset');
-      if (hRetry && /^\d+$/.test(hRetry.trim())) {
-        parsedCooldown = Number(hRetry.trim());
-      }
-    }
-
-    if (!parsedCooldown) {
-      const match = rawMessage.match(/(?:try again in|retry available in)\s+(\d+)\s*s/i);
-      if (match && match[1]) {
-        parsedCooldown = Number(match[1]);
-      }
-    }
-
-    const effectiveCooldown = parsedCooldown && parsedCooldown > 0 ? parsedCooldown : 0;
-    const rateLimitMessage =
-      rawLower.includes('account locked')
-        ? rawMessage
-        : parsedCooldown && parsedCooldown > 0
-        ? `Too many login attempts. Authentication service is temporarily unavailable. Try again in ${effectiveCooldown}s.`
-        : 'Too many login attempts. Authentication service is temporarily unavailable. Please wait a moment before trying again.';
-
-    return {
-      userMessage: rateLimitMessage,
-      isRetryable: true,
-      cooldownSeconds: rawLower.includes('account locked') ? 0 : effectiveCooldown,
-      isCredentialError: rawLower.includes('account locked'),
-      errorCode: code || 'RATE_LIMIT_EXCEEDED',
-    };
-  }
-
-  // 5. Unexpected / Default Error
+  // 7. Unexpected / Default Error
   return {
     userMessage: AUTH_ERROR_MESSAGES.UNEXPECTED_ERROR,
     isRetryable: true,

@@ -376,7 +376,6 @@ describe('Role-Based Module Access Audit & Correction: Support Executive & Verif
       expect(navLinks).toEqual([
         'Dashboard',
         'Support',
-        'Directory',
         'Worker Management',
         'Customer Management',
       ]);
@@ -430,12 +429,11 @@ describe('Role-Based Module Access Audit & Correction: Support Executive & Verif
       expect(screen.getByText(/audit\.view/i)).toBeInTheDocument();
     });
 
-    it('allows Support Executive direct navigation to /directory', async () => {
+    it('blocks Support Executive direct navigation to /directory', async () => {
       renderFullPortal('/directory');
 
-      expect(await screen.findByRole('heading', { name: /^Directory$/i })).toBeInTheDocument();
-      expect(screen.getByRole('tab', { name: /Workers/i })).toBeInTheDocument();
-      expect(screen.getByRole('tab', { name: /Customers/i })).toBeInTheDocument();
+      expect(await screen.findByText(/Access Restricted/i)).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: /^Directory$/i })).not.toBeInTheDocument();
     });
 
     it('enforces action-level permissions in TicketDetailModal: support.manage permits case note logging and triage', () => {
@@ -546,9 +544,9 @@ describe('Role-Based Module Access Audit & Correction: Support Executive & Verif
     it('renders only authorized navigation items in sidebar and omits prohibited modules', () => {
       renderFullPortal('/verification');
 
-      // Authorized modules visible
+      // Authorized modules visible (Directory removed)
       expect(screen.getByRole('link', { name: /^Verification$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Directory$/i })).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /^Directory$/i })).not.toBeInTheDocument();
       expect(screen.getByRole('link', { name: /Workers Management/i })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /^Dashboard$/i })).toBeInTheDocument();
 
@@ -602,11 +600,11 @@ describe('Role-Based Module Access Audit & Correction: Support Executive & Verif
       expect(paymentRepository.getTransactions).not.toHaveBeenCalled();
     });
 
-    it('allows direct navigation to /directory for Verification Executive and displays Directory', async () => {
+    it('blocks direct navigation to /directory for Verification Executive', async () => {
       renderFullPortal('/directory');
 
-      expect(await screen.findByRole('heading', { name: /^Directory$/i })).toBeInTheDocument();
-      expect(screen.getByRole('tab', { name: /Workers/i })).toBeInTheDocument();
+      expect(await screen.findByText(/Access Restricted/i)).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: /^Directory$/i })).not.toBeInTheDocument();
     });
   });
 
@@ -670,7 +668,7 @@ describe('Role-Based Module Access Audit & Correction: Support Executive & Verif
       expect(screen.getByRole('link', { name: /^Dashboard$/i })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /Customer Management/i })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /Worker Management/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Directory$/i })).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /^Directory$/i })).not.toBeInTheDocument();
       expect(screen.getByRole('link', { name: /Verification/i })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /Booking Management/i })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /Payments/i })).toBeInTheDocument();

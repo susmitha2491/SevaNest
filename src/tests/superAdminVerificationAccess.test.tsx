@@ -336,7 +336,6 @@ describe('Super Admin Verification Access', () => {
       'user.status.manage',
       'worker.activate',
       'verification.reassign',
-      'verification.signoff',
       'bookings.view',
       'bookings.manage',
       'payments.view',
@@ -353,6 +352,7 @@ describe('Super Admin Verification Access', () => {
       'verification.review',
       'verification.decide',
       'verification.document.view',
+      'verification.signoff',
     ];
 
     const supportExecPerms = [
@@ -364,18 +364,20 @@ describe('Super Admin Verification Access', () => {
       'worker.view',
     ];
 
-    it('Operations Admin does NOT have verification.review (cannot see queue)', () => {
+    it('Operations Admin does NOT have verification.review or verification.signoff', () => {
       expect(hasPermission(opsAdminPerms, 'verification.review')).toBe(false);
+      expect(hasPermission(opsAdminPerms, 'verification.signoff')).toBe(false);
     });
 
-    it('Operations Admin has verification.signoff (can sign off when assigned)', () => {
-      expect(hasPermission(opsAdminPerms, 'verification.signoff')).toBe(true);
+    it('Operations Admin retains worker.activate as a separate lifecycle permission', () => {
+      expect(hasPermission(opsAdminPerms, 'worker.activate')).toBe(true);
     });
 
-    it('Verification Executive has verification.review and decide but NOT signoff', () => {
+    it('Verification Executive has verification.review, decide, and signoff without worker.activate', () => {
       expect(hasPermission(verifExecPerms, 'verification.review')).toBe(true);
       expect(hasPermission(verifExecPerms, 'verification.decide')).toBe(true);
-      expect(hasPermission(verifExecPerms, 'verification.signoff')).toBe(false);
+      expect(hasPermission(verifExecPerms, 'verification.signoff')).toBe(true);
+      expect(hasPermission(verifExecPerms, 'worker.activate')).toBe(false);
     });
 
     it('Support Executive has NO verification permissions', () => {

@@ -1,7 +1,7 @@
-/* global HTMLDivElement, IntersectionObserver, Node */
+/* global HTMLDivElement, Node */
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
-import { useInfiniteQuery, keepPreviousData } from '@tanstack/react-query';
+import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import {
   RefreshCw,
   Clock,
@@ -13,9 +13,11 @@ import {
   ArrowUpDown,
   Check,
   ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { workerRepository, resolveCategoryId } from '../data/workerRepository';
 import { Worker, WorkerFilterCriteria } from '../domain/types';
+import { deriveWorkerDisplayState } from '../../verification/domain/statusDerivation';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import { NoAccessView } from '../../../shared/components/NoAccessView/NoAccessView';
 import { useAuthStore } from '../../../core/auth/authStore';
@@ -25,6 +27,7 @@ import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { SearchInput } from '../../../components/common/SearchInput';
 import { formatPhoneNumber, getWorkerPhone, fetchWorkerUnmaskedPhone } from '../../../core/utils/phoneDirectory';
+import { formatExperienceShort } from '../../../shared/formatters/experience';
 
 
 type VerificationFilterValue = 'ALL' | 'VERIFIED' | 'PENDING' | 'IN_REVIEW' | 'REJECTED' | 'RECHECK_DUE';
@@ -71,7 +74,8 @@ function getPrimarySkillDisplay(worker: Worker): { primarySkill: string; extraCo
 }
 
 function getVerificationBadgeSpec(worker: Worker) {
-  if (worker.canonicalStatus === 'REJECTED') {
+  const display = deriveWorkerDisplayState({ worker });
+  if (display.canonicalStatus === 'REJECTED') {
     return {
       key: 'REJECTED' as const,
       label: 'Rejected',
@@ -82,7 +86,7 @@ function getVerificationBadgeSpec(worker: Worker) {
       Icon: AlertTriangle,
     };
   }
-  if (worker.canonicalStatus === 'ACTION_REQUIRED') {
+  if (display.canonicalStatus === 'ACTION_REQUIRED') {
     return {
       key: 'ACTION_REQUIRED' as const,
       label: 'Corrections Required',
@@ -92,7 +96,7 @@ function getVerificationBadgeSpec(worker: Worker) {
       Icon: AlertTriangle,
     };
   }
-  if (worker.canonicalStatus === 'RECHECK_DUE') {
+  if (display.canonicalStatus === 'RECHECK_DUE') {
     return {
       key: 'RECHECK_DUE' as const,
       label: 'Re-check Due',
@@ -102,7 +106,7 @@ function getVerificationBadgeSpec(worker: Worker) {
       Icon: RefreshCw,
     };
   }
-  if (worker.canonicalStatus === 'APPROVED') {
+  if (display.canonicalStatus === 'APPROVED') {
     return {
       key: 'VERIFIED' as const,
       label: 'Verified',
@@ -112,7 +116,7 @@ function getVerificationBadgeSpec(worker: Worker) {
       Icon: CheckCircle2,
     };
   }
-  if (worker.canonicalStatus === 'IN_REVIEW') {
+  if (display.canonicalStatus === 'IN_REVIEW') {
     return {
       key: 'IN_REVIEW' as const,
       label: 'In Review',
@@ -122,17 +126,7 @@ function getVerificationBadgeSpec(worker: Worker) {
       Icon: Clock,
     };
   }
-  if (worker.canonicalStatus === 'PENDING_REVIEW') {
-    return {
-      key: 'PENDING' as const,
-      label: 'Pending',
-      bg: 'var(--color-status-warning-bg)',
-      border: 'var(--color-status-warning-border)',
-      color: 'var(--color-status-warning-text)',
-      Icon: AlertCircle,
-    };
-  }
-  if (worker.canonicalStatus === 'UNSUBMITTED') {
+  if (display.canonicalStatus === 'UNSUBMITTED') {
     return {
       key: 'UNSUBMITTED' as const,
       label: 'Not Submitted',
@@ -140,60 +134,6 @@ function getVerificationBadgeSpec(worker: Worker) {
       border: 'var(--color-border-subtle)',
       color: 'var(--color-text-secondary)',
       Icon: AlertCircle,
-    };
-  }
-
-  const isRejected =
-    worker.verificationStatus === 'REJECTED' ||
-    worker.applicationStatus === 'REJECTED' ||
-    worker.status === 'REJECTED';
-  const isRecheckDue = worker.verificationStatus === 'RECHECK_DUE';
-  const isVerified = worker.isFullyVerified || worker.verificationLevel === 'VERIFIED';
-  const isInReview =
-    worker.verificationStatus === 'IN_REVIEW' ||
-    worker.verificationLevel === 'IN_PROGRESS' ||
-    worker.applicationStatus === 'UNDER_REVIEW' ||
-    worker.applicationStatus === 'ACTION_REQUIRED';
-
-  if (isRejected) {
-    return {
-      key: 'REJECTED' as const,
-      label: 'Rejected',
-      bg: 'var(--color-status-danger-bg)',
-      border: 'var(--color-status-danger-border)',
-      color: 'var(--color-status-danger-text)',
-      testId: 'verification-badge-rejected',
-      Icon: AlertTriangle,
-    };
-  }
-  if (isRecheckDue) {
-    return {
-      key: 'RECHECK_DUE' as const,
-      label: 'Re-check Due',
-      bg: 'var(--color-status-warning-bg)',
-      border: 'var(--color-status-warning-border)',
-      color: 'var(--color-status-warning-text)',
-      Icon: RefreshCw,
-    };
-  }
-  if (isVerified) {
-    return {
-      key: 'VERIFIED' as const,
-      label: 'Verified',
-      bg: 'var(--color-status-success-bg)',
-      border: 'var(--color-status-success-border)',
-      color: 'var(--color-status-success-text)',
-      Icon: CheckCircle2,
-    };
-  }
-  if (isInReview) {
-    return {
-      key: 'IN_REVIEW' as const,
-      label: 'In Review',
-      bg: 'var(--color-status-info-bg)',
-      border: 'var(--color-status-info-border)',
-      color: 'var(--color-status-info-text)',
-      Icon: Clock,
     };
   }
   return {
@@ -223,6 +163,7 @@ export const WorkersListPage: React.FC = () => {
   );
   const [sortOption, setSortOption] = useState<WorkerSortOption>('recently_added');
   const [isSortMenuOpen, setIsSortMenuOpen] = useState(false);
+  const [page, setPage] = useState<number>(1);
 
   const [detailModalId, setDetailModalId] = useState<string | null>(
     () => searchParams.get('workerId') || searchParams.get('applicationId') || null
@@ -230,7 +171,6 @@ export const WorkersListPage: React.FC = () => {
   const [refreshToast, setRefreshToast] = useState(false);
 
   const tableContainerRef = useRef<HTMLDivElement>(null);
-  const sentinelRef = useRef<HTMLDivElement>(null);
   const sortMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -288,7 +228,13 @@ export const WorkersListPage: React.FC = () => {
     }
   }, [searchParams]);
 
+  // Reset to page 1 when search or filters change
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearchTerm, categoryFilter, verificationFilter]);
+
   const handleVerificationFilterChange = (nextVal: VerificationFilterValue) => {
+    setPage(1);
     setVerificationFilter(nextVal);
     setSearchParams((prev) => {
       const next = new window.URLSearchParams(prev);
@@ -321,26 +267,26 @@ export const WorkersListPage: React.FC = () => {
     }, { replace: true });
   };
 
-  // Continuous infinite scrolling query using documented worker-list pagination contract
+  const pageSize = 20;
+
+  // Server-backed paginated query using documented worker-list pagination contract
   const {
     data,
     isLoading,
     isError,
     error,
     refetch,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
     isFetching,
-  } = useInfiniteQuery({
+  } = useQuery({
     queryKey: [
       'workers',
-      'infinite',
+      'paged',
+      page,
       debouncedSearchTerm,
       categoryFilter,
       verificationFilter,
     ],
-    queryFn: async ({ pageParam = 1 }) => {
+    queryFn: async () => {
       let verifiedParam: boolean | undefined = undefined;
       if (verificationFilter === 'VERIFIED') {
         verifiedParam = true;
@@ -356,39 +302,37 @@ export const WorkersListPage: React.FC = () => {
       };
 
       if (typeof workerRepository.getWorkersPage === 'function') {
-        return workerRepository.getWorkersPage(criteria, pageParam, 20);
+        return workerRepository.getWorkersPage(criteria, page, pageSize);
       }
       const all = await workerRepository.getWorkers(criteria);
+      const start = (page - 1) * pageSize;
+      const items = all.slice(start, start + pageSize);
       return {
-        items: all,
+        items,
         total: all.length,
-        page: 1,
-        limit: all.length,
-        hasMore: false,
+        page,
+        limit: pageSize,
+        hasMore: start + pageSize < all.length,
       };
     },
-    initialPageParam: 1,
-    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
     placeholderData: keepPreviousData,
     enabled: canView,
     retry: false,
   });
 
-  // Deduplicate worker records across loaded batches using genuine worker ID
+  // Deduplicate worker records in current page using genuine worker ID
   const allWorkers = useMemo(() => {
-    if (!data?.pages) return [];
+    if (!data?.items) return [];
     const seen = new Set<string>();
     const list: Worker[] = [];
-    for (const page of data.pages) {
-      for (const worker of page.items) {
-        if (!seen.has(worker.id)) {
-          seen.add(worker.id);
-          list.push(worker);
-        }
+    for (const worker of data.items) {
+      if (!seen.has(worker.id)) {
+        seen.add(worker.id);
+        list.push(worker);
       }
     }
     return list;
-  }, [data?.pages]);
+  }, [data?.items]);
 
   // Sort and filter accumulated infinite-scroll records preserving complete server-side search results
   const filteredAndSortedWorkers = useMemo(() => {
@@ -520,7 +464,19 @@ export const WorkersListPage: React.FC = () => {
     };
   }, [allWorkers, resolvedWorkerPhones]);
 
-  const totalCount = data?.pages[0]?.total ?? filteredAndSortedWorkers.length;
+  const currentLimit = data?.limit || pageSize;
+  const totalCount =
+    data?.total !== undefined
+      ? !data.hasMore && page === 1 && filteredAndSortedWorkers.length < data.total
+        ? filteredAndSortedWorkers.length
+        : data.total
+      : filteredAndSortedWorkers.length;
+  const totalPages = Math.max(1, Math.ceil(totalCount / currentLimit));
+  const startItem = totalCount === 0 || filteredAndSortedWorkers.length === 0 ? 0 : (page - 1) * currentLimit + 1;
+  const endItem =
+    totalCount === 0 || filteredAndSortedWorkers.length === 0
+      ? 0
+      : Math.min((page - 1) * currentLimit + filteredAndSortedWorkers.length, totalCount);
 
   const categories = useMemo(() => {
     const canonicalCategories = [
@@ -546,43 +502,6 @@ export const WorkersListPage: React.FC = () => {
     });
     return ['ALL', ...Array.from(set)];
   }, [allWorkers]);
-
-  // Scroll event listener on the scrollable table container
-  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
-    if (scrollHeight - scrollTop - clientHeight < 150) {
-      if (hasNextPage && !isFetchingNextPage && !isFetching) {
-        fetchNextPage();
-      }
-    }
-  };
-
-  // IntersectionObserver for continuous background loading
-  useEffect(() => {
-    if (!sentinelRef.current || !hasNextPage || isFetchingNextPage || isFetching) return;
-    if (typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting && hasNextPage && !isFetchingNextPage && !isFetching) {
-          fetchNextPage();
-        }
-      },
-      {
-        root: tableContainerRef.current,
-        rootMargin: '120px',
-      }
-    );
-    observer.observe(sentinelRef.current);
-    return () => observer.disconnect();
-  }, [hasNextPage, isFetchingNextPage, isFetching, fetchNextPage]);
-
-  // When filtered workers in the current loaded batch is empty but further server pages exist,
-  // automatically advance to next page so matching records in subsequent pages are loaded.
-  useEffect(() => {
-    if (filteredAndSortedWorkers.length === 0 && hasNextPage && !isFetchingNextPage && !isFetching && !isLoading) {
-      fetchNextPage();
-    }
-  }, [filteredAndSortedWorkers.length, hasNextPage, isFetchingNextPage, isFetching, isLoading, fetchNextPage]);
 
   if (!canView) {
     return <NoAccessView moduleName="Domestic Worker Management" requiredPermission={PERMISSIONS.WORKER_VIEW} />;
@@ -891,8 +810,7 @@ export const WorkersListPage: React.FC = () => {
                 border: '1px solid var(--color-border-subtle)',
               }}
             >
-              {filteredAndSortedWorkers.length}
-              {totalCount > filteredAndSortedWorkers.length ? ` of ${totalCount}` : ''}
+              {totalCount > 0 ? `${totalCount} ${totalCount === 1 ? 'worker' : 'workers'}` : '0 workers'}
             </span>
 
             <div ref={sortMenuRef} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
@@ -984,11 +902,10 @@ export const WorkersListPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Workers Roster Table with Continuous Scroll and Sticky Header */}
+        {/* Workers Roster Table with Sticky Header */}
         <div
           data-testid="worker-table-scroll-container"
           ref={tableContainerRef}
-          onScroll={handleScroll}
           style={{
             overflowX: 'auto',
             overflowY: 'auto',
@@ -1088,17 +1005,10 @@ export const WorkersListPage: React.FC = () => {
                     '';
                   const displayMobile = rawMobile ? formatPhoneNumber(rawMobile) : '';
                   const { primarySkill, extraCount } = getPrimarySkillDisplay(worker);
+                  const displayState = deriveWorkerDisplayState({ worker });
                   const badge = getVerificationBadgeSpec(worker);
                   const BadgeIcon = badge.Icon;
-                  const isRejectedWorker =
-                    worker.verificationStatus === 'REJECTED' ||
-                    worker.applicationStatus === 'REJECTED' ||
-                    (worker.onboardingStatus as string) === 'REJECTED' ||
-                    worker.status === 'REJECTED';
-                  const isAccountActive =
-                    !isRejectedWorker &&
-                    worker.status === 'ACTIVE' &&
-                    worker.accountStatus !== 'SUSPENDED';
+                  const isAccountActive = displayState.isAccountActive;
 
                   return (
                     <tr
@@ -1192,7 +1102,7 @@ export const WorkersListPage: React.FC = () => {
                         </span>
                       </td>
                       <td style={{ padding: '10px 14px', color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
-                        {Number(worker.experienceYears ?? 0)} yrs
+                        {formatExperienceShort(worker)}
                       </td>
                       <td style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>
                         <span
@@ -1261,49 +1171,81 @@ export const WorkersListPage: React.FC = () => {
               )}
             </tbody>
           </table>
-
-          {/* Sentinel element for infinite scroll */}
-          {hasNextPage && <div ref={sentinelRef} style={{ height: '1px' }} />}
-
-          {/* Loading indicator when fetching additional records */}
-          {isFetchingNextPage && (
-            <div
-              data-testid="loading-more-workers"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 'var(--space-2)',
-                padding: 'var(--space-3)',
-                color: 'var(--color-primary)',
-                fontSize: 'var(--font-size-xs)',
-                fontWeight: 600,
-                backgroundColor: 'var(--color-bg-subtle)',
-                borderTop: '1px dashed var(--color-border-subtle)',
-              }}
-            >
-              <RefreshCw size={14} className="animate-spin" />
-              <span>Loading more worker records...</span>
-            </div>
-          )}
-
-          {/* Continuous scroll status indicator when all records are loaded */}
-          {!hasNextPage && filteredAndSortedWorkers.length > 0 && (
-            <div
-              data-testid="continuous-scroll-footer"
-              style={{
-                padding: 'var(--space-2) var(--space-4)',
-                textAlign: 'center',
-                fontSize: '11px',
-                color: 'var(--color-text-muted)',
-                borderTop: '1px solid var(--color-border-subtle)',
-                backgroundColor: 'var(--color-bg-subtle)',
-              }}
-            >
-              All {totalCount} worker records loaded • Continuous scroll
-            </div>
-          )}
         </div>
+
+        {/* Page-based Pagination Controls */}
+        {totalCount > 0 && (
+          <div
+            data-testid="workers-pagination"
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 'var(--space-2)',
+              padding: 'var(--space-3) var(--space-4)',
+              borderTop: '1px solid var(--color-border-subtle)',
+              backgroundColor: 'var(--color-bg-subtle)',
+              borderBottomLeftRadius: 'var(--radius-lg)',
+              borderBottomRightRadius: 'var(--radius-lg)',
+              fontSize: 'var(--font-size-xs)',
+              color: 'var(--color-text-secondary)',
+            }}
+          >
+            <span>
+              Showing {startItem} to {endItem} of {totalCount} workers
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={page <= 1 || isFetching}
+                aria-label="Previous page"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '5px 10px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--color-border)',
+                  backgroundColor: page <= 1 || isFetching ? 'var(--color-bg-disabled)' : 'var(--color-bg-surface)',
+                  color: page <= 1 || isFetching ? 'var(--color-text-disabled)' : 'var(--color-text-primary)',
+                  fontSize: 'var(--font-size-xs)',
+                  fontWeight: 600,
+                  cursor: page <= 1 || isFetching ? 'not-allowed' : 'pointer',
+                }}
+              >
+                <ChevronLeft size={14} />
+                <span>Previous</span>
+              </button>
+              <span style={{ fontWeight: 600, color: 'var(--color-navy)', minWidth: '80px', textAlign: 'center' }}>
+                Page {page} of {totalPages}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPage((p) => p + 1)}
+                disabled={(page >= totalPages && !data?.hasMore) || isFetching}
+                aria-label="Next page"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '5px 10px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--color-border)',
+                  backgroundColor: (page >= totalPages && !data?.hasMore) || isFetching ? 'var(--color-bg-disabled)' : 'var(--color-bg-surface)',
+                  color: (page >= totalPages && !data?.hasMore) || isFetching ? 'var(--color-text-disabled)' : 'var(--color-text-primary)',
+                  fontSize: 'var(--font-size-xs)',
+                  fontWeight: 600,
+                  cursor: (page >= totalPages && !data?.hasMore) || isFetching ? 'not-allowed' : 'pointer',
+                }}
+              >
+                <span>Next</span>
+                <ChevronRight size={14} />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Detailed Worker Profile / Operational Dossier Modal (Read-Only KYC in Worker Management) */}

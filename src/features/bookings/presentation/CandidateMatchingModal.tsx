@@ -13,6 +13,7 @@ import {
 import { BookingDetail, CandidateMatch, MatchRequirement, TrialSchedule } from '../domain/types';
 import { bookingRepository } from '../data/bookingRepository';
 import { formatCurrencyINR } from '../../../shared/formatters/currency';
+import { formatExperienceBadge } from '../../../shared/formatters/experience';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
 
 interface CandidateMatchingModalProps {
@@ -57,14 +58,21 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
   const [minExperienceMonths, setMinExperienceMonths] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const trimmedMinExp = minExperienceMonths.trim();
+  const minExpValidationError =
+    trimmedMinExp !== '' && (!/^\d+$/.test(trimmedMinExp) || Number(trimmedMinExp) < 1)
+      ? 'Minimum experience must be at least 1 month.'
+      : null;
+
   const canDirectAssignOnly =
     booking?.status === 'REQUESTED' || booking?.status === 'NEW_REQUEST';
 
   // Query candidate suggestions (or filtered matching when areaId & filters present)
   const { data: candidates, isLoading, isError: isCandidatesError } = useQuery({
-    queryKey: ['bookings', 'candidates', booking?.id, languageFilter.trim(), minExperienceMonths.trim()],
+    queryKey: ['bookings', 'candidates', booking?.id, languageFilter.trim(), trimmedMinExp],
     queryFn: async () => {
       if (!booking) return [];
+      if (minExpValidationError) return [];
       try {
         const rawEng = booking.engagement?.toUpperCase();
         const engagement: MatchRequirement['engagement'] =
@@ -84,7 +92,8 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
                   ? 'ONE_TIME'
                   : 'FULL_TIME';
 
-        const hasCustomFilter = Boolean(languageFilter.trim() || minExperienceMonths.trim());
+        const validMinExp = trimmedMinExp !== '' && !minExpValidationError ? Number(trimmedMinExp) : undefined;
+        const hasCustomFilter = Boolean(languageFilter.trim() || validMinExp);
         let list: CandidateMatch[] = [];
         if (!hasCustomFilter && bookingRepository.getCandidateSuggestions) {
           list = await bookingRepository.getCandidateSuggestions(booking.id).catch(() => []);
@@ -96,10 +105,11 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
             availableFrom: booking.availableFrom || '09:00',
             availableTo: booking.availableTo || '17:00',
             ...(languageFilter.trim() ? { language: languageFilter.trim() } : {}),
-            ...(minExperienceMonths.trim() && Number(minExperienceMonths) > 0
-              ? { minExperienceMonths: Number(minExperienceMonths) }
-              : {}),
+            ...(validMinExp ? { minExperienceMonths: validMinExp } : {}),
           });
+          if (list.length === 0 && !booking.areaId && bookingRepository.getCandidateSuggestions) {
+            list = await bookingRepository.getCandidateSuggestions(booking.id).catch(() => []);
+          }
         } else if (bookingRepository.getCandidateSuggestions) {
           list = await bookingRepository.getCandidateSuggestions(booking.id).catch(() => []);
         }
@@ -112,12 +122,11 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
               c.languages?.some((l) => l.toLowerCase().includes(lLower))
             );
           }
-          if (minExperienceMonths.trim() && Number(minExperienceMonths) > 0) {
-            const minExp = Number(minExperienceMonths);
+          if (validMinExp) {
             list = list.filter((c) =>
               c.experienceMonths !== undefined && c.experienceMonths !== null
-                ? c.experienceMonths >= minExp
-                : c.experienceYears * 12 >= minExp
+                ? c.experienceMonths >= validMinExp
+                : c.experienceYears !== undefined && c.experienceYears * 12 >= validMinExp
             );
           }
         }
@@ -127,7 +136,7 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
         return [];
       }
     },
-    enabled: !!booking && isOpen,
+    enabled: !!booking && isOpen && !minExpValidationError,
   });
 
   const computedIsoSchedule = useMemo(() => {
@@ -331,23 +340,37 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
               />
             </div>
             <div style={{ width: '200px' }}>
-              <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary)', marginBottom: '4px' }}>
+              <label
+                htmlFor="matching-min-experience"
+                style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary)', marginBottom: '4px' }}
+              >
                 Min Experience (Months)
               </label>
               <input
+                id="matching-min-experience"
                 type="number"
-                min={0}
+                min={1}
+                step={1}
                 value={minExperienceMonths}
                 onChange={(e) => setMinExperienceMonths(e.target.value)}
                 placeholder="e.g. 12"
+                aria-invalid={Boolean(minExpValidationError)}
                 style={{
                   width: '100%',
                   padding: '6px 10px',
                   borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--color-border)',
+                  border: minExpValidationError ? '1px solid var(--color-status-danger-border)' : '1px solid var(--color-border)',
                   fontSize: 'var(--font-size-xs)',
                 }}
               />
+              {minExpValidationError && (
+                <div
+                  role="alert"
+                  style={{ fontSize: '11px', color: 'var(--color-status-danger-text)', marginTop: '4px', fontWeight: 600 }}
+                >
+                  {minExpValidationError}
+                </div>
+              )}
             </div>
           </div>
 
@@ -485,7 +508,7 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
                                 {cand.totalReviews !== undefined && ` (${cand.totalReviews} reviews)`} •
                               </span>
                             )}
-                            <span>{cand.experienceYears} Yrs Exp</span>
+                            <span>{formatExperienceBadge(cand)}</span>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                             <MapPin size={12} /> {cand.locality || booking.customerLocality}

@@ -166,9 +166,10 @@ export const AttendanceLogsPage: React.FC = () => {
   }, [serviceDate, fromDate, toDate, statusFilter, debouncedSearch]);
 
   const handleServiceDateChange = (val: string) => {
-    setServiceDate(val);
-    setFromDate(val);
-    setToDate(val);
+    const clamped = val && val > todayIST ? todayIST : val;
+    setServiceDate(clamped);
+    setFromDate(clamped);
+    setToDate(clamped);
     setPage(1);
   };
 

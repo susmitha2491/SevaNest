@@ -57,17 +57,17 @@ describe('Verification Executive Workspace & Role-Specific Sidebar', () => {
       useAuthStore.getState().setSession(VERIFICATION_EXECUTIVE_USER, 'token-ve-77');
     });
 
-    it('renders exactly the 5 canonical primary entries in sidebar: Dashboard, Verification, Directory, Workers Management, and Reviews History', async () => {
+    it('renders exactly the 4 canonical primary entries in sidebar: Dashboard, Verification, Workers Management, and Reviews History (omitting Directory)', async () => {
       const { router } = renderApp('/dashboard');
 
       // Dashboard link must be present
       expect(await screen.findByRole('link', { name: /^Dashboard$/i }, { timeout: 4000 })).toBeInTheDocument();
 
-      // Exactly the required entries in Verification Executive sidebar
+      // Exactly the required entries in Verification Executive sidebar (Directory removed)
       expect(screen.getByRole('link', { name: /^Verification$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Directory$/i })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /^Workers Management$/i })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /^Reviews History$/i })).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /^Directory$/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /^Workers Directory$/i })).not.toBeInTheDocument();
 
       // Prohibited primary modules must NOT be present
@@ -88,12 +88,6 @@ describe('Verification Executive Workspace & Role-Specific Sidebar', () => {
       fireEvent.click(screen.getByRole('link', { name: /^Verification$/i }));
       await waitFor(() => {
         expect(router.state.location.pathname).toBe('/verification');
-      });
-
-      // Clicking Directory navigates to /directory
-      fireEvent.click(screen.getByRole('link', { name: /^Directory$/i }));
-      await waitFor(() => {
-        expect(router.state.location.pathname).toBe('/directory');
       });
 
       // Clicking Workers Management navigates to /workers
@@ -286,12 +280,11 @@ describe('Verification Executive Workspace & Role-Specific Sidebar', () => {
       expect((await screen.findAllByText('Corrections Required')).length).toBeGreaterThan(0);
       expect((await screen.findAllByText('Re-check Due')).length).toBeGreaterThan(0);
 
-      // Section B: Application Status Distribution & Section D: SLA Overview
+      // Section B: Application Status Distribution visible, Verification SLA Overview absent
       expect(screen.getByText('Application Status Distribution')).toBeInTheDocument();
-      expect(screen.getByText('Verification SLA Overview')).toBeInTheDocument();
-      expect(screen.getAllByText('Within SLA').length).toBeGreaterThan(0);
-      expect(screen.getAllByText('Approaching SLA').length).toBeGreaterThan(0);
-      expect(screen.getAllByText('SLA Exceeded').length).toBeGreaterThan(0);
+      expect(screen.queryByText('Verification SLA Overview')).not.toBeInTheDocument();
+      expect(screen.queryByText('Approaching SLA')).not.toBeInTheDocument();
+      expect(screen.queryByText('SLA Exceeded')).not.toBeInTheDocument();
     });
 
     it('navigates to relevant workstation view when metric cards are clicked', async () => {

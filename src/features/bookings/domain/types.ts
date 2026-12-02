@@ -48,7 +48,7 @@ export interface CandidateMatch {
   workerId: string;
   workerName: string;
   category: string;
-  experienceYears: number;
+  experienceYears?: number;
   experienceMonths?: number | null;
   ratingAverage?: number;
   totalReviews?: number;

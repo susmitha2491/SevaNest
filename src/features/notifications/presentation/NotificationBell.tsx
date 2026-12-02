@@ -1,5 +1,5 @@
 /* global HTMLDivElement, HTMLButtonElement, MouseEvent, Node, KeyboardEvent, CustomEvent */
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -27,6 +27,8 @@ import {
   formatNotificationBadgeCount,
 } from '../domain/types';
 import { useAuthStore } from '../../../core/auth/authStore';
+import { env } from '../../../core/config/env';
+import { UnauthorizedError } from '../../../core/errors/DomainError';
 
 function formatRelativeTime(isoString: string): string {
   try {
@@ -65,7 +67,12 @@ function getCategoryIcon(category: NotificationCategory): React.ReactElement {
   }
 }
 
-export const NotificationBell: React.FC = () => {
+export interface NotificationBellProps {
+  /** Override interim REST polling interval (ms); defaults to env.VITE_NOTIFICATION_POLL_INTERVAL_MS. */
+  pollIntervalMs?: number;
+}
+
+export const NotificationBell: React.FC<NotificationBellProps> = ({ pollIntervalMs }) => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
@@ -76,17 +83,31 @@ export const NotificationBell: React.FC = () => {
   const [filterMode, setFilterMode] = useState<'all' | 'unread'>('all');
   const panelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const prevUnreadCountRef = useRef<number | null>(null);
 
-  const unreadCountQueryKey = ['notifications', 'unread-count', user?.id, user?.role] as const;
+  const effectivePollIntervalMs = Math.max(
+    1000,
+    pollIntervalMs ?? env.VITE_NOTIFICATION_POLL_INTERVAL_MS ?? 10000
+  );
 
-  // Queries for unread count and notification list (scoped strictly per authenticated user & role)
+  const unreadCountQueryKey = useMemo(
+    () => ['notifications', 'unread-count', user?.id, user?.role] as const,
+    [user?.id, user?.role]
+  );
+
+  // Interim REST polling for unread badge + live list cache sync (backend OpenAPI has no WS/SSE push yet)
   const { data: unreadCount = 0 } = useQuery({
     queryKey: unreadCountQueryKey,
     queryFn: () => notificationRepository.getUnreadCount(),
-    staleTime: 10 * 1000,
-    refetchInterval: hasActiveAuth ? 30 * 1000 : false,
+    staleTime: Math.min(5000, effectivePollIntervalMs),
+    refetchInterval: (query) =>
+      hasActiveAuth && !(query.state.error instanceof UnauthorizedError)
+        ? effectivePollIntervalMs
+        : false,
+    refetchIntervalInBackground: false,
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
     placeholderData: undefined,
     enabled: hasActiveAuth,
   });
@@ -100,12 +121,62 @@ export const NotificationBell: React.FC = () => {
   } = useQuery({
     queryKey: ['notifications', 'list', user?.id, user?.role, filterMode],
     queryFn: () => notificationRepository.getNotifications({ unreadOnly: filterMode === 'unread' }),
-    staleTime: 5 * 1000,
+    staleTime: 0,
+    refetchInterval: (query) =>
+      hasActiveAuth && isOpen && !(query.state.error instanceof UnauthorizedError)
+        ? effectivePollIntervalMs
+        : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
     placeholderData: undefined,
     enabled: hasActiveAuth && isOpen,
   });
 
-  const notifications = notificationsData?.items || [];
+  // Reset cached tracking on logout/user switch
+  useEffect(() => {
+    prevUnreadCountRef.current = null;
+    if (!hasActiveAuth) {
+      setIsOpen(false);
+    }
+  }, [hasActiveAuth, user?.id, user?.role]);
+
+  // Synchronize panel list whenever badge unread count changes (ensures new notifications appear immediately)
+  useEffect(() => {
+    if (!hasActiveAuth) return;
+    if (prevUnreadCountRef.current !== null && prevUnreadCountRef.current !== unreadCount) {
+      queryClient.invalidateQueries({
+        queryKey: ['notifications', 'list', user?.id, user?.role],
+      });
+    }
+    prevUnreadCountRef.current = unreadCount;
+  }, [unreadCount, hasActiveAuth, user?.id, user?.role, queryClient]);
+
+  // Re-sync notifications on tab resume or network reconnection with full listener cleanup
+  useEffect(() => {
+    if (!hasActiveAuth || typeof window === 'undefined' || typeof document === 'undefined') return;
+    const handleSync = () => {
+      if (document.visibilityState === 'hidden') return;
+      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    };
+    window.addEventListener('online', handleSync);
+    document.addEventListener('visibilitychange', handleSync);
+    return () => {
+      window.removeEventListener('online', handleSync);
+      document.removeEventListener('visibilitychange', handleSync);
+    };
+  }, [hasActiveAuth, queryClient]);
+
+  const notifications = useMemo(() => {
+    const rawItems = notificationsData?.items || [];
+    const seen = new Set<string>();
+    return rawItems.filter((item) => {
+      if (!item.id) return true;
+      if (seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    });
+  }, [notificationsData?.items]);
 
   // Mutations
   const markAsReadMutation = useMutation({

@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useAuthStore } from '../core/auth/authStore';
@@ -192,57 +192,54 @@ describe('Directory Navigation Item for Verification Executive', () => {
   });
 
   describe('1. Sidebar Navigation Ordering & Contract', () => {
-    it('places Directory strictly below Verification and above Workers Management, followed by Reviews History in VE sidebar', () => {
+    it('omits Directory and preserves Dashboard, Verification, Workers Management, and Reviews History in VE sidebar', () => {
       const nav = getAccessibleNavigation(VE_USER);
       const navIds = nav.map((item) => item.id);
 
-      expect(navIds).toEqual(['dashboard', 'verification', 'directory', 'workers', 'reviews-history']);
+      expect(navIds).toEqual(['dashboard', 'verification', 'workers', 'reviews-history']);
+      expect(navIds).not.toContain('directory');
 
       const verificationIdx = nav.findIndex((item) => item.id === 'verification');
-      const directoryIdx = nav.findIndex((item) => item.id === 'directory');
       const workersIdx = nav.findIndex((item) => item.id === 'workers');
       const historyIdx = nav.findIndex((item) => item.id === 'reviews-history');
 
       expect(verificationIdx).toBe(1);
-      expect(directoryIdx).toBe(2);
-      expect(workersIdx).toBe(3);
-      expect(historyIdx).toBe(4);
+      expect(workersIdx).toBe(2);
+      expect(historyIdx).toBe(3);
 
-      expect(directoryIdx).toBe(verificationIdx + 1);
-      expect(workersIdx).toBe(directoryIdx + 1);
-      expect(historyIdx).toBe(workersIdx + 1);
-
-      expect(nav[directoryIdx].name).toBe('Directory');
-      expect(nav[directoryIdx].path).toBe('/directory');
+      expect(nav[workersIdx].name).toBe('Workers Management');
+      expect(nav[workersIdx].path).toBe('/workers');
       expect(nav[historyIdx].name).toBe('Reviews History');
       expect(nav[historyIdx].path).toBe('/verification/history');
     });
 
-    it('preserves existing navigation items for other roles without unintended alterations', () => {
-      // Super Admin sees Directory among standard administrative modules
+    it('removes Directory for all other roles while preserving their core modules', () => {
+      // Super Admin sees Workers & Customers without Directory
       const saNav = getAccessibleNavigation(SUPER_ADMIN_USER).map((m) => m.id);
-      expect(saNav).toContain('directory');
+      expect(saNav).not.toContain('directory');
       expect(saNav).toContain('workers');
       expect(saNav).toContain('customers');
 
-      // Operations Admin retains dedicated Workers Management and Verification Management, without duplicate Directory
+      // Operations Admin retains Workers Management and Verification Management without Directory
       const opsNav = getAccessibleNavigation(OPS_ADMIN_USER).map((m) => m.id);
       expect(opsNav).toContain('workers');
       expect(opsNav).toContain('verification');
       expect(opsNav).not.toContain('directory');
 
-      // Support Executive retains Support, Directory, Workers Management, and Customer Management
+      // Support Executive retains Support, Worker Management, and Customer Management without Directory
       const seNav = getAccessibleNavigation(SUPPORT_EXEC_USER).map((m) => m.id);
       expect(seNav).toContain('support');
-      expect(seNav).toContain('directory');
+      expect(seNav).not.toContain('directory');
       expect(seNav).toContain('workers');
       expect(seNav).toContain('customers');
     });
   });
 
   describe('2. RBAC Route Accessibility Verification', () => {
-    it('authorizes Verification Executive to access /directory via minimum necessary permission (worker.view)', () => {
-      expect(isRouteAccessibleForUser('/directory', VE_USER)).toBe(true);
+    it('blocks /directory and /workers/directory for Verification Executive and all other roles', () => {
+      expect(isRouteAccessibleForUser('/directory', VE_USER)).toBe(false);
+      expect(isRouteAccessibleForUser('/workers/directory', VE_USER)).toBe(false);
+      expect(isRouteAccessibleForUser('/workers', VE_USER)).toBe(true);
     });
 
     it('strictly denies Verification Executive access to administrative/mutation routes', () => {
@@ -253,47 +250,32 @@ describe('Directory Navigation Item for Verification Executive', () => {
     });
   });
 
-  describe('3. Live Portal Rendering and Directory Interaction', () => {
+  describe('3. Live Portal Rendering and Direct /directory Block', () => {
     beforeEach(() => {
       useAuthStore.getState().setSession(VE_USER, 'test-ve-jwt-token');
     });
 
-    it('renders Directory in sidebar between Verification and Workers Management links, followed by Reviews History', async () => {
-      renderShellWithRoutes('/directory');
+    it('renders Verification, Workers Management, and Reviews History in sidebar without Directory', async () => {
+      renderShellWithRoutes('/verification');
 
       const links = screen.getAllByRole('link');
       const navLinkLabels = links
         .map((link) => link.textContent?.trim())
         .filter((text): text is string => Boolean(text && ['Dashboard', 'Verification', 'Directory', 'Workers Management', 'Reviews History'].includes(text)));
 
-      expect(navLinkLabels).toEqual(['Dashboard', 'Verification', 'Directory', 'Workers Management', 'Reviews History']);
-
-      const directoryLink = screen.getByRole('link', { name: /^Directory$/i });
-      expect(directoryLink).toBeInTheDocument();
-      expect(directoryLink).toHaveAttribute('href', '/directory');
+      expect(navLinkLabels).toEqual(['Dashboard', 'Verification', 'Workers Management', 'Reviews History']);
+      expect(screen.queryByRole('link', { name: /^Directory$/i })).not.toBeInTheDocument();
 
       const reviewsHistoryLink = screen.getByRole('link', { name: /^Reviews History$/i });
       expect(reviewsHistoryLink).toBeInTheDocument();
       expect(reviewsHistoryLink).toHaveAttribute('href', '/verification/history');
     });
 
-    it('successfully opens and displays Directory page for Verification Executive with verified workers roster', async () => {
+    it('blocks direct navigation to /directory for Verification Executive and shows Access Restricted', async () => {
       renderShellWithRoutes('/directory');
 
-      expect(await screen.findByRole('heading', { name: /^Directory$/i })).toBeInTheDocument();
-      expect(screen.getByText(/Authoritative unified directory of active domestic workforce professionals/i)).toBeInTheDocument();
-
-      // Verified worker card / table row renders
-      await waitFor(() => {
-        expect(screen.getByText('Peekuuu Chickiiii')).toBeInTheDocument();
-      });
-
-      // Verification Executive sees workers tab
-      expect(screen.getByRole('tab', { name: /Workers/i })).toBeInTheDocument();
-
-      // Prohibited administrative mutations are absent
-      expect(screen.queryByText(/Access Restricted/i)).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /^Delete$/i })).not.toBeInTheDocument();
+      expect(await screen.findByText(/Access Restricted/i)).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: /^Directory$/i })).not.toBeInTheDocument();
     });
 
     it('blocks direct navigation to prohibited modules and renders NoAccessView', async () => {

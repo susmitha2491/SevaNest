@@ -875,7 +875,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
 
                     {/* Ticket Status */}
                     <td style={{ padding: 'var(--space-4)' }}>
-                      <StatusBadge status={tkt.status} />
+                      <StatusBadge status={tkt.status === 'CLOSED' ? 'RESOLVED' : tkt.status} />
                     </td>
 
                     {/* Ticket Owner */}

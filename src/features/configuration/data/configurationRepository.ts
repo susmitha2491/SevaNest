@@ -423,7 +423,11 @@ export class MockConfigurationRepository implements IConfigurationRepository {
     }
     const idx = this.categories.findIndex((c) => c.id === category.id);
     if (idx >= 0) {
-      this.categories[idx] = { ...category, status: 'ACTIVE', etag: category.etag || `mock-etag-${Date.now()}` };
+      this.categories[idx] = {
+        ...category,
+        status: category.status === 'ARCHIVED' ? 'ARCHIVED' : 'ACTIVE',
+        etag: category.etag || `mock-etag-${Date.now()}`,
+      };
       return this.categories[idx];
     }
     const newCat = { ...category, id: `CAT-${Date.now()}`, status: 'ACTIVE' as const, etag: `mock-etag-${Date.now()}` };

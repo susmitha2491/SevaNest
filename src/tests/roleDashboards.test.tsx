@@ -151,7 +151,7 @@ describe('Role-Based Operational Dashboards', () => {
       expect(await screen.findByText('Mandatory 6-Point Verification Directive')).toBeInTheDocument();
     });
 
-    it('renders the approved 5 sections: Overview, Status Distribution, Recent Applications, SLA Overview, and Quick Navigation', async () => {
+    it('renders the approved dashboard sections without Verification SLA Overview', async () => {
       renderApp('/dashboard');
 
       // Section A: Overview Cards
@@ -168,11 +168,10 @@ describe('Role-Based Operational Dashboards', () => {
       expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
       expect((await screen.findAllByText('Review KYC')).length).toBeGreaterThan(0);
 
-      // Section D: Verification SLA Overview
-      expect(await screen.findByText('Verification SLA Overview')).toBeInTheDocument();
-      expect((await screen.findAllByText('Within SLA')).length).toBeGreaterThan(0);
-      expect((await screen.findAllByText('Approaching SLA')).length).toBeGreaterThan(0);
-      expect((await screen.findAllByText('SLA Exceeded')).length).toBeGreaterThan(0);
+      // Verification SLA Overview card is removed
+      expect(screen.queryByText('Verification SLA Overview')).not.toBeInTheDocument();
+      expect(screen.queryByText('Approaching SLA')).not.toBeInTheDocument();
+      expect(screen.queryByText('SLA Exceeded')).not.toBeInTheDocument();
 
       // Section E: Quick Navigation
       const navBtn = await screen.findByRole('button', { name: /Open Verification Queue/i });

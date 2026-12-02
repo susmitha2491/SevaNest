@@ -12,7 +12,11 @@ import {
   Users,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { dashboardRepository } from '../data/dashboardRepository';
+import {
+  dashboardRepository,
+  sortRecentAttentionBySubmissionDesc,
+  VERIFICATION_RECENT_APPLICATIONS_LIMIT,
+} from '../data/dashboardRepository';
 import { VerificationAttentionApplication } from '../domain/types';
 import { KPICard } from '../../../shared/components/KPICard/KPICard';
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
@@ -134,10 +138,21 @@ export const VerificationExecutiveDashboard: React.FC = () => {
     { status: 'APPROVED', label: 'Approved', count: data.kpis.verifiedAndActiveWorkers ?? 0, color: '#10B981' },
   ];
 
-  const recentAttentionApplications: VerificationAttentionApplication[] = data.recentAttentionApplications || [];
-
-  // Use genuine backend SLA overview; never calculate fake values
-  const slaOverview = data.slaOverview || null;
+  const sortedAttentionApplications = sortRecentAttentionBySubmissionDesc(
+    data.recentAttentionApplications || []
+  );
+  const totalActionableApplications =
+    typeof data.totalActionableApplications === 'number'
+      ? Math.max(data.totalActionableApplications, sortedAttentionApplications.length)
+      : sortedAttentionApplications.length;
+  const recentAttentionApplications: VerificationAttentionApplication[] = sortedAttentionApplications.slice(
+    0,
+    VERIFICATION_RECENT_APPLICATIONS_LIMIT
+  );
+  const actionableBadgeLabel =
+    totalActionableApplications > recentAttentionApplications.length
+      ? `Showing ${recentAttentionApplications.length} of ${totalActionableApplications} Actionable`
+      : `${recentAttentionApplications.length} Actionable`;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
@@ -327,160 +342,55 @@ export const VerificationExecutiveDashboard: React.FC = () => {
         />
       </div>
 
-      {/* Section B & D: Application Status Distribution & SLA Overview */}
+      {/* Section B: Application Status Distribution */}
       <div
         style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))',
-          gap: 'var(--space-6)',
+          backgroundColor: 'var(--color-bg-surface)',
+          border: '1px solid var(--color-border)',
+          borderRadius: 'var(--radius-lg)',
+          padding: 'var(--space-5)',
+          boxShadow: 'var(--shadow-sm)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 'var(--space-4)',
         }}
       >
-        {/* Section B: Application Status Distribution */}
-        <div
-          style={{
-            backgroundColor: 'var(--color-bg-surface)',
-            border: '1px solid var(--color-border)',
-            borderRadius: 'var(--radius-lg)',
-            padding: 'var(--space-5)',
-            boxShadow: 'var(--shadow-sm)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 'var(--space-4)',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <div>
-              <h2 style={{ fontSize: 'var(--font-size-md)', fontWeight: 700, color: 'var(--color-navy)', margin: 0 }}>
-                Application Status Distribution
-              </h2>
-              <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', marginTop: '4px' }}>
-                Breakdown of applications across verification lifecycle stages
-              </p>
-            </div>
-            <div
-              style={{
-                padding: '2px 8px',
-                borderRadius: 'var(--radius-full)',
-                backgroundColor: 'var(--color-bg-app)',
-                border: '1px solid var(--color-border)',
-                fontSize: 'var(--font-size-xs)',
-                fontWeight: 600,
-                color: 'var(--color-text-secondary)',
-              }}
-            >
-              {statusDistribution.reduce((acc, curr) => acc + curr.count, 0)} Total
-            </div>
-          </div>
-
-          <HorizontalBarChart
-            items={statusDistribution.map((item) => ({
-              id: item.status,
-              title: item.label,
-              value: item.count,
-              formattedValue: `${item.count} applications`,
-              color: item.color,
-            }))}
-            emptyMessage="No application records in status distribution"
-            maxItems={5}
-            ariaLabel="Application Status Distribution Chart"
-          />
-        </div>
-
-        {/* Section D: Verification SLA Overview */}
-        <div
-          style={{
-            backgroundColor: 'var(--color-bg-surface)',
-            border: '1px solid var(--color-border)',
-            borderRadius: 'var(--radius-lg)',
-            padding: 'var(--space-5)',
-            boxShadow: 'var(--shadow-sm)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 'var(--space-4)',
-          }}
-        >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
             <h2 style={{ fontSize: 'var(--font-size-md)', fontWeight: 700, color: 'var(--color-navy)', margin: 0 }}>
-              Verification SLA Overview
+              Application Status Distribution
             </h2>
             <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', marginTop: '4px' }}>
-              Authoritative SLA performance tracked from backend deadlines (dueAt, isOverdue)
+              Breakdown of applications across verification lifecycle stages
             </p>
           </div>
-
           <div
             style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(3, 1fr)',
-              gap: 'var(--space-3)',
+              padding: '2px 8px',
+              borderRadius: 'var(--radius-full)',
+              backgroundColor: 'var(--color-bg-app)',
+              border: '1px solid var(--color-border)',
+              fontSize: 'var(--font-size-xs)',
+              fontWeight: 600,
+              color: 'var(--color-text-secondary)',
             }}
           >
-            <div
-              style={{
-                padding: 'var(--space-3)',
-                borderRadius: 'var(--radius-md)',
-                backgroundColor: 'var(--color-bg-app)',
-                border: '1px solid var(--color-border)',
-                textAlign: 'center',
-              }}
-            >
-              <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', fontWeight: 500 }}>
-                Within SLA
-              </div>
-              <div style={{ fontSize: 'var(--font-size-2xl)', fontWeight: 700, color: 'var(--color-status-success-text)', marginTop: '4px' }}>
-                {slaOverview?.withinSla != null ? slaOverview.withinSla : '—'}
-              </div>
-              <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
-                On track
-              </div>
-            </div>
-
-            <div
-              style={{
-                padding: 'var(--space-3)',
-                borderRadius: 'var(--radius-md)',
-                backgroundColor: 'var(--color-bg-app)',
-                border: '1px solid var(--color-border)',
-                textAlign: 'center',
-              }}
-            >
-              <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', fontWeight: 500 }}>
-                Approaching SLA
-              </div>
-              <div style={{ fontSize: 'var(--font-size-2xl)', fontWeight: 700, color: '#D97706', marginTop: '4px' }}>
-                {slaOverview?.approachingSla != null ? slaOverview.approachingSla : '—'}
-              </div>
-              <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
-                At risk
-              </div>
-            </div>
-
-            <div
-              style={{
-                padding: 'var(--space-3)',
-                borderRadius: 'var(--radius-md)',
-                backgroundColor: 'var(--color-bg-app)',
-                border: '1px solid var(--color-border)',
-                textAlign: 'center',
-              }}
-            >
-              <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', fontWeight: 500 }}>
-                SLA Exceeded
-              </div>
-              <div style={{ fontSize: 'var(--font-size-2xl)', fontWeight: 700, color: 'var(--color-status-danger-text)', marginTop: '4px' }}>
-                {slaOverview?.slaExceeded != null ? slaOverview.slaExceeded : '—'}
-              </div>
-              <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
-                Breached
-              </div>
-            </div>
+            {statusDistribution.reduce((acc, curr) => acc + curr.count, 0)} Total
           </div>
-          {slaOverview?.notes && (
-            <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', margin: 0 }}>
-              {slaOverview.notes}
-            </p>
-          )}
         </div>
+
+        <HorizontalBarChart
+          items={statusDistribution.map((item) => ({
+            id: item.status,
+            title: item.label,
+            value: item.count,
+            formattedValue: `${item.count} applications`,
+            color: item.color,
+          }))}
+          emptyMessage="No application records in status distribution"
+          maxItems={5}
+          ariaLabel="Application Status Distribution Chart"
+        />
       </div>
 
       {/* Section C: Recent Applications Requiring Attention */}
@@ -507,7 +417,7 @@ export const VerificationExecutiveDashboard: React.FC = () => {
               Recent Applications Requiring Attention
             </h2>
             <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
-              Actionable applications prioritized by SLA urgency and submission recency
+              Most recently submitted actionable applications awaiting verification
             </p>
           </div>
           <span
@@ -521,7 +431,7 @@ export const VerificationExecutiveDashboard: React.FC = () => {
               color: 'var(--color-text-secondary)',
             }}
           >
-            {recentAttentionApplications.length} Actionable
+            {actionableBadgeLabel}
           </span>
         </div>
 
@@ -542,7 +452,6 @@ export const VerificationExecutiveDashboard: React.FC = () => {
                   <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600 }}>Service Category</th>
                   <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600 }}>Submission Date</th>
                   <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600 }}>Verification Status</th>
-                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600 }}>SLA Status</th>
                   <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600, textAlign: 'right' }}>Action</th>
                 </tr>
               </thead>
@@ -573,57 +482,10 @@ export const VerificationExecutiveDashboard: React.FC = () => {
                       {app.serviceCategory}
                     </td>
                     <td style={{ padding: 'var(--space-3) var(--space-4)', color: 'var(--color-text-secondary)' }}>
-                      {app.submissionDate && app.submissionDate.includes('T')
-                        ? formatRegistrationDateIST(app.submissionDate)
-                        : (app.submissionDate || 'Recently Submitted')}
+                      {app.submissionDate ? formatRegistrationDateIST(app.submissionDate) : '—'}
                     </td>
                     <td style={{ padding: 'var(--space-3) var(--space-4)' }}>
                       <StatusBadge status={app.status} />
-                    </td>
-                    <td style={{ padding: 'var(--space-3) var(--space-4)' }}>
-                      {app.isOverdue || (app.slaFlags && app.slaFlags.includes('OVERDUE')) ? (
-                        <span
-                          style={{
-                            display: 'inline-block',
-                            padding: '2px 8px',
-                            borderRadius: 'var(--radius-sm)',
-                            backgroundColor: 'var(--color-status-danger-bg)',
-                            color: 'var(--color-status-danger-text)',
-                            fontWeight: 600,
-                            fontSize: '11px',
-                          }}
-                        >
-                          Overdue
-                        </span>
-                      ) : app.slaFlags && app.slaFlags.includes('APPROACHING') ? (
-                        <span
-                          style={{
-                            display: 'inline-block',
-                            padding: '2px 8px',
-                            borderRadius: 'var(--radius-sm)',
-                            backgroundColor: 'var(--color-status-warning-bg)',
-                            color: 'var(--color-status-warning-text)',
-                            fontWeight: 600,
-                            fontSize: '11px',
-                          }}
-                        >
-                          Approaching
-                        </span>
-                      ) : (
-                        <span
-                          style={{
-                            display: 'inline-block',
-                            padding: '2px 8px',
-                            borderRadius: 'var(--radius-sm)',
-                            backgroundColor: 'var(--color-status-success-bg)',
-                            color: 'var(--color-status-success-text)',
-                            fontWeight: 600,
-                            fontSize: '11px',
-                          }}
-                        >
-                          Within SLA
-                        </span>
-                      )}
                     </td>
                     <td style={{ padding: 'var(--space-3) var(--space-4)', textAlign: 'right' }}>
                       <button

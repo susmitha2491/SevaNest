@@ -103,14 +103,12 @@ describe('Verification Executive Sidebar Navigation & Active-State Styling', () 
     expect(reviewsHistory).not.toHaveClass('active');
   });
 
-  it('4. On /directory: highlights Directory, Verification and Reviews History are not active', () => {
+  it('4. Directory link is absent from sidebar even if /directory is visited directly', () => {
     renderSidebarWithRoute('/directory');
 
-    const directoryLink = screen.getByRole('link', { name: /^Directory$/i });
+    expect(screen.queryByRole('link', { name: /^Directory$/i })).not.toBeInTheDocument();
     const parentVerification = screen.getByRole('link', { name: /^Verification$/i });
     const reviewsHistory = screen.getByRole('link', { name: /^Reviews History$/i });
-
-    expect(directoryLink).toHaveClass('active');
     expect(parentVerification).not.toHaveClass('active');
     expect(reviewsHistory).not.toHaveClass('active');
   });
@@ -143,7 +141,7 @@ describe('Verification Executive Sidebar Navigation & Active-State Styling', () 
     expect(parentVerification).toHaveClass('active');
   });
 
-  it('7. Displays exactly the five required sidebar entries in exact order', () => {
+  it('7. Displays exactly the four required sidebar entries in exact order (Directory removed)', () => {
     renderSidebarWithRoute('/verification');
 
     const links = screen.getAllByRole('link');
@@ -151,6 +149,6 @@ describe('Verification Executive Sidebar Navigation & Active-State Styling', () 
       .map((l) => l.textContent?.trim())
       .filter((t): t is string => Boolean(t && ['Dashboard', 'Verification', 'Directory', 'Workers Management', 'Reviews History'].includes(t)));
 
-    expect(labels).toEqual(['Dashboard', 'Verification', 'Directory', 'Workers Management', 'Reviews History']);
+    expect(labels).toEqual(['Dashboard', 'Verification', 'Workers Management', 'Reviews History']);
   });
 });

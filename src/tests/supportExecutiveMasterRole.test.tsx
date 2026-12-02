@@ -101,7 +101,6 @@ describe('Support Executive Master Role & Operational Workflows', () => {
       expect(navLinks).toEqual([
         'Dashboard',
         'Support',
-        'Directory',
         'Worker Management',
         'Customer Management',
       ]);

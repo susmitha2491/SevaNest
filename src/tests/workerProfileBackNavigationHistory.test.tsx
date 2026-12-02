@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { createMemoryRouter, RouterProvider, RouteObject } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { routes } from '../app/router/routes';
+import { WorkersDirectoryPage } from '../features/workers/presentation/WorkersDirectoryPage';
+import { ProtectedRoute } from '../app/router/ProtectedRoute';
 import { useAuthStore } from '../core/auth/authStore';
 import { PERMISSIONS } from '../core/rbac/permissions';
 import { workerRepository } from '../features/workers/data/workerRepository';
@@ -134,7 +136,27 @@ function renderAppWithRouter(initialEntries: string[], initialIndex = 0) {
     },
   });
 
-  const memoryRouter = createMemoryRouter(routes, {
+  const testRoutes: RouteObject[] = routes.map((r): RouteObject =>
+    r.path === '/' && Array.isArray(r.children)
+      ? ({
+          ...r,
+          children: [
+            ...r.children.filter((c) => c.path !== '*'),
+            {
+              path: 'worker-profile-host',
+              element: (
+                <ProtectedRoute>
+                  <WorkersDirectoryPage />
+                </ProtectedRoute>
+              ),
+            },
+            ...r.children.filter((c) => c.path === '*'),
+          ],
+        } as RouteObject)
+      : r
+  );
+
+  const memoryRouter = createMemoryRouter(testRoutes, {
     initialEntries,
     initialIndex,
   });
@@ -207,9 +229,9 @@ describe('Worker Profile Navigation & History Preservation', () => {
     });
   });
 
-  it('1. Directory → Worker Profile → Profile Tab (Their Work) → Verification Dossier → Application Back button returns to the same profile tab', async () => {
+  it('1. WorkerDirectoryModal → Worker Profile → Profile Tab (Their Work) → Verification Dossier → Application Back button returns to the same profile tab', async () => {
     const user = userEvent.setup();
-    const { router } = renderAppWithRouter(['/directory']);
+    const { router } = renderAppWithRouter(['/worker-profile-host']);
 
     // Find worker row and click View Profile
     const viewProfileBtns = await screen.findAllByRole('button', { name: /View Profile/i });
@@ -238,9 +260,9 @@ describe('Worker Profile Navigation & History Preservation', () => {
     const backBtn = screen.getByTestId('dossier-back-to-profile-btn');
     await user.click(backBtn);
 
-    // Verify returned to Directory with Worker Profile open and Their Work tab selected
+    // Verify returned to Worker Profile host with Worker Profile open and Their Work tab selected
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/directory');
+      expect(router.state.location.pathname).toBe('/worker-profile-host');
     });
     expect(router.state.location.search).toContain(`workerId=${mockWorkerId}`);
     expect(router.state.location.search).toContain('workerTab=work');
@@ -248,9 +270,9 @@ describe('Worker Profile Navigation & History Preservation', () => {
     expect(screen.getByText(/North Indian/i)).toBeInTheDocument();
   });
 
-  it('2. Directory → Worker Profile → Profile Tab (Their Work) → Verification Dossier → Browser Back button returns to the same profile tab', async () => {
+  it('2. WorkerDirectoryModal → Worker Profile → Profile Tab (Their Work) → Verification Dossier → Browser Back button returns to the same profile tab', async () => {
     const user = userEvent.setup();
-    const { router } = renderAppWithRouter(['/directory']);
+    const { router } = renderAppWithRouter(['/worker-profile-host']);
 
     // Open Worker Profile modal
     const viewProfileBtns = await screen.findAllByRole('button', { name: /View Profile/i });
@@ -276,7 +298,7 @@ describe('Worker Profile Navigation & History Preservation', () => {
 
     // Worker profile must remain open with same worker selected and Their Work tab restored
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/directory');
+      expect(router.state.location.pathname).toBe('/worker-profile-host');
     });
     expect(router.state.location.search).toContain(`workerId=${mockWorkerId}`);
     expect(router.state.location.search).toContain('workerTab=work');
@@ -293,9 +315,9 @@ describe('Worker Profile Navigation & History Preservation', () => {
     expect(router.state.location.pathname).toBe('/verification');
   });
 
-  it('3. Directory → Worker Profile → Documents Tab → Document View → Back returns to the Documents tab', async () => {
+  it('3. WorkerDirectoryModal → Worker Profile → Documents Tab → Document View → Back returns to the Documents tab', async () => {
     const user = userEvent.setup();
-    const { router } = renderAppWithRouter(['/directory']);
+    const { router } = renderAppWithRouter(['/worker-profile-host']);
 
     // Open Worker Profile
     const viewProfileBtns = await screen.findAllByRole('button', { name: /View Profile/i });
@@ -305,7 +327,7 @@ describe('Worker Profile Navigation & History Preservation', () => {
     // Switch to Verified Documents tab
     const docsTab = screen.getByRole('tab', { name: /Verified Documents/i });
     await user.click(docsTab);
-    expect(screen.getByText('Aadhaar Card')).toBeInTheDocument();
+    expect(await screen.findByText(/Aadhaar.*Card/i)).toBeInTheDocument();
     expect(router.state.location.search).toContain('workerTab=documents');
 
     // Click "View Document" to inspect document
@@ -324,7 +346,7 @@ describe('Worker Profile Navigation & History Preservation', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('kyc-document-image')).not.toBeInTheDocument();
     });
-    expect(screen.getByText('Aadhaar Card')).toBeInTheDocument();
+    expect(screen.getByText(/Aadhaar.*Card/i)).toBeInTheDocument();
     expect(router.state.location.search).toContain(`workerId=${mockWorkerId}`);
     expect(router.state.location.search).toContain('workerTab=documents');
     expect(router.state.location.search).not.toContain('docId=');
@@ -332,7 +354,7 @@ describe('Worker Profile Navigation & History Preservation', () => {
 
   it('4. Directly opening a verification dossier with returnTo does not cause a navigation loop', async () => {
     const user = userEvent.setup();
-    const returnUrl = `/directory?workerId=${mockWorkerId}&workerTab=work`;
+    const returnUrl = `/workers?workerId=${mockWorkerId}&workerTab=work`;
     const { router } = renderAppWithRouter([
       `/verification?workerId=${mockWorkerId}&returnTo=${encodeURIComponent(returnUrl)}`,
     ]);
@@ -344,7 +366,7 @@ describe('Worker Profile Navigation & History Preservation', () => {
     await user.click(backBtn);
 
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/directory');
+      expect(router.state.location.pathname).toBe('/workers');
     });
     expect(router.state.location.search).toContain(`workerId=${mockWorkerId}`);
     expect(router.state.location.search).toContain('workerTab=work');

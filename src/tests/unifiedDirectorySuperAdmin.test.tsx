@@ -75,23 +75,23 @@ describe('Unified Directory Module Specification for Super Admin', () => {
   });
 
   describe('1. Sidebar Navigation & Access Control', () => {
-    it('renames sidebar item to "Directory" for Super Admin and does not show "Workers Directory"', () => {
+    it('removes "Directory" and "Workers Directory" from Super Admin sidebar while preserving Worker Management and Customer Management', () => {
       const queryClient = new QueryClient();
       render(
         <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={['/directory']}>
+          <MemoryRouter initialEntries={['/dashboard']}>
             <AppShell />
           </MemoryRouter>
         </QueryClientProvider>
       );
 
-      expect(screen.getByRole('link', { name: /^Directory$/i })).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /^Directory$/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /^Workers Directory$/i })).not.toBeInTheDocument();
       expect(screen.getByRole('link', { name: /^Worker Management$/i })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /^Customer Management$/i })).toBeInTheDocument();
     });
 
-    it('provides "Workers Management" for Verification Executive and "Directory" for Support Executive', () => {
+    it('provides "Workers Management" for Verification Executive and "Worker Management" for Support Executive without "Directory"', () => {
       // Verification Executive
       useAuthStore.setState({
         user: {
@@ -115,7 +115,7 @@ describe('Unified Directory Module Specification for Super Admin', () => {
 
       expect(screen.getByRole('link', { name: /^Workers Management$/i })).toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /^Workers Directory$/i })).not.toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Directory$/i })).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /^Directory$/i })).not.toBeInTheDocument();
       unmount();
 
       // Support Executive
@@ -132,18 +132,18 @@ describe('Unified Directory Module Specification for Super Admin', () => {
 
       render(
         <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={['/directory']}>
+          <MemoryRouter initialEntries={['/dashboard']}>
             <AppShell />
           </MemoryRouter>
         </QueryClientProvider>
       );
 
-      expect(screen.getByRole('link', { name: /^Directory$/i })).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /^Directory$/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /^Workers Directory$/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: /^Workers Management$/i })).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /^Worker Management$/i })).toBeInTheDocument();
     });
 
-    it('enforces RBAC route boundaries so /directory is accessible to authorized roles and blocked for others', () => {
+    it('blocks /directory and /workers/directory routes for ALL roles including Super Admin', () => {
       const superAdminUser = {
         id: 'admin-1',
         name: 'Super',
@@ -176,10 +176,14 @@ describe('Unified Directory Module Specification for Super Admin', () => {
         permissions: [PERMISSIONS.WORKER_VIEW, PERMISSIONS.VERIFICATION_REVIEW],
       };
 
-      expect(isRouteAccessibleForUser('/directory', superAdminUser)).toBe(true);
-      expect(isRouteAccessibleForUser('/directory', supportExecUser)).toBe(true);
+      expect(isRouteAccessibleForUser('/directory', superAdminUser)).toBe(false);
+      expect(isRouteAccessibleForUser('/directory', supportExecUser)).toBe(false);
       expect(isRouteAccessibleForUser('/directory', opsAdminUser)).toBe(false);
-      expect(isRouteAccessibleForUser('/directory', verifExecUser)).toBe(true);
+      expect(isRouteAccessibleForUser('/directory', verifExecUser)).toBe(false);
+      expect(isRouteAccessibleForUser('/workers/directory', superAdminUser)).toBe(false);
+      expect(isRouteAccessibleForUser('/workers/directory', verifExecUser)).toBe(false);
+      expect(isRouteAccessibleForUser('/workers', opsAdminUser)).toBe(true);
+      expect(isRouteAccessibleForUser('/workers', verifExecUser)).toBe(true);
     });
   });
 

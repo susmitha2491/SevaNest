@@ -1,6 +1,7 @@
 /* global Event, CustomEvent */
 import React, { useState, useEffect, useRef } from 'react';
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   LogOut,
   Menu,
@@ -13,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../../core/auth/authStore';
 import { authRepository } from '../../features/auth/data/authRepository';
-import { getRoleLabel } from '../../core/rbac/permissions';
+import { getRoleLabel, getDefaultLandingRoute } from '../../core/rbac/permissions';
 import { getAccessibleNavigation } from '../../core/rbac/navigationRegistry';
 import { SessionInactivityGuard } from '../../core/auth/SessionInactivityGuard';
 import { NotificationBell } from '../../features/notifications/presentation/NotificationBell';
@@ -29,6 +30,21 @@ export const AppShell: React.FC = () => {
   const clearSession = useAuthStore((state) => state.clearSession);
   const navigate = useNavigate();
   const location = useLocation();
+  const queryClient = useQueryClient();
+
+  const handleBrandClick = () => {
+    const landingRoute = getDefaultLandingRoute(user);
+    setMobileMenuOpen(false);
+    setProfileMenuOpen(false);
+    if (mainViewportRef.current) {
+      mainViewportRef.current.scrollTop = 0;
+    }
+    if (location.pathname === landingRoute) {
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    } else {
+      navigate(landingRoute);
+    }
+  };
 
   const accessibleModules = getAccessibleNavigation(user);
 
@@ -158,7 +174,21 @@ export const AppShell: React.FC = () => {
           }}
         >
           {sidebarOpen ? (
-            <div style={{ display: 'flex', alignItems: 'center', minWidth: 0, overflow: 'hidden' }}>
+            <button
+              type="button"
+              onClick={handleBrandClick}
+              aria-label="Go to Dashboard"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                minWidth: 0,
+                overflow: 'hidden',
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                cursor: 'pointer',
+              }}
+            >
               <img
                 src="/SevaNest_logo-removebg-preview.png"
                 alt="SevaNest logo"
@@ -170,9 +200,12 @@ export const AppShell: React.FC = () => {
                   display: 'block',
                 }}
               />
-            </div>
+            </button>
           ) : (
-            <div
+            <button
+              type="button"
+              onClick={handleBrandClick}
+              aria-label="Go to Dashboard"
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -181,6 +214,10 @@ export const AppShell: React.FC = () => {
                 width: '34px',
                 flexShrink: 0,
                 overflow: 'hidden',
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                cursor: 'pointer',
               }}
             >
               <img
@@ -194,7 +231,7 @@ export const AppShell: React.FC = () => {
                   display: 'block',
                 }}
               />
-            </div>
+            </button>
           )}
 
           <button
@@ -256,9 +293,7 @@ export const AppShell: React.FC = () => {
                     (location.pathname.startsWith('/verification/history') || location.pathname.startsWith('/reviews-history'))) ||
                   (mod.path === '/bookings' && (location.pathname.startsWith('/bookings') || location.pathname.startsWith('/replacements'))) ||
                   (mod.path === '/support' && (location.pathname.startsWith('/support') || location.pathname === '/support')) ||
-                  (mod.path === '/workers' && (location.pathname === '/workers' || (location.pathname.startsWith('/workers') && !location.pathname.startsWith('/workers/directory')))) ||
-                  (mod.path === '/workers/directory' && location.pathname.startsWith('/workers/directory')) ||
-                  (mod.path === '/directory' && location.pathname.startsWith('/directory')) ||
+                  (mod.path === '/workers' && (location.pathname === '/workers' || location.pathname.startsWith('/workers'))) ||
                   (mod.path === '/customers' && location.pathname.startsWith('/customers')) ||
                   (mod.path === '/payments' && location.pathname.startsWith('/payments')) ||
                   (mod.path === '/reports' && location.pathname.startsWith('/reports')) ||
@@ -584,7 +619,13 @@ export const AppShell: React.FC = () => {
             >
               <Menu size={20} />
             </button>
-            <div className="mobile-header-brand">
+            <button
+              type="button"
+              className="mobile-header-brand"
+              onClick={handleBrandClick}
+              aria-label="Go to Dashboard"
+              style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', alignItems: 'center' }}
+            >
               <img
                 src="/SevaNest_logo-removebg-preview.png"
                 alt="SevaNest logo"
@@ -596,7 +637,7 @@ export const AppShell: React.FC = () => {
                   display: 'block',
                 }}
               />
-            </div>
+            </button>
           </div>
 
           {/* Header Utilities */}

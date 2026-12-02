@@ -33,6 +33,7 @@ import {
 import { env } from '../../../core/config/env';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
 import { ConflictError } from '../../../core/errors/DomainError';
+import { extractWorkerExperience } from '../../../shared/formatters/experience';
 
 export class MockBookingRepository implements IBookingRepository {
   private bookings: BookingDetail[] = [
@@ -327,7 +328,7 @@ export class MockBookingRepository implements IBookingRepository {
       list = list.filter((c) =>
         c.experienceMonths !== undefined && c.experienceMonths !== null
           ? c.experienceMonths >= minM
-          : c.experienceYears * 12 >= minM
+          : c.experienceYears !== undefined && c.experienceYears * 12 >= minM
       );
     }
     return list;
@@ -753,8 +754,10 @@ interface CachedWorker {
 
 let customerRegistryCache: Map<string, CachedCustomer> | null = null;
 let workerRegistryCache: Map<string, CachedWorker> | null = null;
+let serviceAreaRegistryCache: Map<string, string> | null = null;
 let lastCustomerFetch = 0;
 let lastWorkerFetch = 0;
+let lastServiceAreaFetch = 0;
 
 export const bookingDetailCache = new Map<string, Record<string, unknown>>();
 
@@ -767,6 +770,12 @@ export function clearBookingRegistryCaches(): void {
   lastCustomerFetch = 0;
   workerRegistryCache = null;
   lastWorkerFetch = 0;
+  serviceAreaRegistryCache = null;
+  lastServiceAreaFetch = 0;
+}
+
+function normalizeLocalityKey(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, ' ').replace(/\bhitech\b/g, 'hitec');
 }
 
 const isUnusablePersonName = (str: string): boolean => {
@@ -932,15 +941,42 @@ export async function getWorkerRegistry(): Promise<Map<string, CachedWorker>> {
   }
 }
 
+export async function getServiceAreaRegistry(): Promise<Map<string, string>> {
+  const now = Date.now();
+  if (serviceAreaRegistryCache && now - lastServiceAreaFetch < 60000) {
+    return serviceAreaRegistryCache;
+  }
+  try {
+    const res = await httpClient.get<{ data?: Array<Record<string, unknown>> }>('/admin/service-areas', {
+      params: { limit: 100 },
+    });
+    const list = Array.isArray(res.data?.data) ? res.data.data : Array.isArray(res.data) ? (res.data as unknown as Array<Record<string, unknown>>) : [];
+    const map = new Map<string, string>();
+    for (const a of list) {
+      const id = String(a.id || '').trim();
+      const name = String(a.name || '').trim();
+      if (id && name) map.set(id, name);
+    }
+    serviceAreaRegistryCache = map;
+    lastServiceAreaFetch = now;
+    return map;
+  } catch {
+    return serviceAreaRegistryCache || new Map();
+  }
+}
+
 function mapBackendBookingToDomain(
   raw: Record<string, unknown>,
   customerMap?: Map<string, CachedCustomer>,
-  workerMap?: Map<string, CachedWorker>
+  workerMap?: Map<string, CachedWorker>,
+  areaMap?: Map<string, string>
 ): BookingDetail {
   const customer = raw.customer as Record<string, unknown> | undefined;
   const worker = raw.worker as Record<string, unknown> | undefined;
   const category = raw.category as Record<string, unknown> | string | undefined;
   const area = raw.area as Record<string, unknown> | string | undefined;
+  const addressObj = raw.address as Record<string, unknown> | undefined;
+  const rawAreaId = String(raw.areaId || (typeof area === 'object' && area !== null ? area.id : '') || '').trim();
 
   const categoryName =
     typeof category === 'object' && category !== null
@@ -948,9 +984,18 @@ function mapBackendBookingToDomain(
       : String(category || raw.serviceCategory || 'General');
 
   const localityName =
-    typeof area === 'object' && area !== null
-      ? String(area.name || area.city || 'Hyderabad')
-      : String(area || raw.customerLocality || raw.locality || 'Hyderabad');
+    (typeof area === 'object' && area !== null && area.name ? String(area.name) : '') ||
+    (typeof area === 'string' && area ? area : '') ||
+    (rawAreaId ? areaMap?.get(rawAreaId) || '' : '') ||
+    String(
+      raw.areaName ||
+      raw.customerLocality ||
+      raw.locality ||
+      addressObj?.area ||
+      addressObj?.locality ||
+      (typeof area === 'object' && area !== null ? area.city : '') ||
+      'Hyderabad'
+    );
 
   const salaryBudgetMax =
     raw.budgetMaxMinor !== undefined && raw.budgetMaxMinor !== null
@@ -1127,10 +1172,11 @@ export class RealBookingRepository implements IBookingRepository {
     try {
       const filterStatus = filter?.status;
 
-      // Concurrently fetch customer registry, worker registry, replacement requests, and status bookings list
-      const [customerMap, workerMap, replRes, rawBookingsList] = await Promise.all([
+      // Concurrently fetch customer registry, worker registry, service areas, replacement requests, and status bookings list
+      const [customerMap, workerMap, areaMap, replRes, rawBookingsList] = await Promise.all([
         getCustomerRegistry(),
         getWorkerRegistry(),
+        getServiceAreaRegistry(),
         httpClient.get<{
           data?: Array<Record<string, unknown>>;
         }>('/admin/replacement-requests', {
@@ -1220,17 +1266,19 @@ export class RealBookingRepository implements IBookingRepository {
         return merged;
       });
 
-      let mapped = mergedItems.map((item) => mapBackendBookingToDomain(item, customerMap, workerMap));
+      let mapped = mergedItems.map((item) => mapBackendBookingToDomain(item, customerMap, workerMap, areaMap));
 
       // Client-side search and filters
       if (filter?.searchTerm) {
         const term = filter.searchTerm.toLowerCase().trim();
+        const normLocalityTerm = normalizeLocalityKey(filter.searchTerm);
         mapped = mapped.filter(
           (b) =>
             b.id.toLowerCase().includes(term) ||
             b.customerName.toLowerCase().includes(term) ||
             b.serviceCategory.toLowerCase().includes(term) ||
             b.customerLocality.toLowerCase().includes(term) ||
+            normalizeLocalityKey(b.customerLocality).includes(normLocalityTerm) ||
             (b.assignedWorkerName && b.assignedWorkerName.toLowerCase().includes(term))
         );
       }
@@ -1241,8 +1289,8 @@ export class RealBookingRepository implements IBookingRepository {
       }
 
       if (filter?.locality && filter.locality !== 'ALL') {
-        const loc = filter.locality.toLowerCase();
-        mapped = mapped.filter((b) => b.customerLocality.toLowerCase() === loc);
+        const normLoc = normalizeLocalityKey(filter.locality);
+        mapped = mapped.filter((b) => normalizeLocalityKey(b.customerLocality) === normLoc);
       }
 
       const totalItems = mapped.length;
@@ -1266,7 +1314,7 @@ export class RealBookingRepository implements IBookingRepository {
             if (r && !merged.replacement) {
               merged.replacement = buildReplacement(r, merged);
             }
-            return mapBackendBookingToDomain(merged, customerMap, workerMap);
+            return mapBackendBookingToDomain(merged, customerMap, workerMap, areaMap);
           }
 
           try {
@@ -1280,7 +1328,7 @@ export class RealBookingRepository implements IBookingRepository {
               if (r && !merged.replacement) {
                 merged.replacement = buildReplacement(r, merged);
               }
-              return mapBackendBookingToDomain(merged, customerMap, workerMap);
+              return mapBackendBookingToDomain(merged, customerMap, workerMap, areaMap);
             }
           } catch {
             // Ignore single item fetch failure
@@ -1396,22 +1444,25 @@ export class RealBookingRepository implements IBookingRepository {
       }>('/admin/matching/candidates', payload);
 
       const items = Array.isArray(res.data?.data) ? res.data.data : [];
-      let mapped = items.map((raw) => ({
-        workerId: String(raw.workerId || ''),
-        workerName: String(raw.name || 'Candidate'),
-        category: raw.categories?.[0]?.name || requirement.category,
-        locality: raw.serviceAreas?.[0]?.name || '',
-        experienceYears: raw.experienceMonths ? Math.floor(raw.experienceMonths / 12) : 0,
-        experienceMonths: raw.experienceMonths !== undefined && raw.experienceMonths !== null ? Number(raw.experienceMonths) : undefined,
-        ratingAverage: undefined,
-        totalReviews: undefined,
-        matchScore: undefined,
-        isFullyVerified: true,
-        languages: Array.isArray(raw.languages) ? raw.languages : [],
-        categories: raw.categories,
-        serviceAreas: raw.serviceAreas,
-        engagementPreference: raw.engagementPreference,
-      }));
+      let mapped = items.map((raw) => {
+        const exp = extractWorkerExperience([raw as unknown as Record<string, unknown>]);
+        return {
+          workerId: String(raw.workerId || ''),
+          workerName: String(raw.name || 'Candidate'),
+          category: raw.categories?.[0]?.name || requirement.category,
+          locality: raw.serviceAreas?.[0]?.name || '',
+          experienceYears: exp.experienceYears,
+          experienceMonths: exp.experienceMonths,
+          ratingAverage: undefined,
+          totalReviews: undefined,
+          matchScore: undefined,
+          isFullyVerified: true,
+          languages: Array.isArray(raw.languages) ? raw.languages : [],
+          categories: raw.categories,
+          serviceAreas: raw.serviceAreas,
+          engagementPreference: raw.engagementPreference,
+        };
+      });
 
       // Strictly filter by language without fallback loosening
       if (requirement.language && requirement.language.trim()) {
@@ -1425,7 +1476,9 @@ export class RealBookingRepository implements IBookingRepository {
       if (requirement.minExperienceMonths && requirement.minExperienceMonths > 0) {
         const minM = requirement.minExperienceMonths;
         mapped = mapped.filter((c) =>
-          c.experienceMonths !== undefined ? c.experienceMonths >= minM : c.experienceYears * 12 >= minM
+          c.experienceMonths !== undefined && c.experienceMonths !== null
+            ? c.experienceMonths >= minM
+            : c.experienceYears !== undefined && c.experienceYears * 12 >= minM
         );
       }
 
@@ -1454,19 +1507,22 @@ export class RealBookingRepository implements IBookingRepository {
               data?: Record<string, unknown>[];
             }>(`/admin/replacement-requests/${reqId}/candidates`);
             const items = Array.isArray(candRes.data?.data) ? candRes.data.data : [];
-            return items.map((raw: Record<string, unknown>) => ({
-              workerId: String(raw.workerId || raw.id || ''),
-              workerName: String(raw.name || raw.workerName || raw.fullName || 'Candidate'),
-              category: String(raw.category || booking.serviceCategory),
-              locality: String(raw.locality || booking.customerLocality),
-              experienceYears: Number(raw.experienceYears || (raw.experienceMonths ? Math.floor(Number(raw.experienceMonths) / 12) : 0)),
-              experienceMonths: raw.experienceMonths !== undefined && raw.experienceMonths !== null ? Number(raw.experienceMonths) : undefined,
-              matchScore: raw.matchScore !== undefined && raw.matchScore !== null ? Number(raw.matchScore) : undefined,
-              ratingAverage: raw.ratingAverage !== undefined && raw.ratingAverage !== null ? Number(raw.ratingAverage) : (raw.rating !== undefined && raw.rating !== null ? Number(raw.rating) : undefined),
-              totalReviews: raw.totalReviews !== undefined && raw.totalReviews !== null ? Number(raw.totalReviews) : undefined,
-              isFullyVerified: Boolean(raw.isFullyVerified ?? true),
-              languages: Array.isArray(raw.languages) ? (raw.languages as string[]) : [],
-            }));
+            return items.map((raw: Record<string, unknown>) => {
+              const exp = extractWorkerExperience([raw]);
+              return {
+                workerId: String(raw.workerId || raw.id || ''),
+                workerName: String(raw.name || raw.workerName || raw.fullName || 'Candidate'),
+                category: String(raw.category || booking.serviceCategory),
+                locality: String(raw.locality || booking.customerLocality),
+                experienceYears: exp.experienceYears,
+                experienceMonths: exp.experienceMonths,
+                matchScore: raw.matchScore !== undefined && raw.matchScore !== null ? Number(raw.matchScore) : undefined,
+                ratingAverage: raw.ratingAverage !== undefined && raw.ratingAverage !== null ? Number(raw.ratingAverage) : (raw.rating !== undefined && raw.rating !== null ? Number(raw.rating) : undefined),
+                totalReviews: raw.totalReviews !== undefined && raw.totalReviews !== null ? Number(raw.totalReviews) : undefined,
+                isFullyVerified: Boolean(raw.isFullyVerified ?? true),
+                languages: Array.isArray(raw.languages) ? (raw.languages as string[]) : [],
+              };
+            });
           }
         } catch {
           // If replacement candidates query fails, do not invent candidates
@@ -2187,22 +2243,25 @@ export class RealBookingRepository implements IBookingRepository {
       }>(`/admin/replacement-requests/${requestId}/candidates`);
 
       const items = Array.isArray(res.data?.data) ? res.data.data : [];
-      return items.map((raw) => ({
-        workerId: String(raw.workerId || ''),
-        workerName: String(raw.name || 'Candidate'),
-        category: raw.categories?.[0]?.name || 'Domestic Staff',
-        locality: raw.serviceAreas?.[0]?.name || '',
-        experienceYears: raw.experienceMonths ? Math.floor(raw.experienceMonths / 12) : 0,
-        experienceMonths: raw.experienceMonths !== undefined && raw.experienceMonths !== null ? Number(raw.experienceMonths) : undefined,
-        ratingAverage: undefined,
-        totalReviews: undefined,
-        matchScore: undefined,
-        isFullyVerified: true,
-        languages: Array.isArray(raw.languages) ? raw.languages : [],
-        categories: raw.categories,
-        serviceAreas: raw.serviceAreas,
-        engagementPreference: raw.engagementPreference,
-      }));
+      return items.map((raw) => {
+        const exp = extractWorkerExperience([raw as unknown as Record<string, unknown>]);
+        return {
+          workerId: String(raw.workerId || ''),
+          workerName: String(raw.name || 'Candidate'),
+          category: raw.categories?.[0]?.name || 'Domestic Staff',
+          locality: raw.serviceAreas?.[0]?.name || '',
+          experienceYears: exp.experienceYears,
+          experienceMonths: exp.experienceMonths,
+          ratingAverage: undefined,
+          totalReviews: undefined,
+          matchScore: undefined,
+          isFullyVerified: true,
+          languages: Array.isArray(raw.languages) ? raw.languages : [],
+          categories: raw.categories,
+          serviceAreas: raw.serviceAreas,
+          engagementPreference: raw.engagementPreference,
+        };
+      });
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
     }

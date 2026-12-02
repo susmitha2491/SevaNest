@@ -207,17 +207,20 @@ describe('Verification Executive Dashboard — 5 Approved Sections Specification
     expect(screen.getByText('vaishnavi')).toBeInTheDocument();
     expect(screen.getByText('SEVA00000034')).toBeInTheDocument();
 
-    // Overdue badge for overdue applicant
-    expect(screen.getByText('Overdue')).toBeInTheDocument();
-    expect(screen.getAllByText('Within SLA').length).toBeGreaterThan(0);
+    // SLA column and SLA urgency badges/copy are absent from Recent Applications table
+    expect(screen.queryByRole('columnheader', { name: 'SLA Status' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Overdue')).not.toBeInTheDocument();
+    expect(screen.queryByText('Approaching')).not.toBeInTheDocument();
+    expect(screen.queryByText('Within SLA')).not.toBeInTheDocument();
+    expect(screen.queryByText(/SLA urgency/i)).not.toBeInTheDocument();
 
-    // Clicking Review KYC navigates to the verification dossier
+    // Clicking Review KYC navigates to the verification dossier (newest row first: vaishnavi Nov 4 before Verification Test Worker Oct 15)
     const reviewButtons = screen.getAllByRole('button', { name: /Review KYC/i });
     expect(reviewButtons.length).toBe(2);
     fireEvent.click(reviewButtons[0]);
 
     expect(screen.getByTestId('location-display')).toHaveTextContent(
-      '/verification?workerId=01a13eff-test-worker&dossierId=01a13eff-test-worker'
+      '/verification?workerId=01a1a573-vaishnavi&dossierId=01a1a573-vaishnavi'
     );
   });
 
@@ -241,15 +244,34 @@ describe('Verification Executive Dashboard — 5 Approved Sections Specification
     expect(screen.getByText('0 Actionable')).toBeInTheDocument();
   });
 
-  it('Section D: renders Verification SLA Overview and honest telemetry notice', async () => {
-    vi.spyOn(dashboardRepository, 'getVerificationExecutiveDashboard').mockResolvedValueOnce(mockDashboardData);
+  it('does not render Verification SLA Overview while preserving core verification dashboard sections', async () => {
+    vi.spyOn(dashboardRepository, 'getVerificationExecutiveDashboard').mockResolvedValueOnce({
+      ...mockDashboardData,
+      slaOverview: {
+        withinSla: 5,
+        approachingSla: 2,
+        slaExceeded: 1,
+        notes: 'SLA deadlines tracked from backend deadlines.',
+      },
+    });
 
     renderDashboard();
 
-    expect(await screen.findByText('Verification SLA Overview')).toBeInTheDocument();
-    expect(screen.getAllByText('Within SLA').length).toBeGreaterThan(0);
-    expect(screen.getByText('Approaching SLA')).toBeInTheDocument();
-    expect(screen.getByText('SLA Exceeded')).toBeInTheDocument();
+    expect(await screen.findByText('Application Status Distribution')).toBeInTheDocument();
+    expect(screen.getByText('Pending Applications')).toBeInTheDocument();
+    expect(screen.getAllByText('In Review').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Corrections Required').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Re-check Due').length).toBeGreaterThan(0);
+    expect(screen.getByText('Recent Applications Requiring Attention')).toBeInTheDocument();
+
+    expect(screen.queryByText('Verification SLA Overview')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Authoritative SLA performance tracked from backend deadlines/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('Approaching SLA')).not.toBeInTheDocument();
+    expect(screen.queryByText('SLA Exceeded')).not.toBeInTheDocument();
+    expect(screen.queryByText('On track')).not.toBeInTheDocument();
+    expect(screen.queryByText('At risk')).not.toBeInTheDocument();
+    expect(screen.queryByText('Breached')).not.toBeInTheDocument();
+    expect(screen.queryByText('SLA deadlines tracked from backend deadlines.')).not.toBeInTheDocument();
   });
 
   it('Section E: renders Quick Navigation button and navigates to /verification', async () => {

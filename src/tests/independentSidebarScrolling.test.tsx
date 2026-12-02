@@ -180,8 +180,8 @@ describe('Independent Sidebar & Main Content Scrolling Layout Architecture', () 
       expect(navScroll).toHaveTextContent('Customer Management');
       expect(navScroll).toHaveTextContent('Worker Management');
 
-      // Middle items
-      expect(navScroll).toHaveTextContent('Directory');
+      // Middle items (Directory removed)
+      expect(navScroll).not.toHaveTextContent('Directory');
       expect(navScroll).toHaveTextContent('Verification');
       expect(navScroll).toHaveTextContent('Attendance & Daily Logs');
       expect(navScroll).toHaveTextContent('Payments');

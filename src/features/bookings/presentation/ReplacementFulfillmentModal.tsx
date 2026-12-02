@@ -23,6 +23,8 @@ import { CustomSelect } from '../../../components/common/CustomSelect';
 import { RequiredIndicator } from '../../../components/common/RequiredIndicator';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
+import { formatRegistrationDateIST } from '../../../shared/formatters/dateTime';
+import { formatExperienceBadge } from '../../../shared/formatters/experience';
 
 
 interface ReplacementFulfillmentModalProps {
@@ -207,6 +209,7 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
   const isApprovedStage = currentStatus === 'APPROVED';
   const isFulfilled = currentStatus === 'COMPLETED';
   const isRejected = currentStatus === 'REJECTED';
+  const isCancelled = currentStatus === 'CANCELLED' || booking.status === 'CANCELLED';
 
   return (
     <div
@@ -268,7 +271,7 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
                       ? 'var(--color-status-info-bg)'
                       : isFulfilled
                       ? 'var(--color-status-success-bg)'
-                      : isRejected
+                      : isRejected || isCancelled
                       ? 'var(--color-status-danger-bg)'
                       : 'var(--color-status-warning-bg)',
                   border: `1px solid ${
@@ -276,7 +279,7 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
                       ? 'var(--color-status-info-border)'
                       : isFulfilled
                       ? 'var(--color-status-success-border)'
-                      : isRejected
+                      : isRejected || isCancelled
                       ? 'var(--color-status-danger-border)'
                       : 'var(--color-status-warning-border)'
                   }`,
@@ -285,14 +288,16 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
                       ? 'var(--color-status-info-text)'
                       : isFulfilled
                       ? 'var(--color-status-success-text)'
-                      : isRejected
+                      : isRejected || isCancelled
                       ? 'var(--color-status-danger-text)'
                       : 'var(--color-status-warning-text)',
                   fontSize: 'var(--font-size-xs)',
                   fontWeight: 700,
                 }}
               >
-                {isApprovedStage
+                {isCancelled
+                  ? 'Request Cancelled'
+                  : isApprovedStage
                   ? 'Eligibility Approved • Rematch Pending'
                   : isFulfilled
                   ? 'Replacement Fulfilled'
@@ -368,7 +373,7 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
                 <strong>Prior Domestic Worker:</strong> {effectiveReplacement.priorWorkerName || effectiveReplacement.priorWorkerId || 'Unassigned'} {effectiveReplacement.priorWorkerId ? `(${effectiveReplacement.priorWorkerId})` : ''}
               </div>
               <div>
-                <strong>Request Date:</strong> {effectiveReplacement.requestedAt || 'Recent'}
+                <strong>Request Date:</strong> {formatRegistrationDateIST(effectiveReplacement.createdAt || effectiveReplacement.requestedAt || 'Recent')}
               </div>
               <div>
                 <strong>Reason Category:</strong> {(effectiveReplacement.reasonCode && REPLACEMENT_REASONS[effectiveReplacement.reasonCode]) || effectiveReplacement.reasonCode || effectiveReplacement.reasonCategory || 'Dispute'}
@@ -400,7 +405,7 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
           </div>
 
           {/* STAGE 1: Pending Review (Accept / Reject) */}
-          {!isApprovedStage && !isFulfilled && !isRejected && (
+          {!isApprovedStage && !isFulfilled && !isRejected && !isCancelled && (
             <div
               style={{
                 padding: 'var(--space-4)',
@@ -592,7 +597,7 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
           )}
 
           {/* STAGE 2: Candidate Matching & Worker Selection (When Approved) */}
-          {isApprovedStage && (
+          {isApprovedStage && !isCancelled && (
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-2)' }}>
                 <h3 style={{ fontSize: 'var(--font-size-sm)', fontWeight: 700, color: 'var(--color-text-primary)', margin: 0 }}>
@@ -651,9 +656,7 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
                               </span>
                             )}
                             <span>
-                              {cand.experienceMonths !== undefined && cand.experienceMonths !== null
-                                ? `${Math.floor(cand.experienceMonths / 12)} Yrs${cand.experienceMonths % 12 ? ' ' + (cand.experienceMonths % 12) + ' Mos' : ''} Exp`
-                                : `${cand.experienceYears} Yrs Exp`}
+                              {formatExperienceBadge(cand)}
                             </span>
                           </div>
                           {cand.locality && (
@@ -785,8 +788,20 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
             </div>
           )}
 
+          {/* Cancelled View (Read-only) */}
+          {isCancelled && (
+            <div style={{ padding: 'var(--space-4)', backgroundColor: '#fef2f2', border: '1px solid #fca5a5', borderRadius: 'var(--radius-lg)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', color: '#b91c1c', fontWeight: 700, fontSize: 'var(--font-size-sm)' }}>
+                <XCircle size={18} /> Replacement Request Cancelled
+              </div>
+              <p style={{ fontSize: 'var(--font-size-xs)', color: '#991b1b', marginTop: '4px', marginBottom: 0 }}>
+                This replacement request is cancelled and opened in read-only mode. Rejection and rematching actions are disabled.
+              </p>
+            </div>
+          )}
+
           {/* Rejected View */}
-          {isRejected && (
+          {isRejected && !isCancelled && (
             <div style={{ padding: 'var(--space-4)', backgroundColor: '#fef2f2', border: '1px solid #fca5a5', borderRadius: 'var(--radius-lg)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', color: '#b91c1c', fontWeight: 700, fontSize: 'var(--font-size-sm)' }}>
                 <XCircle size={18} /> Replacement Request Rejected
@@ -825,7 +840,7 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
             Close
           </button>
 
-          {isApprovedStage && (
+          {isApprovedStage && !isCancelled && (
             <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
               {selectedCandidate && (
                 <button

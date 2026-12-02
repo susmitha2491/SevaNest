@@ -451,16 +451,42 @@ export class RealNotificationRepository implements INotificationRepository {
 
       const user = useAuthStore.getState().user;
       const userRole = (user?.role || '').toUpperCase();
+      const userPermissions = user?.permissions;
+      const hasPermsArray = Array.isArray(userPermissions) && userPermissions.length > 0;
+      const hasWildcard = Boolean(userPermissions?.includes('*')) || userRole === 'SUPER_ADMIN';
 
-      const items: NotificationItem[] = rawList.map((raw) => {
+      const mappedItems: NotificationItem[] = rawList.map((raw) => {
         const id = String(raw.id || '');
         const event = String(raw.event || '');
         const routeObj = raw.route && typeof raw.route === 'object'
           ? (raw.route as { type?: string; id?: string })
           : null;
-        const route: NotificationRoute | null = routeObj && routeObj.type && routeObj.id
+        const metadata = raw.metadata && typeof raw.metadata === 'object'
+          ? (raw.metadata as Record<string, unknown>)
+          : undefined;
+
+        let route: NotificationRoute | null = routeObj && routeObj.type && routeObj.id
           ? { type: routeObj.type as NotificationRoute['type'], id: String(routeObj.id) }
           : null;
+
+        if (!route) {
+          const evUpper = event.toUpperCase();
+          const fallbackWorkerId = raw.workerId || metadata?.workerId || raw.applicantId || metadata?.userId || raw.entityId;
+          if (
+            fallbackWorkerId &&
+            (evUpper === 'WORKER_REGISTERED' ||
+              evUpper === 'WORKER_APPLICATION_SUBMITTED' ||
+              evUpper === 'DOCUMENTS_SUBMITTED' ||
+              evUpper === 'RECHECK_DUE' ||
+              evUpper === 'CORRECTIONS_SUBMITTED')
+          ) {
+            route = {
+              type: evUpper === 'WORKER_REGISTERED' ? 'worker' : 'verification',
+              id: String(fallbackWorkerId),
+            };
+          }
+        }
+
         const category = deriveCategory(event, route);
         const title = raw.title ? String(raw.title) : deriveTitle(event, category);
         const body = String(raw.body || '');
@@ -480,11 +506,35 @@ export class RealNotificationRepository implements INotificationRepository {
         };
       });
 
-      // Role-based guarding on client side
-      const filtered = userRole === 'SUPER_ADMIN' || !userRole
+      // Deduplicate items by ID while preserving newest order
+      const seenIds = new Set<string>();
+      const items = mappedItems.filter((item) => {
+        if (!item.id) return true;
+        if (seenIds.has(item.id)) return false;
+        seenIds.add(item.id);
+        return true;
+      });
+
+      // Role & server-issued RBAC permission guarding on client side
+      const filtered = hasWildcard || !userRole
         ? items
         : items.filter((item) => {
             if (item.category === 'SYSTEM') return true;
+            if (hasPermsArray) {
+              if (item.category === 'WORKER') {
+                return (
+                  hasPermission(userPermissions, PERMISSIONS.WORKER_VIEW) ||
+                  hasPermission(userPermissions, PERMISSIONS.VERIFICATION_REVIEW)
+                );
+              }
+              if (item.category === 'VERIFICATION') {
+                return hasPermission(userPermissions, PERMISSIONS.VERIFICATION_REVIEW);
+              }
+              if (item.category === 'CUSTOMER') return hasPermission(userPermissions, PERMISSIONS.CUSTOMER_VIEW);
+              if (item.category === 'BOOKING') return hasPermission(userPermissions, PERMISSIONS.BOOKINGS_VIEW);
+              if (item.category === 'SUPPORT') return hasPermission(userPermissions, PERMISSIONS.SUPPORT_VIEW);
+              if (item.category === 'PAYMENT') return hasPermission(userPermissions, PERMISSIONS.PAYMENTS_VIEW);
+            }
             if (userRole === 'VERIFICATION_EXECUTIVE' || userRole === 'VERIFICATION_SUPERVISOR') {
               return item.category === 'VERIFICATION' || item.category === 'WORKER';
             }

@@ -1,8 +1,10 @@
 import { httpClient } from '../api/httpClient';
+import { extractWorkerExperience } from '../../shared/formatters/experience';
 
 const customerPhoneMap = new Map<string, string>();
 const workerPhoneMap = new Map<string, string>();
 const workerLocalityMap = new Map<string, string>();
+const workerExperienceMap = new Map<string, number | null>();
 const customerEmailMap = new Map<string, string>();
 const customerNameMap = new Map<string, string>();
 const workerNameMap = new Map<string, string>();
@@ -261,6 +263,21 @@ export function getWorkerLocality(idOrUserId?: string): string | undefined {
   return workerLocalityMap.get(idOrUserId);
 }
 
+export function setWorkerExperience(idOrUserId: string, experienceMonths: number | null): void {
+  if (!idOrUserId) return;
+  workerExperienceMap.set(idOrUserId, experienceMonths);
+}
+
+export function getWorkerExperience(idOrUserId?: string): number | null | undefined {
+  if (!idOrUserId) return undefined;
+  return workerExperienceMap.get(idOrUserId);
+}
+
+export function hasWorkerExperience(idOrUserId?: string): boolean {
+  if (!idOrUserId) return false;
+  return workerExperienceMap.has(idOrUserId);
+}
+
 export async function preloadCustomerPhones(): Promise<void> {
   if (isCustomerLoading) return;
   isCustomerLoading = true;
@@ -346,6 +363,11 @@ export async function preloadWorkerPhones(): Promise<void> {
         setWorkerPhone(id, formatted);
         if (w.userId) setWorkerPhone(String(w.userId), formatted);
       }
+      const listExp = extractWorkerExperience([w]);
+      if (listExp.experienceMonths !== null) {
+        setWorkerExperience(id, listExp.experienceMonths);
+        if (w.userId) setWorkerExperience(String(w.userId), listExp.experienceMonths);
+      }
     });
   } catch {
     // Ignore error
@@ -357,7 +379,7 @@ export async function preloadWorkerPhones(): Promise<void> {
 export async function fetchWorkerUnmaskedPhone(idOrUserId: string): Promise<string | undefined> {
   if (!idOrUserId || idOrUserId === 'W-NA') return undefined;
   const existing = workerPhoneMap.get(idOrUserId);
-  if (existing && !existing.includes('*')) {
+  if (existing && !existing.includes('*') && hasWorkerExperience(idOrUserId)) {
     return existing;
   }
   if (inFlightWorkerFetches.has(idOrUserId)) {
@@ -371,6 +393,20 @@ export async function fetchWorkerUnmaskedPhone(idOrUserId: string): Promise<stri
       const target = (raw.worker || (raw.data && typeof raw.data === 'object' && (raw.data as Record<string, unknown>).worker) || raw.data || raw) as Record<string, unknown>;
       const userObj = (target.user && typeof target.user === 'object' ? target.user : {}) as Record<string, unknown>;
       const profileObj = (target.profile && typeof target.profile === 'object' ? target.profile : {}) as Record<string, unknown>;
+
+      const detailExp = extractWorkerExperience([target, profileObj, userObj, raw]);
+      setWorkerExperience(idOrUserId, detailExp.experienceMonths);
+      if (target.id) setWorkerExperience(String(target.id), detailExp.experienceMonths);
+      if (target.workerId) setWorkerExperience(String(target.workerId), detailExp.experienceMonths);
+      if (target.userId) setWorkerExperience(String(target.userId), detailExp.experienceMonths);
+      if (userObj.id) setWorkerExperience(String(userObj.id), detailExp.experienceMonths);
+
+      const area = (target.address as { area?: string } | undefined)?.area || (target.locality as string | undefined);
+      if (area) {
+        setWorkerLocality(idOrUserId, area);
+        if (target.id) setWorkerLocality(String(target.id), area);
+        if (target.userId) setWorkerLocality(String(target.userId), area);
+      }
 
       const detailName = String(
         target.name ||

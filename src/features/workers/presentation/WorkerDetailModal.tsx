@@ -40,8 +40,10 @@ import {
 } from '../../verification/domain/types';
 import { ValidationError, ConcurrencyConflictError } from '../../../core/errors/DomainError';
 import { evaluateVerificationWorkflow } from '../../verification/domain/verificationWorkflow';
+import { deriveWorkerDisplayState } from '../../verification/domain/statusDerivation';
 import { formatDocumentVaultError } from '../../verification/domain/documentVaultErrorFormatter';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
+import { formatExperienceBadge, formatExperienceFull, hasExperienceValue } from '../../../shared/formatters/experience';
 
 import { formatDocumentSize, isSuspiciousMinimalDocument } from '../../verification/domain/documentUtils';
 import {
@@ -130,6 +132,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
   // Modal accessibility refs
   const modalContentRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const canActivateLifecycleRef = useRef<boolean>(false);
 
   // Role permissions
   const canViewWorker =
@@ -708,6 +711,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
 
   const activateMutation = useMutation({
     mutationFn: async (workerId: string) => {
+      if (!canActivateLifecycleRef.current) {
+        throw new ValidationError('Worker is not eligible for commercial platform activation in its current lifecycle state.');
+      }
       return await verificationRepository.activateWorker(workerId);
     },
     onSuccess: async () => {
@@ -1507,71 +1513,51 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       ? true
       : otpPassed && (requiredChecksCount > 0 ? approvedRequiredCount === requiredChecksCount : true);
 
-  // Distinguish non-terminal and terminal rejection
-  const checksArray = Object.values(checksRecord);
-  const terminalCheck = checksArray.find(
-    (c) => c.status === 'REJECTED' && (c.terminal === true || isTerminalRejectionCode(c.rejectionCode || c.rejectionCategory))
-  );
-  const isTerminalRejected = Boolean(
-    worker?.applicationStatus === 'REJECTED' ||
-      dossier?.applicationStatus === 'REJECTED' ||
-      terminalCheck ||
-      worker?.verificationStatus === 'REJECTED'
-  );
+  const displayState = deriveWorkerDisplayState({
+    worker,
+    dossier,
+    checksMap: checksRecord,
+  });
 
-  const nonTerminalCheck = checksArray.find(
-    (c) => c.status === 'REJECTED' && !c.terminal && !isTerminalRejectionCode(c.rejectionCode || c.rejectionCategory)
-  );
-  const hasActionRequired = Boolean(
-    !isTerminalRejected && (
-      worker?.applicationStatus === 'ACTION_REQUIRED' ||
-      dossier?.applicationStatus === 'ACTION_REQUIRED' ||
-      nonTerminalCheck
-    )
-  );
+  const isTerminalRejected = displayState.isRejected;
+  const hasActionRequired = displayState.hasActionRequired;
+  const isRejected = displayState.isRejected;
+  const isRecheckDue = displayState.isRecheckDue;
+  const isRestricted = displayState.isSuspendedOrBlacklisted;
+  const isSignedOff = displayState.isSignedOff;
+  const currentAppStatus = displayState.currentAppStatus;
+  const isOnboarded = displayState.isOnboarded;
+  const isMatchingEligible = displayState.isMatchingEligible;
+  const canSignOffLifecycle =
+    !isRejected &&
+    !hasActionRequired &&
+    !isRecheckDue &&
+    !isRestricted &&
+    allMandatoryChecksApproved;
+  const canActivateLifecycle =
+    isSignedOff &&
+    !isOnboarded &&
+    !isRestricted &&
+    !isRecheckDue &&
+    !isRejected &&
+    !hasActionRequired &&
+    allMandatoryChecksApproved;
+  canActivateLifecycleRef.current = canActivateLifecycle;
 
-  const isRejected = isTerminalRejected;
-
-  // Authoritative Sign-Off and Active Onboarding state
-  const isSignedOff = !isTerminalRejected && !hasActionRequired && Boolean(
-    dossier?.signedOffAt ||
-      worker?.signedOffAt ||
-      dossier?.applicationStatus === 'VERIFIED' ||
-      dossier?.applicationStatus === 'ACTIVE' ||
-      worker?.applicationStatus === 'VERIFIED' ||
-      worker?.applicationStatus === 'ACTIVE'
-  );
-
-  const currentAppStatus = isTerminalRejected
-    ? 'REJECTED'
-    : hasActionRequired
-    ? 'ACTION_REQUIRED'
-    : dossier?.applicationStatus || worker?.applicationStatus || (isSignedOff ? 'VERIFIED' : 'UNDER_REVIEW');
-
-  const effectiveAppStatus = isTerminalRejected
-    ? 'REJECTED'
-    : hasActionRequired
-    ? 'ACTION_REQUIRED'
-    : dossier?.applicationStatus || worker?.applicationStatus;
-  const effectiveActivatedAt = isTerminalRejected ? null : (dossier?.activatedAt || worker?.activatedAt);
-  const isOnboarded = !isTerminalRejected && effectiveAppStatus === 'ACTIVE' && Boolean(effectiveActivatedAt);
-
-  // Authoritative Matching Eligibility
-  const isMatchingEligible = !isRejected && (
-    worker.matchingEligible !== undefined
-      ? worker.matchingEligible
-      : (worker.status === 'ACTIVE' && (worker.isFullyVerified || isSignedOff || isOnboarded))
-  );
-
-  // Disciplinary Eligibility: Only verified & onboarded workers can have disciplinary actions applied
+  // Disciplinary Eligibility: Verified/onboarded/restricted accounts can have disciplinary actions applied
   const isDisciplinaryEligible = Boolean(
-    (worker.isFullyVerified || worker.verificationStatus === 'VERIFIED' || worker.verificationLevel === 'VERIFIED' || isSignedOff) &&
-    worker.applicationStatus !== 'DRAFT' &&
-    worker.applicationStatus !== 'SUBMITTED' &&
-    worker.applicationStatus !== 'UNDER_REVIEW' &&
-    worker.verificationStatus !== 'IN_REVIEW' &&
-    worker.verificationStatus !== 'PENDING' &&
-    worker.onboardingStatus !== 'DRAFT'
+    !isRejected &&
+      !hasActionRequired &&
+      (isSignedOff ||
+        isOnboarded ||
+        isRestricted ||
+        Boolean(displayState.effectiveSignedOffAt || displayState.effectiveActivatedAt) ||
+        worker.isFullyVerified ||
+        worker.verificationStatus === 'VERIFIED' ||
+        worker.verificationLevel === 'VERIFIED') &&
+      currentAppStatus !== 'DRAFT' &&
+      currentAppStatus !== 'SUBMITTED' &&
+      currentAppStatus !== 'UNDER_REVIEW'
   );
 
   // Helper to resolve the authoritative verification check and workflow evaluation for any submitted document
@@ -1752,34 +1738,29 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
               >
                 {worker.name}
               </h2>
-              {isRejected ? (
-                worker.status === 'SUSPENDED' || worker.status === 'BLACKLISTED' ? (
-                  <StatusBadge status={worker.status} />
-                ) : (
-                  <StatusBadge status="REJECTED" />
-                )
-              ) : (
-                <StatusBadge status={worker.status} />
-              )}
-              <VerificationBadge isFullyVerified={!isRejected && worker.isFullyVerified} status={isRejected ? 'REJECTED' : worker.verificationStatus} />
+              <StatusBadge status={displayState.headerStatus} />
+              <VerificationBadge
+                isFullyVerified={displayState.isVerificationVerified}
+                status={displayState.verificationBadgeStatus}
+              />
               <span
                 style={{
                   fontSize: '11px',
                   fontWeight: 700,
                   padding: '2px 8px',
                   borderRadius: 'var(--radius-sm)',
-                  backgroundColor: isRejected
+                  backgroundColor: isRejected || isRestricted
                     ? 'var(--color-status-danger-bg)'
                     : currentAppStatus === 'ACTIVE'
                     ? 'var(--color-status-success-bg)'
                     : '#eff6ff',
-                  color: isRejected
+                  color: isRejected || isRestricted
                     ? 'var(--color-status-danger-text)'
                     : currentAppStatus === 'ACTIVE'
                     ? 'var(--color-status-success-text)'
                     : '#1d4ed8',
                   border: `1px solid ${
-                    isRejected
+                    isRejected || isRestricted
                       ? 'var(--color-status-danger-border)'
                       : currentAppStatus === 'ACTIVE'
                       ? 'var(--color-status-success-border)'
@@ -1845,7 +1826,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                 • App ID: {worker.applicationId || dossier?.applicationId || worker.id}
               </span>
               <span>
-                • {worker.category} • {worker.experienceYears} Yrs Exp • {worker.locality}
+                • {worker.category} • {formatExperienceBadge(worker)} • {worker.locality}
               </span>
             </div>
           </div>
@@ -1985,7 +1966,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
               >
                 Verified
               </span>
-            ) : allMandatoryChecksApproved ? (
+            ) : canSignOffLifecycle ? (
               <span
                 style={{
                   fontSize: '10px',
@@ -2661,7 +2642,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                           color: 'var(--color-text-secondary)',
                         }}
                       >
-                        {worker.experienceYears} Years Experience
+                        {hasExperienceValue(worker) ? `${formatExperienceFull(worker)} Experience` : 'Not provided'}
                       </span>
                     </div>
                     {worker.experienceMonths != null && (
@@ -3181,7 +3162,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                       <div>
                         <span style={{ color: 'var(--color-text-muted)' }}>Application Status: </span>
                         <strong style={{ color: 'var(--color-text-primary)' }}>
-                          {worker.applicationStatus || currentAppStatus || 'SUBMITTED'}
+                          {currentAppStatus}
                         </strong>
                       </div>
                       <div>
@@ -3376,21 +3357,29 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                       fontSize: '11px',
                       fontWeight: 700,
                       backgroundColor:
-                        isSignedOff || worker.isFullyVerified
+                        !isRejected && !hasActionRequired && !isRecheckDue && (isSignedOff || worker.isFullyVerified)
                           ? 'var(--color-status-success-bg)'
                           : 'var(--color-status-warning-bg)',
                       color:
-                        isSignedOff || worker.isFullyVerified
+                        !isRejected && !hasActionRequired && !isRecheckDue && (isSignedOff || worker.isFullyVerified)
                           ? 'var(--color-status-success-text)'
                           : 'var(--color-status-warning-text)',
                       border: `1px solid ${
-                        isSignedOff || worker.isFullyVerified
+                        !isRejected && !hasActionRequired && !isRecheckDue && (isSignedOff || worker.isFullyVerified)
                           ? 'var(--color-status-success-border)'
                           : 'var(--color-status-warning-border)'
                       }`,
                     }}
                   >
-                    {isSignedOff || worker.isFullyVerified ? 'Status: VERIFIED' : 'Status: UNDER REVIEW'}
+                    {!isRejected && !hasActionRequired && !isRecheckDue && (isSignedOff || worker.isFullyVerified)
+                      ? 'Status: VERIFIED'
+                      : isRejected
+                      ? 'Status: REJECTED'
+                      : isRecheckDue
+                      ? 'Status: RECHECK DUE'
+                      : hasActionRequired
+                      ? 'Status: ACTION REQUIRED'
+                      : 'Status: UNDER REVIEW'}
                   </span>
                 </div>
               </div>
@@ -4557,31 +4546,88 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                   <span style={{ display: 'none' }}>Back to Worker Information</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => setActiveStep('final-approval')}
-                  aria-label="Next: Final Approval - Next: Final Worker Approval"
-                  style={{
-                    padding: '10px 22px',
-                    borderRadius: 'var(--radius-md)',
-                    backgroundColor: 'var(--color-brand-600)',
-                    color: '#ffffff',
-                    border: 'none',
-                    fontSize: 'var(--font-size-xs)',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    boxShadow: 'var(--shadow-sm)',
-                  }}
-                >
-                  <span>Next: Final Approval</span>
-                  <span style={{ display: 'none' }}>Next: Final Worker Approval</span>
-                  <span style={{ display: 'none' }}>Next: Manual Document Verification</span>
-                  <span style={{ display: 'none' }}>Next: Manual Documents</span>
-                  <ArrowRight size={16} />
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                  {isSignedOff || (isRestricted && Boolean(displayState.effectiveSignedOffAt || displayState.effectiveActivatedAt)) ? (
+                    <>
+                      <button
+                        type="button"
+                        data-testid="next-final-approval-btn"
+                        disabled
+                        aria-disabled="true"
+                        aria-label="Next: Final Approval - Final Approval Completed"
+                        title="Final verification approval is complete. Use tab 3. Final Worker Approval above to review details."
+                        style={{
+                          padding: '10px 22px',
+                          borderRadius: 'var(--radius-md)',
+                          backgroundColor: 'var(--color-bg-disabled, #f1f5f9)',
+                          color: 'var(--color-text-disabled, #64748b)',
+                          border: '1px solid var(--color-border)',
+                          fontSize: 'var(--font-size-xs)',
+                          fontWeight: 700,
+                          cursor: 'not-allowed',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                        }}
+                      >
+                        <CheckCircle2 size={15} />
+                        <span>Final Approval Completed</span>
+                      </button>
+                      {!isOnboarded && canActivate && canActivateLifecycle && (
+                        <button
+                          type="button"
+                          data-testid="next-platform-activation-btn"
+                          onClick={() => setActiveStep('final-approval')}
+                          aria-label="Next: Platform Activation"
+                          style={{
+                            padding: '10px 22px',
+                            borderRadius: 'var(--radius-md)',
+                            backgroundColor: 'var(--color-brand-600)',
+                            color: '#ffffff',
+                            border: 'none',
+                            fontSize: 'var(--font-size-xs)',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            boxShadow: 'var(--shadow-sm)',
+                          }}
+                        >
+                          <span>Next: Platform Activation</span>
+                          <ArrowRight size={16} />
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="next-final-approval-btn"
+                      onClick={() => setActiveStep('final-approval')}
+                      aria-label="Next: Final Approval - Next: Final Worker Approval"
+                      style={{
+                        padding: '10px 22px',
+                        borderRadius: 'var(--radius-md)',
+                        backgroundColor: 'var(--color-brand-600)',
+                        color: '#ffffff',
+                        border: 'none',
+                        fontSize: 'var(--font-size-xs)',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        boxShadow: 'var(--shadow-sm)',
+                      }}
+                    >
+                      <span>Next: Final Approval</span>
+                      <span style={{ display: 'none' }}>Next: Final Worker Approval</span>
+                      <span style={{ display: 'none' }}>Next: Manual Document Verification</span>
+                      <span style={{ display: 'none' }}>Next: Manual Documents</span>
+                      <ArrowRight size={16} />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -4848,10 +4894,22 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                   <p style={{ margin: 0, fontSize: '11px', color: 'var(--color-text-secondary)', lineHeight: 1.4 }}>
                     {isSignedOff
                       ? `Signed off${
-                          dossier?.signedOffAt || worker.signedOffAt
-                            ? ` on ${formatDateTimeIST((dossier?.signedOffAt || worker.signedOffAt)!)}`
+                          displayState.effectiveSignedOffAt
+                            ? ` on ${formatDateTimeIST(displayState.effectiveSignedOffAt)}`
                             : ''
                         }. Status: VERIFIED.`
+                      : isRestricted
+                      ? `Verification sign-off is locked while account is ${displayState.headerStatus}.${
+                          displayState.effectiveSignedOffAt
+                            ? ` Historical sign-off recorded on ${formatDateTimeIST(displayState.effectiveSignedOffAt)}.`
+                            : ''
+                        }`
+                      : isRejected
+                      ? 'Sign-off is locked: Worker application has been rejected.'
+                      : hasActionRequired
+                      ? 'Sign-off is locked: Verification checks require corrections.'
+                      : isRecheckDue
+                      ? 'Sign-off is locked: Re-verification is due on verification checks.'
                       : allMandatoryChecksApproved
                       ? 'All mandatory checks are approved. Authorized supervisor may execute final verification sign-off.'
                       : `Sign-off is locked: ${pendingRequiredCount} mandatory check(s) incomplete. KYC checks remain incomplete.`}
@@ -4879,23 +4937,23 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                     <button
                       id="verification-signoff-btn"
                       aria-label="Sign Off Verification"
-                      disabled={!allMandatoryChecksApproved || signOffMutation.isPending}
+                      disabled={!canSignOffLifecycle || signOffMutation.isPending}
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (allMandatoryChecksApproved) {
+                        if (canSignOffLifecycle) {
                           setIsSignOffDialogOpen(true);
                         }
                       }}
                       style={{
                         padding: '8px 14px',
                         borderRadius: 'var(--radius-md)',
-                        backgroundColor: allMandatoryChecksApproved ? 'var(--color-brand-600, #2563eb)' : 'var(--color-bg-surface)',
-                        color: allMandatoryChecksApproved ? '#ffffff' : 'var(--color-text-muted)',
-                        border: allMandatoryChecksApproved ? 'none' : '1px solid var(--color-border)',
+                        backgroundColor: canSignOffLifecycle ? 'var(--color-brand-600, #2563eb)' : 'var(--color-bg-surface)',
+                        color: canSignOffLifecycle ? '#ffffff' : 'var(--color-text-muted)',
+                        border: canSignOffLifecycle ? 'none' : '1px solid var(--color-border)',
                         fontSize: 'var(--font-size-xs)',
                         fontWeight: 700,
-                        cursor: !allMandatoryChecksApproved || signOffMutation.isPending ? 'not-allowed' : 'pointer',
-                        opacity: !allMandatoryChecksApproved || signOffMutation.isPending ? 0.6 : 1,
+                        cursor: !canSignOffLifecycle || signOffMutation.isPending ? 'not-allowed' : 'pointer',
+                        opacity: !canSignOffLifecycle || signOffMutation.isPending ? 0.6 : 1,
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: '6px',
@@ -4918,13 +4976,17 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                     padding: 'var(--space-3) var(--space-4)',
                     backgroundColor: isOnboarded
                       ? 'var(--color-status-success-bg)'
-                      : isSignedOff
+                      : isRestricted || isRejected
+                      ? 'var(--color-status-danger-bg)'
+                      : canActivateLifecycle
                       ? '#f0fdf4'
                       : 'var(--color-bg-subtle)',
                     borderRadius: 'var(--radius-lg)',
                     border: isOnboarded
                       ? '1px solid var(--color-status-success-text)'
-                      : isSignedOff
+                      : isRestricted || isRejected
+                      ? '1px solid var(--color-status-danger-border)'
+                      : canActivateLifecycle
                       ? '1px solid #86efac'
                       : '1px solid var(--color-border-subtle)',
                     display: 'flex',
@@ -4935,7 +4997,15 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                   <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
                     <ShieldCheck
                       size={16}
-                      color={isOnboarded ? 'var(--color-status-success-text)' : isSignedOff ? '#16a34a' : 'var(--color-text-muted)'}
+                      color={
+                        isOnboarded
+                          ? 'var(--color-status-success-text)'
+                          : isRestricted || isRejected
+                          ? 'var(--color-status-danger-text)'
+                          : canActivateLifecycle
+                          ? '#16a34a'
+                          : 'var(--color-text-muted)'
+                      }
                     />
                     <h4 style={{ margin: 0, fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-primary)' }}>
                       Commercial Platform Activation
@@ -4944,13 +5014,27 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                   <p style={{ margin: 0, fontSize: '11px', color: 'var(--color-text-secondary)', lineHeight: 1.4 }}>
                     {isOnboarded
                       ? `Active since ${
-                          dossier?.activatedAt || worker.activatedAt
-                            ? formatDateTimeIST((dossier?.activatedAt || worker.activatedAt)!)
+                          displayState.effectiveActivatedAt
+                            ? formatDateTimeIST(displayState.effectiveActivatedAt)
                             : 'activation'
                         }. Eligible for matching.`
-                      : isSignedOff
-                      ? 'Verification sign-off is complete. Ready for commercial platform activation.'
-                      : 'Activation is locked: Verification sign-off must be completed before commercial platform activation.'}
+                      : isRestricted
+                      ? `Platform activation is blocked: account is currently ${displayState.headerStatus} and ineligible for matching.${
+                          displayState.effectiveActivatedAt
+                            ? ` Historical activation recorded on ${formatDateTimeIST(displayState.effectiveActivatedAt)}.`
+                            : ''
+                        }`
+                      : isRejected
+                      ? 'Activation is locked: Worker application has been rejected.'
+                      : hasActionRequired
+                      ? 'Activation is locked: Verification checks require corrections before activation.'
+                      : isRecheckDue
+                      ? 'Activation is locked: Re-verification is due and must be approved before activation.'
+                      : !isSignedOff
+                      ? 'Activation is locked: Verification sign-off must be completed before commercial platform activation.'
+                      : !allMandatoryChecksApproved
+                      ? 'Activation is locked: All mandatory verification checks must be approved before commercial platform activation.'
+                      : 'Verification sign-off is complete. Ready for commercial platform activation.'}
                   </p>
                   {isOnboarded ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -4972,43 +5056,80 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                         <CheckCircle2 size={12} />
                         <span>ACTIVE & ONBOARDED</span>
                       </div>
-                      <span style={{ fontSize: '11px', color: 'var(--color-status-success-text)', fontWeight: 600 }}>
-                        Eligible for Customer Matching & Allocation
+                      <span
+                        style={{
+                          fontSize: '11px',
+                          color: isMatchingEligible ? 'var(--color-status-success-text)' : 'var(--color-status-warning-text)',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {isMatchingEligible
+                          ? 'Eligible for Customer Matching & Allocation'
+                          : 'Matching currently ineligible (account restricted)'}
                       </span>
                     </div>
-                  ) : canActivate ? (
-                    <button
-                      id="worker-activate-btn"
-                      disabled={!isSignedOff || activateMutation.isPending}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (isSignedOff) {
-                          setIsActivateDialogOpen(true);
-                        }
-                      }}
-                      style={{
-                        padding: '8px 14px',
-                        borderRadius: 'var(--radius-md)',
-                        backgroundColor: isSignedOff ? '#16a34a' : 'var(--color-bg-surface)',
-                        color: isSignedOff ? '#ffffff' : 'var(--color-text-muted)',
-                        border: isSignedOff ? 'none' : '1px solid var(--color-border)',
-                        fontSize: 'var(--font-size-xs)',
-                        fontWeight: 700,
-                        cursor: !isSignedOff || activateMutation.isPending ? 'not-allowed' : 'pointer',
-                        opacity: !isSignedOff || activateMutation.isPending ? 0.6 : 1,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        alignSelf: 'flex-start',
-                      }}
-                    >
-                      <ShieldCheck size={14} />
-                      <span>{activateMutation.isPending ? 'Activating...' : 'Activate Worker on Platform'}</span>
-                    </button>
                   ) : (
-                    <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', fontStyle: 'italic' }}>
-                      Requires Operations Admin activation permission (worker.activate).
-                    </div>
+                    <>
+                      {isRestricted && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                          <div
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                              padding: '4px 10px',
+                              borderRadius: 'var(--radius-sm)',
+                              backgroundColor: '#ffffff',
+                              color: 'var(--color-status-danger-text)',
+                              border: '1px solid var(--color-status-danger-border)',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              alignSelf: 'flex-start',
+                            }}
+                          >
+                            <ShieldAlert size={12} />
+                            <span>ACCOUNT RESTRICTED ({displayState.headerStatus})</span>
+                          </div>
+                          <span style={{ fontSize: '11px', color: 'var(--color-status-danger-text)', fontWeight: 600 }}>
+                            Matching currently ineligible (account restricted)
+                          </span>
+                        </div>
+                      )}
+                      {canActivate ? (
+                        <button
+                          id="worker-activate-btn"
+                          disabled={!canActivateLifecycle || activateMutation.isPending}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (canActivateLifecycle) {
+                              setIsActivateDialogOpen(true);
+                            }
+                          }}
+                          style={{
+                            padding: '8px 14px',
+                            borderRadius: 'var(--radius-md)',
+                            backgroundColor: canActivateLifecycle ? '#16a34a' : 'var(--color-bg-surface)',
+                            color: canActivateLifecycle ? '#ffffff' : 'var(--color-text-muted)',
+                            border: canActivateLifecycle ? 'none' : '1px solid var(--color-border)',
+                            fontSize: 'var(--font-size-xs)',
+                            fontWeight: 700,
+                            cursor: !canActivateLifecycle || activateMutation.isPending ? 'not-allowed' : 'pointer',
+                            opacity: !canActivateLifecycle || activateMutation.isPending ? 0.6 : 1,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            alignSelf: 'flex-start',
+                          }}
+                        >
+                          <ShieldCheck size={14} />
+                          <span>{activateMutation.isPending ? 'Activating...' : 'Activate Worker on Platform'}</span>
+                        </button>
+                      ) : (
+                        <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', fontStyle: 'italic' }}>
+                          Requires Operations Admin activation permission (worker.activate).
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -5835,7 +5956,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
         remarksPlaceholder="Optional supervisor sign-off remarks..."
         errorMessage={signOffDialogError}
         onConfirm={(remarks) => {
-          if (worker?.id) {
+          if (worker?.id && canSignOffLifecycle) {
             signOffMutation.mutate({
               workerId: worker.id,
               remarks: remarks || undefined,
@@ -5858,7 +5979,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
         requireRemarks={false}
         errorMessage={activateDialogError}
         onConfirm={() => {
-          if (worker?.id) {
+          if (worker?.id && canActivateLifecycle) {
             activateMutation.mutate(worker.id);
           }
         }}

@@ -126,7 +126,6 @@ describe('Worker Management — Continuous Scrollable Table & Infinite Loading',
 
   const page2: WorkerPageResult = {
     items: [
-      sampleWorker2, // Duplicate deliberately sent across batches to test deduplication by worker.id
       sampleWorker3,
       sampleWorker4,
     ],
@@ -136,7 +135,7 @@ describe('Worker Management — Continuous Scrollable Table & Infinite Loading',
     hasMore: false,
   };
 
-  it('renders vertically scrollable container and sticky column headers with zero pagination buttons or footer', async () => {
+  it('renders sticky column headers and page-based pagination footer', async () => {
     vi.spyOn(workerRepository, 'getWorkersPage').mockResolvedValueOnce(page1);
 
     renderComponent();
@@ -145,7 +144,7 @@ describe('Worker Management — Continuous Scrollable Table & Infinite Loading',
     expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
     expect(await screen.findByText('Ramesh Kumar')).toBeInTheDocument();
 
-    // Verify vertically scrollable container
+    // Verify scrollable table container and sticky headers
     const scrollContainer = screen.getByTestId('worker-table-scroll-container');
     expect(scrollContainer).toBeInTheDocument();
     expect(scrollContainer).toHaveStyle({
@@ -153,21 +152,21 @@ describe('Worker Management — Continuous Scrollable Table & Infinite Loading',
       maxHeight: '620px',
     });
 
-    // Verify sticky headers across the 6 simplified columns
     const headers = screen.getAllByRole('columnheader');
     expect(headers.length).toBe(6);
     for (const th of headers) {
       expect(th).toHaveStyle({ position: 'sticky', top: '0px' });
     }
 
-    // Verify complete removal of pagination buttons and footer
-    expect(screen.queryByRole('button', { name: /Previous/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Next page/i })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Page \d+ of \d+/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Showing \d+ to \d+ of \d+ workers/)).not.toBeInTheDocument();
+    // Verify page-based pagination controls & consistent counts (BUG-37 / BUG-38)
+    expect(screen.getByTestId('workers-pagination')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Previous/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Next page/i })).not.toBeDisabled();
+    expect(screen.getByText('Page 1 of 2')).toBeInTheDocument();
+    expect(screen.getByText('Showing 1 to 2 of 4 workers')).toBeInTheDocument();
   });
 
-  it('incrementally loads next batch on scroll and prevents duplicate records using genuine backend worker ID', async () => {
+  it('navigates between pages via Next and Previous pagination controls', async () => {
     const getPageSpy = vi
       .spyOn(workerRepository, 'getWorkersPage')
       .mockResolvedValueOnce(page1)
@@ -179,29 +178,17 @@ describe('Worker Management — Continuous Scrollable Table & Infinite Loading',
     expect(screen.getByText('Ramesh Kumar')).toBeInTheDocument();
     expect(screen.queryByText('Lakshmi Bai')).not.toBeInTheDocument();
 
-    // Trigger scroll event on table container near bottom (threshold: within 150px of bottom)
-    const scrollContainer = screen.getByTestId('worker-table-scroll-container');
-    Object.defineProperty(scrollContainer, 'scrollHeight', { value: 1000, configurable: true });
-    Object.defineProperty(scrollContainer, 'scrollTop', { value: 900, configurable: true });
-    Object.defineProperty(scrollContainer, 'clientHeight', { value: 50, configurable: true });
-
-    fireEvent.scroll(scrollContainer);
+    fireEvent.click(screen.getByRole('button', { name: /Next page/i }));
 
     await waitFor(() => {
       expect(getPageSpy).toHaveBeenCalledTimes(2);
     });
 
-    // Check newly loaded records appear
     expect(await screen.findByText('Lakshmi Bai')).toBeInTheDocument();
     expect(await screen.findByText('Anil Rao')).toBeInTheDocument();
-
-    // Verify deduplication: Ramesh Kumar (W-002) was in both page1 and page2, but must only appear once in DOM
-    const rameshElements = screen.getAllByText('Ramesh Kumar');
-    expect(rameshElements).toHaveLength(1);
-
-    // Verify completion footer
-    expect(await screen.findByTestId('continuous-scroll-footer')).toBeInTheDocument();
-    expect(screen.getByText(/All 4 worker records loaded • Continuous scroll/i)).toBeInTheDocument();
+    expect(screen.queryByText('Sunita Devi')).not.toBeInTheDocument();
+    expect(screen.getByText('Page 2 of 2')).toBeInTheDocument();
+    expect(screen.getByText('Showing 3 to 4 of 4 workers')).toBeInTheDocument();
   });
 
   it('renders empty state when no worker records match filters', async () => {

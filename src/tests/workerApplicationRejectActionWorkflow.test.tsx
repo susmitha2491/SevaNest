@@ -200,7 +200,7 @@ describe('Worker Application Reject Action Workflow', () => {
     expect(rejectSpy).not.toHaveBeenCalled();
   });
 
-  it('allows Reject Application directly from Step 3 during active review', async () => {
+  it('does NOT render Reject Application button in Step 3 while preserving verification progress and check statuses', async () => {
     const user = userEvent.setup();
     renderModal({ dossierId: 'W-TEST-REJECT-01', initialDossier: mockDossierApprovedChecks });
 
@@ -212,12 +212,14 @@ describe('Worker Application Reject Action Workflow', () => {
 
     expect(await screen.findByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
 
-    // Step 3 header contains Reject Application button
-    const step3RejectBtn = screen.getByTestId('step3-reject-application-btn');
-    expect(step3RejectBtn).toBeInTheDocument();
+    // Verification progress indicator and check statuses remain visible
+    expect(within(dialog).getByText(/Progress:/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/\d+ of \d+ Checks Approved/i)).toBeInTheDocument();
+    expect(within(dialog).getAllByText(/Approved/i).length).toBeGreaterThanOrEqual(2);
 
-    await user.click(step3RejectBtn);
-    expect(await screen.findByText(/Reject Application: Ramesh Patel/i)).toBeInTheDocument();
+    // Step 3 must NOT render Reject Application button
+    expect(screen.queryByTestId('step3-reject-application-btn')).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: /Reject Application/i })).not.toBeInTheDocument();
   });
 
   it('renders application-rejected-notice and Close Dossier button when dossier is already rejected', async () => {

@@ -90,15 +90,17 @@ describe('BUG 003 — Recent Applications Requiring Attention Column Header', ()
     // 1. Locate the table section
     expect(await screen.findByText('Recent Applications Requiring Attention')).toBeInTheDocument();
 
-    // 2. Verify all column headers
+    // 2. Verify all required column headers and confirm SLA Status header is absent
     const headers = screen.getAllByRole('columnheader').map((th) => th.textContent?.trim());
-    expect(headers).toContain('Applicant Name');
-    expect(headers).toContain('Application ID');
-    expect(headers).toContain('Service Category');
-    expect(headers).toContain('Submission Date');
-    expect(headers).toContain('Verification Status');
-    expect(headers).toContain('SLA Status');
-    expect(headers).toContain('Action');
+    expect(headers).toEqual([
+      'Applicant Name',
+      'Application ID',
+      'Service Category',
+      'Submission Date',
+      'Verification Status',
+      'Action',
+    ]);
+    expect(headers).not.toContain('SLA Status');
 
     // 3. Confirm exact new header is present
     expect(screen.getByRole('columnheader', { name: 'Application ID' })).toBeInTheDocument();

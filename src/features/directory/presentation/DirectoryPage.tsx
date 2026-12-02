@@ -576,19 +576,32 @@ export const DirectoryPage: React.FC = () => {
                           </td>
 
                           <td style={{ padding: '6px 6px', verticalAlign: 'middle' }}>
-                            <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', fontSize: '11px', whiteSpace: 'nowrap' }}>
-                              {worker.name}
-                            </div>
-                            {(worker.phone || worker.mobile || worker.phoneMasked) && (
-                              <div style={{ fontSize: '10px', color: 'var(--color-text-secondary)', marginTop: '1px', whiteSpace: 'nowrap' }}>
-                                <MaskedPhoneText
-                                  phone={worker.phone || worker.mobile || worker.phoneMasked}
-                                  unmaskedPhone={worker.phone || worker.mobile}
-                                  entityId={worker.id}
-                                  entityType="worker"
-                                />
+                            {/* Compact two-line contact block; minHeight preserves the previous row height. */}
+                            <div
+                              style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'flex-start',
+                                justifyContent: 'center',
+                                gap: 0,
+                                minHeight: '31.5px',
+                                lineHeight: 1.25,
+                              }}
+                            >
+                              <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', fontSize: '11px', whiteSpace: 'nowrap' }}>
+                                {worker.name}
                               </div>
-                            )}
+                              {(worker.phone || worker.mobile || worker.phoneMasked) && (
+                                <div style={{ fontSize: '10px', color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
+                                  <MaskedPhoneText
+                                    phone={worker.phone || worker.mobile || worker.phoneMasked}
+                                    unmaskedPhone={worker.phone || worker.mobile}
+                                    entityId={worker.id}
+                                    entityType="worker"
+                                  />
+                                </div>
+                              )}
+                            </div>
                           </td>
 
                           <td style={{ padding: '6px 6px', verticalAlign: 'middle' }}>

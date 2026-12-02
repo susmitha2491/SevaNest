@@ -9,7 +9,7 @@ import { authRepository, invalidateSessionOnServer } from '../data/authRepositor
 import { useAuthStore } from '../../../core/auth/authStore';
 import { useSessionSecurityStore } from '../../../core/auth/sessionSecurityStore';
 import { getStoredRefreshToken } from '../../../core/auth/tokenStorage';
-import { clearPopStateNavigation } from '../../../app/router/popstateTracker';
+import { clearPopStateNavigation, isPopStateNavigation } from '../../../app/router/popstateTracker';
 import { normalizeAuthError } from '../../../core/errors/authErrorNormalizer';
 import { getDefaultLandingRoute } from '../../../core/rbac/permissions';
 import { isQuickLoginEnabled, env } from '../../../core/config/env';
@@ -27,6 +27,8 @@ export const SignInPage: React.FC = () => {
   const [authError, setAuthError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isSubmittingRef = useRef(false);
+  const activeSubmissionIdRef = useRef(0);
+  const isMountedRef = useRef(true);
   const [showPassword, setShowPassword] = useState(false);
   const [selectedRoleId, setSelectedRoleId] = useState<string | null>(null);
   const [wakeUpStatus, setWakeUpStatus] = useState<{ attempt: number; maxRetries: number } | null>(null);
@@ -36,14 +38,25 @@ export const SignInPage: React.FC = () => {
   const setSession = useAuthStore((state) => state.setSession);
   const navigate = useNavigate();
 
-  // Cooldown countdown timer for rate-limit / Cloudflare security challenges
+  // Track mount lifecycle so unmounted or cancelled login submissions never update state
   useEffect(() => {
-    if (retryCooldown <= 0) return;
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      activeSubmissionIdRef.current += 1;
+      isSubmittingRef.current = false;
+    };
+  }, []);
+
+  // Cooldown countdown timer for backend rate-limit / Cloudflare security challenges
+  const hasActiveCooldown = retryCooldown > 0;
+  useEffect(() => {
+    if (!hasActiveCooldown) return;
     const timer = setInterval(() => {
-      setRetryCooldown((prev) => Math.max(0, prev - 1));
+      setRetryCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => clearInterval(timer);
-  }, [retryCooldown]);
+  }, [hasActiveCooldown]);
 
   // Pre-warm the backend on Render when user visits the sign-in page (online only)
   useEffect(() => {
@@ -64,6 +77,8 @@ export const SignInPage: React.FC = () => {
   // Listen for browser online / offline connectivity changes
   useEffect(() => {
     const handleOffline = () => {
+      activeSubmissionIdRef.current += 1;
+      isSubmittingRef.current = false;
       setWakeUpStatus(null);
       setIsSubmitting(false);
       setAuthError('No internet connection. Please check your network and try again.');
@@ -73,11 +88,11 @@ export const SignInPage: React.FC = () => {
     const handleOnline = () => {
       setAuthError((prev) => {
         if (prev && prev.includes('No internet connection')) {
+          setIsRetryableError(false);
           return null;
         }
         return prev;
       });
-      setIsRetryableError(false);
     };
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -136,14 +151,20 @@ export const SignInPage: React.FC = () => {
 
     // When Sign-In page is accessed (e.g. browser Back button from dashboard):
     // Authoritatively invalidate any existing session on backend and frontend synchronously,
-    // clear query caches, and enforce fresh authentication without racing a fast re-login.
+    // clear query caches, and enforce fresh authentication without racing a fast re-login
+    // or sending unauthenticated logout calls when no access token exists.
     useEffect(() => {
         const authState = useAuthStore.getState();
+        if (authState.isRestoring && !authState.isInitialized && !isPopStateNavigation()) {
+            return;
+        }
         const hasActiveSession = authState.isAuthenticated || Boolean(getStoredRefreshToken());
         if (hasActiveSession) {
             const tokenToInvalidate = authState.accessToken;
             authState.clearSession(true);
-            invalidateSessionOnServer(tokenToInvalidate ?? undefined);
+            if (tokenToInvalidate) {
+                invalidateSessionOnServer(tokenToInvalidate);
+            }
         }
     }, []);
 
@@ -183,6 +204,8 @@ export const SignInPage: React.FC = () => {
       return;
     }
 
+    const submissionId = ++activeSubmissionIdRef.current;
+
     try {
       isSubmittingRef.current = true;
       setIsSubmitting(true);
@@ -191,6 +214,10 @@ export const SignInPage: React.FC = () => {
       setIsRetryableError(false);
 
       const { user: loggedInUser, accessToken, refreshToken } = await authRepository.login(values);
+      if (!isMountedRef.current || activeSubmissionIdRef.current !== submissionId) {
+        return;
+      }
+
       clearPopStateNavigation();
       useSessionSecurityStore.getState().recordActivity();
       setSession(loggedInUser, accessToken, refreshToken);
@@ -199,6 +226,10 @@ export const SignInPage: React.FC = () => {
       // creating a history entry so browser Back returns to the sign-in page.
       navigate(userLanding, { replace: false, state: null });
     } catch (err: unknown) {
+      if (!isMountedRef.current || activeSubmissionIdRef.current !== submissionId) {
+        return;
+      }
+
       const normalized = normalizeAuthError(err);
       setWakeUpStatus(null);
       setAuthError(normalized.userMessage);
@@ -211,9 +242,11 @@ export const SignInPage: React.FC = () => {
         setSelectedRoleId(null);
       }
     } finally {
-      isSubmittingRef.current = false;
-      setIsSubmitting(false);
-      setWakeUpStatus(null);
+      if (isMountedRef.current && activeSubmissionIdRef.current === submissionId) {
+        isSubmittingRef.current = false;
+        setIsSubmitting(false);
+        setWakeUpStatus(null);
+      }
     }
   };
 
@@ -292,10 +325,11 @@ export const SignInPage: React.FC = () => {
                 padding: '4px 10px',
                 fontSize: '11px',
                 fontWeight: 600,
-                color: '#ffffff',
-                backgroundColor: isSubmitting || retryCooldown > 0 ? 'var(--color-bg-disabled, #94a3b8)' : 'var(--color-primary)',
-                border: 'none',
+                color: isSubmitting || retryCooldown > 0 ? '#1E293B' : '#ffffff',
+                backgroundColor: isSubmitting || retryCooldown > 0 ? '#E2E8F0' : 'var(--color-primary)',
+                border: isSubmitting || retryCooldown > 0 ? '1px solid #CBD5E1' : 'none',
                 borderRadius: 'var(--radius-sm)',
+                opacity: 1,
                 cursor: isSubmitting || retryCooldown > 0 ? 'not-allowed' : 'pointer',
               }}
             >
@@ -327,7 +361,6 @@ export const SignInPage: React.FC = () => {
                   setAuthError(null);
                   setSelectedRoleId(null);
                   setIsRetryableError(false);
-                  setRetryCooldown(0);
                 },
               })}
               disabled={isSubmitting}
@@ -361,7 +394,6 @@ export const SignInPage: React.FC = () => {
                   setAuthError(null);
                   setSelectedRoleId(null);
                   setIsRetryableError(false);
-                  setRetryCooldown(0);
                 },
               })}
               disabled={isSubmitting}
