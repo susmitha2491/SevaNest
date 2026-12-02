@@ -54,6 +54,13 @@ import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/Loadin
 import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { formatExperienceFull } from '../../../shared/formatters/experience';
 import {
+  classifyCheckRequirement,
+  getCheckRequirementLabel,
+  deriveEffectiveKycLevel,
+  isDriverWorkerCategory,
+  CheckRequirementClassification,
+} from '../domain/kycPolicy';
+import {
   VerificationCheckType,
   VerificationCheckStatus,
   RejectionReasonCategory,
@@ -603,32 +610,12 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
 
   const workflow = evaluateVerificationWorkflow(checks, preCheckOtpPassed);
 
-  // Dynamic required checks from backend (falling back to standard checks if not specified)
-  const dynamicRequiredCheckKeys = useMemo(() => {
-    if (Array.isArray(dossier?.requiredChecks) && dossier.requiredChecks.length > 0) {
-      return dossier.requiredChecks;
-    }
-    if (dossier?.checks) {
-      const explicitRequired = Object.values(dossier.checks)
-        .filter((c) => c.required === true && c.type)
-        .map((c) => c.type);
-      if (explicitRequired.length > 0) return explicitRequired;
-
-      if (dossier.status === 'APPROVED') {
-        const approvedKeys = Object.values(dossier.checks)
-          .filter((c) => c.status === 'APPROVED' && c.type)
-          .map((c) => c.type);
-        if (approvedKeys.length > 0) return approvedKeys;
-      }
-    }
-    return ['IDENTITY', 'ADDRESS', 'EMERGENCY_CONTACT', 'REFERENCE', 'POLICE_CLEARANCE'];
-  }, [dossier?.requiredChecks, dossier?.checks, dossier?.status]);
-
   const mandatoryChecks: {
     type: 'PHONE_OTP' | VerificationCheckType;
     title: string;
     isPreCheck?: boolean;
     required: boolean;
+    requirementClassification: CheckRequirementClassification;
     status: VerificationCheckStatus | 'PASSED' | 'PENDING';
     check?: VerificationCheck;
   }[] = useMemo(() => {
@@ -637,6 +624,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       title: string;
       isPreCheck?: boolean;
       required: boolean;
+      requirementClassification: CheckRequirementClassification;
       status: VerificationCheckStatus | 'PASSED' | 'PENDING';
       check?: VerificationCheck;
     }[] = [
@@ -645,6 +633,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
         title: 'Phone OTP Pre-Check',
         isPreCheck: true,
         required: true,
+        requirementClassification: 'REQUIRED',
         status: preCheckOtpPassed ? 'PASSED' : 'PENDING',
       },
     ];
@@ -654,7 +643,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       { type: 'ADDRESS', title: 'Address Proof' },
       { type: 'EMERGENCY_CONTACT', title: 'Emergency Contact' },
       { type: 'REFERENCE', title: 'Employer Reference' },
-      { type: 'POLICE_CLEARANCE', title: 'Police Clearance' },
+      { type: 'POLICE_CLEARANCE', title: 'Police Certificate' },
     ];
 
     const normalizeType = (key: string): VerificationCheckType => {
@@ -667,7 +656,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     const seenCheckObjects = new Set<VerificationCheck>();
     const seenNormalizedTypes = new Set<string>();
 
-    // 1. Process standard canonical check types in order
+    // 1. Process standard canonical check types in order (always required by policy)
     standardTypes.forEach((st) => {
       const chk =
         checks?.[st.type] ||
@@ -690,33 +679,31 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
         st.title ||
         st.type.replace(/_/g, ' ');
 
-      const isReq = chk?.required ?? (
-        dynamicRequiredCheckKeys.includes(st.type) ||
-        (st.type === 'REFERENCE' && dynamicRequiredCheckKeys.includes('PREVIOUS_EMPLOYMENT')) ||
-        (st.type === 'POLICE_CLEARANCE' && dynamicRequiredCheckKeys.includes('POLICE_VERIFICATION'))
-      );
+      const requirementClassification = classifyCheckRequirement(st.type, {
+        check: chk,
+        backendRequiredChecks: dossier?.requiredChecks,
+        category: dossier?.category,
+      });
 
       list.push({
         type: st.type,
         title,
-        required: Boolean(isReq),
+        required: requirementClassification === 'REQUIRED',
+        requirementClassification,
         status: chk?.status || 'PENDING',
         check: chk,
       });
     });
 
-    // 2. Process any additional or custom checks from dossier.checks (preserving distinct checks with separate IDs)
+    // 2. Process any additional or custom checks from dossier.checks (SKILL_CERTIFICATE, LICENSE, etc.)
     if (dossier?.checks) {
       Object.entries(dossier.checks).forEach(([key, chk]) => {
         if (!chk) return;
         const normKey = normalizeType(chk.type || key);
         const checkId = chk.id || chk.checkId;
 
-        // Skip if exact check object or check ID was already added
         if (seenCheckObjects.has(chk)) return;
         if (checkId && seenCheckIds.has(checkId)) return;
-
-        // If it's an alias for an already-added standard check without a separate backend ID, skip
         if (seenNormalizedTypes.has(normKey) && !checkId) return;
 
         if (checkId) seenCheckIds.add(checkId);
@@ -728,20 +715,37 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
           standardTypes.find((s) => s.type === normKey)?.title ||
           key.replace(/_/g, ' ');
 
-        const isReq = chk.required ?? dynamicRequiredCheckKeys.includes(key);
+        const requirementClassification = classifyCheckRequirement(normKey, {
+          check: chk,
+          backendRequiredChecks: dossier?.requiredChecks,
+          category: dossier?.category,
+        });
 
         list.push({
           type: normKey,
           title,
-          required: Boolean(isReq),
+          required: requirementClassification === 'REQUIRED',
+          requirementClassification,
           status: chk.status || 'PENDING',
           check: chk,
         });
       });
     }
 
+    // 3. Ensure category-specific Driver License requirement is enforced even if omitted from dossier.checks
+    if (isDriverWorkerCategory(dossier?.category) && !seenNormalizedTypes.has('LICENSE')) {
+      seenNormalizedTypes.add('LICENSE');
+      list.push({
+        type: 'LICENSE',
+        title: 'Commercial / Driving License Verification',
+        required: true,
+        requirementClassification: 'REQUIRED',
+        status: 'NOT_SUBMITTED',
+      });
+    }
+
     return list;
-  }, [preCheckOtpPassed, checks, dossier?.checks, dynamicRequiredCheckKeys]);
+  }, [preCheckOtpPassed, checks, dossier?.checks, dossier?.requiredChecks, dossier?.category]);
 
   const totalMandatoryCount = useMemo(() => {
     return mandatoryChecks.filter((c) => c.required).length;
@@ -804,8 +808,25 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       });
     }
 
+    if (isDriverWorkerCategory(dossier?.category) && !standardKeys.has('LICENSE')) {
+      items.push({
+        type: 'LICENSE',
+        stepNumber: items.length + 1,
+        order: items.length + 1,
+        title: 'Commercial / Driving License Verification',
+        shortTitle: 'Driving License',
+        evaluationMethod: 'DOCUMENT_INSPECTION',
+        isDocumentRequired: true,
+        status: 'NOT_SUBMITTED',
+        isCompleted: false,
+        isCurrentActionable: true,
+        isLocked: false,
+        prerequisiteBlockers: [],
+      });
+    }
+
     return items;
-  }, [workflow.steps, dossier?.checks]);
+  }, [workflow.steps, dossier?.checks, dossier?.category]);
 
   // Active review checks vs historical verification state
   const hasPendingOrInReviewChecks = useMemo(() => {
@@ -1899,7 +1920,16 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     </div>
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                       <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', fontWeight: 600 }}>KYC Level:</span>
-                      <StatusBadge status={dossier.level || 'IN_PROGRESS'} />
+                      <StatusBadge
+                        status={deriveEffectiveKycLevel({
+                          backendLevel: dossier.level,
+                          allMandatoryPassed,
+                          hasRejectedCheck,
+                          isApplicationRejected,
+                          approvedChecksCount,
+                          hasInReviewOrSubmitted: hasPendingOrInReviewChecks,
+                        })}
+                      />
                     </div>
 
                     {isReadOnly && (
@@ -3671,12 +3701,12 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       const rawCheckId = check.id || check.checkId || (item.type ? checks?.[item.type]?.id : undefined);
                       const checkId = rawCheckId && typeof rawCheckId === 'string' && rawCheckId.trim() !== '' ? rawCheckId.trim() : '';
                       const checkName = isPoliceCheckType(item.type) ? 'Police Certificate' : item.title;
-                      const isRequiredCheck =
-                        typeof check.required === 'boolean'
-                          ? check.required
-                          : dynamicRequiredCheckKeys.includes(item.type) ||
-                            (isReferenceCheckType(item.type) && dynamicRequiredCheckKeys.includes('PREVIOUS_EMPLOYMENT')) ||
-                            (isPoliceCheckType(item.type) && dynamicRequiredCheckKeys.includes('POLICE_VERIFICATION'));
+                      const requirementClassification = classifyCheckRequirement(check.type, {
+                        check,
+                        backendRequiredChecks: dossier?.requiredChecks,
+                        category: dossier?.category,
+                      });
+                      const requirementLabel = getCheckRequirementLabel(requirementClassification);
                       const isActionableState =
                         !isApproved &&
                         !isRejected &&
@@ -3700,7 +3730,10 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       } else if (isRejected) {
                         unavailableLabel = 'Rejected';
                       } else if (isNotSubmitted || !checkId) {
-                        if (!isRequiredCheck) {
+                        if (requirementClassification === 'NOT_APPLICABLE') {
+                          unavailableLabel = 'Not Applicable';
+                          unavailableTitle = 'Check is not applicable to this worker category.';
+                        } else if (requirementClassification === 'OPTIONAL') {
                           unavailableLabel = 'Not Required';
                           unavailableTitle = 'Optional check not submitted by worker; no admin verification required.';
                         } else {
@@ -3736,11 +3769,16 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                               data-testid={`check-requirement-${check.type}`}
                               style={{
                                 fontSize: '11px',
-                                fontWeight: 500,
-                                color: isRequiredCheck ? 'var(--color-navy)' : 'var(--color-text-muted)',
+                                fontWeight: requirementClassification === 'REQUIRED' ? 600 : 500,
+                                color:
+                                  requirementClassification === 'REQUIRED'
+                                    ? 'var(--color-navy)'
+                                    : requirementClassification === 'OPTIONAL'
+                                      ? 'var(--color-text-secondary)'
+                                      : 'var(--color-text-muted)',
                               }}
                             >
-                              {isRequiredCheck ? '(Required)' : '(Optional)'}
+                              {requirementLabel}
                             </span>
                           </div>
 
@@ -4221,7 +4259,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       <CheckCircle2 size={20} color="var(--color-status-success-text)" />
                       <div>
                         <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-status-success-text)', display: 'block' }}>
-                          All 6 Verification Criteria Satisfied
+                          All {totalMandatoryCount} Verification Criteria Satisfied
                         </strong>
                         <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
                           Application has met all mandatory KYC standards and is eligible for final executive approval.
@@ -4247,7 +4285,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         </strong>
                         <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-warning-text)' }}>
                           {mandatoryChecks
-                            .filter((c) => c.status !== 'APPROVED' && (!c.isPreCheck || c.status !== 'PASSED'))
+                            .filter((c) => c.required && c.status !== 'APPROVED' && (!c.isPreCheck || c.status !== 'PASSED'))
                             .map((c) => c.title)
                             .join(', ')}{' '}
                           must be approved before continuing to final approval.

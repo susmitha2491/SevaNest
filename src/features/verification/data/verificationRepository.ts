@@ -27,6 +27,7 @@ import { validateDocumentSignedUrl, isSafeDocumentUrl } from '../domain/document
 import { getDocumentTypeDisplayName, deduplicateSubmittedDocuments } from '../domain/documentUtils';
 import { extractWorkerProfilePhoto } from '../domain/profilePhoto';
 import { isRejectionHistoryEvent } from '../domain/rejectionDetails';
+import { resolveEffectiveRequiredCheckKeys, deriveEffectiveKycLevel } from '../domain/kycPolicy';
 import { formatPhoneNumber, getWorkerExperience, setWorkerExperience } from '../../../core/utils/phoneDirectory';
 import { extractWorkerExperience } from '../../../shared/formatters/experience';
 
@@ -2681,11 +2682,22 @@ export class RealVerificationRepository implements IVerificationRepository {
             .map((c) => c.checkType as string)
           : [];
 
-      // If backend explicitly specifies required checks, evaluate against them;
-      // otherwise, evaluate against standard operational requirements.
-      const effectiveRequiredCheckKeys = rawRequiredChecks.length > 0
-        ? rawRequiredChecks
-        : ['IDENTITY', 'ADDRESS', 'EMERGENCY_CONTACT', 'REFERENCE', 'POLICE_CLEARANCE'];
+      const rawCategory = String(raw.category || raw.serviceCategory || worker?.category || workerData?.category || '');
+      const rawCategories = Array.isArray(workerData?.categories)
+        ? workerData.categories.map((c) =>
+            typeof c === 'object' && c !== null
+              ? String((c as { name?: string; code?: string }).name || (c as { code?: string }).code || '')
+              : String(c)
+          )
+        : undefined;
+
+      // Enforce approved core verification checks plus backend and category-specific requirements
+      const effectiveRequiredCheckKeys = resolveEffectiveRequiredCheckKeys({
+        checks: mappedChecks,
+        backendRequiredChecks: rawRequiredChecks,
+        category: rawCategory,
+        categories: rawCategories,
+      });
 
       const checkLabelMap: Record<string, string> = {
         IDENTITY: 'Identity Proof',
@@ -2711,7 +2723,24 @@ export class RealVerificationRepository implements IVerificationRepository {
         return chk?.status === 'APPROVED';
       };
 
-      const incompleteRequiredChecks = effectiveRequiredCheckKeys
+      const rawAppStatus = raw.applicationStatus ? String(raw.applicationStatus).toUpperCase() : undefined;
+      const upperStatus = String(raw.status || '').toUpperCase();
+      const upperLevel = level ? level.toUpperCase() : '';
+      const hasFinalSignOff =
+        Boolean(raw.signedOffAt) ||
+        Boolean(raw.activatedAt) ||
+        rawAppStatus === 'VERIFIED' ||
+        rawAppStatus === 'ACTIVE' ||
+        upperStatus === 'APPROVED' ||
+        upperLevel === 'APPROVED' ||
+        upperLevel === 'LEVEL_3';
+
+      const checksToValidate =
+        hasFinalSignOff && rawRequiredChecks.length > 0
+          ? rawRequiredChecks
+          : effectiveRequiredCheckKeys;
+
+      const incompleteRequiredChecks = checksToValidate
         .filter((k) => !isCheckTypeApproved(k))
         .map((k) => checkLabelMap[k] || k);
 
@@ -2732,17 +2761,6 @@ export class RealVerificationRepository implements IVerificationRepository {
       let contractInconsistency: string | undefined = undefined;
       let hasContractInconsistency = false;
 
-      const upperStatus = String(raw.status || '').toUpperCase();
-      const upperLevel = level ? level.toUpperCase() : '';
-      const rawAppStatus = raw.applicationStatus ? String(raw.applicationStatus).toUpperCase() : undefined;
-      const hasFinalSignOff =
-        Boolean(raw.signedOffAt) ||
-        Boolean(raw.activatedAt) ||
-        rawAppStatus === 'VERIFIED' ||
-        rawAppStatus === 'ACTIVE' ||
-        upperStatus === 'APPROVED' ||
-        upperLevel === 'APPROVED' ||
-        upperLevel === 'LEVEL_3';
       const backendClaimsApproved =
         hasFinalSignOff ||
         upperStatus === 'VERIFIED' ||
@@ -2967,6 +2985,20 @@ export class RealVerificationRepository implements IVerificationRepository {
         setWorkerExperience(returnedWorkerId, experienceMonths);
       }
 
+      const preCheckOtpVerified = Boolean(raw.preCheckOtpVerified ?? true);
+      const approvedOpsCount = checksToValidate.filter((k) => isCheckTypeApproved(k)).length;
+      const effectiveLevel =
+        hasFinalSignOff && allRequiredChecksApproved && level
+          ? level
+          : deriveEffectiveKycLevel({
+              backendLevel: level,
+              allMandatoryPassed: preCheckOtpVerified && allRequiredChecksApproved,
+              hasRejectedCheck: hasTerminalRejection || hasNonTerminalRejection,
+              isApplicationRejected: rawAppStatus === 'REJECTED' || upperStatus === 'REJECTED',
+              approvedChecksCount: approvedOpsCount + (preCheckOtpVerified ? 1 : 0),
+              hasInReviewOrSubmitted: hasInReview || hasSubmitted || hasRecheck,
+            });
+
       return {
         id: returnedWorkerId,
         checkId,
@@ -2992,8 +3024,8 @@ export class RealVerificationRepository implements IVerificationRepository {
         assignedReviewer,
         reviewerUserId,
         claimedAt,
-        level,
-        preCheckOtpVerified: Boolean(raw.preCheckOtpVerified ?? true),
+        level: effectiveLevel,
+        preCheckOtpVerified,
         checks: mappedChecks,
         submittedDocuments: dedupedSubmittedDocuments,
         address,
@@ -3008,7 +3040,7 @@ export class RealVerificationRepository implements IVerificationRepository {
         activatedAt: raw.activatedAt ? String(raw.activatedAt) : undefined,
         signedOffAt: raw.signedOffAt ? String(raw.signedOffAt) : undefined,
         signedOffBy: raw.signedOffBy ? String(raw.signedOffBy) : undefined,
-        requiredChecks: Array.isArray(raw.requiredChecks) ? (raw.requiredChecks as string[]) : effectiveRequiredCheckKeys,
+        requiredChecks: effectiveRequiredCheckKeys,
       };
     } catch (err) {
       throw mapHttpErrorToDomainError(err);

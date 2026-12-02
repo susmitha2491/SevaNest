@@ -79,6 +79,13 @@ const mockDossierApprovedChecks: VerificationDossier = {
       status: 'APPROVED',
       evaluationMethod: 'CERTIFICATE_TRACKING',
     },
+    LICENSE: {
+      id: 'chk-lic-01',
+      type: 'LICENSE',
+      title: 'Commercial / Driving License Verification',
+      status: 'APPROVED',
+      evaluationMethod: 'DOCUMENT_INSPECTION',
+    },
   } as unknown as Record<string, VerificationCheck>,
 };
 

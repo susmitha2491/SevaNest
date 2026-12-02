@@ -3,6 +3,10 @@ import {
   VerificationCheckStatus,
   VerificationCheck,
 } from './types';
+import {
+  normalizePolicyCheckType,
+  resolveEffectiveRequiredCheckKeys,
+} from './kycPolicy';
 
 export interface VerificationStepDefinition {
   type: VerificationCheckType;
@@ -255,6 +259,7 @@ type QueueDossierSummary = {
   activatedAt?: string;
   level?: string;
   requiredChecks?: string[];
+  category?: string;
 };
 
 function getCheckForStep(checks: Record<string, VerificationCheck>, stepType: VerificationCheckType): VerificationCheck | undefined {
@@ -265,25 +270,16 @@ function getCheckForStep(checks: Record<string, VerificationCheck>, stepType: Ve
   );
 }
 
-function isStepSatisfiedForFinalApproval(chk: VerificationCheck | undefined, requiredKeys?: string[], stepType?: VerificationCheckType): boolean {
-  if (!chk) {
-    if (requiredKeys && requiredKeys.length > 0 && stepType) {
-      const isReq =
-        requiredKeys.includes(stepType) ||
-        (stepType === 'REFERENCE' && requiredKeys.includes('PREVIOUS_EMPLOYMENT')) ||
-        (stepType === 'POLICE_CLEARANCE' && requiredKeys.includes('POLICE_VERIFICATION'));
-      return !isReq;
-    }
-    return false;
-  }
-  if (chk.status === 'APPROVED') return true;
-  if (chk.status === 'NOT_SUBMITTED' && chk.required === false) return true;
-  if (chk.status === 'NOT_SUBMITTED' && requiredKeys && requiredKeys.length > 0 && stepType) {
-    const isReq =
-      requiredKeys.includes(stepType) ||
-      (stepType === 'REFERENCE' && requiredKeys.includes('PREVIOUS_EMPLOYMENT')) ||
-      (stepType === 'POLICE_CLEARANCE' && requiredKeys.includes('POLICE_VERIFICATION'));
-    return !isReq;
+function isStepSatisfiedForFinalApproval(
+  chk: VerificationCheck | undefined,
+  effectiveRequiredKeys: VerificationCheckType[],
+  stepType: VerificationCheckType
+): boolean {
+  if (chk?.status === 'APPROVED') return true;
+  const normStep = normalizePolicyCheckType(stepType);
+  const isReq = effectiveRequiredKeys.includes(normStep);
+  if (!isReq && (!chk || chk.status === 'NOT_SUBMITTED')) {
+    return true;
   }
   return false;
 }
@@ -308,20 +304,22 @@ function hasMandatoryChecksCompletedWithoutSignOff(dossier: QueueDossierSummary)
   const hasPendingOps = Object.values(checks).some(
     (c) => c.status === 'SUBMITTED' || c.status === 'IN_REVIEW' || c.status === 'RECHECK_DUE' || c.status === 'REJECTED'
   );
-  if (upperLevel === 'VERIFIED' && !hasPendingOps) {
-    return true;
+  if (!hasAnyCheck) {
+    return upperLevel === 'VERIFIED' && !hasPendingOps;
   }
-  if (!hasAnyCheck) return false;
-  if (dossier.requiredChecks && dossier.requiredChecks.length > 0) {
-    const allReqApproved = dossier.requiredChecks.every((k) => {
-      const norm = k === 'PREVIOUS_EMPLOYMENT' ? 'REFERENCE' : k === 'POLICE_VERIFICATION' ? 'POLICE_CLEARANCE' : k;
-      return (checks[norm] || checks[k])?.status === 'APPROVED';
-    });
-    return allReqApproved && !hasPendingOps;
-  }
-  return VERIFICATION_CHECK_ORDER.every((step) =>
-    isStepSatisfiedForFinalApproval(getCheckForStep(checks, step.type), dossier.requiredChecks, step.type)
-  );
+
+  const effectiveRequired = resolveEffectiveRequiredCheckKeys({
+    checks,
+    backendRequiredChecks: dossier.requiredChecks,
+    category: dossier.category,
+  });
+
+  const allReqApproved = effectiveRequired.every((reqType) => {
+    const chk = getCheckForStep(checks, reqType);
+    return chk?.status === 'APPROVED';
+  });
+
+  return allReqApproved && !hasPendingOps;
 }
 
 /**
@@ -334,6 +332,11 @@ export function getVerificationProgressStage(dossier?: QueueDossierSummary | nul
 
   const checks = dossier.checks || {};
   const appStatus = dossier.applicationStatus?.toUpperCase();
+  const effectiveRequired = resolveEffectiveRequiredCheckKeys({
+    checks,
+    backendRequiredChecks: dossier.requiredChecks,
+    category: dossier.category,
+  });
   let approvedCount = 0;
   for (const step of VERIFICATION_CHECK_ORDER) {
     const chk = getCheckForStep(checks, step.type);
@@ -362,10 +365,10 @@ export function getVerificationProgressStage(dossier?: QueueDossierSummary | nul
     };
   }
 
-  // Find first unapproved check (skipping optional NOT_SUBMITTED checks)
+  // Find first unapproved check
   for (const step of VERIFICATION_CHECK_ORDER) {
     const chk = getCheckForStep(checks, step.type);
-    if (!isStepSatisfiedForFinalApproval(chk, dossier.requiredChecks, step.type)) {
+    if (!isStepSatisfiedForFinalApproval(chk, effectiveRequired, step.type)) {
       return {
         stage: step.title,
         stageNumber: step.stepNumber,
@@ -402,9 +405,14 @@ export function getNextActionDescription(dossier?: QueueDossierSummary | null): 
   if (dossier.status === 'PENDING_REVIEW') return 'Start Review / Claim';
 
   const checks = dossier.checks || {};
+  const effectiveRequired = resolveEffectiveRequiredCheckKeys({
+    checks,
+    backendRequiredChecks: dossier.requiredChecks,
+    category: dossier.category,
+  });
   for (const step of VERIFICATION_CHECK_ORDER) {
     const chk = getCheckForStep(checks, step.type);
-    if (!isStepSatisfiedForFinalApproval(chk, dossier.requiredChecks, step.type)) {
+    if (!isStepSatisfiedForFinalApproval(chk, effectiveRequired, step.type)) {
       switch (step.type) {
         case 'IDENTITY':
           return 'Inspect Identity Proof';

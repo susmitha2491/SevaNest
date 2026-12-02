@@ -624,7 +624,7 @@ describe('Simplified KYC Verification Page & Document Re-verification', () => {
       expect(mapped.LICENSE.id).toBeUndefined();
     });
 
-    it('renders Not Required without disabled Approve/Reject buttons when optional Employer Reference and License are NOT_SUBMITTED', async () => {
+    it('enforces core policy required checks and marks unapplicable non-driver License as Not Applicable', async () => {
       const user = userEvent.setup();
       const mappedChecks = mapChecks([
         { checkType: 'IDENTITY', checkId: 'chk-hyy-id', status: 'APPROVED', required: true },
@@ -663,20 +663,24 @@ describe('Simplified KYC Verification Page & Document Re-verification', () => {
       await user.click(await screen.findByTestId('step-bubble-3'));
       const simplifiedPage = await screen.findByTestId('simplified-kyc-verification-page');
 
-      // Progress 2 of 2 (PHONE_OTP + IDENTITY) preserved cleanly
-      expect(within(simplifiedPage).getByText(/2 of 2 Checks Approved/i)).toBeInTheDocument();
-      expect(screen.getByText(/All 2 Mandatory KYC Verification Criteria Satisfied/i)).toBeInTheDocument();
+      // Core policy requires Phone OTP + 5 Operations Checks = 6 mandatory criteria
+      expect(within(simplifiedPage).getByText(/5 of 6 Checks Approved/i)).toBeInTheDocument();
+      expect(screen.queryByText(/Mandatory KYC Verification Criteria Satisfied/i)).not.toBeInTheDocument();
 
-      // Mandatory vs Optional clearly distinguished
+      // Mandatory vs Optional vs Not Applicable clearly distinguished
       expect(within(simplifiedPage).getByTestId('check-requirement-IDENTITY')).toHaveTextContent('(Required)');
-      expect(within(simplifiedPage).getByTestId('check-requirement-REFERENCE')).toHaveTextContent('(Optional)');
-      expect(within(simplifiedPage).getByTestId('check-requirement-LICENSE')).toHaveTextContent('(Optional)');
+      expect(within(simplifiedPage).getByTestId('check-requirement-ADDRESS')).toHaveTextContent('(Required)');
+      expect(within(simplifiedPage).getByTestId('check-requirement-EMERGENCY_CONTACT')).toHaveTextContent('(Required)');
+      expect(within(simplifiedPage).getByTestId('check-requirement-REFERENCE')).toHaveTextContent('(Required)');
+      expect(within(simplifiedPage).getByTestId('check-requirement-POLICE_CLEARANCE')).toHaveTextContent('(Required)');
+      expect(within(simplifiedPage).getByTestId('check-requirement-SKILL_CERTIFICATE')).toHaveTextContent('(Optional)');
+      expect(within(simplifiedPage).getByTestId('check-requirement-LICENSE')).toHaveTextContent('(Not Applicable)');
 
-      // Employer Reference and Commercial / Driving License show Not Required instead of disabled buttons
+      // Employer Reference is required & awaiting submission; non-driver License is Not Applicable
       const refCard = within(simplifiedPage).getByTestId('check-card-REFERENCE');
       const licCard = within(simplifiedPage).getByTestId('check-card-LICENSE');
-      expect(within(refCard).getByText('Not Required')).toBeInTheDocument();
-      expect(within(licCard).getByText('Not Required')).toBeInTheDocument();
+      expect(within(refCard).getByText('Awaiting Submission')).toBeInTheDocument();
+      expect(within(licCard).getByText('Not Applicable')).toBeInTheDocument();
       expect(within(refCard).queryByRole('button', { name: /Approve Check|Reject Check/i })).not.toBeInTheDocument();
       expect(within(licCard).queryByRole('button', { name: /Approve Check|Reject Check/i })).not.toBeInTheDocument();
     });
