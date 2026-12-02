@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React from 'react';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -308,20 +310,31 @@ describe('Operations Admin Bug Fixes Verification', () => {
     });
   });
 
-  // Bug 6: Company logo size & legibility
+  // Bug 6: Company logo size & legibility (with duplicate header logo removed)
   describe('Bug 6 — Company logo size in AppShell', () => {
-    it('renders sidebar logo with enhanced height and width styling', () => {
+    it('renders single sidebar logo with enhanced height and width styling', () => {
       renderWithProviders(<AppShell />, '/');
 
       const logos = screen.getAllByAltText('SevaNest logo');
-      expect(logos.length).toBeGreaterThanOrEqual(1);
+      expect(logos).toHaveLength(1);
 
       // Check expanded sidebar logo styling
       const sidebarLogo = logos[0];
       expect(sidebarLogo).toHaveStyle({
-        height: '38px',
-        maxWidth: '165px',
+        height: '56px',
+        maxWidth: '170px',
+        objectFit: 'contain',
       });
+    });
+
+    it('uses a tightly cropped PNG asset without excessive transparent padding', () => {
+      const logoPath = path.resolve(process.cwd(), 'public/SevaNest_logo-removebg-preview.png');
+      const buf = fs.readFileSync(logoPath);
+      // PNG IHDR width/height at byte offsets 16..23 (big-endian uint32)
+      const width = buf.readUInt32BE(16);
+      const height = buf.readUInt32BE(20);
+      expect(width).toBe(399);
+      expect(height).toBe(361);
     });
   });
 

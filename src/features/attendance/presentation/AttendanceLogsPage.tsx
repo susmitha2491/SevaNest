@@ -33,6 +33,7 @@ import {
   formatBookingReference,
   formatRecordedBy,
   generateIdempotencyKey,
+  getAttendanceUpdateDelayDays,
   getTodayISTDate,
   hasAuditedCorrection,
 } from '../utils/attendanceHelpers';
@@ -1034,6 +1035,30 @@ export const AttendanceLogsPage: React.FC = () => {
                               </span>
                             </div>
                           )}
+                          {(() => {
+                            const delayDays = getAttendanceUpdateDelayDays(entry);
+                            if (delayDays === null) return null;
+                            return (
+                              <div style={{ marginTop: '3px' }}>
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    backgroundColor: '#f1f5f9',
+                                    color: '#334155',
+                                    border: '1px solid #cbd5e1',
+                                    fontSize: '10px',
+                                    fontWeight: 600,
+                                    padding: '1px 6px',
+                                    borderRadius: '4px',
+                                  }}
+                                  title={`Last updated ${delayDays} calendar day${delayDays === 1 ? '' : 's'} after service date`}
+                                >
+                                  Updated +{delayDays} {delayDays === 1 ? 'day' : 'days'} after service
+                                </span>
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td style={{ padding: '10px 14px 10px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                           <div style={{ display: 'inline-flex', gap: '6px' }}>

@@ -29,7 +29,12 @@ import {
   Loader2,
 } from 'lucide-react';
 import { ValidationError, NotFoundError, ForbiddenError } from '../../../core/errors/DomainError';
-import { evaluateVerificationWorkflow, VerificationStepDefinition } from '../domain/verificationWorkflow';
+import {
+  evaluateVerificationWorkflow,
+  evaluateWorkerRejectionAvailability,
+  formatWorkerRejectionError,
+  VerificationStepDefinition,
+} from '../domain/verificationWorkflow';
 import { formatDocumentVaultError } from '../domain/documentVaultErrorFormatter';
 import {
   formatDocumentSize,
@@ -1532,8 +1537,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       setCurrentStep(4);
     },
     onError: (err: unknown) => {
-      const msg = (err as Error)?.message || 'Failed to reject application.';
-      setRejectApplicationError(msg);
+      setRejectApplicationError(formatWorkerRejectionError(err));
     },
   });
 
@@ -7273,6 +7277,32 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
             setRejectApplicationError(null);
           }}
         >
+          {(() => {
+            const availability = evaluateWorkerRejectionAvailability({
+              isLoading,
+              isError,
+              dossier,
+            });
+            if (!availability.message) return null;
+            return (
+              <div
+                role="status"
+                data-testid="worker-rejection-availability-notice"
+                style={{
+                  padding: 'var(--space-3)',
+                  marginBottom: 'var(--space-2)',
+                  borderRadius: 'var(--radius-md)',
+                  backgroundColor: availability.status === 'LOADING' ? '#f8fafc' : '#fffbeb',
+                  border: `1px solid ${availability.status === 'LOADING' ? '#cbd5e1' : '#fde68a'}`,
+                  color: availability.status === 'LOADING' ? '#334155' : '#92400e',
+                  fontSize: 'var(--font-size-xs)',
+                  lineHeight: 1.4,
+                }}
+              >
+                {availability.message}
+              </div>
+            );
+          })()}
           <div style={{ marginBottom: 'var(--space-2)' }}>
             <label
               htmlFor="reject-app-reason-category-select"

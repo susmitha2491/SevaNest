@@ -77,7 +77,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   const [isSavingNote, setIsSavingNote] = useState(false);
   const [noteError, setNoteError] = useState<string | null>(null);
 
-  const { data: customer, isLoading, refetch } = useQuery({
+  const { data: customer, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['customers', 'detail', customerId],
     queryFn: () => customerRepository.getCustomerById(customerId),
   });
@@ -170,8 +170,91 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
     );
   }
 
-  if (!customer) {
-    return null;
+  if (isError || !customer) {
+    const errorMsg =
+      error instanceof Error && error.message
+        ? error.message
+        : 'Unable to load customer profile. The customer record may be unavailable.';
+    return (
+      <div
+        className="modal-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Customer profile error"
+        onClick={onClose}
+        style={{
+          position: 'fixed',
+          inset: 0,
+          backgroundColor: 'rgba(0,0,0,0.55)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 1000,
+          padding: 'var(--space-4)',
+        }}
+      >
+        <div
+          className="modal-content"
+          role="alert"
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            backgroundColor: 'var(--color-bg-surface)',
+            padding: 'var(--space-6)',
+            borderRadius: 'var(--radius-xl)',
+            maxWidth: '460px',
+            width: '100%',
+            border: '1px solid var(--color-border-subtle)',
+            boxShadow: 'var(--shadow-xl)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 'var(--space-4)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', color: 'var(--color-status-danger-text)' }}>
+            <AlertCircle size={20} />
+            <h3 style={{ margin: 0, fontSize: 'var(--font-size-md)', fontWeight: 700 }}>
+              Unable to Load Customer Profile
+            </h3>
+          </div>
+          <p style={{ margin: 0, fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)' }}>
+            {errorMsg}
+          </p>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-2)' }}>
+            <button
+              type="button"
+              onClick={onClose}
+              style={{
+                padding: '6px 14px',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid var(--color-border)',
+                backgroundColor: 'var(--color-bg-surface)',
+                fontSize: 'var(--font-size-xs)',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              onClick={() => refetch()}
+              style={{
+                padding: '6px 14px',
+                borderRadius: 'var(--radius-md)',
+                border: 'none',
+                backgroundColor: 'var(--color-primary)',
+                color: '#ffffff',
+                fontSize: 'var(--font-size-xs)',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   const effectivePhone = revealedPII?.phone || customer.unmaskedPhone || customer.phone || customer.maskedPhone;
@@ -806,8 +889,9 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                 )}
               </div>
 
-              {/* Add Note Form (hidden in read-only mode) */}
+              {/* Add Note Form (hidden in read-only mode or without customer.manage) */}
               {!readOnly && (
+                <PermissionGate permission={PERMISSIONS.CUSTOMERS_MANAGE}>
                 <div
                   style={{
                     padding: 'var(--space-4)',
@@ -868,6 +952,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                     </div>
                   </form>
                 </div>
+                </PermissionGate>
               )}
             </div>
           )}

@@ -72,9 +72,9 @@ export const PublicLayout: React.FC = () => {
             src="/SevaNest_logo-removebg-preview.png"
             alt="SevaNest logo"
             style={{
-              height: '38px',
-              maxHeight: '42px',
-              maxWidth: '160px',
+              height: '88px',
+              maxHeight: '96px',
+              maxWidth: '200px',
               width: 'auto',
               objectFit: 'contain',
               display: 'block',

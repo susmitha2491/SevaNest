@@ -40,9 +40,9 @@ describe('Login Page Layout & Responsiveness', () => {
     // Verify logo exists and has constrained height
     const logoImg = screen.getByAltText('SevaNest logo');
     expect(logoImg).not.toBeNull();
-    expect(logoImg.style.height).toBe('38px');
-    expect(logoImg.style.maxHeight).toBe('42px');
-    expect(logoImg.style.maxWidth).toBe('160px');
+    expect(logoImg.style.height).toBe('88px');
+    expect(logoImg.style.maxHeight).toBe('96px');
+    expect(logoImg.style.maxWidth).toBe('200px');
     expect(logoImg.style.objectFit).toBe('contain');
 
     // Verify portal subtitle and footer are rendered

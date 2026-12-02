@@ -68,73 +68,75 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
     booking?.status === 'REQUESTED' || booking?.status === 'NEW_REQUEST';
 
   // Query candidate suggestions (or filtered matching when areaId & filters present)
-  const { data: candidates, isLoading, isError: isCandidatesError } = useQuery({
+  const {
+    data: candidates,
+    isLoading,
+    isError: isCandidatesError,
+    error: candidatesError,
+    refetch: refetchCandidates,
+  } = useQuery({
     queryKey: ['bookings', 'candidates', booking?.id, languageFilter.trim(), trimmedMinExp],
     queryFn: async () => {
       if (!booking) return [];
       if (minExpValidationError) return [];
-      try {
-        const rawEng = booking.engagement?.toUpperCase();
-        const engagement: MatchRequirement['engagement'] =
-          rawEng === 'FULL_TIME' ||
-            rawEng === 'PART_TIME' ||
-            rawEng === 'LIVE_IN' ||
-            rawEng === 'DAILY' ||
-            rawEng === 'HOURLY' ||
-            rawEng === 'SHIFT' ||
-            rawEng === 'ONE_TIME'
-            ? rawEng
-            : booking.engagementType === 'PART_TIME'
-              ? 'PART_TIME'
-              : booking.engagementType === 'FULL_TIME_LIVE_IN'
-                ? 'LIVE_IN'
-                : booking.engagementType === 'ONE_TIME'
-                  ? 'ONE_TIME'
-                  : 'FULL_TIME';
+      const rawEng = booking.engagement?.toUpperCase();
+      const engagement: MatchRequirement['engagement'] =
+        rawEng === 'FULL_TIME' ||
+          rawEng === 'PART_TIME' ||
+          rawEng === 'LIVE_IN' ||
+          rawEng === 'DAILY' ||
+          rawEng === 'HOURLY' ||
+          rawEng === 'SHIFT' ||
+          rawEng === 'ONE_TIME'
+          ? rawEng
+          : booking.engagementType === 'PART_TIME'
+            ? 'PART_TIME'
+            : booking.engagementType === 'FULL_TIME_LIVE_IN'
+              ? 'LIVE_IN'
+              : booking.engagementType === 'ONE_TIME'
+                ? 'ONE_TIME'
+                : 'FULL_TIME';
 
-        const validMinExp = trimmedMinExp !== '' && !minExpValidationError ? Number(trimmedMinExp) : undefined;
-        const hasCustomFilter = Boolean(languageFilter.trim() || validMinExp);
-        let list: CandidateMatch[] = [];
-        if (!hasCustomFilter && bookingRepository.getCandidateSuggestions) {
-          list = await bookingRepository.getCandidateSuggestions(booking.id).catch(() => []);
-        } else if (bookingRepository.matchCandidates) {
-          list = await bookingRepository.matchCandidates({
-            category: booking.categoryCode || booking.serviceCategory.toUpperCase().replace(/\s+/g, '_'),
-            areaId: booking.areaId || 'area-default',
-            engagement,
-            availableFrom: booking.availableFrom || '09:00',
-            availableTo: booking.availableTo || '17:00',
-            ...(languageFilter.trim() ? { language: languageFilter.trim() } : {}),
-            ...(validMinExp ? { minExperienceMonths: validMinExp } : {}),
-          });
-          if (list.length === 0 && !booking.areaId && bookingRepository.getCandidateSuggestions) {
-            list = await bookingRepository.getCandidateSuggestions(booking.id).catch(() => []);
-          }
-        } else if (bookingRepository.getCandidateSuggestions) {
-          list = await bookingRepository.getCandidateSuggestions(booking.id).catch(() => []);
+      const validMinExp = trimmedMinExp !== '' && !minExpValidationError ? Number(trimmedMinExp) : undefined;
+      const hasCustomFilter = Boolean(languageFilter.trim() || validMinExp);
+      let list: CandidateMatch[] = [];
+      if (!hasCustomFilter && bookingRepository.getCandidateSuggestions) {
+        list = await bookingRepository.getCandidateSuggestions(booking.id);
+      } else if (bookingRepository.matchCandidates) {
+        list = await bookingRepository.matchCandidates({
+          category: booking.categoryCode || booking.serviceCategory.toUpperCase().replace(/\s+/g, '_'),
+          areaId: booking.areaId || '',
+          engagement,
+          availableFrom: booking.availableFrom || '09:00',
+          availableTo: booking.availableTo || '17:00',
+          ...(languageFilter.trim() ? { language: languageFilter.trim() } : {}),
+          ...(validMinExp ? { minExperienceMonths: validMinExp } : {}),
+        });
+        if (list.length === 0 && !booking.areaId && bookingRepository.getCandidateSuggestions) {
+          list = await bookingRepository.getCandidateSuggestions(booking.id);
         }
-
-        // Apply strict language and experience filtering without fallback loosening
-        if (list.length > 0) {
-          if (languageFilter.trim()) {
-            const lLower = languageFilter.trim().toLowerCase();
-            list = list.filter((c) =>
-              c.languages?.some((l) => l.toLowerCase().includes(lLower))
-            );
-          }
-          if (validMinExp) {
-            list = list.filter((c) =>
-              c.experienceMonths !== undefined && c.experienceMonths !== null
-                ? c.experienceMonths >= validMinExp
-                : c.experienceYears !== undefined && c.experienceYears * 12 >= validMinExp
-            );
-          }
-        }
-
-        return list;
-      } catch {
-        return [];
+      } else if (bookingRepository.getCandidateSuggestions) {
+        list = await bookingRepository.getCandidateSuggestions(booking.id);
       }
+
+      // Apply strict language and experience filtering without fallback loosening
+      if (list.length > 0) {
+        if (languageFilter.trim()) {
+          const lLower = languageFilter.trim().toLowerCase();
+          list = list.filter((c) =>
+            c.languages?.some((l) => l.toLowerCase().includes(lLower))
+          );
+        }
+        if (validMinExp) {
+          list = list.filter((c) =>
+            c.experienceMonths !== undefined && c.experienceMonths !== null
+              ? c.experienceMonths >= validMinExp
+              : c.experienceYears !== undefined && c.experienceYears * 12 >= validMinExp
+          );
+        }
+      }
+
+      return list;
     },
     enabled: !!booking && isOpen && !minExpValidationError,
   });
@@ -419,8 +421,43 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
             {isLoading ? (
               <div style={{ padding: 'var(--space-6)', textAlign: 'center' }}>Loading verified candidates...</div>
             ) : isCandidatesError ? (
-              <div style={{ padding: 'var(--space-4)', color: 'var(--color-status-danger-text)', fontSize: 'var(--font-size-xs)' }}>
-                Unable to load matching candidates right now.
+              <div
+                role="alert"
+                style={{
+                  padding: 'var(--space-4)',
+                  borderRadius: 'var(--radius-md)',
+                  backgroundColor: 'var(--color-status-danger-bg)',
+                  border: '1px solid var(--color-status-danger-border)',
+                  color: 'var(--color-status-danger-text)',
+                  fontSize: 'var(--font-size-xs)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 'var(--space-3)',
+                }}
+              >
+                <span>
+                  {candidatesError instanceof Error && candidatesError.message
+                    ? candidatesError.message
+                    : 'Unable to load matching candidates right now.'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => refetchCandidates()}
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: 'var(--radius-sm)',
+                    border: '1px solid var(--color-status-danger-border)',
+                    backgroundColor: '#ffffff',
+                    color: 'var(--color-status-danger-text)',
+                    fontSize: 'var(--font-size-xs)',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  Retry
+                </button>
               </div>
             ) : candidates?.length === 0 ? (
               <div

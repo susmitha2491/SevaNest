@@ -234,6 +234,62 @@ export function isDelayedCorrection(
 }
 
 /**
+ * Converts a date or timestamp input into an IST (Asia/Kolkata) calendar date string (YYYY-MM-DD).
+ * Preserves bare YYYY-MM-DD service dates without shifting across timezones.
+ */
+function toISTCalendarDate(input: string | number | Date | null | undefined): string | null {
+  if (input === undefined || input === null) return null;
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    if (!trimmed) return null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      const [y, m, d] = trimmed.split('-').map(Number);
+      const check = new Date(Date.UTC(y, m - 1, d));
+      if (
+        check.getUTCFullYear() !== y ||
+        check.getUTCMonth() !== m - 1 ||
+        check.getUTCDate() !== d
+      ) {
+        return null;
+      }
+      return trimmed;
+    }
+  }
+  const parsed =
+    typeof input === 'number'
+      ? new Date(input < 10000000000 ? input * 1000 : input)
+      : new Date(input);
+  if (isNaN(parsed.getTime())) return null;
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(parsed);
+}
+
+/**
+ * Returns the number of IST calendar days between Service Date (`entry.date`) and
+ * Last Updated (`entry.updatedAt`) when `updatedAt` is on a later calendar day (>= 1 day).
+ * Returns `null` for same-day updates, missing/invalid timestamps, or inconsistent (`updatedAt < date`) values.
+ */
+export function getAttendanceUpdateDelayDays(
+  entry?: Pick<BookingAttendanceEntry, 'date' | 'updatedAt'> | null
+): number | null {
+  if (!entry?.date || !entry?.updatedAt) return null;
+  const serviceYmd = toISTCalendarDate(entry.date);
+  const updatedYmd = toISTCalendarDate(entry.updatedAt);
+  if (!serviceYmd || !updatedYmd) return null;
+
+  const [sy, sm, sd] = serviceYmd.split('-').map(Number);
+  const [uy, um, ud] = updatedYmd.split('-').map(Number);
+  const diffDays = Math.round(
+    (Date.UTC(uy, um - 1, ud) - Date.UTC(sy, sm - 1, sd)) / 86400000
+  );
+  return diffDays >= 1 ? diffDays : null;
+}
+
+/**
  * Maps the recordedBy role or actor from the backend into human-readable label:
  * - WORKER -> 'Worker App'
  * - ADMIN -> 'Operations Admin'

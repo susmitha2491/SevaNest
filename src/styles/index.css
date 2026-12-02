@@ -86,7 +86,7 @@
   /* Layout Dimensions */
   --sidebar-width: 216px;
   --sidebar-collapsed-width: 90px;
-  --header-height: 46px;
+  --header-height: 64px;
 
   /* 2. Official Typography Scale (Font: Inter) */
   --font-family-base: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -1069,7 +1069,7 @@ div:has(> table) {
 /* Global Responsive Zoom & Viewport Adaptations */
 @media (max-width: 1024px) {
   :root {
-    --header-height: 52px;
+    --header-height: 60px;
   }
 }
 
