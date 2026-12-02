@@ -161,14 +161,16 @@ export const AppShell: React.FC = () => {
       >
         {/* Brand Header */}
         <div
+          className="sidebar-brand-header"
+          data-testid="sidebar-brand-header"
           style={{
             height: 'var(--header-height)',
             display: 'flex',
             alignItems: 'center',
-            justifyContent: sidebarOpen ? 'space-between' : 'space-between',
-            padding: sidebarOpen ? '0 var(--space-3)' : '0 6px',
+            justifyContent: 'space-between',
+            padding: sidebarOpen ? '0 12px' : '0 8px',
             borderBottom: '1px solid var(--color-border-subtle)',
-            gap: sidebarOpen ? 'var(--space-2)' : '4px',
+            gap: '8px',
             flexShrink: 0,
             boxSizing: 'border-box',
           }}
@@ -182,6 +184,7 @@ export const AppShell: React.FC = () => {
                 display: 'flex',
                 alignItems: 'center',
                 minWidth: 0,
+                flex: '0 1 auto',
                 overflow: 'hidden',
                 background: 'none',
                 border: 'none',
@@ -206,12 +209,13 @@ export const AppShell: React.FC = () => {
               type="button"
               onClick={handleBrandClick}
               aria-label="Go to Dashboard"
+              title="Go to Dashboard"
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                height: '34px',
-                width: '34px',
+                height: '32px',
+                width: '28px',
                 flexShrink: 0,
                 overflow: 'hidden',
                 background: 'none',
@@ -224,8 +228,8 @@ export const AppShell: React.FC = () => {
                 src="/SevaNest_logo-removebg-preview.png"
                 alt="SevaNest logo"
                 style={{
-                  height: '34px',
-                  maxWidth: '34px',
+                  height: '28px',
+                  maxWidth: '28px',
                   width: 'auto',
                   objectFit: 'contain',
                   display: 'block',
@@ -235,6 +239,9 @@ export const AppShell: React.FC = () => {
           )}
 
           <button
+            type="button"
+            className="sidebar-toggle-btn"
+            data-testid="sidebar-toggle-btn"
             onClick={() => {
               if (typeof window !== 'undefined' && window.innerWidth < 1024) {
                 setMobileMenuOpen(false);
@@ -242,21 +249,11 @@ export const AppShell: React.FC = () => {
                 setSidebarOpen(!sidebarOpen);
               }
             }}
-            style={{
-              color: 'var(--color-text-muted)',
-              padding: '4px',
-              background: 'none',
-              border: 'none',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-              borderRadius: 'var(--radius-sm)',
-            }}
             aria-label="Toggle sidebar"
+            aria-expanded={sidebarOpen}
+            title={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
           >
-            {sidebarOpen ? <X size={16} /> : <Menu size={16} />}
+            {sidebarOpen ? <X size={18} strokeWidth={2} /> : <Menu size={20} strokeWidth={2} />}
           </button>
         </div>
 
@@ -609,36 +606,15 @@ export const AppShell: React.FC = () => {
             overflow: 'visible',
           }}
         >
-          {/* Mobile Navigation Trigger & Brand */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <button
-              type="button"
-              className="mobile-hamburger-btn"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open Navigation Menu"
-            >
-              <Menu size={20} />
-            </button>
-            <button
-              type="button"
-              className="mobile-header-brand"
-              onClick={handleBrandClick}
-              aria-label="Go to Dashboard"
-              style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', alignItems: 'center' }}
-            >
-              <img
-                src="/SevaNest_logo-removebg-preview.png"
-                alt="SevaNest logo"
-                style={{
-                  height: '34px',
-                  maxWidth: '150px',
-                  width: 'auto',
-                  objectFit: 'contain',
-                  display: 'block',
-                }}
-              />
-            </button>
-          </div>
+          {/* Mobile Navigation Trigger */}
+          <button
+            type="button"
+            className="mobile-hamburger-btn"
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="Open Navigation Menu"
+          >
+            <Menu size={20} />
+          </button>
 
           {/* Header Utilities */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', marginLeft: 'auto' }}>
