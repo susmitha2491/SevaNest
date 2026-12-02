@@ -47,6 +47,7 @@ import {
 import { deriveWorkerDisplayState } from '../../verification/domain/statusDerivation';
 import { formatDocumentVaultError } from '../../verification/domain/documentVaultErrorFormatter';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
+import { WorkerAvatar } from '../../../shared/components/WorkerAvatar';
 import { formatExperienceBadge, formatExperienceFull, hasExperienceValue } from '../../../shared/formatters/experience';
 import { formatEngagementPreferenceLabel, formatAvailabilityDaysLabel, formatWorkerDateOfBirth, formatWorkerGender } from '../../../shared/formatters/workerProfile';
 
@@ -157,7 +158,6 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
   const [activeStep, setActiveStep] = useState<WorkerModalWorkflowStep>(normalizedInitialStep);
 
   // Sensitive PII reveal
-  const [isPhotoLoadError, setIsPhotoLoadError] = useState(false);
   const [revealedEmergencyContact, setRevealedEmergencyContact] = useState<{ name: string; mobile: string } | null>(null);
   const [isRevealingEmergency, setIsRevealingEmergency] = useState(false);
   const [emergencyRevealError, setEmergencyRevealError] = useState<string | null>(null);
@@ -312,10 +312,6 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       closeButtonRef.current.focus();
     }
   }, []);
-
-  useEffect(() => {
-    setIsPhotoLoadError(false);
-  }, [workerId]);
 
   // Global reference-counted modal scroll lock
   useBodyScrollLock(true);
@@ -2209,63 +2205,18 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                 >
                   {/* Full Name & Avatar */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
-                    {(() => {
-                      const photoUrl =
-                        worker.photoUrl ||
-                        (typeof worker.photo === 'object' && worker.photo !== null
-                          ? worker.photo.url
-                          : typeof worker.photo === 'string'
-                          ? worker.photo
-                          : undefined);
-                      const hasUsablePhoto = Boolean(photoUrl) && !isPhotoLoadError;
-
-                      if (hasUsablePhoto) {
-                        return (
-                          <img
-                            src={photoUrl}
-                            alt={worker.name || 'Worker'}
-                            onError={() => setIsPhotoLoadError(true)}
-                            style={{
-                              width: '52px',
-                              height: '52px',
-                              borderRadius: '50%',
-                              objectFit: 'cover',
-                              border: '2px solid #bfdbfe',
-                              flexShrink: 0,
-                            }}
-                          />
-                        );
-                      }
-
-                      return (
-                        <div
-                          style={{
-                            width: '52px',
-                            height: '52px',
-                            borderRadius: '50%',
-                            backgroundColor: '#eff6ff',
-                            color: '#1d4ed8',
-                            border: '2px solid #bfdbfe',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontSize: '18px',
-                            fontWeight: 800,
-                            flexShrink: 0,
-                          }}
-                          aria-label={worker.name ? `${worker.name} avatar placeholder` : 'Worker avatar'}
-                        >
-                          {worker.name
-                            ? worker.name
-                                .split(' ')
-                                .map((n) => n[0])
-                                .join('')
-                                .slice(0, 2)
-                                .toUpperCase()
-                            : 'W'}
-                        </div>
-                      );
-                    })()}
+                    <WorkerAvatar
+                      workerId={worker.id}
+                      name={worker.name}
+                      size={52}
+                      variant="large"
+                      initialsCount={2}
+                      hasProfilePhoto={worker.hasProfilePhoto}
+                      initialPhotoUrl={worker.photoUrl}
+                      initialPhoto={worker.photo}
+                      alt={worker.name || 'Worker'}
+                      border="2px solid #bfdbfe"
+                    />
                     <div>
                       <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-secondary)' }}>
                         Full Name & Photo

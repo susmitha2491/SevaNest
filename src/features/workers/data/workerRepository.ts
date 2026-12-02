@@ -1426,7 +1426,10 @@ export function mapBackendWorkerDetailToWorkerDetail(
     updatedAt: unwrappedData.updatedAt ? String(unwrappedData.updatedAt) : undefined,
     applicationReference: unwrappedData.applicationReference ? String(unwrappedData.applicationReference) : null,
     submittedAt: unwrappedData.submittedAt ? String(unwrappedData.submittedAt) : null,
-    hasProfilePhoto: Boolean(unwrappedData.hasProfilePhoto),
+    hasProfilePhoto:
+      typeof unwrappedData.hasProfilePhoto === 'boolean'
+        ? unwrappedData.hasProfilePhoto
+        : summary.hasProfilePhoto,
     photoUrl:
       typeof unwrappedData.photo === 'string'
         ? unwrappedData.photo

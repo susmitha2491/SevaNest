@@ -1,4 +1,4 @@
-/* global HTMLElement, CustomEvent, AbortController */
+/* global HTMLElement, CustomEvent */
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useSearchParams, useLocation, useInRouterContext, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -26,7 +26,6 @@ import {
   RotateCcw,
   History,
   ArrowLeft,
-  Loader2,
 } from 'lucide-react';
 import { ValidationError, NotFoundError, ForbiddenError } from '../../../core/errors/DomainError';
 import {
@@ -83,8 +82,8 @@ import {
   isTerminalRejectionCode,
 } from '../domain/types';
 import { verificationRepository, clearWorkerEnrichmentCache } from '../data/verificationRepository';
-import { httpClient } from '../../../core/api/httpClient';
-import { extractWorkerProfilePhoto, isProtectedApiPhotoUrl } from '../domain/profilePhoto';
+import { WorkerAvatar } from '../../../shared/components/WorkerAvatar';
+import { useWorkerProfilePhoto } from '../../../shared/hooks/useWorkerProfilePhoto';
 import {
   extractCheckRejectionDetails,
   resolveCheckForDocument,
@@ -274,10 +273,6 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
   } | null>(null);
   const [reopenError, setReopenError] = useState<string | null>(null);
   const [imageLoadError, setImageLoadError] = useState(false);
-  const [isPhotoLoadError, setIsPhotoLoadError] = useState(false);
-  const [isPhotoImgLoaded, setIsPhotoImgLoaded] = useState(false);
-  const [isFetchingProtectedPhoto, setIsFetchingProtectedPhoto] = useState(false);
-  const [protectedPhotoObjectUrl, setProtectedPhotoObjectUrl] = useState<string | null>(null);
 
   // Operational check action dialogs
   const [checkToApprove, setCheckToApprove] = useState<{
@@ -384,13 +379,13 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     }
   }, [dossier, initialDossier, invalidateRelated]);
 
-  const sourcePhotoUrl = useMemo(
-    () =>
-      dossier
-        ? extractWorkerProfilePhoto([dossier as unknown as Record<string, unknown>]).photoUrl
-        : undefined,
-    [dossier]
-  );
+  const dossierPhoto = useWorkerProfilePhoto({
+    workerId: dossier?.workerId || dossierId,
+    hasProfilePhoto: dossier?.hasProfilePhoto,
+    initialPhotoUrl: dossier?.photoUrl,
+    initialPhoto: dossier?.photo,
+    variant: 'large',
+  });
 
   // Reset transient preview & details overlays when switching workers/dossiers
   useEffect(() => {
@@ -398,60 +393,6 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     setReopenCheckToConfirm(null);
     setReopenError(null);
   }, [dossierId, dossier?.workerId]);
-
-  // Reset photo error/load state and fetch protected API photo blobs with Bearer auth when needed
-  useEffect(() => {
-    setIsPhotoLoadError(false);
-    setIsPhotoImgLoaded(false);
-
-    if (!sourcePhotoUrl || !isProtectedApiPhotoUrl(sourcePhotoUrl)) {
-      setProtectedPhotoObjectUrl(null);
-      setIsFetchingProtectedPhoto(false);
-      return;
-    }
-
-    const controller = new AbortController();
-    let createdObjectUrl: string | null = null;
-    let isCancelled = false;
-
-    setProtectedPhotoObjectUrl(null);
-    setIsFetchingProtectedPhoto(true);
-
-    const request = sourcePhotoUrl.startsWith('/api/')
-      ? httpClient.get<Blob>(sourcePhotoUrl, { baseURL: '', responseType: 'blob', signal: controller.signal })
-      : httpClient.get<Blob>(sourcePhotoUrl, { responseType: 'blob', signal: controller.signal });
-
-    request
-      .then((response) => {
-        if (isCancelled) return;
-        const blob = response?.data;
-        const isBlobValid =
-          typeof Blob !== 'undefined' &&
-          blob instanceof Blob &&
-          blob.size > 0 &&
-          (!blob.type || blob.type.startsWith('image/'));
-        if (!isBlobValid) {
-          throw new Error('Invalid profile photo blob');
-        }
-        createdObjectUrl = globalThis.URL.createObjectURL(blob);
-        setProtectedPhotoObjectUrl(createdObjectUrl);
-        setIsFetchingProtectedPhoto(false);
-      })
-      .catch(() => {
-        if (isCancelled) return;
-        setProtectedPhotoObjectUrl(null);
-        setIsFetchingProtectedPhoto(false);
-        setIsPhotoLoadError(true);
-      });
-
-    return () => {
-      isCancelled = true;
-      controller.abort();
-      if (createdObjectUrl) {
-        globalThis.URL.revokeObjectURL(createdObjectUrl);
-      }
-    };
-  }, [dossierId, dossier?.workerId, sourcePhotoUrl]);
 
   // Dynamic submitted documents list for Step 2
   const submittedDocs: VerificationDocumentMetadata[] = useMemo(() => {
@@ -856,12 +797,26 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     );
   }, [dossier?.status, allMandatoryPassed, dossier?.contractInconsistency, hasPendingOrInReviewChecks]);
 
+  const isTerminalDisqualified = useMemo(() => {
+    if (!dossier?.checks) return false;
+    const hasTerminalCheck = Object.values(dossier.checks).some(
+      (c) => c.terminal === true || isTerminalRejectionCode(c.rejectionCode || c.rejectionCategory)
+    );
+    const hasTerminalInHistory = Boolean(
+      dossier.rejectionHistory &&
+      dossier.rejectionHistory.some((r) => r.terminal === true || isTerminalRejectionCode(r.reasonCode))
+    );
+    return hasTerminalCheck || hasTerminalInHistory;
+  }, [dossier?.checks, dossier?.rejectionHistory]);
+
   const isApplicationRejected = useMemo(() => {
     return Boolean(
       dossier?.status === 'REJECTED' ||
-      dossier?.applicationStatus === 'REJECTED'
+      dossier?.applicationStatus === 'REJECTED' ||
+      String(dossier?.level || '').toUpperCase() === 'REJECTED' ||
+      isTerminalDisqualified
     );
-  }, [dossier?.status, dossier?.applicationStatus]);
+  }, [dossier?.status, dossier?.applicationStatus, dossier?.level, isTerminalDisqualified]);
 
   // Authoritative approved status strictly determined from backend response
   const isApprovedDossier = useMemo(() => {
@@ -875,18 +830,6 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       !dossier?.contractInconsistency
     );
   }, [isApplicationRejected, hasRejectedCheck, dossier?.status, dossier?.applicationStatus, isHistoricallyVerified, isOnboardedSuccess, dossier?.contractInconsistency]);
-
-  const isTerminalDisqualified = useMemo(() => {
-    if (!dossier?.checks) return false;
-    const hasTerminalCheck = Object.values(dossier.checks).some(
-      (c) => c.terminal === true || isTerminalRejectionCode(c.rejectionCode || c.rejectionCategory)
-    );
-    const hasTerminalInHistory = Boolean(
-      dossier.rejectionHistory &&
-      dossier.rejectionHistory.some((r) => r.terminal === true || isTerminalRejectionCode(r.reasonCode))
-    );
-    return hasTerminalCheck || hasTerminalInHistory;
-  }, [dossier?.checks, dossier?.rejectionHistory]);
 
   const canReconsiderApplication = useMemo(() => {
     return !isReadOnly && isApplicationRejected && !isTerminalDisqualified;
@@ -1513,28 +1456,73 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       }
       return await verificationRepository.rejectWorker(workerId, category, remarks);
     },
-    onSuccess: () => {
+    onSuccess: async (res, variables) => {
       setIsConfirmRejectApplicationOpen(false);
       setRejectApplicationRemarks('');
       setRejectApplicationError(null);
+      clearWorkerEnrichmentCache();
+
+      const resRecord = res && typeof res === 'object' ? (res as unknown as Record<string, unknown>) : undefined;
+      const resAppStatus = resRecord?.applicationStatus ? String(resRecord.applicationStatus).toUpperCase() : undefined;
+      const resStatus = resRecord?.status ? String(resRecord.status).toUpperCase() : undefined;
+      const resLevel = resRecord?.level ? String(resRecord.level).toUpperCase() : undefined;
+      const hasTerminalInRes =
+        Array.isArray(resRecord?.checks) &&
+        (resRecord.checks as Array<Record<string, unknown>>).some(
+          (c) =>
+            String(c.status || '').toUpperCase() === 'REJECTED' &&
+            (c.terminal === true || isTerminalRejectionCode(String(c.rejectionCode || '')))
+        );
+
+      const confirmedAppRejection =
+        resAppStatus === 'REJECTED' ||
+        resStatus === 'REJECTED' ||
+        resLevel === 'REJECTED' ||
+        hasTerminalInRes ||
+        (!resRecord && isTerminalRejectionCode(variables.category));
+
+      queryClient.setQueryData(['verification', 'dossier', dossierId], (old: VerificationDossier | undefined) => {
+        if (!old) return old;
+        if (confirmedAppRejection) {
+          return {
+            ...old,
+            status: 'REJECTED',
+            applicationStatus: 'REJECTED',
+            level: 'REJECTED',
+          };
+        }
+        return {
+          ...old,
+          status: resAppStatus === 'ACTION_REQUIRED' ? 'ACTION_REQUIRED' : old.status,
+          applicationStatus: resAppStatus || old.applicationStatus,
+          level: resLevel || old.level,
+        };
+      });
+
       invalidateRelated();
       queryClient.invalidateQueries({ queryKey: ['verification', 'dossier', dossierId] });
       queryClient.invalidateQueries({ queryKey: ['verification-dossier', dossierId] });
       queryClient.invalidateQueries({ queryKey: ['verification', 'queue'] });
       queryClient.invalidateQueries({ queryKey: ['verification'] });
       queryClient.invalidateQueries({ queryKey: ['workers'] });
-      refetchDossier();
+      await refetchDossier();
+
       const workerName = dossier?.workerName || 'Worker';
-      window.dispatchEvent(
-        new CustomEvent('sevanest:toast', {
-          detail: {
-            type: 'error',
-            message: `Worker application for ${workerName} has been rejected.`,
-          },
-        })
-      );
-      setFeedbackMessage(null);
-      setCurrentStep(4);
+      if (confirmedAppRejection) {
+        window.dispatchEvent(
+          new CustomEvent('sevanest:toast', {
+            detail: {
+              type: 'error',
+              message: `Worker application for ${workerName} has been rejected.`,
+            },
+          })
+        );
+        setFeedbackMessage(null);
+      } else {
+        setFeedbackMessage(
+          'Checks were moved to REJECTED (ACTION_REQUIRED). Terminal application rejection requires worker-level backend rejection support.'
+        );
+      }
     },
     onError: (err: unknown) => {
       setRejectApplicationError(formatWorkerRejectionError(err));
@@ -1926,7 +1914,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     </h2>
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                       <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', fontWeight: 600 }}>App Status:</span>
-                      <StatusBadge status={dossier.applicationStatus || dossier.status} />
+                      <StatusBadge status={isApplicationRejected ? 'REJECTED' : (dossier.applicationStatus || dossier.status)} />
                     </div>
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                       <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', fontWeight: 600 }}>KYC Level:</span>
@@ -2553,106 +2541,16 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                   >
                     {/* Left: Avatar & Applicant Identity */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)', minWidth: '280px' }}>
-                      {(() => {
-                        const isProtected = Boolean(sourcePhotoUrl && isProtectedApiPhotoUrl(sourcePhotoUrl));
-                        const displayPhotoSrc = isProtected ? protectedPhotoObjectUrl : sourcePhotoUrl;
-                        const hasUsablePhoto = Boolean(displayPhotoSrc) && !isPhotoLoadError;
-                        const isPhotoLoading =
-                          Boolean(sourcePhotoUrl) &&
-                          !isPhotoLoadError &&
-                          (isFetchingProtectedPhoto || (hasUsablePhoto && !isPhotoImgLoaded));
-
-                        const avatarContainerStyle: React.CSSProperties = {
-                          width: 'clamp(44px, 6vw, 56px)',
-                          height: 'clamp(44px, 6vw, 56px)',
-                          aspectRatio: '1 / 1',
-                          borderRadius: 'var(--radius-full)',
-                          border: '1.5px solid var(--color-brand-100)',
-                          flexShrink: 0,
-                          overflow: 'hidden',
-                          position: 'relative',
-                        };
-
-                        if (isFetchingProtectedPhoto && !isPhotoLoadError) {
-                          return (
-                            <div
-                              data-testid="worker-profile-photo-loading"
-                              aria-label="Loading worker profile photo"
-                              aria-busy="true"
-                              style={{
-                                ...avatarContainerStyle,
-                                backgroundColor: 'var(--color-primary-subtle)',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                color: 'var(--color-primary)',
-                              }}
-                            >
-                              <Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} />
-                            </div>
-                          );
-                        }
-
-                        if (hasUsablePhoto && displayPhotoSrc) {
-                          return (
-                            <div style={avatarContainerStyle}>
-                              {isPhotoLoading && (
-                                <div
-                                  data-testid="worker-profile-photo-loading"
-                                  aria-label="Loading worker profile photo"
-                                  aria-busy="true"
-                                  style={{
-                                    position: 'absolute',
-                                    inset: 0,
-                                    backgroundColor: 'var(--color-primary-subtle)',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    color: 'var(--color-primary)',
-                                    pointerEvents: 'none',
-                                  }}
-                                >
-                                  <Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} />
-                                </div>
-                              )}
-                              <img
-                                src={displayPhotoSrc}
-                                alt={dossier.workerName || 'Worker profile photo'}
-                                onLoad={() => setIsPhotoImgLoaded(true)}
-                                onError={() => {
-                                  setIsPhotoImgLoaded(false);
-                                  setIsPhotoLoadError(true);
-                                }}
-                                style={{
-                                  width: '100%',
-                                  height: '100%',
-                                  borderRadius: 'var(--radius-full)',
-                                  objectFit: 'cover',
-                                  display: 'block',
-                                }}
-                              />
-                            </div>
-                          );
-                        }
-
-                        return (
-                          <div
-                            style={{
-                              ...avatarContainerStyle,
-                              backgroundColor: 'var(--color-primary-subtle)',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              color: 'var(--color-primary)',
-                              fontWeight: 800,
-                              fontSize: '18px',
-                            }}
-                            aria-label={dossier.workerName ? `${dossier.workerName} avatar placeholder` : 'Worker avatar'}
-                          >
-                            {dossier.workerName ? dossier.workerName.charAt(0).toUpperCase() : <User size={22} />}
-                          </div>
-                        );
-                      })()}
+                      <WorkerAvatar
+                        workerId={dossier.workerId || dossierId}
+                        name={dossier.workerName}
+                        size="clamp(44px, 6vw, 56px)"
+                        variant="large"
+                        initialsCount={1}
+                        resolvedPhoto={dossierPhoto}
+                        alt={dossier.workerName || 'Worker profile photo'}
+                        loadingTestId="worker-profile-photo-loading"
+                      />
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '2px' }}>
                           <User size={13} color="var(--color-primary)" />
@@ -2667,7 +2565,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                           >
                             Applicant Identity
                           </span>
-                          {dossier.hasProfilePhoto && (!sourcePhotoUrl || isPhotoLoadError) && (
+                          {dossier.hasProfilePhoto && !dossierPhoto.photoSrc && (
                             <span
                               style={{
                                 fontSize: '10px',

@@ -62,8 +62,9 @@ export interface Worker {
   locality: string;
   isFullyVerified: boolean;
   status: 'ACTIVE' | 'SUSPENDED' | 'BLACKLISTED' | 'UNDER_REVIEW' | 'SUBMITTED' | 'DRAFT' | 'VERIFIED' | 'REJECTED';
+  hasProfilePhoto?: boolean;
   photoUrl?: string;
-  photo?: { url: string; expiresAt?: string } | string;
+  photo?: { url: string; largeUrl?: string; expiresAt?: string; cacheKey?: string } | string;
   phoneMasked?: string;
   phone?: string;
   mobile?: string;

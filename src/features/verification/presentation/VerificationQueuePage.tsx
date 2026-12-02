@@ -31,6 +31,7 @@ import { VerificationDocumentReviewView } from './VerificationDocumentReviewView
 import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { SearchInput } from '../../../components/common/SearchInput';
+import { WorkerAvatar } from '../../../shared/components/WorkerAvatar';
 
 export interface VerificationQueuePageProps {
   viewMode?: 'all' | 'my-reviews' | 'rechecks' | 'corrections' | 'history';
@@ -844,17 +845,32 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                           }}
                         >
                           <td style={{ padding: 'var(--space-4)' }}>
-                            <div style={{ fontWeight: 700, color: 'var(--color-text-primary)' }}>{item.workerName || '—'}</div>
-                            <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', display: 'flex', gap: 'var(--space-1)', alignItems: 'center', marginTop: '2px', flexWrap: 'wrap' }}>
-                              <span style={{ fontFamily: 'monospace', color: 'var(--color-brand-600)', fontWeight: 600 }}>{item.workerId || '—'}</span>
-                              {item.applicationId && item.applicationId !== item.workerId && (
-                                <>
-                                  <span>•</span>
-                                  <span style={{ fontFamily: 'monospace', color: 'var(--color-text-secondary)' }} title="Application ID / Reference Number">
-                                    App: {item.applicationId}
-                                  </span>
-                                </>
-                              )}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+                              <WorkerAvatar
+                                workerId={targetWorkerId}
+                                name={item.workerName}
+                                size={34}
+                                variant="thumbnail"
+                                initialsCount={1}
+                                hasProfilePhoto={item.hasProfilePhoto}
+                                initialPhotoUrl={item.photoUrl}
+                                initialPhoto={item.photo}
+                                showLoadingSpinner={false}
+                              />
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontWeight: 700, color: 'var(--color-text-primary)' }}>{item.workerName || '—'}</div>
+                                <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', display: 'flex', gap: 'var(--space-1)', alignItems: 'center', marginTop: '2px', flexWrap: 'wrap' }}>
+                                  <span style={{ fontFamily: 'monospace', color: 'var(--color-brand-600)', fontWeight: 600 }}>{item.workerId || '—'}</span>
+                                  {item.applicationId && item.applicationId !== item.workerId && (
+                                    <>
+                                      <span>•</span>
+                                      <span style={{ fontFamily: 'monospace', color: 'var(--color-text-secondary)' }} title="Application ID / Reference Number">
+                                        App: {item.applicationId}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
                             </div>
                           </td>
                           <td style={{ padding: 'var(--space-4)' }}>

@@ -26,6 +26,7 @@ import { WorkerDetailModal } from './WorkerDetailModal';
 import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { SearchInput } from '../../../components/common/SearchInput';
+import { WorkerAvatar } from '../../../shared/components/WorkerAvatar';
 import { formatPhoneNumber, getWorkerPhone, fetchWorkerUnmaskedPhone } from '../../../core/utils/phoneDirectory';
 import { formatExperienceShort } from '../../../shared/formatters/experience';
 
@@ -465,13 +466,15 @@ export const WorkersListPage: React.FC = () => {
           );
           if (isCancelled) break;
           setResolvedWorkerPhones((prev) => {
+            let changed = false;
             const next = { ...prev };
             results.forEach(({ id, phone }) => {
-              if (phone && !phone.includes('*')) {
+              if (phone && !phone.includes('*') && next[id] !== phone) {
                 next[id] = phone;
+                changed = true;
               }
             });
-            return next;
+            return changed ? next : prev;
           });
         }
       })();
@@ -1060,23 +1063,38 @@ export const WorkersListPage: React.FC = () => {
                       }}
                     >
                       <td style={{ padding: '10px 14px' }}>
-                        <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', lineHeight: 1.3 }}>
-                          {detailModalId === worker.id ? `${worker.name} (Viewing)` : worker.name}
-                        </div>
-                        {displayMobile && (
-                          <div
-                            data-testid="worker-mobile-text"
-                            style={{
-                              fontSize: '11px',
-                              color: 'var(--color-text-secondary, #475569)',
-                              marginTop: '2px',
-                              fontFamily: 'monospace',
-                              letterSpacing: '0.02em',
-                            }}
-                          >
-                            <span>{displayMobile}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <WorkerAvatar
+                            workerId={worker.id}
+                            name={worker.name}
+                            size={34}
+                            variant="thumbnail"
+                            initialsCount={2}
+                            hasProfilePhoto={worker.hasProfilePhoto}
+                            initialPhotoUrl={worker.photoUrl}
+                            initialPhoto={worker.photo}
+                            showLoadingSpinner={false}
+                          />
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', lineHeight: 1.3 }}>
+                              {detailModalId === worker.id ? `${worker.name} (Viewing)` : worker.name}
+                            </div>
+                            {displayMobile && (
+                              <div
+                                data-testid="worker-mobile-text"
+                                style={{
+                                  fontSize: '11px',
+                                  color: 'var(--color-text-secondary, #475569)',
+                                  marginTop: '2px',
+                                  fontFamily: 'monospace',
+                                  letterSpacing: '0.02em',
+                                }}
+                              >
+                                <span>{displayMobile}</span>
+                              </div>
+                            )}
                           </div>
-                        )}
+                        </div>
                       </td>
                       <td style={{ padding: '10px 14px', color: 'var(--color-text-secondary)' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>

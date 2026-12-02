@@ -2087,6 +2087,9 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
 }
 
 interface WorkerEnrichmentInfo {
+  workerName?: string;
+  applicationReference?: string;
+  submittedAt?: string;
   category: string;
   categories?: string[];
   skills?: string[];
@@ -2173,6 +2176,11 @@ async function getWorkerEnrichmentMap(): Promise<Map<string, WorkerEnrichmentInf
           setWorkerExperience(id, listExp.experienceMonths);
         }
         map.set(id, {
+          workerName: String(w.fullName || w.name || '').trim() || undefined,
+          applicationReference: w.applicationReference ? String(w.applicationReference) : undefined,
+          submittedAt: w.submittedAt
+            ? String(w.submittedAt)
+            : (w.applicationSubmittedAt ? String(w.applicationSubmittedAt) : undefined),
           category: extracted.category || 'General Help',
           categories: extracted.categories.length > 0 ? extracted.categories : undefined,
           skills: extracted.skills,
@@ -2423,6 +2431,115 @@ export class RealVerificationRepository implements IVerificationRepository {
             }
           });
         }
+      }
+
+      // Enrich ambiguous rejected workers via GET /admin/workers/{id}/verification when queue rows omit
+      // terminal/rejectionCode and directory projection does not report REJECTED.
+      const shouldInspectRejectedWorkers =
+        filter?.status === 'REJECTED' ||
+        (filter?.status as string) === 'CORRECTIONS' ||
+        (filter?.status as string) === 'ACTION_REQUIRED';
+
+      if (shouldInspectRejectedWorkers) {
+        const ambiguousRejectedGroups = Array.from(workerGroups.values()).filter((g) => {
+          const hasRejectedQueueRow = g.rawList.some((c) => String(c.status || '').toUpperCase() === 'REJECTED');
+          if (!hasRejectedQueueRow) return false;
+          const hasExplicitTerminalOrCode = g.rawList.some(
+            (c) =>
+              c.terminal !== undefined ||
+              Boolean(c.rejectionCode) ||
+              Boolean(c.rejectionCategory) ||
+              String(c.applicationStatus || '').toUpperCase() === 'REJECTED'
+          );
+          const dirAppStatus = g.enriched?.applicationStatus?.toUpperCase();
+          return !hasExplicitTerminalOrCode && dirAppStatus !== 'REJECTED';
+        });
+
+        if (ambiguousRejectedGroups.length > 0) {
+          await Promise.all(
+            ambiguousRejectedGroups.map(async (g) => {
+              try {
+                const vRes = await httpClient.get<Record<string, unknown>>(
+                  `/admin/workers/${encodeURIComponent(g.workerId)}/verification`
+                );
+                const payload = vRes?.data as Record<string, unknown> | undefined;
+                const verif = (payload?.data && typeof payload.data === 'object' ? payload.data : payload) as
+                  | Record<string, unknown>
+                  | undefined;
+                if (!verif || typeof verif !== 'object') return;
+                if (verif.applicationStatus && g.enriched) {
+                  g.enriched.applicationStatus = String(verif.applicationStatus).toUpperCase();
+                } else if (verif.applicationStatus) {
+                  g.rawList.forEach((r) => {
+                    if (!r.applicationStatus) r.applicationStatus = verif.applicationStatus;
+                  });
+                }
+                if (verif.level && !g.level) {
+                  g.level = String(verif.level).toUpperCase();
+                }
+                if (Array.isArray(verif.checks)) {
+                  const enrichedByCheckId = new Map<string, Record<string, unknown>>();
+                  const enrichedByType = new Map<string, Record<string, unknown>>();
+                  for (const vc of verif.checks as Array<Record<string, unknown>>) {
+                    if (vc?.checkId) enrichedByCheckId.set(String(vc.checkId), vc);
+                    if (vc?.checkType) enrichedByType.set(String(vc.checkType).toUpperCase(), vc);
+                  }
+                  for (const rawRow of g.rawList) {
+                    const match =
+                      (rawRow.checkId ? enrichedByCheckId.get(String(rawRow.checkId)) : undefined) ||
+                      (rawRow.checkType ? enrichedByType.get(String(rawRow.checkType).toUpperCase()) : undefined);
+                    if (match) {
+                      if (match.terminal !== undefined && rawRow.terminal === undefined) rawRow.terminal = match.terminal;
+                      if (match.rejectionCode && !rawRow.rejectionCode) rawRow.rejectionCode = match.rejectionCode;
+                      if (match.rejectionMessage && !rawRow.rejectionMessage) rawRow.rejectionMessage = match.rejectionMessage;
+                      if (match.remarks && !rawRow.remarks) rawRow.remarks = match.remarks;
+                    }
+                  }
+                  const mappedUpdated = mapChecks(verif.checks);
+                  Object.entries(mappedUpdated).forEach(([k, v]) => {
+                    g.checksMap[k] = v;
+                  });
+                }
+              } catch {
+                // Keep queue-derived data if detail fetch is mocked or unavailable
+              }
+            })
+          );
+        }
+      }
+
+      // Include workers marked REJECTED at application/worker level who may have zero queue check rows
+      const includeDirectoryRejected =
+        !filter?.status ||
+        filter.status === 'ALL' ||
+        filter.status === 'REJECTED' ||
+        (filter.status as string) === 'CORRECTIONS';
+
+      if (includeDirectoryRejected) {
+        workerEnrichment.forEach((info, wId) => {
+          if (
+            !workerGroups.has(wId) &&
+            (info.applicationStatus === 'REJECTED' || info.verificationLevel === 'REJECTED')
+          ) {
+            workerGroups.set(wId, {
+              id: wId,
+              workerId: wId,
+              workerName: info.workerName || 'Applicant Name Unavailable',
+              applicationId: info.applicationReference || wId,
+              category: info.category || 'General',
+              locality: info.locality || 'Hyderabad',
+              experienceYears: info.experienceYears,
+              experienceMonths: info.experienceMonths,
+              phoneMasked: info.phoneMasked || '',
+              applicationSubmittedAt: info.submittedAt,
+              submissionTime: info.submittedAt || '',
+              level: info.verificationLevel,
+              enriched: info,
+              checksMap: {},
+              rawList: [],
+            });
+          }
+        });
       }
 
       const deduped: VerificationDossier[] = Array.from(workerGroups.values()).map((g) => {
@@ -2862,7 +2979,9 @@ export class RealVerificationRepository implements IVerificationRepository {
       // Calculate authoritative derived application status strictly adhering to standard statuses:
       // DRAFT, SUBMITTED, UNDER_REVIEW, ACTION_REQUIRED, VERIFIED, ACTIVE, REJECTED
       let derivedApplicationStatus: string = 'DRAFT';
-      if (rawAppStatus) {
+      if (hasTerminalRejection || upperStatus === 'REJECTED' || upperLevel === 'REJECTED' || rawAppStatus === 'REJECTED') {
+        derivedApplicationStatus = 'REJECTED';
+      } else if (rawAppStatus) {
         if (rawAppStatus === 'IN_REVIEW') {
           derivedApplicationStatus = 'UNDER_REVIEW';
         } else if (rawAppStatus === 'CORRECTIONS_REQUIRED') {
@@ -2873,9 +2992,7 @@ export class RealVerificationRepository implements IVerificationRepository {
           derivedApplicationStatus = rawAppStatus;
         }
       } else {
-        if (hasTerminalRejection || upperStatus === 'REJECTED' || upperLevel === 'REJECTED') {
-          derivedApplicationStatus = 'REJECTED';
-        } else if (hasNonTerminalRejection) {
+        if (hasNonTerminalRejection) {
           derivedApplicationStatus = 'ACTION_REQUIRED';
         } else if (allRequiredChecksApproved && (backendClaimsApproved || raw.signedOffAt)) {
           derivedApplicationStatus = raw.activatedAt ? 'ACTIVE' : 'VERIFIED';
@@ -3052,7 +3169,11 @@ export class RealVerificationRepository implements IVerificationRepository {
               backendLevel: level,
               allMandatoryPassed: preCheckOtpVerified && allRequiredChecksApproved,
               hasRejectedCheck: hasTerminalRejection || hasNonTerminalRejection,
-              isApplicationRejected: rawAppStatus === 'REJECTED' || upperStatus === 'REJECTED',
+              isApplicationRejected:
+                rawAppStatus === 'REJECTED' ||
+                upperStatus === 'REJECTED' ||
+                upperLevel === 'REJECTED' ||
+                hasTerminalRejection,
               approvedChecksCount: approvedOpsCount + (preCheckOtpVerified ? 1 : 0),
               hasInReviewOrSubmitted: hasInReview || hasSubmitted || hasRecheck,
             });
@@ -3279,6 +3400,7 @@ export class RealVerificationRepository implements IVerificationRepository {
       const resData = (response.data && 'data' in response.data && response.data.data
         ? response.data.data
         : response.data) as AdminWorkerVerificationResponse;
+      clearWorkerEnrichmentCache();
       return resData;
     } catch (err) {
       if (err instanceof DomainError) {
@@ -3393,6 +3515,7 @@ export class RealVerificationRepository implements IVerificationRepository {
       const resData = (response.data && 'data' in response.data && response.data.data
         ? response.data.data
         : response.data) as AdminWorkerVerificationResponse;
+      clearWorkerEnrichmentCache();
       return resData;
     } catch (err) {
       if (err instanceof DomainError) {
@@ -3558,6 +3681,7 @@ export class RealVerificationRepository implements IVerificationRepository {
       const resData = (response.data && 'data' in response.data && response.data.data
         ? response.data.data
         : response.data) as AdminWorkerVerificationResponse;
+      clearWorkerEnrichmentCache();
       return resData;
     } catch (err: unknown) {
       const is404 =
@@ -3589,28 +3713,6 @@ export class RealVerificationRepository implements IVerificationRepository {
         : vRaw) as AdminWorkerVerificationResponse;
     } catch {
       // Ignore if verification record cannot be fetched
-    }
-
-    // Try alternative application-level rejection endpoints if supported
-    try {
-      await httpClient.post(`/admin/verification/applications/${encodeURIComponent(cleanWorkerId)}/reject`, {
-        category,
-        reasonCode,
-        remarks: cleanRemarks,
-      });
-    } catch {
-      // Ignore if not present
-    }
-    try {
-      await httpClient.patch(`/admin/workers/${encodeURIComponent(cleanWorkerId)}`, {
-        status: 'REJECTED',
-        applicationStatus: 'REJECTED',
-        verificationStatus: 'REJECTED',
-        rejectionReason: cleanRemarks,
-        rejectionCategory: category,
-      });
-    } catch {
-      // Ignore if not present
     }
 
     if (verifResponse && Array.isArray(verifResponse.checks) && verifResponse.checks.length > 0) {
@@ -3666,6 +3768,7 @@ export class RealVerificationRepository implements IVerificationRepository {
         }
 
         if (latestVerif) {
+          clearWorkerEnrichmentCache();
           syncMockWorkerVerification(cleanWorkerId, false, true);
           return latestVerif;
         }
@@ -3673,9 +3776,22 @@ export class RealVerificationRepository implements IVerificationRepository {
           throw mapHttpErrorToDomainError(lastError);
         }
       } else {
-        // All checks are already rejected on backend
-        syncMockWorkerVerification(cleanWorkerId, false, true);
-        return verifResponse;
+        // Checks exist with no remaining actionable checks; only treat as succeeded if backend already confirms REJECTED
+        const alreadyAppRejected =
+          String(verifResponse.applicationStatus || '').toUpperCase() === 'REJECTED' ||
+          String(verifResponse.status || '').toUpperCase() === 'REJECTED' ||
+          String(verifResponse.level || '').toUpperCase() === 'REJECTED' ||
+          verifResponse.checks.some(
+            (c) =>
+              c.status === 'REJECTED' &&
+              ((c as { terminal?: boolean }).terminal === true || isTerminalRejectionCode(c.rejectionCode))
+          );
+
+        if (alreadyAppRejected) {
+          clearWorkerEnrichmentCache();
+          syncMockWorkerVerification(cleanWorkerId, false, true);
+          return verifResponse;
+        }
       }
     }
 
@@ -3755,6 +3871,7 @@ export class RealVerificationRepository implements IVerificationRepository {
       const resData = (response.data && 'data' in response.data && response.data.data
         ? response.data.data
         : response.data) as AdminWorkerVerificationResponse;
+      clearWorkerEnrichmentCache();
       return resData;
     } catch (err: unknown) {
       const is404 =
