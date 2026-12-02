@@ -44,6 +44,7 @@ import { deriveWorkerDisplayState } from '../../verification/domain/statusDeriva
 import { formatDocumentVaultError } from '../../verification/domain/documentVaultErrorFormatter';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 import { formatExperienceBadge, formatExperienceFull, hasExperienceValue } from '../../../shared/formatters/experience';
+import { formatEngagementPreferenceLabel, formatAvailabilityDaysLabel, formatWorkerDateOfBirth, formatWorkerGender } from '../../../shared/formatters/workerProfile';
 
 import { formatDocumentSize, isSuspiciousMinimalDocument } from '../../verification/domain/documentUtils';
 import {
@@ -105,17 +106,7 @@ function formatLanguageList(languages: string[] | undefined): string {
 }
 
 function formatEngagementPreference(pref?: string | null): string {
-  if (!pref) return 'Monthly / Per Engagement';
-  const map: Record<string, string> = {
-    FULL_TIME: 'Full Time (Monthly)',
-    PART_TIME: 'Part Time',
-    LIVE_IN: 'Live-In Resident',
-    DAILY: 'Daily / Day Shifts',
-    HOURLY: 'Hourly Basis',
-    SHIFT: 'Rotational Shift',
-    ONE_TIME: 'One-Time On-Demand',
-  };
-  return map[pref.toUpperCase()] || pref;
+  return formatEngagementPreferenceLabel(pref) || 'Monthly / Per Engagement';
 }
 
 export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
@@ -2314,23 +2305,47 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                   </div>
 
                   {/* Demographics (Date of Birth & Gender) */}
-                  <div>
+                  <div data-testid="worker-demographics-section">
                     <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-secondary)', marginBottom: '4px' }}>
                       Demographics (DOB & Gender)
                     </div>
-                    <div style={{ fontSize: 'var(--font-size-xs)', display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                      <div>
-                        <span style={{ color: 'var(--color-text-muted)' }}>Date of Birth: </span>
-                        <span style={{ color: 'var(--color-text-secondary)', fontStyle: 'italic' }}>Not provided</span>
-                      </div>
-                      <div>
-                        <span style={{ color: 'var(--color-text-muted)' }}>Gender: </span>
-                        <span style={{ color: 'var(--color-text-secondary)', fontStyle: 'italic' }}>Not provided</span>
-                      </div>
-                      <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>
-                        *Not collected in current backend application schema
-                      </div>
-                    </div>
+                    {(() => {
+                      const formattedDob = formatWorkerDateOfBirth(worker.dateOfBirth);
+                      const formattedGender = formatWorkerGender(worker.gender);
+                      return (
+                        <div style={{ fontSize: 'var(--font-size-xs)', display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                          <div>
+                            <span style={{ color: 'var(--color-text-muted)' }}>Date of Birth: </span>
+                            {formattedDob ? (
+                              <strong data-testid="worker-dob-value" style={{ color: 'var(--color-text-primary)' }}>
+                                {formattedDob}
+                              </strong>
+                            ) : (
+                              <span data-testid="worker-dob-value" style={{ color: 'var(--color-text-secondary)', fontStyle: 'italic' }}>
+                                Not provided
+                              </span>
+                            )}
+                          </div>
+                          <div>
+                            <span style={{ color: 'var(--color-text-muted)' }}>Gender: </span>
+                            {formattedGender ? (
+                              <strong data-testid="worker-gender-value" style={{ color: 'var(--color-text-primary)' }}>
+                                {formattedGender}
+                              </strong>
+                            ) : (
+                              <span data-testid="worker-gender-value" style={{ color: 'var(--color-text-secondary)', fontStyle: 'italic' }}>
+                                Not provided
+                              </span>
+                            )}
+                          </div>
+                          {(!formattedDob || !formattedGender) && (
+                            <div style={{ fontSize: '10px', color: 'var(--color-text-muted)' }}>
+                              *Not returned in backend worker profile payload
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Application ID & User Account */}
@@ -2847,24 +2862,38 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                       Skill Competencies
                     </span>
                   </div>
-                  <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-                    {(worker.skills && worker.skills.length > 0 ? worker.skills : [worker.category]).map((s) => (
-                      <span
-                        key={s}
-                        style={{
-                          padding: '4px 10px',
-                          borderRadius: 'var(--radius-sm)',
-                          backgroundColor: 'var(--color-surface)',
-                          border: '1px solid var(--color-border)',
-                          fontSize: '11px',
-                          fontWeight: 600,
-                          color: 'var(--color-text-primary)',
-                        }}
-                      >
-                        {s}
+                  {(() => {
+                    const detailSkills =
+                      worker.skills !== undefined
+                        ? worker.skills
+                        : worker.categories && worker.categories.length > 0
+                          ? worker.categories
+                          : [];
+                    return detailSkills.length > 0 ? (
+                      <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                        {detailSkills.map((s) => (
+                          <span
+                            key={s}
+                            style={{
+                              padding: '4px 10px',
+                              borderRadius: 'var(--radius-sm)',
+                              backgroundColor: 'var(--color-surface)',
+                              border: '1px solid var(--color-border)',
+                              fontSize: '11px',
+                              fontWeight: 600,
+                              color: 'var(--color-text-primary)',
+                            }}
+                          >
+                            {s}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)' }}>
+                        No specific skills listed
                       </span>
-                    ))}
-                  </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Professional Biography */}
@@ -2999,7 +3028,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                               color: 'var(--color-text-primary)',
                             }}
                           >
-                            {tw.start} - {tw.end}
+                            {tw.day ? `${tw.day}: ` : ''}{tw.start} - {tw.end}
                           </span>
                         ))}
                       </div>
@@ -3009,7 +3038,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                       </div>
                     )}
                     <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)', marginTop: '4px' }}>
-                      Daily serviceable operational shift windows
+                      {formatAvailabilityDaysLabel(worker.availabilitySchedule) || 'Daily serviceable operational shift windows'}
                     </div>
                   </div>
 

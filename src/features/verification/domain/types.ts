@@ -1,3 +1,5 @@
+import type { WorkerAvailabilitySchedule } from '../../workers/domain/types';
+
 export type VerificationCheckType =
   | 'IDENTITY'
   | 'ADDRESS'
@@ -190,6 +192,8 @@ export interface VerificationDossier {
   phoneMasked: string;
   phone?: string;
   email?: string;
+  dateOfBirth?: string | null;
+  gender?: string | null;
   submissionTime: string;
   applicationSubmittedAt?: string;
   status: 'PENDING_REVIEW' | 'IN_REVIEW' | 'APPROVED' | 'REJECTED' | 'RECHECK_DUE' | 'ACTION_REQUIRED';
@@ -210,8 +214,10 @@ export interface VerificationDossier {
     locality?: string;
   };
   languages?: string[];
+  categories?: string[];
   skills?: string[];
   availability?: string;
+  availabilitySchedule?: WorkerAvailabilitySchedule | null;
   expectedSalary?: number | string;
   emergencyContact?: {
     name?: string;

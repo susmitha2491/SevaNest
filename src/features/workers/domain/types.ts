@@ -109,10 +109,18 @@ export interface WorkerReferenceItem {
   relationship?: string | null;
 }
 
+export interface WorkerAvailabilityTimeWindow {
+  start: string;
+  end: string;
+  day?: string;
+  days?: string[];
+}
+
 export interface WorkerAvailabilitySchedule {
   engagementPreference?: string | null;
   areas: Array<{ id: string; name: string; city: string; isEnabled?: boolean }>;
-  timeWindows: Array<{ start: string; end: string }>;
+  timeWindows: WorkerAvailabilityTimeWindow[];
+  days?: string[];
 }
 
 export interface WorkerBlacklistInfo {
@@ -123,6 +131,8 @@ export interface WorkerBlacklistInfo {
 
 export interface WorkerDetail extends Worker {
   serviceRadiusKm: number;
+  dateOfBirth?: string | null;
+  gender?: string | null;
   languages: string[];
   preferredLanguage?: string | null;
   bio: string;

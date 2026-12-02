@@ -155,6 +155,41 @@ async function fetchAllPaginatedEndpoint(
   return { items, metaTotal };
 }
 
+/**
+ * Fetches the authoritative count of submitted (non-DRAFT) registered workers from /admin/workers.
+ * Returns null if the endpoint is unavailable or permission-gated so callers keep backend summary defaults.
+ */
+async function fetchSubmittedWorkerCountSafe(): Promise<number | null> {
+  const user = useAuthStore.getState().user;
+  if (user && !hasPermission(user.permissions, PERMISSIONS.WORKER_VIEW)) {
+    return null;
+  }
+  try {
+    const res = await httpClient.get<Record<string, unknown> | Record<string, unknown>[]>(
+      '/admin/workers',
+      { params: { page: 1, limit: 1, onboardingStatus: 'SUBMITTED' } }
+    );
+    const payload = res?.data;
+    if (!payload || Array.isArray(payload) || typeof payload !== 'object') {
+      return null;
+    }
+    const rec = payload as Record<string, unknown>;
+    const inner = rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data)
+      ? (rec.data as Record<string, unknown>)
+      : undefined;
+    const meta = (rec.meta && typeof rec.meta === 'object'
+      ? rec.meta
+      : inner?.meta && typeof inner.meta === 'object'
+        ? inner.meta
+        : undefined) as Record<string, unknown> | undefined;
+    const rawTotal = meta?.total ?? meta?.totalItems ?? meta?.count ?? rec.totalCount;
+    const parsed = Number(rawTotal);
+    return rawTotal !== undefined && rawTotal !== null && Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function parseOperationsDashboardSections(sections: Record<string, unknown>): SuperAdminDashboardSections {
   const workers = asRecord(sections.workers);
   const bookings = asRecord(sections.bookings);
@@ -1034,6 +1069,8 @@ export class RealDashboardRepository implements IDashboardRepository {
           });
         }
 
+        const submittedWorkerCount = workers ? await fetchSubmittedWorkerCountSafe() : null;
+
         const sectionBreakdowns: SuperAdminDashboardSections = {
           bookings: bookings ? {
             byStatus: Array.isArray(bookings.byStatus)
@@ -1048,7 +1085,7 @@ export class RealDashboardRepository implements IDashboardRepository {
             grossBookings,
           } : undefined,
           workers: workers ? {
-            registered: Number(workers.registered || 0),
+            registered: submittedWorkerCount !== null ? submittedWorkerCount : Number(workers.registered || 0),
             verifiedAndActive: Number(workers.verifiedAndActive || 0),
           } : undefined,
           customers: customers ? {
@@ -1627,6 +1664,14 @@ export class RealDashboardRepository implements IDashboardRepository {
           ? getStatusCount('ACTIVE', 'SERVICE_ACTIVE')
           : null;
 
+        const submittedWorkerCount = sectionBreakdowns.workers ? await fetchSubmittedWorkerCountSafe() : null;
+        if (sectionBreakdowns.workers && submittedWorkerCount !== null) {
+          sectionBreakdowns.workers = {
+            ...sectionBreakdowns.workers,
+            registered: submittedWorkerCount,
+          };
+        }
+
         const totalCustomers = sectionBreakdowns.customers
           ? sectionBreakdowns.customers.registered
           : (raw.totalCustomers !== undefined && raw.totalCustomers !== null ? Number(raw.totalCustomers) : null);
@@ -2197,10 +2242,19 @@ export class RealDashboardRepository implements IDashboardRepository {
       approvedItems.forEach((c) => registerCheck(c, 'APPROVED'));
       notSubmittedItems.forEach((c) => registerCheck(c, 'NOT_SUBMITTED'));
 
-      // Authoritative API response fields from /admin/dashboard
-      const registeredWorkers = dashboardWorkers?.registered !== undefined
-        ? Number(dashboardWorkers.registered)
-        : null;
+      const nonDraftWorkersCount = rawWorkersList.filter((w) => {
+        const onb = String(w.onboardingStatus || '').toUpperCase();
+        const app = String(w.applicationStatus || '').toUpperCase();
+        return onb !== 'DRAFT' && app !== 'DRAFT';
+      }).length;
+      const hasDraftsInDirectory = rawWorkersList.length > 0 && nonDraftWorkersCount < rawWorkersList.length;
+
+      // Authoritative count of registered workers excludes incomplete DRAFT signups (matches Workers Management).
+      const registeredWorkers = hasDraftsInDirectory
+        ? nonDraftWorkersCount
+        : dashboardWorkers?.registered !== undefined
+          ? Number(dashboardWorkers.registered)
+          : (rawWorkersList.length > 0 ? nonDraftWorkersCount : null);
 
       const verifiedAndActiveWorkers = dashboardWorkers?.verifiedAndActive !== undefined
         ? Number(dashboardWorkers.verifiedAndActive)

@@ -48,6 +48,12 @@ import {
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
 import { ConfirmDialog } from '../../../shared/components/ConfirmDialog/ConfirmDialog';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
+import {
+  formatEngagementPreferenceLabel,
+  formatAvailabilityDaysLabel,
+  formatWorkerDateOfBirth,
+  formatWorkerGender,
+} from '../../../shared/formatters/workerProfile';
 
 import { RequiredIndicator } from '../../../components/common/RequiredIndicator';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
@@ -2855,6 +2861,67 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         </div>
                       </div>
 
+                      {/* Demographics (Date of Birth & Gender) */}
+                      <div
+                        data-testid="dossier-demographics-section"
+                        style={{
+                          padding: 'var(--space-3)',
+                          backgroundColor: 'var(--color-bg-subtle)',
+                          borderRadius: 'var(--radius-sm)',
+                          border: '1px solid var(--color-border-subtle)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
+                          <User size={13} color="var(--color-primary)" />
+                          <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-secondary)' }}>
+                            Demographics (DOB & Gender)
+                          </span>
+                        </div>
+                        {(() => {
+                          const formattedDob = formatWorkerDateOfBirth(dossier.dateOfBirth);
+                          const formattedGender = formatWorkerGender(dossier.gender);
+                          return (
+                            <div
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))',
+                                gap: '8px',
+                                fontSize: 'var(--font-size-xs)',
+                              }}
+                            >
+                              <div>
+                                <span style={{ color: 'var(--color-text-secondary)', display: 'block', fontSize: '11px' }}>
+                                  Date of Birth
+                                </span>
+                                {formattedDob ? (
+                                  <strong data-testid="dossier-dob-value" style={{ fontSize: '13.5px', color: 'var(--color-text-primary)' }}>
+                                    {formattedDob}
+                                  </strong>
+                                ) : (
+                                  <span data-testid="dossier-dob-value" style={{ color: 'var(--color-text-secondary)', fontStyle: 'italic' }}>
+                                    Not provided
+                                  </span>
+                                )}
+                              </div>
+                              <div>
+                                <span style={{ color: 'var(--color-text-secondary)', display: 'block', fontSize: '11px' }}>
+                                  Gender
+                                </span>
+                                {formattedGender ? (
+                                  <strong data-testid="dossier-gender-value" style={{ fontSize: '13.5px', color: 'var(--color-text-primary)' }}>
+                                    {formattedGender}
+                                  </strong>
+                                ) : (
+                                  <span data-testid="dossier-gender-value" style={{ color: 'var(--color-text-secondary)', fontStyle: 'italic' }}>
+                                    Not provided
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
+                      </div>
+
                       {/* Service Category & Experience */}
                       <div
                         style={{
@@ -2880,6 +2947,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
 
                       {/* Skills & Experience */}
                       <div
+                        data-testid="dossier-skills-card"
                         style={{
                           padding: 'var(--space-3)',
                           backgroundColor: 'var(--color-bg-subtle)',
@@ -2898,30 +2966,38 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         >
                           Skills & Experience
                         </h4>
-                        {dossier.skills && dossier.skills.length > 0 ? (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                            {dossier.skills.map((skill, sIdx) => (
-                              <span
-                                key={sIdx}
-                                style={{
-                                  padding: '3px 9px',
-                                  borderRadius: 'var(--radius-full)',
-                                  backgroundColor: 'var(--color-primary-subtle)',
-                                  color: 'var(--color-primary)',
-                                  border: '1px solid var(--color-brand-100)',
-                                  fontSize: '11.5px',
-                                  fontWeight: 600,
-                                }}
-                              >
-                                {skill}
-                              </span>
-                            ))}
-                          </div>
-                        ) : (
-                          <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                            No specific skills listed
-                          </span>
-                        )}
+                        {(() => {
+                          const displaySkills =
+                            dossier.skills !== undefined
+                              ? dossier.skills
+                              : dossier.categories && dossier.categories.length > 0
+                                ? dossier.categories
+                                : [];
+                          return displaySkills.length > 0 ? (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                              {displaySkills.map((skill, sIdx) => (
+                                <span
+                                  key={sIdx}
+                                  style={{
+                                    padding: '3px 9px',
+                                    borderRadius: 'var(--radius-full)',
+                                    backgroundColor: 'var(--color-primary-subtle)',
+                                    color: 'var(--color-primary)',
+                                    border: '1px solid var(--color-brand-100)',
+                                    fontSize: '11.5px',
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  {skill}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
+                              No specific skills listed
+                            </span>
+                          );
+                        })()}
                       </div>
                     </div>
 
@@ -2995,6 +3071,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
 
                       {/* Availability Schedule */}
                       <div
+                        data-testid="dossier-availability-card"
                         style={{
                           padding: 'var(--space-3)',
                           backgroundColor: 'var(--color-bg-subtle)',
@@ -3008,10 +3085,80 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                             Availability Schedule
                           </span>
                         </div>
-                        <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-text-primary)' }}>
-                          {dossier.availability || 'Unavailable'}
-                        </div>
-                        <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
+                        {(() => {
+                          const schedule = dossier.availabilitySchedule;
+                          const prefLabel = formatEngagementPreferenceLabel(schedule?.engagementPreference);
+                          const daysLabel = formatAvailabilityDaysLabel(schedule);
+                          const timeWindows = schedule?.timeWindows || [];
+                          const areas = schedule?.areas || [];
+                          const hasStructuredSchedule = Boolean(
+                            prefLabel || daysLabel || timeWindows.length > 0 || areas.length > 0
+                          );
+
+                          if (hasStructuredSchedule) {
+                            const headerSummary = [prefLabel, daysLabel].filter(Boolean).join(' · ');
+                            return (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                {headerSummary && (
+                                  <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                                    {headerSummary}
+                                  </div>
+                                )}
+                                {timeWindows.length > 0 && (
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                                    {timeWindows.map((tw, idx) => (
+                                      <span
+                                        key={idx}
+                                        style={{
+                                          fontFamily: 'monospace',
+                                          fontSize: '11.5px',
+                                          fontWeight: 700,
+                                          padding: '2px 8px',
+                                          borderRadius: 'var(--radius-sm)',
+                                          backgroundColor: 'var(--color-surface)',
+                                          border: '1px solid var(--color-border)',
+                                          color: 'var(--color-text-primary)',
+                                        }}
+                                      >
+                                        {tw.day ? `${tw.day}: ` : ''}{[tw.start, tw.end].filter(Boolean).join(' - ')}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                                {areas.length > 0 && (
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' }}>
+                                    <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginRight: '2px' }}>
+                                      Areas:
+                                    </span>
+                                    {areas.map((a, idx) => (
+                                      <span
+                                        key={a.id || idx}
+                                        style={{
+                                          fontSize: '11px',
+                                          fontWeight: 600,
+                                          padding: '1px 7px',
+                                          borderRadius: 'var(--radius-sm)',
+                                          backgroundColor: 'var(--color-surface)',
+                                          border: '1px solid var(--color-border-subtle)',
+                                          color: 'var(--color-text-secondary)',
+                                        }}
+                                      >
+                                        {a.city ? `${a.name} (${a.city})` : a.name}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                              {dossier.availability || 'Unavailable'}
+                            </div>
+                          );
+                        })()}
+                        <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)', marginTop: '4px' }}>
                           Expected Compensation: <strong style={{ color: 'var(--color-text-primary)' }}>{dossier.expectedSalary || 'Not specified'}</strong>
                         </div>
                       </div>

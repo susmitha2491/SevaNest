@@ -30,6 +30,12 @@ import { isRejectionHistoryEvent } from '../domain/rejectionDetails';
 import { resolveEffectiveRequiredCheckKeys, deriveEffectiveKycLevel } from '../domain/kycPolicy';
 import { formatPhoneNumber, getWorkerExperience, setWorkerExperience } from '../../../core/utils/phoneDirectory';
 import { extractWorkerExperience } from '../../../shared/formatters/experience';
+import {
+  extractWorkerCategoriesAndSkills,
+  parseWorkerAvailabilitySchedule,
+  formatAvailabilitySummary,
+  extractWorkerDemographics,
+} from '../../../shared/formatters/workerProfile';
 
 /**
  * Maps frontend rejection categories to backend-supported RejectCheck reason codes.
@@ -2078,6 +2084,10 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
 
 interface WorkerEnrichmentInfo {
   category: string;
+  categories?: string[];
+  skills?: string[];
+  availabilitySchedule?: VerificationDossier['availabilitySchedule'];
+  availability?: string;
   phoneMasked?: string;
   locality?: string;
   experienceYears?: number;
@@ -2149,7 +2159,9 @@ async function getWorkerEnrichmentMap(): Promise<Map<string, WorkerEnrichmentInf
         if (w.userId) {
           userToWorker.set(String(w.userId), id);
         }
-        const cats = Array.isArray(w.categories) ? (w.categories as Array<{ name?: string }>) : [];
+        const extracted = extractWorkerCategoriesAndSkills([w]);
+        const availSchedule = parseWorkerAvailabilitySchedule([w.availabilitySchedule, w.workerAvailability, w.availability]);
+        const availSummary = formatAvailabilitySummary(availSchedule, w.availability);
         const listExp = extractWorkerExperience([w]);
         const cachedExp = listExp.experienceMonths === null ? getWorkerExperience(id) : undefined;
         const resolvedMonths = listExp.experienceMonths !== null ? listExp.experienceMonths : (cachedExp ?? null);
@@ -2157,7 +2169,11 @@ async function getWorkerEnrichmentMap(): Promise<Map<string, WorkerEnrichmentInf
           setWorkerExperience(id, listExp.experienceMonths);
         }
         map.set(id, {
-          category: cats[0]?.name || 'General Help',
+          category: extracted.category || 'General Help',
+          categories: extracted.categories.length > 0 ? extracted.categories : undefined,
+          skills: extracted.skills,
+          availabilitySchedule: availSchedule,
+          availability: availSummary,
           phoneMasked: w.mobile ? formatPhoneNumber(String(w.mobile)) : undefined,
           locality: (w.locality as string) || 'Hyderabad',
           experienceYears: resolvedMonths !== null ? Math.floor(resolvedMonths / 12) : undefined,
@@ -2484,6 +2500,10 @@ export class RealVerificationRepository implements IVerificationRepository {
           workerId: g.workerId,
           workerName: g.workerName,
           category: g.category,
+          categories: enriched?.categories,
+          skills: enriched?.skills,
+          availability: enriched?.availability,
+          availabilitySchedule: enriched?.availabilitySchedule,
           locality: g.locality,
           experienceYears: g.experienceYears,
           experienceMonths: g.experienceMonths,
@@ -2596,13 +2616,17 @@ export class RealVerificationRepository implements IVerificationRepository {
           httpClient.get<{ success?: boolean; data?: Record<string, unknown> } | Record<string, unknown>>(
             `/admin/workers/${encodeURIComponent(targetId)}`
           ).catch(() => ({ data: undefined })),
+          httpClient.get<{ success?: boolean; data?: Record<string, unknown> } | Record<string, unknown>>(
+            `/admin/workers/${encodeURIComponent(targetId)}/availability`
+          ).catch(() => ({ data: undefined })),
         ]);
 
       let verifRes: { data: { success?: boolean; data?: Record<string, unknown> } | Record<string, unknown> };
       let workerRes: { data: { success?: boolean; data?: Record<string, unknown> } | Record<string, unknown> | undefined };
+      let availRes: { data: { success?: boolean; data?: Record<string, unknown> } | Record<string, unknown> | undefined };
 
       try {
-        [verifRes, workerRes] = await fetchVerificationAndWorker(resolvedWorkerId);
+        [verifRes, workerRes, availRes] = await fetchVerificationAndWorker(resolvedWorkerId);
       } catch (lookupErr) {
         const domainErr = mapHttpErrorToDomainError(lookupErr);
         // Notification payloads for WORKER_REGISTERED may pass userId instead of workerId.
@@ -2613,7 +2637,7 @@ export class RealVerificationRepository implements IVerificationRepository {
           if (mappedId && mappedId !== cleanWorkerId) {
             cachedUserIdToWorkerId.set(cleanWorkerId, mappedId);
             resolvedWorkerId = mappedId;
-            [verifRes, workerRes] = await fetchVerificationAndWorker(resolvedWorkerId);
+            [verifRes, workerRes, availRes] = await fetchVerificationAndWorker(resolvedWorkerId);
           } else {
             throw domainErr;
           }
@@ -2629,6 +2653,10 @@ export class RealVerificationRepository implements IVerificationRepository {
       const workerData = ((workerRes.data as Record<string, unknown>)?.data && typeof (workerRes.data as Record<string, unknown>).data === 'object'
         ? (workerRes.data as Record<string, unknown>).data
         : workerRes.data) as Record<string, unknown> | undefined;
+
+      const availData = ((availRes.data as Record<string, unknown>)?.data && typeof (availRes.data as Record<string, unknown>).data === 'object'
+        ? (availRes.data as Record<string, unknown>).data
+        : availRes.data) as Record<string, unknown> | undefined;
 
       const worker = (raw.worker || raw.workerProfile || raw.applicant || workerData) as Record<string, unknown> | undefined;
       const reviewer = (raw.reviewer || raw.assignedTo || raw.assignedReviewer) as Record<string, unknown> | undefined;
@@ -2870,17 +2898,36 @@ export class RealVerificationRepository implements IVerificationRepository {
           ? (raw.languages as string[])
           : ['Hindi', 'Telugu'];
 
-      const skills = Array.isArray(workerData?.skills)
-        ? workerData.skills.map(String)
-        : Array.isArray(raw.skills)
-          ? (raw.skills as string[])
-          : undefined;
+      const extractedCatSkills = extractWorkerCategoriesAndSkills([workerData, worker, raw]);
+      const categories = extractedCatSkills.categories.length > 0 ? extractedCatSkills.categories : undefined;
+      const skills = extractedCatSkills.skills;
 
-      const availability = workerData?.availability ? String(workerData.availability) : raw.availability ? String(raw.availability) : undefined;
+      const availabilitySchedule = parseWorkerAvailabilitySchedule([
+        availData,
+        workerData?.availabilitySchedule,
+        workerData?.workerAvailability,
+        workerData?.availability,
+        raw.availabilitySchedule,
+        raw.workerAvailability,
+        raw.availability,
+        worker?.availabilitySchedule,
+        worker?.availability,
+      ]);
+      const availability = formatAvailabilitySummary(
+        availabilitySchedule,
+        workerData?.availability ?? raw.availability ?? worker?.availability
+      );
       const expectedSalary = workerData?.expectedSalary || workerData?.expectedCompensation ? String(workerData.expectedSalary || workerData.expectedCompensation) : raw.expectedSalary ? String(raw.expectedSalary) : undefined;
 
       const emergencyContact = (workerData?.emergencyContact || raw.emergencyContact) as VerificationDossier['emergencyContact'];
       const previousEmployer = (workerData?.previousEmployer || workerData?.employerReference || raw.previousEmployer) as VerificationDossier['previousEmployer'];
+      const resolvedDemographics = extractWorkerDemographics([
+        workerData,
+        workerData?.profile as Record<string, unknown> | undefined,
+        workerData?.user as Record<string, unknown> | undefined,
+        worker,
+        raw,
+      ]);
 
       // Extract profile photo information if exposed by backend
       const {
@@ -3008,7 +3055,7 @@ export class RealVerificationRepository implements IVerificationRepository {
         hasProfilePhoto,
         photoUrl: rawPhotoUrl,
         photo: photoObj,
-        category: String(raw.category || raw.serviceCategory || worker?.category || workerData?.category || 'General'),
+        category: extractedCatSkills.category || String(raw.category || raw.serviceCategory || worker?.category || workerData?.category || 'General'),
         locality: String(raw.locality || raw.area || worker?.locality || workerData?.locality || 'Hyderabad'),
         experienceYears,
         experienceMonths,
@@ -3016,6 +3063,8 @@ export class RealVerificationRepository implements IVerificationRepository {
         phone: (workerData?.phone || raw.phone || worker?.phone || workerData?.mobile || raw.mobile || workerData?.mobileNumber || raw.mobileNumber)
           ? String(workerData?.phone || raw.phone || worker?.phone || workerData?.mobile || raw.mobile || workerData?.mobileNumber || raw.mobileNumber)
           : undefined,
+        dateOfBirth: resolvedDemographics.dateOfBirth,
+        gender: resolvedDemographics.gender,
         submissionTime,
         applicationSubmittedAt,
         status,
@@ -3030,8 +3079,10 @@ export class RealVerificationRepository implements IVerificationRepository {
         submittedDocuments: dedupedSubmittedDocuments,
         address,
         languages,
+        categories,
         skills,
         availability,
+        availabilitySchedule,
         expectedSalary,
         emergencyContact,
         previousEmployer,

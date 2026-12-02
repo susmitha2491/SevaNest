@@ -19,6 +19,12 @@ import { httpClient } from '../../../core/api/httpClient';
 import { findRecordInPaginatedList } from '../../../core/api/entityResolution';
 import { formatPhoneNumber, getWorkerPhone, setWorkerPhone, setWorkerName, getWorkerLocality, setWorkerLocality, getWorkerExperience, setWorkerExperience, hasWorkerExperience, extractSearchMobileDigits, extractCanonicalMobileDigits, matchesPhoneDigits, fetchWorkerUnmaskedPhone, preloadWorkerPhones } from '../../../core/utils/phoneDirectory';
 import { extractWorkerExperience } from '../../../shared/formatters/experience';
+import {
+  extractWorkerCategoriesAndSkills,
+  parseWorkerAvailabilitySchedule,
+  formatAvailabilitySummary,
+  extractWorkerDemographics,
+} from '../../../shared/formatters/workerProfile';
 import { env } from '../../../core/config/env';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { hasPermission, PERMISSIONS } from '../../../core/rbac/permissions';
@@ -1291,29 +1297,12 @@ export function mapBackendWorkerDetailToWorkerDetail(
   }
 
   // Availability schedule parsing
-  const rawAvail = (availData && typeof availData === 'object' && 'data' in availData && typeof (availData as { data?: unknown }).data === 'object'
-    ? (availData as { data: Record<string, unknown> }).data
-    : availData || unwrappedData.availabilitySchedule) as Record<string, unknown> | undefined;
-
-  const availabilitySchedule: WorkerAvailabilitySchedule | null = rawAvail && typeof rawAvail === 'object'
-    ? {
-      engagementPreference: rawAvail.engagementPreference ? String(rawAvail.engagementPreference) : null,
-      areas: Array.isArray(rawAvail.areas)
-        ? (rawAvail.areas as Record<string, unknown>[]).map((a) => ({
-          id: String(a.id || ''),
-          name: String(a.name || ''),
-          city: String(a.city || ''),
-          isEnabled: typeof a.isEnabled === 'boolean' ? a.isEnabled : true,
-        }))
-        : [],
-      timeWindows: Array.isArray(rawAvail.timeWindows)
-        ? (rawAvail.timeWindows as Record<string, unknown>[]).map((tw) => ({
-          start: String(tw.start || ''),
-          end: String(tw.end || ''),
-        }))
-        : [],
-    }
-    : null;
+  const availabilitySchedule: WorkerAvailabilitySchedule | null = parseWorkerAvailabilitySchedule([
+    availData,
+    unwrappedData.availabilitySchedule,
+    unwrappedData.workerAvailability,
+    unwrappedData.availability,
+  ]);
 
   // Missing for submission
   const missingForSubmission = Array.isArray(unwrappedData.missingForSubmission)
@@ -1400,6 +1389,14 @@ export function mapBackendWorkerDetailToWorkerDetail(
       ? summary.status
       : (displayState.headerStatus as Worker['status']);
 
+  const resolvedDemographics = extractWorkerDemographics([
+    unwrappedData,
+    unwrappedData.profile as Record<string, unknown> | undefined,
+    unwrappedData.user as Record<string, unknown> | undefined,
+    unwrappedVerif,
+    unwrappedVerif?.worker as Record<string, unknown> | undefined,
+  ]);
+
   return {
     ...summary,
     status: resolvedWorkerStatus,
@@ -1411,16 +1408,20 @@ export function mapBackendWorkerDetailToWorkerDetail(
     matchingEligible: displayState.isMatchingEligible,
     isFullyVerified: effectiveFullyVerified || displayState.isSignedOff,
     serviceRadiusKm: Number(unwrappedData.serviceRadiusKm || 8),
+    dateOfBirth: resolvedDemographics.dateOfBirth,
+    gender: resolvedDemographics.gender,
     languages: Array.isArray(unwrappedData.languages) ? unwrappedData.languages.map(String) : [],
     preferredLanguage: unwrappedData.preferredLanguage ? String(unwrappedData.preferredLanguage) : null,
     bio: String(unwrappedData.bio || ''),
-    skills: Array.isArray(unwrappedData.skills) ? unwrappedData.skills.map(String) : summary.categories || [summary.category],
+    skills: extractWorkerCategoriesAndSkills([unwrappedData]).skills ?? summary.categories,
     preferredServiceArea: preferredAreaString,
     expectedCompensation: expectedCompString,
     expectedSalary,
     experienceYears,
     experienceMonths,
-    availability: String(unwrappedData.availability || (summary.status === 'ACTIVE' ? 'Available for Allocation' : 'Unavailable')),
+    availability:
+      formatAvailabilitySummary(availabilitySchedule, unwrappedData.availability) ||
+      (summary.status === 'ACTIVE' ? 'Available for Allocation' : 'Unavailable'),
     registeredAt: summary.registeredAt || (unwrappedData.createdAt ? String(unwrappedData.createdAt) : undefined),
     updatedAt: unwrappedData.updatedAt ? String(unwrappedData.updatedAt) : undefined,
     applicationReference: unwrappedData.applicationReference ? String(unwrappedData.applicationReference) : null,
@@ -1804,7 +1805,7 @@ export class RealWorkerRepository implements IWorkerRepository {
     let combined = [...list];
     const total = Number(meta?.total ?? meta?.totalItems ?? combined.length);
     let nextPage = 2;
-    while (combined.length < total && list.length > 0 && nextPage <= 10) {
+    while (combined.length < total && list.length > 0 && nextPage <= 50) {
       const nextRes = await httpClient.get('/admin/workers', { params: { ...params, page: nextPage, limit: 100 } });
       const { list: nextItems } = this.extractListAndMeta(nextRes.data);
       if (nextItems.length === 0) break;
@@ -1997,6 +1998,10 @@ export class RealWorkerRepository implements IWorkerRepository {
       }
       if (filter?.onboardingStatus) {
         params.onboardingStatus = filter.onboardingStatus;
+      } else {
+        // Authoritative registered-worker scope excludes incomplete DRAFT mobile signups server-side
+        // so paginated responses (e.g. 10/page) return full pages matching the registered total.
+        params.onboardingStatus = 'SUBMITTED';
       }
 
       const response = await httpClient.get<{ items?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>(
@@ -2292,6 +2297,10 @@ export class RealWorkerRepository implements IWorkerRepository {
       }
       if (filter?.onboardingStatus) {
         params.onboardingStatus = filter.onboardingStatus;
+      } else {
+        // Authoritative registered-worker scope excludes incomplete DRAFT mobile signups server-side
+        // so paginated responses (e.g. 10/page) return full pages matching the registered total.
+        params.onboardingStatus = 'SUBMITTED';
       }
 
       const response = await httpClient.get<{
@@ -2355,9 +2364,28 @@ export class RealWorkerRepository implements IWorkerRepository {
         list.length
       );
       const currentPage = Number(meta?.page ?? meta?.currentPage ?? page);
-      const currentLimit = Number(meta?.limit ?? meta?.itemsPerPage ?? limit);
-      const totalPages = meta?.totalPages ? Number(meta.totalPages) : (total > 0 ? Math.ceil(total / currentLimit) : 1);
-      const hasMore = currentPage < totalPages && list.length > 0;
+      const requestedLimit = Math.max(1, limit);
+      const metaLimit = Number(meta?.limit ?? meta?.itemsPerPage ?? 0);
+      const currentLimit = metaLimit > 0
+        ? (list.length > 0 && currentPage === 1 && list.length < metaLimit && list.length < total
+            ? list.length
+            : metaLimit)
+        : requestedLimit;
+      const calculatedTotalPages = total > 0 ? Math.ceil(total / currentLimit) : 1;
+      const rawTotalPages = meta?.totalPages ? Number(meta.totalPages) : 0;
+      const isFullPage = list.length >= Math.min(requestedLimit, currentLimit);
+      const totalPages = rawTotalPages > 0
+        ? (total > 0 && isFullPage && rawTotalPages < calculatedTotalPages
+            ? calculatedTotalPages
+            : rawTotalPages)
+        : calculatedTotalPages;
+      const hasMore = list.length > 0 && (
+        meta?.hasMore !== undefined
+          ? Boolean(meta.hasMore)
+          : meta?.hasNextPage !== undefined
+            ? Boolean(meta.hasNextPage)
+            : currentPage < totalPages || (total > 0 && isFullPage && currentPage * list.length < total)
+      );
 
       let verifiedIds = new Set<string>();
       if (verifiedParam === undefined && !trimmedSearch && !isVerificationScopedFilter) {
@@ -2515,38 +2543,34 @@ export class RealWorkerRepository implements IWorkerRepository {
         (filter?.accountStatus as string) === 'BLACKLISTED' ||
         Boolean(filter?.locality && !params.areaId);
 
-      // When the backend returns incomplete DRAFT registrations alongside meta.total,
-      // re-slice across non-DRAFT records when dataset fits bounded pagination so counts match rows.
-      if (!fetchFullList && !hasClientSubsetFilter && mappedItems.length > finalItems.length && hasMore && total <= 200) {
+      // Compute exact non-DRAFT total without re-slicing across page offsets so sequential
+      // pages never skip or duplicate records when DRAFT rows exist in the backend.
+      let adjustedTotal = total;
+      let adjustedHasMore = hasMore;
+      const draftsStrippedHere = Math.max(0, mappedItems.length - finalItems.length);
+      if (!fetchFullList && !hasClientSubsetFilter && draftsStrippedHere > 0 && total <= 500) {
         const allRaw = await this.fetchAllFilteredRawWorkers({ ...params, page: 1, limit: 100 });
         const allNonDraft = allRaw
           .map((item) => mapBackendWorkerToWorker(item))
           .filter((w) => w.onboardingStatus !== 'DRAFT' && w.applicationStatus !== 'DRAFT');
-        const exactTotal = allNonDraft.length;
-        const startIdx = (page - 1) * limit;
-        const exactItems = allNonDraft.slice(startIdx, startIdx + limit);
-        return {
-          items: exactItems,
-          total: exactTotal,
-          page,
-          limit,
-          hasMore: startIdx + limit < exactTotal,
-        };
+        adjustedTotal = allNonDraft.length;
+        if (pageItems.length === 0 && adjustedTotal <= (currentPage - 1) * currentLimit) {
+          adjustedHasMore = false;
+        }
       }
 
-      const draftsStrippedHere = Math.max(0, mappedItems.length - finalItems.length);
       const effectiveTotal = hasClientSubsetFilter
         ? pageItems.length
-        : !hasMore && currentPage === 1
+        : !adjustedHasMore && currentPage === 1
           ? pageItems.length
-          : Math.max(pageItems.length, total - draftsStrippedHere);
+          : Math.max(pageItems.length, draftsStrippedHere > 0 ? adjustedTotal : total);
 
       return {
         items: pageItems,
         total: effectiveTotal,
         page: currentPage,
         limit: currentLimit,
-        hasMore,
+        hasMore: adjustedHasMore,
       };
     } catch (err) {
       throw mapHttpErrorToDomainError(err);

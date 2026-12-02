@@ -228,10 +228,27 @@ export const WorkersListPage: React.FC = () => {
     }
   }, [searchParams]);
 
-  // Reset to page 1 when search or filters change
+  // Reset to page 1 when search, filters, or sorting changes
   useEffect(() => {
     setPage(1);
-  }, [debouncedSearchTerm, categoryFilter, verificationFilter]);
+    if (tableContainerRef.current) {
+      try {
+        tableContainerRef.current.scrollTop = 0;
+      } catch {
+        // Ignore read-only scrollTop properties in test environments
+      }
+    }
+  }, [debouncedSearchTerm, categoryFilter, verificationFilter, sortOption]);
+
+  useEffect(() => {
+    if (tableContainerRef.current) {
+      try {
+        tableContainerRef.current.scrollTop = 0;
+      } catch {
+        // Ignore read-only scrollTop properties in test environments
+      }
+    }
+  }, [page]);
 
   const handleVerificationFilterChange = (nextVal: VerificationFilterValue) => {
     setPage(1);
@@ -267,7 +284,7 @@ export const WorkersListPage: React.FC = () => {
     }, { replace: true });
   };
 
-  const pageSize = 20;
+  const pageSize = 10;
 
   // Server-backed paginated query using documented worker-list pagination contract
   const {
@@ -282,6 +299,7 @@ export const WorkersListPage: React.FC = () => {
       'workers',
       'paged',
       page,
+      pageSize,
       debouncedSearchTerm,
       categoryFilter,
       verificationFilter,
@@ -326,7 +344,7 @@ export const WorkersListPage: React.FC = () => {
     const seen = new Set<string>();
     const list: Worker[] = [];
     for (const worker of data.items) {
-      if (!seen.has(worker.id)) {
+      if (worker.id && !seen.has(worker.id)) {
         seen.add(worker.id);
         list.push(worker);
       }
@@ -871,6 +889,7 @@ export const WorkersListPage: React.FC = () => {
                         role="menuitemradio"
                         aria-checked={active}
                         onClick={() => {
+                          setPage(1);
                           setSortOption(opt.value);
                           setIsSortMenuOpen(false);
                         }}
@@ -1173,7 +1192,7 @@ export const WorkersListPage: React.FC = () => {
           </table>
         </div>
 
-        {/* Page-based Pagination Controls */}
+        {/* Page-based Pagination Controls (10 records per page) */}
         {totalCount > 0 && (
           <div
             data-testid="workers-pagination"
@@ -1193,7 +1212,7 @@ export const WorkersListPage: React.FC = () => {
             }}
           >
             <span>
-              Showing {startItem} to {endItem} of {totalCount} workers
+              Showing {startItem}–{endItem} of {totalCount} workers | Page {page} of {totalPages}
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
               <button
