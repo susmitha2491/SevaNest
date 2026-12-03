@@ -321,8 +321,8 @@ describe('Operations Admin Bug Fixes Verification', () => {
       // Check expanded sidebar logo styling
       const sidebarLogo = logos[0];
       expect(sidebarLogo).toHaveStyle({
-        height: '56px',
-        maxWidth: '170px',
+        height: '36px',
+        maxWidth: '132px',
         objectFit: 'contain',
       });
     });

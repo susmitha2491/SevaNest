@@ -196,8 +196,8 @@ export const AppShell: React.FC = () => {
                 src="/SevaNest_logo-removebg-preview.png"
                 alt="SevaNest logo"
                 style={{
-                  height: '56px',
-                  maxWidth: '170px',
+                  height: '36px',
+                  maxWidth: '132px',
                   width: 'auto',
                   objectFit: 'contain',
                   display: 'block',
