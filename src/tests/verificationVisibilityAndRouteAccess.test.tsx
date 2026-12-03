@@ -201,7 +201,8 @@ describe('Verification Management Visibility and Route Access Verification', () 
 
       renderWithProviders(<AppShell />, '/verification');
 
-      expect(screen.getByRole('link', { name: /Verification/i })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /^Verification$/i })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /^Verification History$/i })).toBeInTheDocument();
     });
 
     it('allows direct route access to /verification and loads verification queue for Verification Executive', async () => {
@@ -263,7 +264,7 @@ describe('Verification Management Visibility and Route Access Verification', () 
 
       renderWithProviders(<AppShell />, '/dashboard');
 
-      expect(screen.getByRole('link', { name: /Verification/i })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /^Verification$/i })).toBeInTheDocument();
     });
 
     it('allows Super Admin to access /verification directly', async () => {

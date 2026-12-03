@@ -157,7 +157,7 @@ describe('SevaNest Admin Portal: Verification Executive Role Audit & Identity Ve
       // Authorized items must be present in navigation (strictly Verification, Directory, Workers Management, and Reviews History when dashboard.view is absent)
       expect(await screen.findByRole('link', { name: /^Verification$/i })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /^Workers Management$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Reviews History$/i })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /^Verification History$/i })).toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /^All Applications$/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /^Dashboard$/i })).not.toBeInTheDocument();
 
@@ -196,7 +196,7 @@ describe('SevaNest Admin Portal: Verification Executive Role Audit & Identity Ve
       expect(await screen.findByRole('link', { name: /Dashboard/i })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /^Verification$/i })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /^Workers Management$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Reviews History$/i })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /^Verification History$/i })).toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /^All Applications$/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /^Workers Directory$/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /Customers/i })).not.toBeInTheDocument();

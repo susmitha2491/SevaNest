@@ -73,7 +73,7 @@ describe('Verification Executive Sidebar Navigation & Active-State Styling', () 
     renderSidebarWithRoute('/verification/history');
 
     const parentVerification = screen.getByRole('link', { name: /^Verification$/i });
-    const reviewsHistory = screen.getByRole('link', { name: /^Reviews History$/i });
+    const reviewsHistory = screen.getByRole('link', { name: /^Verification History$/i });
 
     // Parent Verification must NOT be active
     expect(parentVerification).not.toHaveClass('active');
@@ -92,7 +92,7 @@ describe('Verification Executive Sidebar Navigation & Active-State Styling', () 
 
     const dashboardLink = screen.getByRole('link', { name: /^Dashboard$/i });
     const parentVerification = screen.getByRole('link', { name: /^Verification$/i });
-    const reviewsHistory = screen.getByRole('link', { name: /^Reviews History$/i });
+    const reviewsHistory = screen.getByRole('link', { name: /^Verification History$/i });
 
     expect(dashboardLink).toHaveClass('active');
     expect(dashboardLink.style.backgroundColor).toBe('var(--color-primary-subtle)');
@@ -108,7 +108,7 @@ describe('Verification Executive Sidebar Navigation & Active-State Styling', () 
 
     expect(screen.queryByRole('link', { name: /^Directory$/i })).not.toBeInTheDocument();
     const parentVerification = screen.getByRole('link', { name: /^Verification$/i });
-    const reviewsHistory = screen.getByRole('link', { name: /^Reviews History$/i });
+    const reviewsHistory = screen.getByRole('link', { name: /^Verification History$/i });
     expect(parentVerification).not.toHaveClass('active');
     expect(reviewsHistory).not.toHaveClass('active');
   });
@@ -118,7 +118,7 @@ describe('Verification Executive Sidebar Navigation & Active-State Styling', () 
 
     const workersLink = screen.getByRole('link', { name: /^Workers Management$/i });
     const parentVerification = screen.getByRole('link', { name: /^Verification$/i });
-    const reviewsHistory = screen.getByRole('link', { name: /^Reviews History$/i });
+    const reviewsHistory = screen.getByRole('link', { name: /^Verification History$/i });
 
     expect(workersLink).toHaveClass('active');
     expect(parentVerification).not.toHaveClass('active');
@@ -147,8 +147,8 @@ describe('Verification Executive Sidebar Navigation & Active-State Styling', () 
     const links = screen.getAllByRole('link');
     const labels = links
       .map((l) => l.textContent?.trim())
-      .filter((t): t is string => Boolean(t && ['Dashboard', 'Verification', 'Directory', 'Workers Management', 'Reviews History'].includes(t)));
+      .filter((t): t is string => Boolean(t && ['Dashboard', 'Verification', 'Directory', 'Workers Management', 'Verification History'].includes(t)));
 
-    expect(labels).toEqual(['Dashboard', 'Verification', 'Workers Management', 'Reviews History']);
+    expect(labels).toEqual(['Dashboard', 'Verification', 'Workers Management', 'Verification History']);
   });
 });

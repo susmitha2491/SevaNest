@@ -169,7 +169,7 @@ export function getAccessibleNavigation(user: AdminUser | null | undefined): Nav
 
       modules.push({
         id: 'reviews-history',
-        name: 'Reviews History',
+        name: 'Verification History',
         path: '/verification/history',
         icon: History,
         requiredPermission: PERMISSIONS.VERIFICATION_REVIEW,

@@ -209,7 +209,7 @@ describe('Directory Navigation Item for Verification Executive', () => {
 
       expect(nav[workersIdx].name).toBe('Workers Management');
       expect(nav[workersIdx].path).toBe('/workers');
-      expect(nav[historyIdx].name).toBe('Reviews History');
+      expect(nav[historyIdx].name).toBe('Verification History');
       expect(nav[historyIdx].path).toBe('/verification/history');
     });
 
@@ -261,12 +261,12 @@ describe('Directory Navigation Item for Verification Executive', () => {
       const links = screen.getAllByRole('link');
       const navLinkLabels = links
         .map((link) => link.textContent?.trim())
-        .filter((text): text is string => Boolean(text && ['Dashboard', 'Verification', 'Directory', 'Workers Management', 'Reviews History'].includes(text)));
+        .filter((text): text is string => Boolean(text && ['Dashboard', 'Verification', 'Directory', 'Workers Management', 'Verification History'].includes(text)));
 
-      expect(navLinkLabels).toEqual(['Dashboard', 'Verification', 'Workers Management', 'Reviews History']);
+      expect(navLinkLabels).toEqual(['Dashboard', 'Verification', 'Workers Management', 'Verification History']);
       expect(screen.queryByRole('link', { name: /^Directory$/i })).not.toBeInTheDocument();
 
-      const reviewsHistoryLink = screen.getByRole('link', { name: /^Reviews History$/i });
+      const reviewsHistoryLink = screen.getByRole('link', { name: /^Verification History$/i });
       expect(reviewsHistoryLink).toBeInTheDocument();
       expect(reviewsHistoryLink).toHaveAttribute('href', '/verification/history');
     });

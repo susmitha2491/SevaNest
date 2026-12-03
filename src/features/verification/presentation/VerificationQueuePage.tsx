@@ -211,7 +211,7 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
         setCurrentPage(1);
       }
     }
-  }, [searchParams, selectedDossierId, sortOrder, selectedStatus, defaultStatusForMode]);
+  }, [searchParams, selectedDossierId, sortOrder, selectedStatus, defaultStatusForMode, effectiveViewMode]);
 
   // Query verification queue with debounced search and keepPreviousData
   const { data: queueData, isLoading, isFetching, isError, error: queueError, refetch } = useQuery({
@@ -227,7 +227,7 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
         sortBy: 'submissionTime',
         sortOrder,
       }),
-    enabled: canReview,
+    enabled: canReview && effectiveViewMode !== 'history',
     placeholderData: (previousData, previousQuery) => {
       const prevKey = previousQuery?.queryKey as unknown[] | undefined;
       if (!prevKey) return undefined;
@@ -377,83 +377,81 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
-      {/* Header Banner */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-3)' }}>
-        <div style={{ minWidth: 0, flex: 1, maxWidth: '780px' }}>
-          <h1 style={{ fontSize: 'var(--font-size-3xl)', fontWeight: 700, color: 'var(--color-navy)', margin: 0, lineHeight: 1.25 }}>
-            {effectiveViewMode === 'my-reviews'
-              ? 'My Reviews Workstation'
-              : effectiveViewMode === 'rechecks'
-                ? 'Rechecks & Credential Expiry'
-                : effectiveViewMode === 'corrections'
-                  ? 'Corrections Required Workstation'
-                  : effectiveViewMode === 'history'
-                    ? 'Authoritative Review History & Audit'
+      {/* Header Banner (hidden in history mode since VerificationHistoryPage owns its header and Refresh) */}
+      {effectiveViewMode !== 'history' && (
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-3)' }}>
+          <div style={{ minWidth: 0, flex: 1, maxWidth: '780px' }}>
+            <h1 style={{ fontSize: 'var(--font-size-3xl)', fontWeight: 700, color: 'var(--color-navy)', margin: 0, lineHeight: 1.25 }}>
+              {effectiveViewMode === 'my-reviews'
+                ? 'My Reviews Workstation'
+                : effectiveViewMode === 'rechecks'
+                  ? 'Rechecks & Credential Expiry'
+                  : effectiveViewMode === 'corrections'
+                    ? 'Corrections Required Workstation'
                     : 'Worker Verification & Trust Operations'}
-          </h1>
-          <p style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', marginTop: 'var(--space-1)', marginBottom: 0 }}>
-            {effectiveViewMode === 'my-reviews'
-              ? 'Active in-progress dossiers and ongoing verification reviews under operational evaluation.'
-              : effectiveViewMode === 'rechecks'
-                ? 'Annual compliance renewals, expiring police certificates, and re-check directives.'
-                : effectiveViewMode === 'corrections'
-                  ? 'Rejected checks, missing KYC documents, and applicant rectification tracking.'
-                  : effectiveViewMode === 'history'
-                    ? 'Historical decision records, compliance determinations, and review notes for approved and rejected domestic workers.'
+            </h1>
+            <p style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', marginTop: 'var(--space-1)', marginBottom: 0 }}>
+              {effectiveViewMode === 'my-reviews'
+                ? 'Active in-progress dossiers and ongoing verification reviews under operational evaluation.'
+                : effectiveViewMode === 'rechecks'
+                  ? 'Annual compliance renewals, expiring police certificates, and re-check directives.'
+                  : effectiveViewMode === 'corrections'
+                    ? 'Rejected checks, missing KYC documents, and applicant rectification tracking.'
                     : 'Mandatory 6-point verification (1 pre-check phone OTP + 5 operations checks: Identity, Address, Emergency Contact, Employer Reference, Police Clearance).'}
-          </p>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap', flexShrink: 0, marginLeft: 'auto' }}>
-          <div
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 'var(--space-2)',
-              padding: 'var(--space-2) var(--space-3)',
-              backgroundColor: 'var(--color-primary-subtle)',
-              border: '1px solid var(--color-border-subtle)',
-              borderRadius: 'var(--radius-md)',
-              fontSize: 'var(--font-size-xs)',
-              color: 'var(--color-primary)',
-              fontWeight: 600,
-            }}
-          >
-            <ShieldCheck size={16} />
-            <span>Operational Verification SLA: 48 Hours</span>
+            </p>
           </div>
-          <button
-            type="button"
-            onClick={() => refetch()}
-            disabled={isFetching}
-            aria-label="Refresh"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 'var(--space-2)',
-              padding: '8px 14px',
-              borderRadius: 'var(--radius-md)',
-              backgroundColor: 'var(--color-bg-surface)',
-              color: 'var(--color-text-primary)',
-              fontSize: 'var(--font-size-sm)',
-              fontWeight: 600,
-              border: '1px solid var(--color-border)',
-              cursor: isFetching ? 'not-allowed' : 'pointer',
-              opacity: isFetching ? 0.7 : 1,
-              boxShadow: 'var(--shadow-sm)',
-            }}
-          >
-            <RefreshCw
-              size={14}
-              color="var(--color-primary)"
-              className={isFetching ? 'animate-spin' : ''}
-            />
-            <span>{isFetching ? 'Refreshing...' : 'Refresh'}</span>
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap', flexShrink: 0, marginLeft: 'auto' }}>
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 'var(--space-2)',
+                padding: 'var(--space-2) var(--space-3)',
+                backgroundColor: 'var(--color-primary-subtle)',
+                border: '1px solid var(--color-border-subtle)',
+                borderRadius: 'var(--radius-md)',
+                fontSize: 'var(--font-size-xs)',
+                color: 'var(--color-primary)',
+                fontWeight: 600,
+              }}
+            >
+              <ShieldCheck size={16} />
+              <span>Operational Verification SLA: 48 Hours</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => refetch()}
+              disabled={isFetching}
+              aria-label="Refresh"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 'var(--space-2)',
+                padding: '8px 14px',
+                borderRadius: 'var(--radius-md)',
+                backgroundColor: 'var(--color-bg-surface)',
+                color: 'var(--color-text-primary)',
+                fontSize: 'var(--font-size-sm)',
+                fontWeight: 600,
+                border: '1px solid var(--color-border)',
+                cursor: isFetching ? 'not-allowed' : 'pointer',
+                opacity: isFetching ? 0.7 : 1,
+                boxShadow: 'var(--shadow-sm)',
+              }}
+            >
+              <RefreshCw
+                size={14}
+                color="var(--color-primary)"
+                className={isFetching ? 'animate-spin' : ''}
+              />
+              <span>{isFetching ? 'Refreshing...' : 'Refresh'}</span>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {effectiveViewMode === 'history' ? (
-        <VerificationHistoryPage onSelectDossier={handleSelectDossier} hideHeader={true} />
+        <VerificationHistoryPage onSelectDossier={handleSelectDossier} hideHeader={false} />
       ) : isDocumentReviewSection ? (
         <VerificationDocumentReviewView
           selectedDossierId={selectedDossierId}

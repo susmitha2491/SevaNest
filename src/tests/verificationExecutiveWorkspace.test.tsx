@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { routes } from '../app/router/routes';
+import { httpClient } from '../core/api/httpClient';
 import { useAuthStore } from '../core/auth/authStore';
 import { PERMISSIONS } from '../core/rbac/permissions';
 
@@ -66,7 +67,7 @@ describe('Verification Executive Workspace & Role-Specific Sidebar', () => {
       // Exactly the required entries in Verification Executive sidebar (Directory removed)
       expect(screen.getByRole('link', { name: /^Verification$/i })).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /^Workers Management$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Reviews History$/i })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /^Verification History$/i })).toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /^Directory$/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /^Workers Directory$/i })).not.toBeInTheDocument();
 
@@ -96,8 +97,8 @@ describe('Verification Executive Workspace & Role-Specific Sidebar', () => {
         expect(router.state.location.pathname).toBe('/workers');
       });
 
-      // Clicking Reviews History navigates to /verification/history
-      fireEvent.click(screen.getByRole('link', { name: /^Reviews History$/i }));
+      // Clicking Verification History navigates to /verification/history
+      fireEvent.click(screen.getByRole('link', { name: /^Verification History$/i }));
       await waitFor(() => {
         expect(router.state.location.pathname).toBe('/verification/history');
       });
@@ -117,12 +118,12 @@ describe('Verification Executive Workspace & Role-Specific Sidebar', () => {
       expect(screen.queryByRole('link', { name: /^Rechecks & Expiry$/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /^Corrections Required$/i })).not.toBeInTheDocument();
 
-      // Reviews History is a top-level sidebar link
-      expect(screen.getByRole('link', { name: /^Reviews History$/i })).toBeInTheDocument();
+      // Verification History is a top-level sidebar link
+      expect(screen.getByRole('link', { name: /^Verification History$/i })).toBeInTheDocument();
 
-      // Clicking Reviews History navigates to /verification/history
-      fireEvent.click(screen.getByRole('link', { name: /^Reviews History$/i }));
-      expect(await screen.findByRole('heading', { name: /Authoritative Review History & Audit/i })).toBeInTheDocument();
+      // Clicking Verification History navigates to /verification/history
+      fireEvent.click(screen.getByRole('link', { name: /^Verification History$/i }));
+      expect(await screen.findByRole('heading', { name: /^Verification History$/i })).toBeInTheDocument();
 
       // Clicking Verification navigates back to /verification
       fireEvent.click(screen.getByRole('link', { name: /^Verification$/i }));
@@ -139,8 +140,8 @@ describe('Verification Executive Workspace & Role-Specific Sidebar', () => {
       expect(screen.queryByRole('link', { name: /^Rechecks & Expiry$/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /^Corrections Required$/i })).not.toBeInTheDocument();
 
-      // Reviews History is visible as top-level item
-      expect(screen.getByRole('link', { name: /^Reviews History$/i })).toBeInTheDocument();
+      // Verification History is visible as top-level item
+      expect(screen.getByRole('link', { name: /^Verification History$/i })).toBeInTheDocument();
 
       // No expand/collapse toggle arrow beside Verification
       const verifLink = screen.getByRole('link', { name: /^Verification$/i });
@@ -154,7 +155,7 @@ describe('Verification Executive Workspace & Role-Specific Sidebar', () => {
 
       // Verification remains a single normal module
       expect(screen.queryByRole('link', { name: /^All Applications$/i })).not.toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Reviews History$/i })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /^Verification History$/i })).toBeInTheDocument();
 
       // Clicking Verification navigates to /verification
       fireEvent.click(verifLink);
@@ -208,19 +209,48 @@ describe('Verification Executive Workspace & Role-Specific Sidebar', () => {
       expect(screen.getByText(/Correction Cases Queue/i)).toBeInTheDocument();
     });
 
-    it('navigates to /verification/history and renders Review History decision audit ledger', async () => {
+    it('navigates to /verification/history and renders unified chronological Verification History without worker-selection UI', async () => {
+      const getSpy = vi.spyOn(httpClient, 'get').mockImplementation(async (url: string) => {
+        if (url === '/admin/verification/history') {
+          return {
+            data: {
+              data: [
+                {
+                  id: 'hist-1',
+                  workerId: 'wrk-ve-1',
+                  workerName: 'Asha Devi',
+                  applicationReference: 'SEVA00000101',
+                  checkId: 'chk-1',
+                  checkType: 'IDENTITY',
+                  action: 'verification.approve',
+                  actorId: 'usr-verif-77',
+                  actorName: 'Pooja Nair',
+                  actorRole: 'VERIFICATION_EXECUTIVE',
+                  previousStatus: 'IN_REVIEW',
+                  newStatus: 'APPROVED',
+                  remarks: 'Aadhaar clear',
+                  timestamp: '2026-12-02T10:00:00.000Z',
+                },
+              ],
+              meta: { page: 1, limit: 10, total: 1, totalPages: 1 },
+            },
+          } as never;
+        }
+        return { data: [] } as never;
+      });
+
       renderApp('/verification/history');
 
-      expect(await screen.findByRole('heading', { name: /Authoritative Review History & Audit/i }, { timeout: 4000 })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'All Decided' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Approved Only' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Rejected Only' })).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { name: /^Verification History$/i }, { timeout: 4000 })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'All Activities' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Approved' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Rejected' })).toBeInTheDocument();
+      expect(screen.queryByTestId('worker-history-picker-panel')).not.toBeInTheDocument();
+      expect(screen.queryByText(/Select a Worker/i)).not.toBeInTheDocument();
 
-      // Check that completed decision records are rendered
-      expect(await screen.findByText('Suresh Kumar', {}, { timeout: 4000 })).toBeInTheDocument();
-      expect(screen.getAllByText('Approved').length).toBeGreaterThanOrEqual(1);
-      expect(screen.getByText('Anil Rao')).toBeInTheDocument();
-      expect(screen.getAllByText('Rejected').length).toBeGreaterThanOrEqual(1);
+      expect(await screen.findByText('Asha Devi')).toBeInTheDocument();
+      expect(screen.getByText('Identity Proof Approved')).toBeInTheDocument();
+      expect(getSpy).not.toHaveBeenCalledWith('/admin/audit-logs', expect.anything());
     });
 
     it('navigates to /verification/insights and renders workload analytics with honest SLA telemetry notice', async () => {

@@ -13,6 +13,7 @@ import { dashboardRepository } from '../features/dashboard/data/dashboardReposit
 import { customerRepository } from '../features/customers/data/customerRepository';
 import { workerRepository } from '../features/workers/data/workerRepository';
 import { verificationRepository } from '../features/verification/data/verificationRepository';
+import { verificationHistoryRepository } from '../features/verification/data/verificationHistoryRepository';
 import { bookingRepository } from '../features/bookings/data/bookingRepository';
 import { ratingRepository } from '../features/ratings/data/ratingRepository';
 import { paymentRepository } from '../features/payments/data/paymentRepository';
@@ -293,16 +294,16 @@ describe('Standardized Refresh Functionality Across SevaNest Admin Modules', () 
     });
 
     it('VerificationHistoryPage displays standardized "Refresh" button without "Refresh History"', async () => {
-      const getSpy = vi.spyOn(verificationRepository, 'getVerificationQueue').mockResolvedValue({
-        items: [],
+      const getSpy = vi.spyOn(verificationHistoryRepository, 'getVerificationHistory').mockResolvedValue({
+        entries: [],
         totalCount: 0,
         page: 1,
         pageSize: 10,
-        totalPages: 0,
+        totalPages: 1,
       });
 
       renderWithClient(<VerificationHistoryPage />);
-      expect(await screen.findByText('Authoritative Review History & Audit')).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { name: /^Verification History$/i })).toBeInTheDocument();
 
       const btn = screen.getByRole('button', { name: /^Refresh$/i });
       expect(btn).toBeInTheDocument();
