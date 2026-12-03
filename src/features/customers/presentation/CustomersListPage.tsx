@@ -1078,7 +1078,7 @@ export const CustomersListPage: React.FC = () => {
                             e.stopPropagation();
                             handleOpenDetailModal(customer.id);
                           }}
-                          aria-label={`View profile for ${customer.name}`}
+                          aria-label={`Open profile dossier for ${customer.name}`}
                           style={{
                             padding: '4px 8px',
                             borderRadius: 'var(--radius-sm)',

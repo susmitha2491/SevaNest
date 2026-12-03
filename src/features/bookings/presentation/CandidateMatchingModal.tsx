@@ -98,25 +98,41 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
                 : 'FULL_TIME';
 
       const validMinExp = trimmedMinExp !== '' && !minExpValidationError ? Number(trimmedMinExp) : undefined;
-      const hasCustomFilter = Boolean(languageFilter.trim() || validMinExp);
+      const language = languageFilter.trim();
+      const hasCustomFilter = Boolean(language || validMinExp);
+
+      // One authoritative path for every match: the repository resolves the service area
+      // (booking.areaId, else a unique /admin/service-areas locality match) and never
+      // sends area-default or a blank identifier.
+      const useResolvedFlow = Boolean(bookingRepository.resolveCandidateMatches);
+      const fallbackSuggestions = () =>
+        bookingRepository.getCandidateSuggestions
+          ? bookingRepository.getCandidateSuggestions(booking.id)
+          : Promise.resolve([] as CandidateMatch[]);
+
       let list: CandidateMatch[] = [];
-      if (!hasCustomFilter && bookingRepository.getCandidateSuggestions) {
-        list = await bookingRepository.getCandidateSuggestions(booking.id);
-      } else if (bookingRepository.matchCandidates) {
+      if (useResolvedFlow && bookingRepository.resolveCandidateMatches) {
+        list = await bookingRepository.resolveCandidateMatches(booking.id, {
+          ...(language ? { language } : {}),
+          ...(validMinExp ? { minExperienceMonths: validMinExp } : {}),
+        });
+      } else if (!hasCustomFilter) {
+        list = await fallbackSuggestions();
+      } else if (bookingRepository.matchCandidates && booking.areaId) {
+        // Legacy repositories without the resolver: only filter-first when the booking
+        // already carries a real area. Otherwise use the suggestion flow rather than
+        // sending an empty/invalid areaId to the matching API.
         list = await bookingRepository.matchCandidates({
           category: booking.categoryCode || booking.serviceCategory.toUpperCase().replace(/\s+/g, '_'),
-          areaId: booking.areaId || '',
+          areaId: booking.areaId,
           engagement,
           availableFrom: booking.availableFrom || '09:00',
           availableTo: booking.availableTo || '17:00',
-          ...(languageFilter.trim() ? { language: languageFilter.trim() } : {}),
+          ...(language ? { language } : {}),
           ...(validMinExp ? { minExperienceMonths: validMinExp } : {}),
         });
-        if (list.length === 0 && !booking.areaId && bookingRepository.getCandidateSuggestions) {
-          list = await bookingRepository.getCandidateSuggestions(booking.id);
-        }
-      } else if (bookingRepository.getCandidateSuggestions) {
-        list = await bookingRepository.getCandidateSuggestions(booking.id);
+      } else {
+        list = await fallbackSuggestions();
       }
 
       // Apply strict language and experience filtering without fallback loosening

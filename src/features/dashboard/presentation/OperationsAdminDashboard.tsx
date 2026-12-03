@@ -27,6 +27,7 @@ import { OperationalAlertsDrawer } from './OperationalAlertsDrawer';
 import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
+import { canResolveOperationalAlert, getResolveAlertDeniedMessage } from '../utils/alertPermissions';
 
 const cardSurfaceStyle: React.CSSProperties = {
   backgroundColor: 'var(--color-bg-surface)',
@@ -105,12 +106,6 @@ export const OperationsAdminDashboard: React.FC = () => {
   const canViewPayments = !user || hasPermission(user.permissions, PERMISSIONS.PAYMENTS_VIEW);
   const canViewAlerts = !user || hasPermission(user.permissions, PERMISSIONS.ALERT_VIEW);
   const canManageAlerts = Boolean(user && hasPermission(user.permissions, PERMISSIONS.ALERT_MANAGE));
-  const canManageSupport = Boolean(user && hasPermission(user.permissions, PERMISSIONS.SUPPORT_MANAGE));
-
-  const isSupportAlert = (item: OperationalAlertItem) =>
-    item.type === 'SUPPORT_SLA_BREACH' ||
-    Boolean(item.type?.startsWith('SUPPORT_')) ||
-    Boolean(item.entityType?.toLowerCase().includes('ticket'));
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ['dashboard', 'operations-admin'],
@@ -136,8 +131,8 @@ export const OperationsAdminDashboard: React.FC = () => {
   const resolveMutation = useMutation({
     mutationFn: async ({ alertId, note }: { alertId: string; note: string }) => {
       const target = alertToResolve;
-      if (target && isSupportAlert(target) && !canManageSupport) {
-        throw new Error('Support ticket alert resolution is restricted to authorized Support Admin / Executive roles (support.manage).');
+      if (!canResolveOperationalAlert(user?.permissions, target)) {
+        throw new Error(getResolveAlertDeniedMessage(target));
       }
       if (!dashboardRepository.resolveAlert) return;
       await dashboardRepository.resolveAlert(alertId, note);
@@ -646,32 +641,32 @@ export const OperationsAdminDashboard: React.FC = () => {
                           >
                             Acknowledge
                           </button>
-                          {(!isSupportAlert(alert) || canManageSupport) && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setAlertActionError(null);
-                                setAlertToResolve(alert);
-                              }}
-                              style={{
-                                padding: '4px 10px',
-                                borderRadius: 'var(--radius-sm)',
-                                border: 'none',
-                                backgroundColor: 'var(--color-primary)',
-                                color: '#fff',
-                                fontSize: '11px',
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '4px',
-                              }}
-                            >
-                              <CheckCircle2 size={11} />
-                              <span>Resolve</span>
-                            </button>
-                          )}
                         </>
+                      )}
+                      {canResolveOperationalAlert(user?.permissions, alert) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAlertActionError(null);
+                            setAlertToResolve(alert);
+                          }}
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: 'var(--radius-sm)',
+                            border: 'none',
+                            backgroundColor: 'var(--color-primary)',
+                            color: '#fff',
+                            fontSize: '11px',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                          }}
+                        >
+                          <CheckCircle2 size={11} />
+                          <span>Resolve</span>
+                        </button>
                       )}
                     </div>
                   </div>

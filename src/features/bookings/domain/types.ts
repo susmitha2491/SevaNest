@@ -393,6 +393,10 @@ export interface IBookingRepository {
   getBookingById(id: string): Promise<BookingDetail | null>;
   getCandidateSuggestions(bookingId: string): Promise<CandidateMatch[]>;
   matchCandidates?(requirement: MatchRequirement): Promise<CandidateMatch[]>;
+  resolveCandidateMatches?(
+    bookingId: string,
+    filters?: { language?: string; minExperienceMonths?: number }
+  ): Promise<CandidateMatch[]>;
   assignMatchedWorker?(bookingId: string, workerId: string, reason?: string): Promise<void>;
   reopenMatching?(bookingId: string, reason: string): Promise<void>;
   scheduleTrial(bookingId: string, candidateWorkerId: string, trial: TrialSchedule & { scheduleType?: 'TRIAL' | 'INTERVIEW' }): Promise<void>;
