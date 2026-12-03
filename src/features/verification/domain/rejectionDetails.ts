@@ -8,6 +8,7 @@ import {
   VerificationDocumentMetadata,
   isTerminalRejectionCode,
 } from './types';
+import { hasPriorReVerification } from './recheckHelper';
 
 export interface CheckRejectionDetails {
   hasRejection: boolean;
@@ -184,7 +185,13 @@ export function isResubmittedCheck(
   if (!check) return false;
   if (check.status !== 'SUBMITTED' && check.status !== 'IN_REVIEW') return false;
   const details = extractCheckRejectionDetails(check);
-  if (!details.hasPriorRejection || details.isTerminal) return false;
+  if (details.isTerminal) return false;
+  const isPriorReCheckResubmission =
+    hasPriorReVerification(check) &&
+    (check.status === 'SUBMITTED' ||
+      (Array.isArray(check.previousDocuments) && check.previousDocuments.length > 0) ||
+      (Array.isArray(check.documents) && check.documents.filter(isDocumentMetadataReviewable).length > 1));
+  if (!details.hasPriorRejection && !isPriorReCheckResubmission) return false;
   if (check.evaluationMethod === 'DOCUMENT_INSPECTION') {
     const candidateDoc = activeDoc || check.documentMetadata;
     if (candidateDoc) {

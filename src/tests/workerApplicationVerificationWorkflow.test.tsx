@@ -705,6 +705,7 @@ describe('Worker Application & Verification Complete Workflow', () => {
     });
 
     it('allows approving an active check in Step 2, opening ConfirmDialog, and persisting decision through verificationRepository.approveCheck', async () => {
+      vi.spyOn(verificationRepository, 'claimCheck').mockResolvedValueOnce(undefined);
       const approveSpy = vi.spyOn(verificationRepository, 'approveCheck').mockResolvedValueOnce();
       const user = userEvent.setup();
 

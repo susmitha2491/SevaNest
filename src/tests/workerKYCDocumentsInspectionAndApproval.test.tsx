@@ -243,6 +243,7 @@ function renderTestModal(workerId: string) {
 describe('KYC Document Inspection and Approval Workflow End-to-End', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(verificationRepository, 'claimCheck').mockResolvedValue(undefined);
     useAuthStore.getState().setSession(
       {
         id: 'user-exec-test',

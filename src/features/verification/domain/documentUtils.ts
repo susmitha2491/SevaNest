@@ -149,7 +149,7 @@ export function deduplicateSubmittedDocuments(
     );
 
     const docTimestamp = new Date(
-      doc.submittedAt || (doc as { createdAt?: string }).createdAt || 0
+      doc.submittedAt || (doc as { createdAt?: string }).createdAt || (doc as { uploadedAt?: string }).uploadedAt || 0
     ).getTime();
 
     // Check if matching document already in result
@@ -200,7 +200,7 @@ export function deduplicateSubmittedDocuments(
     } else {
       const existing = result[matchIndex];
       const existingTimestamp = new Date(
-        existing.submittedAt || (existing as { createdAt?: string }).createdAt || 0
+        existing.submittedAt || (existing as { createdAt?: string }).createdAt || (existing as { uploadedAt?: string }).uploadedAt || 0
       ).getTime();
 
       // If incoming document is newer (or if timestamps are missing/equal, incoming came later in order), incoming replaces existing

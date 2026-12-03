@@ -293,6 +293,7 @@ describe('Manual Approval for Employer Reference and Police Certificate', () => 
     }
 
     vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(dossier);
+    vi.spyOn(verificationRepository, 'claimCheck').mockResolvedValue();
     const approveSpy = vi.spyOn(verificationRepository, 'approveCheck').mockResolvedValue();
     const noteSpy = vi.spyOn(verificationRepository, 'addCheckNote').mockResolvedValue();
 

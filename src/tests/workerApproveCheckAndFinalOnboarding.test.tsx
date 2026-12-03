@@ -133,6 +133,7 @@ const mockDossierAllApproved = {
 describe('Worker Approve Check Behavior and Final Worker Onboarding', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(verificationRepository, 'claimCheck').mockResolvedValue(undefined);
     useAuthStore.setState({
       user: {
         id: 'STAFF-VE-01',

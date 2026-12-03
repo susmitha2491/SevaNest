@@ -158,6 +158,7 @@ function renderModal(workerId: string) {
 describe('WorkerDetailModal KYC Documents Section & Accept Button Workflow', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(verificationRepository, 'claimCheck').mockResolvedValue(undefined);
     mockWorkerWithDocs = createMockWorker();
     mockDossier = createMockDossier();
     useAuthStore.getState().setSession(

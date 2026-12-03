@@ -57,6 +57,10 @@ import {
   getPendingReVerificationReason,
   canRequestReVerification,
   formatCheckTypeLabel,
+  doesCheckRequireStartReview,
+  isClaimConflictError,
+  applyCheckResponseToDossier,
+  ensureCheckClaimedForDecision,
 } from '../../verification/domain/recheckHelper';
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
 import { VerificationBadge } from '../../../shared/components/VerificationBadge/VerificationBadge';
@@ -445,22 +449,30 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
   };
 
   // Mutations
-  const ensureCheckClaimedForReview = async (checkId: string) => {
-    try {
-      await verificationRepository.claimCheck(checkId);
-    } catch (err: unknown) {
-      const status = (err as { statusCode?: number; status?: number })?.statusCode ?? (err as { status?: number })?.status;
-      const code = (err as { errorCode?: string })?.errorCode;
-      if (
-        code === 'CHECK_ALREADY_ASSIGNED' ||
-        code === 'CHECK_NOT_ASSIGNED_TO_YOU' ||
-        status === 401 ||
-        status === 403
-      ) {
-        throw err;
-      }
-      // If already claimed by current reviewer or start-review endpoint is unstubbed in unit tests, allow state transition check on next call
-    }
+  const ensureCheckClaimedForReview = async (
+    checkId: string,
+    checkType?: VerificationCheckType,
+    forceClaim = false
+  ) => {
+    const cleanId = checkId?.trim();
+    const cachedDossier =
+      queryClient.getQueryData<typeof dossier>(['verification', 'dossier', workerId]) || dossier;
+    const currentCheck = checkType ? cachedDossier?.checks?.[checkType] : undefined;
+
+    await ensureCheckClaimedForDecision({
+      checkId: cleanId,
+      checkType,
+      currentCheck,
+      forceClaim,
+      claimCheck: (id) => verificationRepository.claimCheck(id),
+      onClaimResponse: (res) => {
+        if (!res) return;
+        queryClient.setQueryData<typeof dossier>(
+          ['verification', 'dossier', workerId],
+          (prev) => applyCheckResponseToDossier(prev || dossier || undefined, res, cleanId, checkType) ?? null
+        );
+      },
+    });
   };
 
   const approveCheckMutation = useMutation({
@@ -475,17 +487,18 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       notes?: string;
       docDetails?: { documentNumber?: string; expiresOn?: string };
     }) => {
-      // 1. Transition check to IN_REVIEW via claim if not already approved
-      const currentCheck = dossier?.checks?.[checkType];
-      if (currentCheck?.status !== 'APPROVED') {
-        try {
-          await ensureCheckClaimedForReview(checkId);
-        } catch (claimErr: unknown) {
-          const claimCode = (claimErr as { errorCode?: string })?.errorCode;
-          if (claimCode === 'CHECK_ALREADY_ASSIGNED' || claimCode === 'CHECK_NOT_ASSIGNED_TO_YOU') {
-            throw claimErr;
-          }
-        }
+      const latestDossier =
+        queryClient.getQueryData<typeof dossier>(['verification', 'dossier', workerId]) || dossier;
+      const currentCheck = latestDossier?.checks?.[checkType];
+      if (currentCheck?.status === 'APPROVED') {
+        throw new ValidationError('This check is already approved.');
+      }
+
+      // 1. Transition check to IN_REVIEW via claim ONLY when unclaimed/SUBMITTED/RECHECK_DUE.
+      // Never swallow claim failures or call start-review repeatedly on claimed IN_REVIEW checks.
+      const requiredInitialClaim = doesCheckRequireStartReview(currentCheck);
+      if (requiredInitialClaim) {
+        await ensureCheckClaimedForReview(checkId, checkType, false);
       }
 
       // 2. If document details provided (e.g. from missing approval requirements), record them on the IN_REVIEW check
@@ -493,18 +506,8 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
         try {
           await verificationRepository.updateDocumentDetails(checkId, docDetails);
         } catch (err: unknown) {
-          const code = (err as { errorCode?: string })?.errorCode;
-          const status = (err as { statusCode?: number; status?: number })?.statusCode ?? (err as { status?: number })?.status;
-          const msg = ((err as Error)?.message || '').toLowerCase();
-          if (
-            code === 'INVALID_TRANSITION' ||
-            status === 409 ||
-            msg.includes('in_review') ||
-            msg.includes('submitted') ||
-            msg.includes('start-review') ||
-            msg.includes('claim')
-          ) {
-            await ensureCheckClaimedForReview(checkId);
+          if (isClaimConflictError(err)) {
+            await ensureCheckClaimedForReview(checkId, checkType, true);
             await verificationRepository.updateDocumentDetails(checkId, docDetails);
           } else {
             throw err;
@@ -527,18 +530,8 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
         const response = await callApprove();
         return { checkId, checkType, response };
       } catch (err: unknown) {
-        const code = (err as { errorCode?: string })?.errorCode;
-        const status = (err as { statusCode?: number; status?: number })?.statusCode ?? (err as { status?: number })?.status;
-        const msg = ((err as Error)?.message || '').toLowerCase();
-        const isClaimConflict =
-          status === 409 ||
-          code === 'INVALID_TRANSITION' ||
-          msg.includes('submitted') ||
-          msg.includes('start-review') ||
-          msg.includes('claim');
-
-        if (isClaimConflict) {
-          await ensureCheckClaimedForReview(checkId);
+        if (!requiredInitialClaim && isClaimConflictError(err)) {
+          await ensureCheckClaimedForReview(checkId, checkType, true);
           const response = await callApprove();
           return { checkId, checkType, response };
         }
@@ -753,36 +746,24 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       category: RejectionReasonCategory;
       remarks: string;
     }) => {
-      // Call start-review before rejecting a check if not already rejected
-      const currentCheck = dossier?.checks?.[checkType];
-      if (currentCheck?.status !== 'REJECTED') {
-        try {
-          await ensureCheckClaimedForReview(checkId);
-        } catch (claimErr: unknown) {
-          const claimCode = (claimErr as { errorCode?: string })?.errorCode;
-          if (claimCode === 'CHECK_ALREADY_ASSIGNED' || claimCode === 'CHECK_NOT_ASSIGNED_TO_YOU') {
-            throw claimErr;
-          }
-        }
+      const latestDossier =
+        queryClient.getQueryData<typeof dossier>(['verification', 'dossier', workerId]) || dossier;
+      const currentCheck = latestDossier?.checks?.[checkType];
+      if (currentCheck?.status === 'REJECTED') {
+        throw new ValidationError('Only submitted or in-review checks can be rejected.');
+      }
+
+      const requiredInitialClaim = doesCheckRequireStartReview(currentCheck);
+      if (requiredInitialClaim) {
+        await ensureCheckClaimedForReview(checkId, checkType, false);
       }
 
       try {
         const response = await verificationRepository.rejectCheck(checkId, checkType, category, remarks);
         return { checkId, checkType, response };
       } catch (err: unknown) {
-        const code = (err as { errorCode?: string })?.errorCode;
-        const status = (err as { statusCode?: number; status?: number })?.statusCode ?? (err as { status?: number })?.status;
-        const msg = ((err as Error)?.message || '').toLowerCase();
-        const isClaimConflict =
-          status === 409 ||
-          code === 'INVALID_TRANSITION' ||
-          code === 'CHECK_NOT_ASSIGNED_TO_YOU' ||
-          msg.includes('submitted') ||
-          msg.includes('start-review') ||
-          msg.includes('claim');
-
-        if (isClaimConflict) {
-          await ensureCheckClaimedForReview(checkId);
+        if (!requiredInitialClaim && isClaimConflictError(err)) {
+          await ensureCheckClaimedForReview(checkId, checkType, true);
           const response = await verificationRepository.rejectCheck(checkId, checkType, category, remarks);
           return { checkId, checkType, response };
         }

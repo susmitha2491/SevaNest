@@ -48,6 +48,10 @@ import {
   canRequestReVerification,
   formatCheckTypeLabel,
   validateReVerificationReason,
+  doesCheckRequireStartReview,
+  isClaimConflictError,
+  applyCheckResponseToDossier,
+  ensureCheckClaimedForDecision,
 } from '../domain/recheckHelper';
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
 import { ConfirmDialog } from '../../../shared/components/ConfirmDialog/ConfirmDialog';
@@ -976,22 +980,32 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     [dossier?.previousEmployer?.feedback]
   );
 
-  const ensureCheckClaimedForReview = async (checkId: string) => {
-    if (!checkId || typeof checkId !== 'string' || !checkId.trim()) return;
-    try {
-      await verificationRepository.claimCheck(checkId.trim());
-    } catch (err: unknown) {
-      const status = (err as { statusCode?: number; status?: number })?.statusCode ?? (err as { status?: number })?.status;
-      const code = (err as { errorCode?: string })?.errorCode;
-      if (
-        code === 'CHECK_ALREADY_ASSIGNED' ||
-        status === 401 ||
-        status === 403
-      ) {
-        throw err;
-      }
-      // If already claimed by current reviewer or start-review endpoint is unstubbed in unit tests, allow state transition check on next call
+  const ensureCheckClaimedForReview = async (
+    checkId: string,
+    checkType?: VerificationCheckType,
+    forceClaim = false
+  ) => {
+    if (!checkId || typeof checkId !== 'string' || !checkId.trim()) {
+      throw new ValidationError('A valid verification checkId is required before claiming this check.');
     }
+    const cleanId = checkId.trim();
+    const cachedDossier = queryClient.getQueryData<VerificationDossier>(['verification', 'dossier', dossierId]) || dossier;
+    const currentCheck = checkType ? cachedDossier?.checks?.[checkType] : undefined;
+
+    await ensureCheckClaimedForDecision({
+      checkId: cleanId,
+      checkType,
+      currentCheck,
+      forceClaim,
+      claimCheck: (id) => verificationRepository.claimCheck(id),
+      onClaimResponse: (res) => {
+        if (!res) return;
+        queryClient.setQueryData<VerificationDossier | undefined>(
+          ['verification', 'dossier', dossierId],
+          (prev) => applyCheckResponseToDossier(prev || dossier, res, cleanId, checkType)
+        );
+      },
+    });
   };
 
   // Explicit review claim transition (SUBMITTED -> IN_REVIEW) for resubmitted checks
@@ -1005,7 +1019,13 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       }
       return await verificationRepository.claimCheck(checkId.trim());
     },
-    onSuccess: async () => {
+    onSuccess: async (response, checkId) => {
+      if (response && typeof response === 'object') {
+        queryClient.setQueryData<VerificationDossier | undefined>(
+          ['verification', 'dossier', dossierId],
+          (prev) => applyCheckResponseToDossier(prev || dossier, response, checkId)
+        );
+      }
       invalidateRelated();
       await refetchDossier();
       setFeedbackMessage('Check moved into review (IN_REVIEW). You can now inspect and approve or reject.');
@@ -1032,32 +1052,31 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       if (isReadOnly) {
         throw new ValidationError('Mutations are prohibited in Review History. Historical records are strictly read-only.');
       }
-      const currentCheck = checkType ? dossier?.checks?.[checkType] : undefined;
+      const latestDossier = queryClient.getQueryData<VerificationDossier>(['verification', 'dossier', dossierId]) || dossier;
+      const currentCheck = checkType ? latestDossier?.checks?.[checkType] : undefined;
       const currentStatus = currentCheck?.status;
 
       if (
+        currentStatus === 'APPROVED' ||
         currentStatus === 'REJECTED' ||
         currentStatus === 'NOT_SUBMITTED' ||
         currentCheck?.terminal ||
         isTerminalRejectionCode(currentCheck?.rejectionCode || currentCheck?.rejectionCategory)
       ) {
         throw new ValidationError(
-          currentStatus === 'NOT_SUBMITTED'
-            ? 'Check cannot be approved until the worker submits a reviewable document.'
-            : 'Rejected checks cannot be approved directly. A new document submission must enter review first.'
+          currentStatus === 'APPROVED'
+            ? 'This check is already approved.'
+            : currentStatus === 'NOT_SUBMITTED'
+              ? 'Check cannot be approved until the worker submits a reviewable document.'
+              : 'Rejected checks cannot be approved directly. A new document submission must enter review first.'
         );
       }
 
-      // Ensure check is claimed via start-review before attempting decision or details updates
-      if (currentStatus !== 'APPROVED') {
-        try {
-          await ensureCheckClaimedForReview(checkId);
-        } catch (claimErr: unknown) {
-          const claimCode = (claimErr as { errorCode?: string })?.errorCode;
-          if (claimCode === 'CHECK_ALREADY_ASSIGNED') {
-            throw claimErr;
-          }
-        }
+      // Claim check via start-review only when required (SUBMITTED, RECHECK_DUE, or unclaimed IN_REVIEW).
+      // Never swallow claim failures or proceed unless the check is in IN_REVIEW.
+      const requiredInitialClaim = doesCheckRequireStartReview(currentCheck);
+      if (requiredInitialClaim) {
+        await ensureCheckClaimedForReview(checkId, checkType, false);
       }
 
       // 1. Previous employment approval needs at least one CALL note before approve
@@ -1082,18 +1101,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
         try {
           await verificationRepository.updateDocumentDetails(checkId, docDetailsPayload);
         } catch (err: unknown) {
-          const code = (err as { errorCode?: string })?.errorCode;
-          const status = (err as { statusCode?: number; status?: number })?.statusCode ?? (err as { status?: number })?.status;
-          const msg = ((err as Error)?.message || '').toLowerCase();
-          if (
-            code === 'INVALID_TRANSITION' ||
-            status === 409 ||
-            msg.includes('in_review') ||
-            msg.includes('submitted') ||
-            msg.includes('start-review') ||
-            msg.includes('claim')
-          ) {
-            await ensureCheckClaimedForReview(checkId);
+          if (isClaimConflictError(err)) {
+            await ensureCheckClaimedForReview(checkId, checkType, true);
             await verificationRepository.updateDocumentDetails(checkId, docDetailsPayload);
           } else {
             throw err;
@@ -1109,18 +1118,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
         try {
           await verificationRepository.updateDocumentDetails(checkId, docDetailsPayload);
         } catch (err: unknown) {
-          const code = (err as { errorCode?: string })?.errorCode;
-          const status = (err as { statusCode?: number; status?: number })?.statusCode ?? (err as { status?: number })?.status;
-          const msg = ((err as Error)?.message || '').toLowerCase();
-          if (
-            code === 'INVALID_TRANSITION' ||
-            status === 409 ||
-            msg.includes('in_review') ||
-            msg.includes('submitted') ||
-            msg.includes('start-review') ||
-            msg.includes('claim')
-          ) {
-            await ensureCheckClaimedForReview(checkId);
+          if (isClaimConflictError(err)) {
+            await ensureCheckClaimedForReview(checkId, checkType, true);
             await verificationRepository.updateDocumentDetails(checkId, docDetailsPayload);
           } else {
             throw err;
@@ -1144,30 +1143,23 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
           : verificationRepository.approveCheck(checkId, checkType, notes);
 
       try {
-        await callApprove();
+        return await callApprove();
       } catch (err: unknown) {
-        const code = (err as { errorCode?: string })?.errorCode;
-        const status = (err as { statusCode?: number; status?: number })?.statusCode ?? (err as { status?: number })?.status;
-        const errorMsg = (err as Error)?.message || '';
-        const lowerMsg = errorMsg.toLowerCase();
-        const isClaimConflict =
-          status === 409 ||
-          code === 'INVALID_TRANSITION' ||
-          code === 'CHECK_NOT_ASSIGNED_TO_YOU' ||
-          lowerMsg.includes('start-review') ||
-          lowerMsg.includes('claim this check') ||
-          lowerMsg.includes('claim') ||
-          (lowerMsg.includes('submitted') && (lowerMsg.includes('cannot move to approved') || lowerMsg.includes('approved')));
-
-        if (isClaimConflict) {
-          await ensureCheckClaimedForReview(checkId);
-          await callApprove();
-        } else {
-          throw err;
+        // Recover once ONLY when stale IN_REVIEW claim was released or unclaimed on backend
+        if (!requiredInitialClaim && isClaimConflictError(err)) {
+          await ensureCheckClaimedForReview(checkId, checkType, true);
+          return await callApprove();
         }
+        throw err;
       }
     },
-    onSuccess: async () => {
+    onSuccess: async (response, variables) => {
+      if (response && typeof response === 'object') {
+        queryClient.setQueryData<VerificationDossier | undefined>(
+          ['verification', 'dossier', dossierId],
+          (prev) => applyCheckResponseToDossier(prev || dossier, response, variables.checkId, variables.checkType)
+        );
+      }
       setCheckToApprove(null);
       setCheckApproveNotes('');
       setCallNotesInput('');
@@ -1210,7 +1202,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       if (isReadOnly) {
         throw new ValidationError('Mutations are prohibited in Review History. Historical records are strictly read-only.');
       }
-      const currentCheck = checkType && dossier?.checks?.[checkType] ? dossier.checks[checkType] : undefined;
+      const latestDossier = queryClient.getQueryData<VerificationDossier>(['verification', 'dossier', dossierId]) || dossier;
+      const currentCheck = checkType && latestDossier?.checks?.[checkType] ? latestDossier.checks[checkType] : undefined;
       if (
         currentCheck?.status === 'REJECTED' ||
         currentCheck?.status === 'NOT_SUBMITTED' ||
@@ -1219,40 +1212,29 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       ) {
         throw new ValidationError('Only submitted or in-review checks can be rejected.');
       }
-      try {
-        await ensureCheckClaimedForReview(checkId);
-      } catch (claimErr: unknown) {
-        const claimCode = (claimErr as { errorCode?: string })?.errorCode;
-        if (claimCode === 'CHECK_ALREADY_ASSIGNED') {
-          throw claimErr;
-        }
-      }
-      try {
-        await verificationRepository.rejectCheck(checkId, checkType, category, remarks);
-      } catch (err: unknown) {
-        const code = (err as { errorCode?: string })?.errorCode;
-        const status = (err as { statusCode?: number; status?: number })?.statusCode ?? (err as { status?: number })?.status;
-        const errorMsg = (err as Error)?.message || '';
-        const lowerMsg = errorMsg.toLowerCase();
-        const isClaimConflict =
-          status === 409 ||
-          code === 'INVALID_TRANSITION' ||
-          code === 'CHECK_NOT_ASSIGNED_TO_YOU' ||
-          lowerMsg.includes('start-review') ||
-          lowerMsg.includes('claim this check') ||
-          lowerMsg.includes('claim') ||
-          lowerMsg.includes('submitted') ||
-          lowerMsg.includes('cannot move');
 
-        if (isClaimConflict) {
-          await ensureCheckClaimedForReview(checkId);
-          await verificationRepository.rejectCheck(checkId, checkType, category, remarks);
-        } else {
-          throw err;
+      const requiredInitialClaim = doesCheckRequireStartReview(currentCheck);
+      if (requiredInitialClaim) {
+        await ensureCheckClaimedForReview(checkId, checkType, false);
+      }
+
+      try {
+        return await verificationRepository.rejectCheck(checkId, checkType, category, remarks);
+      } catch (err: unknown) {
+        if (!requiredInitialClaim && isClaimConflictError(err)) {
+          await ensureCheckClaimedForReview(checkId, checkType, true);
+          return await verificationRepository.rejectCheck(checkId, checkType, category, remarks);
         }
+        throw err;
       }
     },
-    onSuccess: async () => {
+    onSuccess: async (response, variables) => {
+      if (response && typeof response === 'object') {
+        queryClient.setQueryData<VerificationDossier | undefined>(
+          ['verification', 'dossier', dossierId],
+          (prev) => applyCheckResponseToDossier(prev || dossier, response, variables.checkId, variables.checkType)
+        );
+      }
       setCheckToReject(null);
       setRejectionRemarks('');
       setRejectionError(null);
@@ -5403,10 +5385,17 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                             : ''}
                           {previewRej.reasonText ? ` • Prior reason: ${previewRej.reasonText}` : ''}
                         </>
-                      ) : (
+                      ) : previewRej.isCurrentlyRejected ? (
                         <>
                           <strong>Check Rejected:</strong>{' '}
                           {previewRej.reasonText || 'Rejection reason unavailable'}
+                        </>
+                      ) : (
+                        <>
+                          <strong>Current Updated Document</strong> (<code>{activeDocId || 'N/A'}</code>)
+                          {subDocs.previousDocs.length > 0
+                            ? ` • Supersedes ${subDocs.previousDocs.length} previous submission(s)`
+                            : ''}
                         </>
                       )}
                     </span>

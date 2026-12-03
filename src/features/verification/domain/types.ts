@@ -312,6 +312,7 @@ export interface AdminCheckView {
 
 export interface AdminWorkerVerificationResponse {
   workerId: string;
+  applicationReference?: string | null;
   level: 'VERIFIED' | 'IN_PROGRESS' | 'NOT_STARTED' | string;
   requiredChecks: string[];
   checks: AdminCheckView[];

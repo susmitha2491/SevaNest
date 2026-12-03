@@ -1889,7 +1889,13 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
               checkType: typeKey,
               checkTitle: getDocumentTypeDisplayName(String(item.title || result[typeKey].title || typeKey)),
               checkId,
-              submittedAt: docObj.createdAt ? String(docObj.createdAt) : undefined,
+              submittedAt: docObj.submittedAt
+                ? String(docObj.submittedAt)
+                : docObj.createdAt
+                  ? String(docObj.createdAt)
+                  : docObj.uploadedAt
+                    ? String(docObj.uploadedAt)
+                    : undefined,
             });
           }
         }
@@ -3146,7 +3152,13 @@ export class RealVerificationRepository implements IVerificationRepository {
                   checkType: normalizeCheckType(rawType) || undefined,
                   checkTitle: getDocumentTypeDisplayName(String(rawChk.title || rawType)),
                   checkId: rawChk.checkId ? String(rawChk.checkId) : (rawChk.id ? String(rawChk.id) : undefined),
-                  submittedAt: docObj.createdAt ? String(docObj.createdAt) : undefined,
+                  submittedAt: docObj.submittedAt
+                    ? String(docObj.submittedAt)
+                    : docObj.createdAt
+                      ? String(docObj.createdAt)
+                      : docObj.uploadedAt
+                        ? String(docObj.uploadedAt)
+                        : undefined,
                 });
               }
             }
