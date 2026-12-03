@@ -133,6 +133,26 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
     setCurrentPage(1);
   };
 
+  const hasActiveFilters = Boolean(
+    searchTerm.trim() !== '' ||
+      selectedCategory !== 'ALL' ||
+      selectedStatus !== defaultStatusForMode
+  );
+
+  const handleResetFilters = useCallback(() => {
+    setSearchTerm('');
+    lastSyncedSearchRef.current = '';
+    setSelectedCategory('ALL');
+    setSelectedStatus(defaultStatusForMode);
+    setCurrentPage(1);
+    updateUrlParams({
+      search: null,
+      category: null,
+      status: defaultStatusForMode === 'ALL' ? null : defaultStatusForMode,
+      page: 1,
+    });
+  }, [defaultStatusForMode, updateUrlParams]);
+
   // Selected Dossier state
   const [selectedDossierId, setSelectedDossierId] = useState<string | null>(
     () => searchParams.get('workerId') || searchParams.get('dossierId') || null
@@ -531,29 +551,68 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
           <div
             style={{
               backgroundColor: 'var(--color-surface, #ffffff)',
-              padding: '16px',
+              padding: '12px 16px',
               borderRadius: 'var(--radius-lg, 12px)',
               border: '1px solid var(--color-border, #e2e8f0)',
               boxShadow: 'var(--shadow-sm, 0 1px 2px 0 rgba(0, 0, 0, 0.05))',
               display: 'flex',
-              flexWrap: 'wrap',
-              gap: '12px',
-              alignItems: 'center',
+              flexDirection: 'column',
+              gap: '10px',
               width: '100%',
             }}
           >
-            <SearchInput
-              value={searchTerm}
-              onChange={(val) => setSearchTerm(val)}
-              placeholder="Search by worker name, ID, locality..."
-              ariaLabel="Search verification queue"
-              isLoading={isFetching && debouncedSearchTerm.trim().length > 0}
-              containerStyle={{ flex: '1 1 280px', minWidth: 'min(100%, 240px)' }}
-            />
+            <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <SearchInput
+                value={searchTerm}
+                onChange={(val) => setSearchTerm(val)}
+                placeholder="Search by worker name, ID, locality..."
+                ariaLabel="Search verification queue"
+                isLoading={isFetching && debouncedSearchTerm.trim().length > 0}
+                containerStyle={{ flex: '1 1 260px', minWidth: 'min(100%, 220px)' }}
+              />
 
-            <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
+              {/* Category Dropdown */}
+              <CustomSelect
+                value={selectedCategory}
+                onChange={(cat) => {
+                  setSelectedCategory(cat);
+                  setCurrentPage(1);
+                  updateUrlParams({ category: cat, page: 1 });
+                }}
+                options={[
+                  { value: 'ALL', label: 'All Service Categories' },
+                  { value: 'House Maid', label: 'House Maid' },
+                  { value: 'Driver', label: 'Driver' },
+                  { value: 'Cook', label: 'Cook' },
+                  { value: 'Babysitter', label: 'Babysitter' },
+                  { value: 'Elderly Care Helper', label: 'Elderly Care Helper' },
+                  { value: 'Cleaning Helper', label: 'Cleaning Helper' },
+                ]}
+                ariaLabel="Filter by category"
+                minWidth="195px"
+              />
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '12px',
+                flexWrap: 'wrap',
+                minHeight: '32px',
+              }}
+            >
               {/* Status filter buttons */}
-              <div style={{ display: 'inline-flex', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', overflow: 'hidden' }}>
+              <div
+                style={{
+                  display: 'inline-flex',
+                  flexWrap: 'wrap',
+                  borderRadius: 'var(--radius-md)',
+                  border: '1px solid var(--color-border)',
+                  overflow: 'hidden',
+                }}
+              >
                 {[
                   { key: 'ALL', label: 'All' },
                   { key: 'PENDING_REVIEW', label: 'Pending' },
@@ -564,7 +623,7 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                     : []),
                   { key: 'REJECTED', label: 'Rejected' },
                   { key: 'APPROVED', label: 'Approved' },
-                ].map((st) => (
+                ].map((st, idx, arr) => (
                   <button
                     key={st.key}
                     onClick={() => {
@@ -590,7 +649,8 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                       fontSize: 'var(--font-size-xs)',
                       fontWeight: 600,
                       cursor: 'pointer',
-                      borderRight: '1px solid var(--color-border)',
+                      borderRight: idx < arr.length - 1 ? '1px solid var(--color-border)' : 'none',
+                      whiteSpace: 'nowrap',
                     }}
                   >
                     {st.label}
@@ -598,26 +658,27 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                 ))}
               </div>
 
-              {/* Category Dropdown */}
-              <CustomSelect
-                value={selectedCategory}
-                onChange={(cat) => {
-                  setSelectedCategory(cat);
-                  setCurrentPage(1);
-                  updateUrlParams({ category: cat, page: 1 });
-                }}
-                options={[
-                  { value: 'ALL', label: 'All Service Categories' },
-                  { value: 'House Maid', label: 'House Maid' },
-                  { value: 'Driver', label: 'Driver' },
-                  { value: 'Cook', label: 'Cook' },
-                  { value: 'Babysitter', label: 'Babysitter' },
-                  { value: 'Elderly Care Helper', label: 'Elderly Care Helper' },
-                  { value: 'Cleaning Helper', label: 'Cleaning Helper' },
-                ]}
-                ariaLabel="Filter by category"
-                minWidth="175px"
-              />
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  data-testid="verification-reset-filters"
+                  onClick={handleResetFilters}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1px solid var(--color-border)',
+                    backgroundColor: 'var(--color-bg-subtle)',
+                    color: 'var(--color-text-secondary)',
+                    fontSize: 'var(--font-size-xs)',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    marginLeft: 'auto',
+                  }}
+                >
+                  Reset Filters
+                </button>
+              )}
             </div>
           </div>
 
@@ -758,6 +819,25 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                 <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)' }}>
                   All verification items in this view are completed or no records match your filter criteria.
                 </p>
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    style={{
+                      marginTop: 'var(--space-2)',
+                      padding: '6px 14px',
+                      borderRadius: 'var(--radius-md)',
+                      border: '1px solid var(--color-border)',
+                      backgroundColor: 'var(--color-bg-surface)',
+                      color: 'var(--color-text-primary)',
+                      fontSize: 'var(--font-size-xs)',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Reset Filters
+                  </button>
+                )}
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>

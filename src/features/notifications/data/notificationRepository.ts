@@ -21,7 +21,16 @@ import {
 function deriveCategory(event: string, route?: NotificationRoute | null): NotificationCategory {
   const ev = (event || '').toUpperCase();
   if (route?.type === 'customer' || ev.includes('CUSTOMER')) return 'CUSTOMER';
-  if (route?.type === 'verification' || ev.includes('VERIF') || ev.includes('RECHECK') || ev.includes('DOC')) return 'VERIFICATION';
+  if (
+    route?.type === 'verification' ||
+    ev.includes('VERIF') ||
+    ev.includes('RECHECK') ||
+    ev.includes('DOC') ||
+    ev.includes('CHECK_SUBMIT') ||
+    ev.includes('CORRECTION')
+  ) {
+    return 'VERIFICATION';
+  }
   if (route?.type === 'worker' || ev.includes('WORKER')) return 'WORKER';
   if (
     route?.type === 'booking' ||
@@ -48,6 +57,12 @@ function deriveTitle(event: string, category: NotificationCategory): string {
   if (ev === 'WORKER_REGISTERED') return 'New worker registered';
   if (ev === 'WORKER_APPLICATION_SUBMITTED') return 'Worker application awaiting verification';
   if (ev === 'DOCUMENTS_SUBMITTED') return 'Documents submitted for verification';
+  if (ev === 'DOCUMENTS_RESUBMITTED' || ev === 'DOCUMENT_REUPLOADED') {
+    return 'Updated documents submitted for verification';
+  }
+  if (ev === 'CHECK_SUBMITTED' || ev === 'VERIFICATION_CHECK_SUBMITTED') {
+    return 'Verification check submitted';
+  }
   if (ev === 'RECHECK_DUE') return 'Periodic re-check due';
   if (ev === 'CORRECTIONS_SUBMITTED') return 'Corrections submitted';
   if (ev === 'BOOKING_CONFIRMED') return 'New booking confirmed';
@@ -287,6 +302,19 @@ export async function resolveNotificationNavigation(
 }
 
 /**
+ * Removes duplicate notification records with matching IDs while preserving order.
+ */
+function deduplicateNotificationsById(items: NotificationItem[]): NotificationItem[] {
+  const seenIds = new Set<string>();
+  return items.filter((item) => {
+    if (!item.id) return true;
+    if (seenIds.has(item.id)) return false;
+    seenIds.add(item.id);
+    return true;
+  });
+}
+
+/**
  * Authoritative initial mock notifications using real backend entities.
  */
 function createInitialMockNotifications(): NotificationItem[] {
@@ -471,12 +499,23 @@ export class RealNotificationRepository implements INotificationRepository {
 
         if (!route) {
           const evUpper = event.toUpperCase();
-          const fallbackWorkerId = raw.workerId || metadata?.workerId || raw.applicantId || metadata?.userId || raw.entityId;
+          const fallbackWorkerId =
+            raw.workerId ||
+            metadata?.workerId ||
+            raw.applicantId ||
+            metadata?.applicantId ||
+            metadata?.userId ||
+            raw.userId ||
+            raw.entityId;
           if (
             fallbackWorkerId &&
             (evUpper === 'WORKER_REGISTERED' ||
               evUpper === 'WORKER_APPLICATION_SUBMITTED' ||
               evUpper === 'DOCUMENTS_SUBMITTED' ||
+              evUpper === 'DOCUMENTS_RESUBMITTED' ||
+              evUpper === 'DOCUMENT_REUPLOADED' ||
+              evUpper === 'CHECK_SUBMITTED' ||
+              evUpper === 'VERIFICATION_CHECK_SUBMITTED' ||
               evUpper === 'RECHECK_DUE' ||
               evUpper === 'CORRECTIONS_SUBMITTED')
           ) {
@@ -507,13 +546,7 @@ export class RealNotificationRepository implements INotificationRepository {
       });
 
       // Deduplicate items by ID while preserving newest order
-      const seenIds = new Set<string>();
-      const items = mappedItems.filter((item) => {
-        if (!item.id) return true;
-        if (seenIds.has(item.id)) return false;
-        seenIds.add(item.id);
-        return true;
-      });
+      const items = deduplicateNotificationsById(mappedItems);
 
       // Role & server-issued RBAC permission guarding on client side
       const filtered = hasWildcard || !userRole
@@ -634,13 +667,15 @@ export class MockNotificationRepository implements INotificationRepository {
   }
 
   async getNotifications(filter?: NotificationFilter): Promise<NotificationPageResult> {
-    let list = this.filterByRole(this.notifications);
+    const dedupedVisible = deduplicateNotificationsById(this.filterByRole(this.notifications));
+
+    let list = [...dedupedVisible];
 
     if (filter?.unreadOnly) {
       list = list.filter((n) => !n.readAt);
     }
 
-    const unreadCount = this.filterByRole(this.notifications).filter((n) => !n.readAt).length;
+    const unreadCount = dedupedVisible.filter((n) => !n.readAt).length;
 
     // Sort newest first
     list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -658,7 +693,7 @@ export class MockNotificationRepository implements INotificationRepository {
   }
 
   async getUnreadCount(): Promise<number> {
-    const list = this.filterByRole(this.notifications);
+    const list = deduplicateNotificationsById(this.filterByRole(this.notifications));
     return list.filter((n) => !n.readAt).length;
   }
 

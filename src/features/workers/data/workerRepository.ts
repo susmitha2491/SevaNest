@@ -98,10 +98,10 @@ async function enrichWorkersWithCanonicalStatus(workers: Worker[]): Promise<Work
   });
 }
 
-function filterWorkersByVerificationStatus(
-  workers: Worker[],
+export function filterWorkersByVerificationStatus<T extends Worker>(
+  workers: T[],
   vStatus: NonNullable<WorkerFilterCriteria['verificationStatus']>
-): Worker[] {
+): T[] {
   if (vStatus === 'ALL') return workers;
   if (vStatus === 'VERIFIED') {
     return workers.filter((w) =>
@@ -125,7 +125,8 @@ function filterWorkersByVerificationStatus(
         !w.isFullyVerified &&
         w.verificationLevel !== 'IN_PROGRESS' &&
         w.applicationStatus !== 'UNDER_REVIEW' &&
-        w.applicationStatus !== 'ACTION_REQUIRED'
+        w.applicationStatus !== 'ACTION_REQUIRED' &&
+        w.applicationStatus !== 'REJECTED'
     );
   }
   if (vStatus === 'IN_REVIEW') {
@@ -136,19 +137,29 @@ function filterWorkersByVerificationStatus(
           w.verificationLevel === 'IN_PROGRESS' ||
           w.applicationStatus === 'UNDER_REVIEW' ||
           w.applicationStatus === 'ACTION_REQUIRED') &&
-        !w.isFullyVerified
+        !w.isFullyVerified &&
+        w.verificationStatus !== 'RECHECK_DUE' &&
+        w.verificationStatus !== 'REJECTED' &&
+        w.applicationStatus !== 'REJECTED'
     );
   }
   if (vStatus === 'REJECTED') {
     return workers.filter((w) =>
       w.canonicalStatus
         ? w.canonicalStatus === 'REJECTED' || w.canonicalStatus === 'ACTION_REQUIRED'
-        : w.verificationStatus === 'REJECTED' || w.applicationStatus === 'REJECTED'
+        : w.verificationStatus === 'REJECTED' ||
+          w.applicationStatus === 'REJECTED' ||
+          w.applicationStatus === 'ACTION_REQUIRED' ||
+          w.status === 'REJECTED'
     );
   }
   if (vStatus === 'RECHECK_DUE') {
     return workers.filter((w) =>
-      w.canonicalStatus ? w.canonicalStatus === 'RECHECK_DUE' : w.verificationStatus === 'RECHECK_DUE'
+      w.canonicalStatus
+        ? w.canonicalStatus === 'RECHECK_DUE'
+        : w.verificationStatus === 'RECHECK_DUE' ||
+          w.verificationLevel === 'RECHECK_DUE' ||
+          w.applicationStatus === 'RECHECK_DUE'
     );
   }
   return workers;
@@ -913,7 +924,7 @@ export function mapBackendWorkerToWorker(item: Record<string, unknown>): Worker 
     rawAppStatus === 'ACTION_REQUIRED' ||
     String(item.status || '').toUpperCase() === 'UNDER_REVIEW' ||
     rawOnboardingStatus === 'IN_REVIEW' ||
-    levelUpper === 'IN_PROGRESS' ||
+    (levelUpper === 'IN_PROGRESS' && !isSubmittedApp && !isDraftApp) ||
     rawVerificationStatus === 'IN_REVIEW' ||
     rawVerificationStatus === 'UNDER_REVIEW' ||
     rawVerificationStatus === 'PENDING_REVIEW';
@@ -3037,28 +3048,8 @@ export class MockWorkerRepository implements IWorkerRepository {
     if (filter?.verificationStatus && filter.verificationStatus !== 'ALL') {
       if (filter.verificationStatus === 'VERIFIED') {
         result = result.filter((w) => w.isFullyVerified || w.verificationStatus === 'VERIFIED');
-      } else if (filter.verificationStatus === 'PENDING') {
-        result = result.filter(
-          (w) =>
-            w.verificationStatus === 'PENDING' &&
-            !w.isFullyVerified &&
-            w.verificationLevel !== 'IN_PROGRESS' &&
-            w.applicationStatus !== 'UNDER_REVIEW' &&
-            w.applicationStatus !== 'ACTION_REQUIRED'
-        );
-      } else if (filter.verificationStatus === 'IN_REVIEW') {
-        result = result.filter(
-          (w) =>
-            (w.verificationStatus === 'IN_REVIEW' ||
-              w.verificationLevel === 'IN_PROGRESS' ||
-              w.applicationStatus === 'UNDER_REVIEW' ||
-              w.applicationStatus === 'ACTION_REQUIRED') &&
-            !w.isFullyVerified
-        );
-      } else if (filter.verificationStatus === 'REJECTED') {
-        result = result.filter((w) => w.verificationStatus === 'REJECTED' || w.status === 'REJECTED');
-      } else if (filter.verificationStatus === 'RECHECK_DUE') {
-        result = result.filter((w) => w.verificationStatus === 'RECHECK_DUE');
+      } else {
+        result = filterWorkersByVerificationStatus(result, filter.verificationStatus);
       }
     } else if (filter?.verified !== undefined) {
       result = result.filter((w) => w.isFullyVerified === filter.verified);

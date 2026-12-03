@@ -279,9 +279,9 @@ describe('SevaNest Complete Verification Executive Module Data Integrity & Recon
       expect(pendingQueue.items[0].workerId).toBe('w-01');
 
       const rejectedQueue = await verifRepo.getVerificationQueue({ status: 'REJECTED', pageSize: 50 });
-      // Terminal rejection only
-      expect(rejectedQueue.totalCount).toBe(1);
-      expect(rejectedQueue.items[0].workerId).toBe('w-06');
+      // Reconciles with Dashboard Corrections Required / Rejected (ACTION_REQUIRED + terminal REJECTED)
+      expect(rejectedQueue.totalCount).toBe(2);
+      expect(rejectedQueue.items.map((i) => i.workerId).sort()).toEqual(['w-05', 'w-06']);
 
       const approvedQueue = await verifRepo.getVerificationQueue({ status: 'APPROVED', pageSize: 50 });
       expect(approvedQueue.totalCount).toBe(1);
@@ -291,6 +291,7 @@ describe('SevaNest Complete Verification Executive Module Data Integrity & Recon
       expect(dash.overview?.inReview).toBe(inReviewQueue.totalCount);
       expect(dash.overview?.inReview).toBe(inReviewQueue.items.length);
       expect(dash.overview?.pendingApplications).toBe(pendingQueue.totalCount);
+      expect(dash.overview?.correctionsRequired).toBe(rejectedQueue.totalCount);
       expect(dash.overview?.recheckDue).toBe(0);
     });
   });

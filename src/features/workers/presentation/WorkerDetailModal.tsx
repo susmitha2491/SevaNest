@@ -404,6 +404,8 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
     queryKey: ['verification', 'dossier', workerId],
     queryFn: () => verificationRepository.getDossierById(workerId),
     enabled: !!workerId && canFetchDossier,
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
 
   // Query signed document link for inspectingDoc
@@ -496,8 +498,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
 
       // 1. Transition check to IN_REVIEW via claim ONLY when unclaimed/SUBMITTED/RECHECK_DUE.
       // Never swallow claim failures or call start-review repeatedly on claimed IN_REVIEW checks.
-      const requiredInitialClaim = doesCheckRequireStartReview(currentCheck);
-      if (requiredInitialClaim) {
+      if (doesCheckRequireStartReview(currentCheck)) {
         await ensureCheckClaimedForReview(checkId, checkType, false);
       }
 
@@ -530,7 +531,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
         const response = await callApprove();
         return { checkId, checkType, response };
       } catch (err: unknown) {
-        if (!requiredInitialClaim && isClaimConflictError(err)) {
+        if (isClaimConflictError(err)) {
           await ensureCheckClaimedForReview(checkId, checkType, true);
           const response = await callApprove();
           return { checkId, checkType, response };
@@ -753,8 +754,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
         throw new ValidationError('Only submitted or in-review checks can be rejected.');
       }
 
-      const requiredInitialClaim = doesCheckRequireStartReview(currentCheck);
-      if (requiredInitialClaim) {
+      if (doesCheckRequireStartReview(currentCheck)) {
         await ensureCheckClaimedForReview(checkId, checkType, false);
       }
 
@@ -762,7 +762,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
         const response = await verificationRepository.rejectCheck(checkId, checkType, category, remarks);
         return { checkId, checkType, response };
       } catch (err: unknown) {
-        if (!requiredInitialClaim && isClaimConflictError(err)) {
+        if (isClaimConflictError(err)) {
           await ensureCheckClaimedForReview(checkId, checkType, true);
           const response = await verificationRepository.rejectCheck(checkId, checkType, category, remarks);
           return { checkId, checkType, response };
@@ -915,6 +915,19 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       const backendStatus = updatedCheck?.status || 'IN_REVIEW';
       const backendAppStatus = result?.level;
       const statusSummary = backendAppStatus ? `${backendStatus} (Application: ${backendAppStatus})` : backendStatus;
+
+      if (result && typeof result === 'object' && 'checks' in result) {
+        queryClient.setQueryData(
+          ['verification', 'dossier', workerId],
+          (old: Parameters<typeof applyCheckResponseToDossier>[0]) =>
+            applyCheckResponseToDossier(
+              old,
+              result as AdminWorkerVerificationResponse,
+              variables.checkId,
+              variables.checkTypes[0]
+            )
+        );
+      }
 
       invalidateAll();
       closeDocDialog();

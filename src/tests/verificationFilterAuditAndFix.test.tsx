@@ -117,31 +117,42 @@ describe('Verification Page — Real Backend Filter Audit and Fix Test Suite', (
         data: { data: [], meta: { total: 0 } },
       } as never);
 
-      // Pending queries SUBMITTED
+      // Pending queries SUBMITTED + all check buckets for canonical worker-level status derivation
       await repo.getVerificationQueue({ status: 'PENDING_REVIEW' });
       expect(getSpy).toHaveBeenCalledWith('/admin/verification/queue', expect.objectContaining({
         params: expect.objectContaining({ status: 'SUBMITTED' }),
       }));
-
-      // In Review queries IN_REVIEW
-      await repo.getVerificationQueue({ status: 'IN_REVIEW' });
-      expect(getSpy).toHaveBeenCalledWith('/admin/verification/queue', expect.objectContaining({
-        params: expect.objectContaining({ status: 'IN_REVIEW' }),
+      expect(getSpy).not.toHaveBeenCalledWith('/admin/verification/queue', expect.objectContaining({
+        params: expect.objectContaining({ status: 'PENDING_REVIEW' }),
       }));
 
-      // Re-Check Due queries IN_REVIEW (avoiding 400 on backend)
+      // In Review aggregates all check buckets (including omitted status for SUBMITTED & IN_REVIEW active checks)
+      getSpy.mockClear();
+      await repo.getVerificationQueue({ status: 'IN_REVIEW' });
+      const inReviewStatuses = getSpy.mock.calls
+        .filter(([url]) => url === '/admin/verification/queue')
+        .map(([, config]) => (config as { params?: { status?: string } })?.params?.status);
+      expect(inReviewStatuses).toEqual(expect.arrayContaining([undefined, 'APPROVED', 'REJECTED', 'NOT_SUBMITTED']));
+
+      // Re-Check Due queries IN_REVIEW (avoiding 400 on backend when status=RECHECK_DUE is sent)
+      getSpy.mockClear();
       await repo.getVerificationQueue({ status: 'RECHECK_DUE' });
       expect(getSpy).toHaveBeenCalledWith('/admin/verification/queue', expect.objectContaining({
         params: expect.objectContaining({ status: 'IN_REVIEW' }),
       }));
+      expect(getSpy).not.toHaveBeenCalledWith('/admin/verification/queue', expect.objectContaining({
+        params: expect.objectContaining({ status: 'RECHECK_DUE' }),
+      }));
 
-      // Corrections / Rejected queries REJECTED
+      // Corrections / Rejected queries multi-bucket including REJECTED
+      getSpy.mockClear();
       await repo.getVerificationQueue({ status: 'REJECTED' });
       expect(getSpy).toHaveBeenCalledWith('/admin/verification/queue', expect.objectContaining({
         params: expect.objectContaining({ status: 'REJECTED' }),
       }));
 
       // Approved queries APPROVED
+      getSpy.mockClear();
       await repo.getVerificationQueue({ status: 'APPROVED' });
       expect(getSpy).toHaveBeenCalledWith('/admin/verification/queue', expect.objectContaining({
         params: expect.objectContaining({ status: 'APPROVED' }),
@@ -386,8 +397,9 @@ describe('Verification Page — Real Backend Filter Audit and Fix Test Suite', (
       renderWithProviders(<VerificationQueuePage />);
 
       expect(await screen.findByText('Incomplete Worker')).toBeInTheDocument();
-      // Locality and experience should show "— • —"
-      expect(screen.getByText(/— • —/)).toBeInTheDocument();
+      // Locality shows "—" and missing experience renders "Experience: Not provided" via formatExperienceBadge
+      expect(screen.getByText(/— • Experience: Not provided/i)).toBeInTheDocument();
+      expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(2);
     });
   });
 

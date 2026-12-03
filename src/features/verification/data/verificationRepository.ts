@@ -14,7 +14,11 @@ import {
   isTerminalRejectionCode,
 } from '../domain/types';
 import { deriveCanonicalApplicationStatus, deriveWorkerDisplayState, dedupeChecksById } from '../domain/statusDerivation';
-import { fetchStatusQueueChecks, clearVerificationQueueCache } from './verificationQueueClient';
+import {
+  fetchStatusQueueChecks,
+  clearVerificationQueueCache,
+  enrichInReviewChecksWithDossierHistory,
+} from './verificationQueueClient';
 import { httpClient } from '../../../core/api/httpClient';
 import { findRecordInPaginatedList } from '../../../core/api/entityResolution';
 import { env } from '../../../core/config/env';
@@ -688,7 +692,7 @@ export class MockVerificationRepository implements IVerificationRepository {
     let result = [...this.dossiers];
 
     if (filter?.status && filter.status !== 'ALL') {
-      if ((filter.status as string) === 'CORRECTIONS') {
+      if (filter.status === 'REJECTED' || (filter.status as string) === 'CORRECTIONS') {
         result = result.filter((item) => item.status === 'ACTION_REQUIRED' || item.status === 'REJECTED');
       } else {
         const targetStatus = ((filter.status as string) === 'SUBMITTED' || filter.status === 'PENDING_REVIEW') ? 'PENDING_REVIEW' : filter.status;
@@ -2288,6 +2292,27 @@ export class RealVerificationRepository implements IVerificationRepository {
         rawItems = await fetchStatusQueueChecks(targetStatus, baseParams);
       }
 
+      if (filter?.assignedTo === 'me') {
+        const currentUserId = useAuthStore.getState().user?.id;
+        if (currentUserId) {
+          rawItems = rawItems.filter((item) => {
+            const reviewer = (item.reviewer || item.assignedTo || item.assignedReviewer) as Record<string, unknown> | undefined;
+            const rawReviewerId = item.reviewerUserId || item.reviewerId || reviewer?.id || reviewer?.userId;
+            return !rawReviewerId || String(rawReviewerId) === currentUserId;
+          });
+        }
+      }
+
+      if (
+        !filter?.status ||
+        filter.status === 'ALL' ||
+        filter.status === 'IN_REVIEW' ||
+        filter.status === 'RECHECK_DUE' ||
+        filter.status === 'PENDING_REVIEW'
+      ) {
+        await enrichInReviewChecksWithDossierHistory(rawItems);
+      }
+
       // Optional worker category / phone enrichment from worker directory
       const workerEnrichment = await getWorkerEnrichmentMap().catch(() => new Map<string, WorkerEnrichmentInfo>());
 
@@ -2515,11 +2540,14 @@ export class RealVerificationRepository implements IVerificationRepository {
       }
 
       // Include workers marked REJECTED at application/worker level who may have zero queue check rows
+      // Never inject unassigned/other-reviewer directory entries into My Reviews (assignedTo=me / reviewerId).
       const includeDirectoryRejected =
-        !filter?.status ||
-        filter.status === 'ALL' ||
-        filter.status === 'REJECTED' ||
-        (filter.status as string) === 'CORRECTIONS';
+        filter?.assignedTo !== 'me' &&
+        !filter?.reviewerId &&
+        (!filter?.status ||
+          filter.status === 'ALL' ||
+          filter.status === 'REJECTED' ||
+          (filter.status as string) === 'CORRECTIONS');
 
       if (includeDirectoryRejected) {
         workerEnrichment.forEach((info, wId) => {
@@ -2660,11 +2688,13 @@ export class RealVerificationRepository implements IVerificationRepository {
 
       let filtered = deduped;
 
-      // Authoritative status filter (removes approved/verified workers from pending queue)
+      // Authoritative status filter (matches Dashboard Corrections/Rejected bucket & Workers Management Rejected filter)
       if (filter?.status === 'PENDING_REVIEW' || (filter?.status as string) === 'SUBMITTED') {
         filtered = filtered.filter((item) => item.status === 'PENDING_REVIEW');
-      } else if ((filter?.status as string) === 'CORRECTIONS') {
-        filtered = filtered.filter((item) => item.status === 'ACTION_REQUIRED' || item.status === 'REJECTED');
+      } else if (filter?.status === 'REJECTED' || (filter?.status as string) === 'CORRECTIONS') {
+        filtered = filtered.filter((item) => item.status === 'REJECTED' || item.status === 'ACTION_REQUIRED');
+      } else if ((filter?.status as string) === 'ACTION_REQUIRED') {
+        filtered = filtered.filter((item) => item.status === 'ACTION_REQUIRED');
       } else if (filter?.status && filter.status !== 'ALL') {
         filtered = filtered.filter((item) => item.status === filter.status);
       }
@@ -3174,18 +3204,21 @@ export class RealVerificationRepository implements IVerificationRepository {
 
       const preCheckOtpVerified = Boolean(raw.preCheckOtpVerified ?? true);
       const approvedOpsCount = checksToValidate.filter((k) => isCheckTypeApproved(k)).length;
+      const isRejectedApplication =
+        rawAppStatus === 'REJECTED' ||
+        upperStatus === 'REJECTED' ||
+        upperLevel === 'REJECTED' ||
+        hasTerminalRejection;
       const effectiveLevel =
-        hasFinalSignOff && allRequiredChecksApproved && level
+        ((!rawChecksGiven && !isWorkerOnboardingDraft && !isRejectedApplication && backendClaimsApproved) ||
+          (hasFinalSignOff && allRequiredChecksApproved)) &&
+        level
           ? level
           : deriveEffectiveKycLevel({
               backendLevel: level,
               allMandatoryPassed: preCheckOtpVerified && allRequiredChecksApproved,
               hasRejectedCheck: hasTerminalRejection || hasNonTerminalRejection,
-              isApplicationRejected:
-                rawAppStatus === 'REJECTED' ||
-                upperStatus === 'REJECTED' ||
-                upperLevel === 'REJECTED' ||
-                hasTerminalRejection,
+              isApplicationRejected: isRejectedApplication,
               approvedChecksCount: approvedOpsCount + (preCheckOtpVerified ? 1 : 0),
               hasInReviewOrSubmitted: hasInReview || hasSubmitted || hasRecheck,
             });

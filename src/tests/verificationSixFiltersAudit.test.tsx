@@ -296,7 +296,7 @@ describe('SevaNest Verification Dashboard Filter Audit and Correction Suite', ()
       expect(res.items[0].status).toBe('RECHECK_DUE');
     });
 
-    it('5. Rejected displays only genuinely terminal rejected applications and excludes non-terminal corrections', async () => {
+    it('5. Rejected displays rejected and action-required applications matching Dashboard and Workers Management while preserving row-level status', async () => {
       const repo = new RealVerificationRepository();
 
       vi.spyOn(httpClient, 'get').mockResolvedValue({
@@ -328,10 +328,10 @@ describe('SevaNest Verification Dashboard Filter Audit and Correction Suite', ()
       } as never);
 
       const res = await repo.getVerificationQueue({ status: 'REJECTED' });
-      // Only genuinely rejected application should be returned
-      expect(res.items).toHaveLength(1);
-      expect(res.items[0].workerName).toBe('Permanently Disqualified Worker');
-      expect(res.items[0].status).toBe('REJECTED');
+      expect(res.items).toHaveLength(2);
+      const byWorker = new Map(res.items.map((item) => [item.workerName, item.status]));
+      expect(byWorker.get('Needs Document Re-upload')).toBe('ACTION_REQUIRED');
+      expect(byWorker.get('Permanently Disqualified Worker')).toBe('REJECTED');
     });
 
     it('6. Approved displays only applications with full sign-off / activation', async () => {

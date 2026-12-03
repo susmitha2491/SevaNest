@@ -4,6 +4,7 @@ import {
   AdminWorkerVerificationResponse,
   VerificationCheck,
   VerificationCheckType,
+  VerificationDocumentMetadata,
   VerificationDossier,
 } from './types';
 import { getDocumentTypeDisplayName } from './documentUtils';
@@ -23,6 +24,112 @@ export function getLatestReVerificationEvent(check?: VerificationCheck | null) {
     }
     return 0;
   })[0];
+}
+
+function toTimestampMs(value?: string | null): number | null {
+  if (!value) return null;
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function isNonActiveDocumentStatus(status?: string | null): boolean {
+  const s = (status || '').toUpperCase();
+  return (
+    s === 'SUPERSEDED' ||
+    s === 'REPLACED' ||
+    s === 'ARCHIVED' ||
+    s === 'HISTORICAL' ||
+    s === 'PREVIOUS' ||
+    s === 'INACTIVE' ||
+    s === 'DELETED' ||
+    s === 'REMOVED'
+  );
+}
+
+function getLatestReviewableDocTimestampMs(
+  check?: Pick<VerificationCheck, 'documentMetadata' | 'documents'> | null,
+  extraDocs?: Array<VerificationDocumentMetadata | null | undefined>
+): number | null {
+  if (!check && (!extraDocs || extraDocs.length === 0)) return null;
+  const candidates = [
+    ...(Array.isArray(check?.documents) ? check.documents : []),
+    ...(check?.documentMetadata ? [check.documentMetadata] : []),
+    ...(extraDocs || []),
+  ];
+  let latest: number | null = null;
+  for (const doc of candidates) {
+    if (!doc || doc.reviewable === false || isNonActiveDocumentStatus(doc.status)) {
+      continue;
+    }
+    const ts = toTimestampMs(doc.submittedAt) ?? toTimestampMs(doc.createdAt);
+    if (ts !== null && (latest === null || ts > latest)) {
+      latest = ts;
+    }
+  }
+  return latest;
+}
+
+function isHistoryEventAfter(
+  ev: NonNullable<VerificationCheck['history']>[number],
+  evIndex: number,
+  refEvent: NonNullable<VerificationCheck['history']>[number],
+  refIndex: number
+): boolean {
+  const evMs = toTimestampMs(ev.createdAt);
+  const refMs = toTimestampMs(refEvent.createdAt);
+  if (evMs !== null && refMs !== null && evMs !== refMs) {
+    return evMs > refMs;
+  }
+  return refIndex >= 0 && evIndex > refIndex;
+}
+
+export function hasPostRecheckSubmission(
+  check?: VerificationCheck | null,
+  extraDocs?: Array<VerificationDocumentMetadata | null | undefined>
+): boolean {
+  const recheckEvent = getLatestReVerificationEvent(check);
+  if (!recheckEvent) return false;
+  const recheckMs = toTimestampMs(recheckEvent.createdAt);
+  const latestDocMs = getLatestReviewableDocTimestampMs(check, extraDocs);
+  if (recheckMs !== null && latestDocMs !== null && latestDocMs > recheckMs) {
+    return true;
+  }
+  const history = check?.history || [];
+  const recheckIdx = history.lastIndexOf(recheckEvent);
+  return history.some((ev, idx) => {
+    if (!isHistoryEventAfter(ev, idx, recheckEvent, recheckIdx)) {
+      return false;
+    }
+    if (ev.toStatus === 'SUBMITTED') return true;
+    const action = (ev.action || '').toUpperCase();
+    return action.includes('UPLOAD') || action.includes('RESUBMIT') || action.includes('SUBMIT');
+  });
+}
+
+function getLatestPostRecheckResetTimestampMs(
+  check?: Pick<VerificationCheck, 'history' | 'documents' | 'documentMetadata'> | null
+): number | null {
+  let latest: number | null = null;
+  const recheckEvent = getLatestReVerificationEvent(check as VerificationCheck | undefined);
+  const recheckMs = toTimestampMs(recheckEvent?.createdAt);
+  if (recheckMs !== null) {
+    latest = recheckMs;
+  }
+  if (Array.isArray(check?.history)) {
+    for (const ev of check.history) {
+      if (ev.toStatus === 'SUBMITTED' || ev.toStatus === 'RECHECK_DUE') {
+        const ms = toTimestampMs(ev.createdAt);
+        if (ms !== null && (latest === null || ms > latest)) {
+          latest = ms;
+        }
+      }
+    }
+  }
+  const docMs = getLatestReviewableDocTimestampMs(check);
+  if (docMs !== null && recheckMs !== null && docMs > recheckMs && (latest === null || docMs > latest)) {
+    latest = docMs;
+  }
+  return latest;
 }
 
 /**
@@ -45,32 +152,83 @@ export function hasPriorReVerification(check?: VerificationCheck | null): boolea
 }
 
 /**
- * Determines from backend check status and event history whether re-verification is already pending.
+ * Determines from backend check status, document timestamps, active claim, and event history
+ * whether re-verification is still awaiting worker upload / executive claim.
  */
 export function hasPendingReVerification(check?: VerificationCheck | null): boolean {
   if (!check) return false;
+  if (check.status !== 'RECHECK_DUE' && check.status !== 'IN_REVIEW') {
+    return false;
+  }
+
+  if (hasPostRecheckSubmission(check)) {
+    return false;
+  }
+
   if (check.status === 'RECHECK_DUE') return true;
-  if (check.status === 'IN_REVIEW' && Boolean(getLatestReVerificationEvent(check))) {
+
+  const recheckEvent = getLatestReVerificationEvent(check);
+  if (recheckEvent) {
+    const recheckMs = toTimestampMs(recheckEvent.createdAt);
+    const history = check.history || [];
+    const recheckIdx = history.lastIndexOf(recheckEvent);
+    const hasPostRecheckClaimOrDecision = history.some((ev, idx) => {
+      if (!isHistoryEventAfter(ev, idx, recheckEvent, recheckIdx)) {
+        return false;
+      }
+      if (
+        ev.toStatus === 'APPROVED' ||
+        ev.toStatus === 'REJECTED' ||
+        (ev.fromStatus === 'IN_REVIEW' && ev.toStatus === 'IN_REVIEW')
+      ) {
+        return true;
+      }
+      const action = (ev.action || '').toUpperCase();
+      return action.includes('START') || action.includes('CLAIM');
+    });
+    if (hasPostRecheckClaimOrDecision) {
+      return false;
+    }
+
+    const claimMs = toTimestampMs(check.claimedAt);
+    const hasPostRecheckActiveClaim =
+      Boolean(check.claimedAt) &&
+      (recheckMs === null || (claimMs !== null && claimMs >= recheckMs));
+    if (hasPostRecheckActiveClaim) {
+      return false;
+    }
+
     return true;
   }
+
   return false;
 }
 
 /**
  * Returns true when the check must be claimed via POST /admin/verification/checks/{checkId}/start-review
  * before updateDocumentDetails / approve / reject can execute.
- * Does NOT return true when the check is already IN_REVIEW and actively claimed.
+ * Does NOT return true when the check is already IN_REVIEW with an active non-stale claim.
  */
 export function doesCheckRequireStartReview(
-  check?: Pick<VerificationCheck, 'status' | 'claimedAt' | 'reviewerUserId'> | null
+  check?: Pick<
+    VerificationCheck,
+    'status' | 'claimedAt' | 'reviewerUserId' | 'history' | 'documents' | 'documentMetadata'
+  > | null
 ): boolean {
   const status = check?.status;
   if (!status || status === 'PENDING' || status === 'SUBMITTED' || status === 'RECHECK_DUE') {
     return true;
   }
   if (status === 'IN_REVIEW') {
-    const isActivelyClaimed = Boolean(check?.claimedAt || check?.reviewerUserId);
-    return !isActivelyClaimed;
+    if (!check?.claimedAt) {
+      return true;
+    }
+    const claimMs = toTimestampMs(check.claimedAt);
+    const resetMs = getLatestPostRecheckResetTimestampMs(check);
+    if (claimMs !== null && resetMs !== null && claimMs < resetMs) {
+      return true;
+    }
+    return false;
   }
   return false;
 }
@@ -162,15 +320,39 @@ export function applyCheckResponseToDossier(
     if (!existing) return;
 
     const mappedStatus = mapReturnedCheckStatus(bc.status);
+    const nextHistory =
+      Array.isArray(bc.history) && bc.history.length > 0
+        ? (bc.history as unknown as VerificationCheck['history'])
+        : existing.history;
+    const isUnclaimedReset = mappedStatus === 'SUBMITTED' || mappedStatus === 'RECHECK_DUE';
+    const lastHistoryEv =
+      Array.isArray(nextHistory) && nextHistory.length > 0 ? nextHistory[nextHistory.length - 1] : undefined;
+    const justRecheckedUnclaimed =
+      mappedStatus === 'IN_REVIEW' &&
+      bc.claimedAt === undefined &&
+      lastHistoryEv?.fromStatus === 'APPROVED' &&
+      lastHistoryEv?.toStatus === 'IN_REVIEW';
+
     const patched: VerificationCheck = {
       ...existing,
       status: mappedStatus,
       ...(bc.checkId ? { id: bc.checkId, checkId: bc.checkId } : {}),
-      reviewerUserId: bc.reviewerUserId !== undefined ? (bc.reviewerUserId || undefined) : existing.reviewerUserId,
-      claimedAt: bc.claimedAt !== undefined ? (bc.claimedAt || undefined) : existing.claimedAt,
+      reviewerUserId:
+        isUnclaimedReset || justRecheckedUnclaimed
+          ? (bc.reviewerUserId ? String(bc.reviewerUserId) : undefined)
+          : bc.reviewerUserId !== undefined
+          ? (bc.reviewerUserId || undefined)
+          : existing.reviewerUserId,
+      claimedAt:
+        isUnclaimedReset || justRecheckedUnclaimed
+          ? (bc.claimedAt ? String(bc.claimedAt) : undefined)
+          : bc.claimedAt !== undefined
+          ? (bc.claimedAt || undefined)
+          : existing.claimedAt,
       verifiedAt: bc.reviewedAt ? String(bc.reviewedAt) : existing.verifiedAt,
       decidedAt: bc.reviewedAt ? String(bc.reviewedAt) : existing.decidedAt,
       recheckDueDate: bc.recheckAt !== undefined ? (bc.recheckAt || undefined) : existing.recheckDueDate,
+      ...(bc.remarks !== undefined ? { rejectionRemarks: bc.remarks || undefined } : {}),
       ...(Array.isArray(bc.history) && bc.history.length > 0
         ? { history: bc.history as unknown as VerificationCheck['history'] }
         : {}),
@@ -188,8 +370,23 @@ export function applyCheckResponseToDossier(
     ? (String(response.applicationStatus) as VerificationDossier['applicationStatus'])
     : dossier.applicationStatus;
 
+  const checkValues = Object.values(updatedChecks).filter(Boolean) as VerificationCheck[];
+  let nextStatus: VerificationDossier['status'] = dossier.status;
+  if (checkValues.some((c) => c.status === 'IN_REVIEW')) {
+    nextStatus = 'IN_REVIEW';
+  } else if (checkValues.some((c) => c.status === 'RECHECK_DUE')) {
+    nextStatus = 'RECHECK_DUE';
+  } else if (checkValues.some((c) => c.status === 'REJECTED')) {
+    nextStatus = 'ACTION_REQUIRED';
+  } else if (checkValues.some((c) => c.status === 'SUBMITTED' || c.status === 'PENDING')) {
+    nextStatus = 'PENDING_REVIEW';
+  } else if (String(nextAppStatus).toUpperCase() === 'APPROVED') {
+    nextStatus = 'APPROVED';
+  }
+
   return {
     ...dossier,
+    status: nextStatus,
     level: nextLevel,
     applicationStatus: nextAppStatus,
     checks: updatedChecks,

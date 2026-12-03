@@ -1,4 +1,5 @@
-import { isTerminalRejectionCode } from './types';
+import { isTerminalRejectionCode, VerificationCheck } from './types';
+import { hasPendingReVerification, hasPostRecheckSubmission } from './recheckHelper';
 
 export type CanonicalVerificationStatus =
   | 'PENDING_REVIEW'
@@ -100,15 +101,22 @@ function isIncompleteRequiredCheck(c: Record<string, unknown>): boolean {
 
 export function isRecheckCheck(c: Record<string, unknown>): boolean {
   const s = String(c.status || '').toUpperCase();
-  if (s === 'RECHECK_DUE') return true;
+  if (
+    s === 'APPROVED' ||
+    s === 'REJECTED' ||
+    s === 'NOT_APPLICABLE' ||
+    s === 'ACTION_REQUIRED' ||
+    s === 'CORRECTIONS_REQUIRED'
+  ) {
+    return false;
+  }
+  if (s === 'RECHECK_DUE') {
+    return !hasPostRecheckSubmission(c as unknown as VerificationCheck);
+  }
   if (c.isRecheck === true || c.recheck === true || c.pendingRecheck === true) return true;
   if (String(c.checkType || c.type || '').toUpperCase().includes('RECHECK')) return true;
-  // Historical recheck transition only keeps check in recheck state while not re-approved
-  if (s !== 'APPROVED' && Array.isArray(c.history)) {
-    const hasRecheckHistory = (c.history as Array<Record<string, unknown>>).some(
-      (ev) => ev && ev.fromStatus === 'APPROVED' && ev.toStatus === 'IN_REVIEW'
-    );
-    if (hasRecheckHistory) return true;
+  if (Array.isArray(c.history)) {
+    return hasPendingReVerification(c as unknown as VerificationCheck);
   }
   return false;
 }
@@ -169,17 +177,7 @@ export function deriveCanonicalApplicationStatus(ctx: ApplicationStatusContext):
     return 'REJECTED';
   }
 
-  // 2. Re-Check Due (takes precedence over stale sign-off/VERIFIED/ACTIVE markers)
-  const hasRecheck =
-    allChecks.some(isRecheckCheck) ||
-    upperLevel === 'RECHECK_DUE' ||
-    derivedAppStatus === 'RECHECK_DUE';
-
-  if (hasRecheck) {
-    return 'RECHECK_DUE';
-  }
-
-  // 3. Non-Terminal Rejection / Corrections Required (takes precedence over stale sign-off)
+  // 2. Non-Terminal Rejection / Corrections Required (takes precedence over stale sign-off and pending rechecks)
   const hasNonTerminalRejection =
     allChecks.some(isNonTerminalActionCheck) ||
     derivedAppStatus === 'ACTION_REQUIRED' ||
@@ -187,6 +185,16 @@ export function deriveCanonicalApplicationStatus(ctx: ApplicationStatusContext):
 
   if (hasNonTerminalRejection) {
     return 'ACTION_REQUIRED';
+  }
+
+  // 3. Re-Check Due (takes precedence over stale sign-off/VERIFIED/ACTIVE markers)
+  const hasRecheck =
+    allChecks.some(isRecheckCheck) ||
+    upperLevel === 'RECHECK_DUE' ||
+    derivedAppStatus === 'RECHECK_DUE';
+
+  if (hasRecheck) {
+    return 'RECHECK_DUE';
   }
 
   // 4. Authoritative Final Sign-Off / Approval
@@ -228,13 +236,22 @@ export function deriveCanonicalApplicationStatus(ctx: ApplicationStatusContext):
     rawChecks.some((c) => String(c.status || '').toUpperCase() === 'APPROVED') ||
     Object.values(checksMap).some((c) => c.status === 'APPROVED');
 
+  const hasAnyChecks = allChecks.length > 0;
   const isAwaitingFinalSignOff =
     upperLevel === 'VERIFIED' ||
     isFullyVerified === true ||
     (allRetrievedChecksApproved && rawChecks.length >= 4) ||
     (derivedAppStatus === 'UNDER_REVIEW' && (allRetrievedChecksApproved || hasApprovedCheck));
 
-  if (hasInReviewCheck || upperLevel === 'IN_REVIEW' || upperLevel === 'IN_PROGRESS' || isAwaitingFinalSignOff) {
+  // Do not mark a newly submitted worker as IN_REVIEW solely because the backend assigns
+  // level = 'IN_PROGRESS' / applicationStatus = 'UNDER_REVIEW' before any check review starts.
+  const hasStartedReview =
+    hasInReviewCheck ||
+    upperLevel === 'IN_REVIEW' ||
+    isAwaitingFinalSignOff ||
+    (!hasAnyChecks && (upperLevel === 'IN_PROGRESS' || derivedAppStatus === 'UNDER_REVIEW'));
+
+  if (hasStartedReview) {
     return 'IN_REVIEW';
   }
 
@@ -378,14 +395,14 @@ export function deriveWorkerDisplayState(input: {
 
   const isTerminalRejected = Boolean(
     workerAppStatus === 'REJECTED' ||
-      dossierAppStatus === 'REJECTED' ||
-      workerVerifStatus === 'REJECTED' ||
-      workerOnboardingStatus === 'REJECTED' ||
-      workerStatus === 'REJECTED' ||
-      dossierStatusUpper === 'REJECTED' ||
-      dossierLevelUpper === 'REJECTED' ||
-      workerLevelUpper === 'REJECTED' ||
-      terminalCheck
+    dossierAppStatus === 'REJECTED' ||
+    workerVerifStatus === 'REJECTED' ||
+    workerOnboardingStatus === 'REJECTED' ||
+    workerStatus === 'REJECTED' ||
+    dossierStatusUpper === 'REJECTED' ||
+    dossierLevelUpper === 'REJECTED' ||
+    workerLevelUpper === 'REJECTED' ||
+    terminalCheck
   );
 
   // Authoritative timestamps are cleared for rejected workers; retained as historical
@@ -402,15 +419,15 @@ export function deriveWorkerDisplayState(input: {
     dossierAppStatus === 'ACTIVE' || workerAppStatus === 'ACTIVE'
       ? 'ACTIVE'
       : dossierAppStatus === 'VERIFIED' || workerAppStatus === 'VERIFIED'
-      ? 'VERIFIED'
-      : dossierAppStatus || workerAppStatus;
+        ? 'VERIFIED'
+        : dossierAppStatus || workerAppStatus;
 
   const isBlacklisted = Boolean(
     workerStatus === 'BLACKLISTED' ||
-      accountStatus === 'BLACKLISTED' ||
-      dossierAccountStatus === 'BLACKLISTED' ||
-      worker.blacklistInfo ||
-      worker.blacklist
+    accountStatus === 'BLACKLISTED' ||
+    dossierAccountStatus === 'BLACKLISTED' ||
+    worker.blacklistInfo ||
+    worker.blacklist
   );
   const isSuspended =
     !isBlacklisted &&
@@ -433,8 +450,8 @@ export function deriveWorkerDisplayState(input: {
     worker.verificationLevel ||
     worker.level ||
     (workerVerifStatus === 'IN_REVIEW' ||
-    workerVerifStatus === 'RECHECK_DUE' ||
-    workerVerifStatus === 'REJECTED'
+      workerVerifStatus === 'RECHECK_DUE' ||
+      workerVerifStatus === 'REJECTED'
       ? workerVerifStatus
       : undefined);
 
@@ -442,34 +459,34 @@ export function deriveWorkerDisplayState(input: {
     worker.canonicalStatus && !hasVerifiedOrActiveTimestamp && !dossier && allChecks.length === 0
       ? worker.canonicalStatus
       : deriveWorkerLifecycleStatus({
-          rawChecks,
-          checksMap: effectiveChecksMap,
-          worker: {
-            verificationLevel: worker.verificationLevel || worker.level,
-            applicationStatus:
-              hasVerifiedOrActiveTimestamp && effectiveAppStatus === 'UNDER_REVIEW'
-                ? undefined
-                : effectiveAppStatus || undefined,
-            signedOffAt: effectiveSignedOffAt,
-            activatedAt: effectiveActivatedAt,
-            isFullyVerified: worker.isFullyVerified,
-          },
-          level: resolvedLevel,
-          signedOffAt: effectiveSignedOffAt,
-          activatedAt: effectiveActivatedAt,
+        rawChecks,
+        checksMap: effectiveChecksMap,
+        worker: {
+          verificationLevel: worker.verificationLevel || worker.level,
           applicationStatus:
             hasVerifiedOrActiveTimestamp && effectiveAppStatus === 'UNDER_REVIEW'
               ? undefined
               : effectiveAppStatus || undefined,
+          signedOffAt: effectiveSignedOffAt,
+          activatedAt: effectiveActivatedAt,
           isFullyVerified: worker.isFullyVerified,
-        });
+        },
+        level: resolvedLevel,
+        signedOffAt: effectiveSignedOffAt,
+        activatedAt: effectiveActivatedAt,
+        applicationStatus:
+          hasVerifiedOrActiveTimestamp && effectiveAppStatus === 'UNDER_REVIEW'
+            ? undefined
+            : effectiveAppStatus || undefined,
+        isFullyVerified: worker.isFullyVerified,
+      });
 
   const canonicalStatus: WorkerApplicationLifecycleStatus =
     isTerminalRejected
       ? 'REJECTED'
       : isLegacyActiveVerified
-      ? 'APPROVED'
-      : derivedCanonical;
+        ? 'APPROVED'
+        : derivedCanonical;
 
   const isRejected = canonicalStatus === 'REJECTED';
   const hasActionRequired =
@@ -528,43 +545,43 @@ export function deriveWorkerDisplayState(input: {
   const currentAppStatus = isBlacklisted
     ? 'BLACKLISTED'
     : isSuspended
-    ? 'SUSPENDED'
-    : isRejected
-    ? 'REJECTED'
-    : hasActionRequired
-    ? 'ACTION_REQUIRED'
-    : isRecheckDue
-    ? 'RECHECK_DUE'
-    : isOnboarded
-    ? 'ACTIVE'
-    : isSignedOff
-    ? 'VERIFIED'
-    : effectiveAppStatus ||
-      (canonicalStatus === 'IN_REVIEW'
-        ? 'UNDER_REVIEW'
-        : workerStatus === 'DRAFT'
-        ? 'DRAFT'
-        : 'SUBMITTED');
+      ? 'SUSPENDED'
+      : isRejected
+        ? 'REJECTED'
+        : hasActionRequired
+          ? 'ACTION_REQUIRED'
+          : isRecheckDue
+            ? 'RECHECK_DUE'
+            : isOnboarded
+              ? 'ACTIVE'
+              : isSignedOff
+                ? 'VERIFIED'
+                : effectiveAppStatus ||
+                (canonicalStatus === 'IN_REVIEW'
+                  ? 'UNDER_REVIEW'
+                  : workerStatus === 'DRAFT'
+                    ? 'DRAFT'
+                    : 'SUBMITTED');
 
   const headerStatus = isBlacklisted
     ? 'BLACKLISTED'
     : isSuspended
-    ? 'SUSPENDED'
-    : isRejected
-    ? 'REJECTED'
-    : isOnboarded
-    ? 'ACTIVE'
-    : isSignedOff
-    ? 'VERIFIED'
-    : isRecheckDue
-    ? 'RECHECK_DUE'
-    : hasActionRequired
-    ? 'ACTION_REQUIRED'
-    : canonicalStatus === 'IN_REVIEW'
-    ? 'UNDER_REVIEW'
-    : effectiveAppStatus === 'DRAFT'
-    ? 'DRAFT'
-    : 'SUBMITTED';
+      ? 'SUSPENDED'
+      : isRejected
+        ? 'REJECTED'
+        : isOnboarded
+          ? 'ACTIVE'
+          : isSignedOff
+            ? 'VERIFIED'
+            : isRecheckDue
+              ? 'RECHECK_DUE'
+              : hasActionRequired
+                ? 'ACTION_REQUIRED'
+                : canonicalStatus === 'IN_REVIEW'
+                  ? 'UNDER_REVIEW'
+                  : effectiveAppStatus === 'DRAFT'
+                    ? 'DRAFT'
+                    : 'SUBMITTED';
 
   const isVerificationVerified =
     !isRejected &&
@@ -575,12 +592,12 @@ export function deriveWorkerDisplayState(input: {
   const verificationBadgeStatus: WorkerDisplayState['verificationBadgeStatus'] = isRejected
     ? 'REJECTED'
     : isRecheckDue
-    ? 'RECHECK_DUE'
-    : isVerificationVerified
-    ? 'VERIFIED'
-    : canonicalStatus === 'IN_REVIEW' || hasActionRequired
-    ? 'IN_REVIEW'
-    : 'PENDING';
+      ? 'RECHECK_DUE'
+      : isVerificationVerified
+        ? 'VERIFIED'
+        : canonicalStatus === 'IN_REVIEW' || hasActionRequired
+          ? 'IN_REVIEW'
+          : 'PENDING';
 
   return {
     canonicalStatus,

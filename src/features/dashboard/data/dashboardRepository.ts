@@ -39,7 +39,8 @@ import {
 } from '../domain/types';
 import { httpClient } from '../../../core/api/httpClient';
 import { getWorkerName, getCustomerName } from '../../../core/utils/phoneDirectory';
-import { deriveCanonicalApplicationStatus } from '../../verification/domain/statusDerivation';
+import { deriveCanonicalApplicationStatus, isRecheckCheck } from '../../verification/domain/statusDerivation';
+import { enrichInReviewChecksWithDossierHistory } from '../../verification/data/verificationQueueClient';
 import { env } from '../../../core/config/env';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
@@ -2149,11 +2150,10 @@ export class RealDashboardRepository implements IDashboardRepository {
       const approvedItems = Array.isArray(approvedRes?.data?.data) ? approvedRes.data.data : [];
       const notSubmittedItems = Array.isArray(notSubmittedRes?.data?.data) ? notSubmittedRes.data.data : [];
 
+      await enrichInReviewChecksWithDossierHistory(inReviewItems);
+
       const isRecheckItem = (i: Record<string, unknown>) => {
-        const s = String(i.status || '').toUpperCase();
-        if (s === 'RECHECK_DUE') return true;
-        if (i.isRecheck === true) return true;
-        if (String(i.checkType || '').toUpperCase().includes('RECHECK')) return true;
+        if (isRecheckCheck(i)) return true;
         if (Array.isArray(i.pendingCheckTypes) && i.pendingCheckTypes.some((t: unknown) => String(t).toLowerCase().includes('renewal') || String(t).toLowerCase().includes('recheck') || String(t).toLowerCase().includes('expiry') || String(t).toLowerCase().includes('revalidation'))) return true;
         return false;
       };
@@ -2384,8 +2384,17 @@ export class RealDashboardRepository implements IDashboardRepository {
         }
       }
 
-      const inReviewQueueList = parseQueueItems(activeInReviewItems, 'IN_REVIEW', 'Resume Review');
-      const inReviewWorkerIds = new Set(inReviewQueueList.map((item) => item.workerId));
+      const rawInReviewQueue = parseQueueItems(activeInReviewItems, 'IN_REVIEW', 'Resume Review').filter((item) => {
+        const app = workerMap.get(item.workerId);
+        return !app || getAppLevelStatus(app) === 'IN_REVIEW';
+      });
+      const inReviewWorkerIds = new Set<string>();
+      const inReviewQueueList = rawInReviewQueue.filter((item) => {
+        if (!item.workerId) return true;
+        if (inReviewWorkerIds.has(item.workerId)) return false;
+        inReviewWorkerIds.add(item.workerId);
+        return true;
+      });
       for (const app of workerMap.values()) {
         if (getAppLevelStatus(app) === 'IN_REVIEW' && !inReviewWorkerIds.has(app.workerId)) {
           inReviewWorkerIds.add(app.workerId);
@@ -2401,6 +2410,18 @@ export class RealDashboardRepository implements IDashboardRepository {
           });
         }
       }
+
+      const rawRecheckQueue = parseQueueItems(recheckItems, 'RECHECK_DUE', 'Inspect Expiry').filter((item) => {
+        const app = workerMap.get(item.workerId);
+        return !app || getAppLevelStatus(app) === 'RECHECK_DUE';
+      });
+      const seenRecheckWorkers = new Set<string>();
+      const recheckQueueList = rawRecheckQueue.filter((item) => {
+        if (!item.workerId) return true;
+        if (seenRecheckWorkers.has(item.workerId)) return false;
+        seenRecheckWorkers.add(item.workerId);
+        return true;
+      });
 
       return {
         overview: {
@@ -2433,7 +2454,7 @@ export class RealDashboardRepository implements IDashboardRepository {
         queues: {
           PENDING_REVIEW: pendingQueueList,
           IN_REVIEW: inReviewQueueList,
-          RECHECK_DUE: parseQueueItems(recheckItems, 'RECHECK_DUE', 'Inspect Expiry'),
+          RECHECK_DUE: recheckQueueList,
           REJECTED: parseQueueItems(rejectedItems, 'REJECTED', 'Inspect Rejection'),
         },
       };

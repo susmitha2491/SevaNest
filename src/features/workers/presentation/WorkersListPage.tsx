@@ -15,7 +15,7 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
-import { workerRepository, resolveCategoryId } from '../data/workerRepository';
+import { workerRepository, resolveCategoryId, filterWorkersByVerificationStatus } from '../data/workerRepository';
 import { Worker, WorkerFilterCriteria } from '../domain/types';
 import { deriveWorkerDisplayState } from '../../verification/domain/statusDerivation';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
@@ -159,9 +159,11 @@ export const WorkersListPage: React.FC = () => {
   const debouncedSearchTerm = useDebounce(searchTerm, 400);
   const lastSyncedSearchRef = useRef<string>(searchTerm);
   const [categoryFilter, setCategoryFilter] = useState(() => searchParams.get('category') || 'ALL');
+  const lastUrlCatRef = useRef<string | null>(searchParams.get('category'));
   const [verificationFilter, setVerificationFilter] = useState<VerificationFilterValue>(
     () => (searchParams.get('verificationStatus') as VerificationFilterValue) || 'ALL'
   );
+  const lastUrlVerifRef = useRef<string | null>(searchParams.get('verificationStatus'));
   const [sortOption, setSortOption] = useState<WorkerSortOption>('recently_added');
   const [isSortMenuOpen, setIsSortMenuOpen] = useState(false);
   const [page, setPage] = useState<number>(1);
@@ -220,12 +222,14 @@ export const WorkersListPage: React.FC = () => {
       setSearchTerm(q);
     }
     const verif = searchParams.get('verificationStatus');
-    if (verif) {
-      setVerificationFilter(verif as VerificationFilterValue);
+    if (verif !== lastUrlVerifRef.current) {
+      lastUrlVerifRef.current = verif;
+      setVerificationFilter((verif as VerificationFilterValue) || 'ALL');
     }
     const cat = searchParams.get('category');
-    if (cat) {
-      setCategoryFilter(cat);
+    if (cat !== lastUrlCatRef.current) {
+      lastUrlCatRef.current = cat;
+      setCategoryFilter(cat || 'ALL');
     }
   }, [searchParams]);
 
@@ -254,6 +258,7 @@ export const WorkersListPage: React.FC = () => {
   const handleVerificationFilterChange = (nextVal: VerificationFilterValue) => {
     setPage(1);
     setVerificationFilter(nextVal);
+    lastUrlVerifRef.current = nextVal !== 'ALL' ? nextVal : null;
     setSearchParams((prev) => {
       const next = new window.URLSearchParams(prev);
       if (nextVal !== 'ALL') {
@@ -264,6 +269,25 @@ export const WorkersListPage: React.FC = () => {
       return next;
     }, { replace: true });
   };
+
+  const handleResetFilters = () => {
+    setPage(1);
+    setSearchTerm('');
+    lastSyncedSearchRef.current = '';
+    setCategoryFilter('ALL');
+    lastUrlCatRef.current = null;
+    setVerificationFilter('ALL');
+    lastUrlVerifRef.current = null;
+    setSearchParams((prev) => {
+      const next = new window.URLSearchParams(prev);
+      next.delete('search');
+      next.delete('category');
+      next.delete('verificationStatus');
+      return next;
+    }, { replace: true });
+  };
+
+  const hasActiveFilters = Boolean(searchTerm.trim() || categoryFilter !== 'ALL' || verificationFilter !== 'ALL');
 
   const handleOpenDetailModal = (id: string) => {
     setDetailModalId(id);
@@ -373,50 +397,7 @@ export const WorkersListPage: React.FC = () => {
     }
 
     if (verificationFilter !== 'ALL') {
-      if (verificationFilter === 'VERIFIED') {
-        result = result.filter((w) =>
-          w.canonicalStatus
-            ? w.canonicalStatus === 'APPROVED' &&
-              w.matchingEligible === true &&
-              (w.status === 'ACTIVE' || w.status === 'VERIFIED')
-            : w.isFullyVerified === true &&
-              (w.status === 'ACTIVE' || w.status === 'VERIFIED') &&
-              w.matchingEligible === true &&
-              w.applicationStatus !== 'DRAFT' &&
-              w.applicationStatus !== 'UNDER_REVIEW' &&
-              w.applicationStatus !== 'SUBMITTED'
-        );
-      } else if (verificationFilter === 'PENDING') {
-        result = result.filter((w) =>
-          w.canonicalStatus
-            ? w.canonicalStatus === 'PENDING_REVIEW'
-            : w.verificationStatus === 'PENDING' &&
-              !w.isFullyVerified &&
-              w.verificationLevel !== 'IN_PROGRESS' &&
-              w.applicationStatus !== 'UNDER_REVIEW' &&
-              w.applicationStatus !== 'ACTION_REQUIRED'
-        );
-      } else if (verificationFilter === 'IN_REVIEW') {
-        result = result.filter((w) =>
-          w.canonicalStatus
-            ? w.canonicalStatus === 'IN_REVIEW'
-            : (w.verificationStatus === 'IN_REVIEW' ||
-                w.verificationLevel === 'IN_PROGRESS' ||
-                w.applicationStatus === 'UNDER_REVIEW' ||
-                w.applicationStatus === 'ACTION_REQUIRED') &&
-              !w.isFullyVerified
-        );
-      } else if (verificationFilter === 'REJECTED') {
-        result = result.filter((w) =>
-          w.canonicalStatus
-            ? w.canonicalStatus === 'REJECTED' || w.canonicalStatus === 'ACTION_REQUIRED'
-            : w.verificationStatus === 'REJECTED' || w.applicationStatus === 'REJECTED'
-        );
-      } else if (verificationFilter === 'RECHECK_DUE') {
-        result = result.filter((w) =>
-          w.canonicalStatus ? w.canonicalStatus === 'RECHECK_DUE' : w.verificationStatus === 'RECHECK_DUE'
-        );
-      }
+      result = filterWorkersByVerificationStatus(result, verificationFilter);
     }
 
     result.sort((a, b) => {
@@ -752,13 +733,14 @@ export const WorkersListPage: React.FC = () => {
           onChange={(val) => setSearchTerm(val)}
           placeholder="Search by worker name, mobile, or ID..."
           ariaLabel="Search workers"
-          containerStyle={{ flex: '1 1 260px', minWidth: 'min(100%, 220px)' }}
+          containerStyle={{ flex: '1 1 200px', minWidth: 'min(100%, 180px)' }}
         />
 
         <CustomSelect
           value={categoryFilter}
           onChange={(val) => {
             setCategoryFilter(val);
+            lastUrlCatRef.current = val !== 'ALL' ? val : null;
             setSearchParams((prev) => {
               const next = new window.URLSearchParams(prev);
               if (val !== 'ALL') {
@@ -791,6 +773,27 @@ export const WorkersListPage: React.FC = () => {
           ariaLabel="Filter by verification state"
           minWidth="170px"
         />
+
+        {hasActiveFilters && (
+          <button
+            type="button"
+            data-testid="workers-reset-filters"
+            onClick={handleResetFilters}
+            style={{
+              padding: '7px 12px',
+              borderRadius: 'var(--radius-md)',
+              border: '1px solid var(--color-border)',
+              backgroundColor: 'var(--color-bg-subtle)',
+              color: 'var(--color-text-secondary)',
+              fontSize: 'var(--font-size-xs)',
+              fontWeight: 600,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Reset Filters
+          </button>
+        )}
       </div>
 
       {/* Table Section Header + Compact Sort Control */}

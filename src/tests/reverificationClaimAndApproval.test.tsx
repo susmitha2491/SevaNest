@@ -16,6 +16,15 @@ import { ConcurrencyConflictError, ForbiddenError } from '../core/errors/DomainE
 import { useAuthStore } from '../core/auth/authStore';
 import { getDefaultPermissionsForRole } from '../features/auth/data/authRepository';
 import { VerificationDossier, AdminWorkerVerificationResponse } from '../features/verification/domain/types';
+import {
+  hasPendingReVerification,
+  doesCheckRequireStartReview,
+  applyCheckResponseToDossier,
+} from '../features/verification/domain/recheckHelper';
+import {
+  isResubmittedCheck,
+  resolveDocumentCardBadge,
+} from '../features/verification/domain/rejectionDetails';
 
 function setExecSession() {
   useAuthStore.getState().setSession(
@@ -800,6 +809,210 @@ describe('Re-verification Resubmitted Documents — Claim (start-review), Cache 
     await waitFor(() => {
       expect(claimSpy).toHaveBeenCalledTimes(1);
       expect(approveSpy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('11. clears Re-verification Pending once a newer document is uploaded even when check remains IN_REVIEW', () => {
+    const stillPending = createResubmittedReVerificationDossier('IDENTITY', {
+      checkStatus: 'IN_REVIEW',
+      extraHistory: [
+        {
+          fromStatus: 'APPROVED',
+          toStatus: 'IN_REVIEW',
+          actorUserId: '01a12fa2-3c86-7560-aff4-2da59d4b0a9e',
+          remarks: 'Please upload clearer Aadhaar photo',
+          createdAt: '2026-12-03T08:00:00Z',
+        },
+      ],
+    });
+    // Override doc timestamp to BEFORE the recheck request so no new upload exists yet
+    stillPending.checks.IDENTITY.documentMetadata = {
+      ...stillPending.checks.IDENTITY.documentMetadata!,
+      submittedAt: '2026-12-02T08:00:00Z',
+    };
+    stillPending.checks.IDENTITY.documents = [stillPending.checks.IDENTITY.documentMetadata];
+    expect(hasPendingReVerification(stillPending.checks.IDENTITY)).toBe(true);
+    expect(
+      resolveDocumentCardBadge(
+        stillPending.checks.IDENTITY,
+        stillPending.checks.IDENTITY.documentMetadata,
+        hasPendingReVerification(stillPending.checks.IDENTITY)
+      ).label
+    ).toBe('Re-verification Pending');
+
+    // Worker uploads a newer version at 09:00 while status is still IN_REVIEW
+    const reuploadedInReview = createResubmittedReVerificationDossier('IDENTITY', {
+      checkStatus: 'IN_REVIEW',
+      extraHistory: [
+        {
+          fromStatus: 'APPROVED',
+          toStatus: 'IN_REVIEW',
+          actorUserId: '01a12fa2-3c86-7560-aff4-2da59d4b0a9e',
+          remarks: 'Please upload clearer Aadhaar photo',
+          createdAt: '2026-12-03T08:00:00Z',
+        },
+      ],
+    });
+    reuploadedInReview.checks.IDENTITY.documentMetadata = {
+      ...reuploadedInReview.checks.IDENTITY.documentMetadata!,
+      submittedAt: '2026-12-03T09:00:00Z',
+    };
+    reuploadedInReview.checks.IDENTITY.documents = [reuploadedInReview.checks.IDENTITY.documentMetadata];
+
+    expect(hasPendingReVerification(reuploadedInReview.checks.IDENTITY)).toBe(false);
+    expect(
+      isResubmittedCheck(reuploadedInReview.checks.IDENTITY, reuploadedInReview.checks.IDENTITY.documentMetadata)
+    ).toBe(true);
+    expect(
+      resolveDocumentCardBadge(
+        reuploadedInReview.checks.IDENTITY,
+        reuploadedInReview.checks.IDENTITY.documentMetadata,
+        hasPendingReVerification(reuploadedInReview.checks.IDENTITY)
+      ).label
+    ).toBe('Recheck In Review');
+    expect(doesCheckRequireStartReview(reuploadedInReview.checks.IDENTITY)).toBe(true);
+  });
+
+  it('12. treats stale claimedAt or stale reviewerUserId without claimedAt as requiring start-review and clears claims in applyCheckResponseToDossier', () => {
+    const staleClaimCheck = {
+      status: 'IN_REVIEW' as const,
+      claimedAt: '2026-12-01T08:00:00Z',
+      reviewerUserId: '01a12fa2-3c86-7560-aff4-2da59d4b0a9e',
+      history: [
+        {
+          fromStatus: 'APPROVED',
+          toStatus: 'IN_REVIEW',
+          createdAt: '2026-12-01T09:00:00Z',
+        },
+      ],
+    };
+    expect(doesCheckRequireStartReview(staleClaimCheck)).toBe(true);
+    expect(
+      doesCheckRequireStartReview({
+        status: 'IN_REVIEW',
+        reviewerUserId: '01a12fa2-3c86-7560-aff4-2da59d4b0a9e',
+        claimedAt: null,
+      })
+    ).toBe(true);
+
+    const baseDossier = createResubmittedReVerificationDossier('ADDRESS', {
+      checkStatus: 'IN_REVIEW',
+      claimedAt: '2026-12-01T08:30:00Z',
+      reviewerUserId: '01a12fa2-3c86-7560-aff4-2da59d4b0a9e',
+    });
+    const patched = applyCheckResponseToDossier(
+      baseDossier,
+      {
+        workerId: baseDossier.workerId,
+        level: 'IN_PROGRESS',
+        requiredChecks: ['ADDRESS'],
+        checks: [
+          {
+            checkId: baseDossier.checks.ADDRESS.checkId!,
+            checkType: 'ADDRESS',
+            status: 'RECHECK_DUE',
+            required: true,
+          },
+        ],
+      },
+      baseDossier.checks.ADDRESS.checkId,
+      'ADDRESS'
+    );
+    expect(patched?.checks.ADDRESS.status).toBe('RECHECK_DUE');
+    expect(patched?.checks.ADDRESS.claimedAt).toBeUndefined();
+    expect(patched?.checks.ADDRESS.reviewerUserId).toBeUndefined();
+  });
+
+  it('13. refetches latest dossier over stale initialDossier on mount and approves re-uploaded documents cleanly', async () => {
+    const user = userEvent.setup();
+    const staleInitial = createResubmittedReVerificationDossier('IDENTITY', {
+      checkStatus: 'IN_REVIEW',
+      extraHistory: [
+        {
+          fromStatus: 'APPROVED',
+          toStatus: 'IN_REVIEW',
+          actorUserId: '01a12fa2-3c86-7560-aff4-2da59d4b0a9e',
+          remarks: 'Blurry front scan',
+          createdAt: '2026-12-03T08:00:00Z',
+        },
+      ],
+    });
+    staleInitial.checks.IDENTITY.documentMetadata = {
+      ...staleInitial.checks.IDENTITY.documentMetadata!,
+      submittedAt: '2026-12-01T08:00:00Z',
+    };
+    staleInitial.checks.IDENTITY.documents = [staleInitial.checks.IDENTITY.documentMetadata];
+
+    const freshServerDossier = createResubmittedReVerificationDossier('IDENTITY', {
+      checkStatus: 'SUBMITTED',
+      extraHistory: [
+        {
+          fromStatus: 'APPROVED',
+          toStatus: 'IN_REVIEW',
+          actorUserId: '01a12fa2-3c86-7560-aff4-2da59d4b0a9e',
+          remarks: 'Blurry front scan',
+          createdAt: '2026-12-03T08:00:00Z',
+        },
+        {
+          fromStatus: 'IN_REVIEW',
+          toStatus: 'SUBMITTED',
+          actorUserId: 'wrk-recheck-01',
+          createdAt: '2026-12-03T09:15:00Z',
+        },
+      ],
+    });
+
+    vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(freshServerDossier);
+    const claimSpy = vi.spyOn(verificationRepository, 'claimCheck').mockResolvedValue({
+      workerId: freshServerDossier.workerId,
+      level: 'IN_PROGRESS',
+      requiredChecks: ['IDENTITY'],
+      checks: [
+        {
+          checkId: 'chk-id-recheck-01',
+          checkType: 'IDENTITY',
+          status: 'IN_REVIEW',
+          required: true,
+          reviewerUserId: '01a12fa2-3c86-7560-aff4-2da59d4b0a9e',
+          claimedAt: '2026-12-03T09:20:00Z',
+        },
+      ],
+    });
+    const approveSpy = vi.spyOn(verificationRepository, 'approveCheck').mockResolvedValue({
+      workerId: freshServerDossier.workerId,
+      level: 'VERIFIED',
+      requiredChecks: ['IDENTITY'],
+      checks: [{ checkId: 'chk-id-recheck-01', checkType: 'IDENTITY', status: 'APPROVED', required: true }],
+    });
+
+    const queryClient = createQueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <WorkerVerificationReviewModal
+            dossierId={staleInitial.id}
+            initialDossier={staleInitial}
+            onClose={vi.fn()}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('Re-verification Pending')).not.toBeInTheDocument();
+    });
+
+    await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+    const idCard = await screen.findByTestId('check-card-IDENTITY');
+    await user.click(within(idCard).getByRole('button', { name: /Approve Check/i }));
+    await user.click(await screen.findByRole('button', { name: /Confirm Approval/i }));
+
+    await waitFor(() => {
+      expect(claimSpy).toHaveBeenCalledWith('chk-id-recheck-01');
+      expect(approveSpy).toHaveBeenCalledWith('chk-id-recheck-01', 'IDENTITY', expect.any(String));
     });
   });
 });

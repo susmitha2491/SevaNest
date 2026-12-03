@@ -240,9 +240,9 @@ describe('BUG-026: Corrections Required Dashboard KPI vs Workstation Queue Recon
     const uniqueWorkers = new Set(correctionsQueue.items.map((item) => item.workerId));
     expect(uniqueWorkers.size).toBe(10);
 
-    // Terminal-only REJECTED filter strictly returns only the terminal rejection
-    expect(rejectedOnlyQueue.totalCount).toBe(1);
-    expect(rejectedOnlyQueue.items[0].workerId).toBe('w-term-01');
+    // REJECTED reconciles 1:1 with Dashboard Corrections Required / Rejected bucket (9 ACTION_REQUIRED + 1 REJECTED)
+    expect(rejectedOnlyQueue.totalCount).toBe(10);
+    expect(rejectedOnlyQueue.items.some((i) => i.workerId === 'w-term-01')).toBe(true);
   });
 
   it('paginates 11 correction-required dossiers across page 1 (10) and page 2 (1) without duplicates or omissions', async () => {
@@ -297,12 +297,12 @@ describe('BUG-026: Corrections Required Dashboard KPI vs Workstation Queue Recon
     expect(correctionsBtn).toHaveStyle({ backgroundColor: 'var(--color-brand-600)' });
     expect(rejectedBtn).not.toHaveStyle({ backgroundColor: 'var(--color-brand-600)' });
 
-    // Switching to Rejected shows 0 when only non-terminal corrections exist
+    // Switching to Rejected shows the same 10 dossiers as Dashboard's Rejected/Corrections metric
     await user.click(rejectedBtn);
     await waitFor(() => {
-      expect(screen.getByText('Correction Cases Queue (0)')).toBeInTheDocument();
+      expect(screen.getByText('Correction Cases Queue (10)')).toBeInTheDocument();
     });
-    expect(screen.getByText('No worker dossiers found')).toBeInTheDocument();
+    expect(screen.queryByText('No worker dossiers found')).not.toBeInTheDocument();
 
     // Switching to All shows all 13 dossiers (10 corrections + 1 pending + 1 in-review + 1 approved) and stays on All
     await user.click(screen.getByRole('button', { name: /^All$/i }));

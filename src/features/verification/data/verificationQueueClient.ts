@@ -121,6 +121,7 @@ export async function fetchAllVerificationQueueChecks(
     ...rejectedChecks,
     ...notSubmittedChecks,
   ]);
+  await enrichInReviewChecksWithDossierHistory(rawChecks);
   const checksByWorkerId = groupChecksByWorkerId(rawChecks);
   const snapshot: VerificationQueueSnapshot = {
     rawChecks,
@@ -134,4 +135,94 @@ export async function fetchAllVerificationQueueChecks(
   }
 
   return snapshot;
+}
+
+/**
+ * `/admin/verification/queue` rows omit check `history` and `recheckAt`.
+ * When `IN_REVIEW` rows lack recheck/history fields, fetch those workers'
+ * `/admin/workers/{workerId}/verification` dossiers so pending re-verification
+ * requests are accurately separated from ordinary `IN_REVIEW` checks.
+ */
+export async function enrichInReviewChecksWithDossierHistory(
+  rawChecks: Record<string, unknown>[]
+): Promise<void> {
+  if (!Array.isArray(rawChecks) || rawChecks.length === 0) return;
+
+  const candidateWorkerIds = new Set<string>();
+  for (const c of rawChecks) {
+    const status = String(c.status || '').toUpperCase();
+    const worker = (c.worker || c.workerProfile || c.applicant) as Record<string, unknown> | undefined;
+    const rawWorkerId = c.workerId || worker?.id || c.userId;
+    const workerId = rawWorkerId ? String(rawWorkerId) : '';
+    if (!workerId) continue;
+    if (
+      status === 'IN_REVIEW' &&
+      c.isRecheck === undefined &&
+      c.recheck === undefined &&
+      c.pendingRecheck === undefined &&
+      !Array.isArray(c.history)
+    ) {
+      candidateWorkerIds.add(workerId);
+    }
+  }
+
+  if (candidateWorkerIds.size === 0) return;
+
+  await Promise.all(
+    Array.from(candidateWorkerIds).map(async (workerId) => {
+      try {
+        const res = await httpClient.get<Record<string, unknown>>(
+          `/admin/workers/${encodeURIComponent(workerId)}/verification`
+        );
+        const payload = res?.data as Record<string, unknown> | undefined;
+        const verif = (
+          payload?.data && typeof payload.data === 'object' ? payload.data : payload
+        ) as Record<string, unknown> | undefined;
+        if (!verif || typeof verif !== 'object' || !Array.isArray(verif.checks)) return;
+
+        const byId = new Map<string, Record<string, unknown>>();
+        const byType = new Map<string, Record<string, unknown>>();
+        for (const vc of verif.checks as Array<Record<string, unknown>>) {
+          if (vc?.checkId) byId.set(String(vc.checkId), vc);
+          if (vc?.checkType) byType.set(String(vc.checkType).toUpperCase(), vc);
+        }
+
+        for (const row of rawChecks) {
+          const worker = (row.worker || row.workerProfile || row.applicant) as Record<string, unknown> | undefined;
+          const rwId = row.workerId || worker?.id || row.userId;
+          if (!rwId || String(rwId) !== workerId) continue;
+
+          const rowCheckId = row.checkId || (row.check as Record<string, unknown> | undefined)?.id;
+          const match =
+            (rowCheckId ? byId.get(String(rowCheckId)) : undefined) ||
+            (row.checkType ? byType.get(String(row.checkType).toUpperCase()) : undefined);
+          if (!match) continue;
+
+          if (Array.isArray(match.history) && !Array.isArray(row.history)) {
+            row.history = match.history;
+          }
+          if (match.recheckAt !== undefined && row.recheckAt === undefined) {
+            row.recheckAt = match.recheckAt;
+          }
+          if (Array.isArray(match.documents) && !Array.isArray(row.documents)) {
+            row.documents = match.documents;
+          }
+          if (match.claimedAt !== undefined && row.claimedAt === undefined) {
+            row.claimedAt = match.claimedAt;
+          }
+          if (match.reviewerUserId !== undefined && row.reviewerUserId === undefined) {
+            row.reviewerUserId = match.reviewerUserId;
+          }
+          if (verif.applicationStatus && !row.applicationStatus) {
+            row.applicationStatus = verif.applicationStatus;
+          }
+          if (verif.level && !row.level) {
+            row.level = verif.level;
+          }
+        }
+      } catch {
+        // Gracefully ignore when worker verification endpoint is unavailable in mocked unit tests
+      }
+    })
+  );
 }

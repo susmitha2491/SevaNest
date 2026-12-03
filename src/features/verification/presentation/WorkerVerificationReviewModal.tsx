@@ -83,6 +83,7 @@ import {
   VerificationCheck,
   VerificationCheckEvent,
   VerificationDocumentMetadata,
+  AdminWorkerVerificationResponse,
   isTerminalRejectionCode,
 } from '../domain/types';
 import { verificationRepository, clearWorkerEnrichmentCache } from '../data/verificationRepository';
@@ -358,6 +359,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     initialData: initialDossier && (initialDossier.checks || initialDossier.submittedDocuments?.length) ? initialDossier : undefined,
     placeholderData: undefined,
     staleTime: 0,
+    refetchOnMount: 'always',
     retry: (failureCount, err) => {
       if (err instanceof NotFoundError || err instanceof ForbiddenError || err instanceof ValidationError) {
         return false;
@@ -1074,8 +1076,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
 
       // Claim check via start-review only when required (SUBMITTED, RECHECK_DUE, or unclaimed IN_REVIEW).
       // Never swallow claim failures or proceed unless the check is in IN_REVIEW.
-      const requiredInitialClaim = doesCheckRequireStartReview(currentCheck);
-      if (requiredInitialClaim) {
+      if (doesCheckRequireStartReview(currentCheck)) {
         await ensureCheckClaimedForReview(checkId, checkType, false);
       }
 
@@ -1145,8 +1146,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       try {
         return await callApprove();
       } catch (err: unknown) {
-        // Recover once ONLY when stale IN_REVIEW claim was released or unclaimed on backend
-        if (!requiredInitialClaim && isClaimConflictError(err)) {
+        // Recover once when claim was missing, stale, or auto-released on backend
+        if (isClaimConflictError(err)) {
           await ensureCheckClaimedForReview(checkId, checkType, true);
           return await callApprove();
         }
@@ -1213,15 +1214,14 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
         throw new ValidationError('Only submitted or in-review checks can be rejected.');
       }
 
-      const requiredInitialClaim = doesCheckRequireStartReview(currentCheck);
-      if (requiredInitialClaim) {
+      if (doesCheckRequireStartReview(currentCheck)) {
         await ensureCheckClaimedForReview(checkId, checkType, false);
       }
 
       try {
         return await verificationRepository.rejectCheck(checkId, checkType, category, remarks);
       } catch (err: unknown) {
-        if (!requiredInitialClaim && isClaimConflictError(err)) {
+        if (isClaimConflictError(err)) {
           await ensureCheckClaimedForReview(checkId, checkType, true);
           return await verificationRepository.rejectCheck(checkId, checkType, category, remarks);
         }
@@ -1292,6 +1292,14 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
         (old: VerificationDossier | null | undefined): VerificationDossier | null | undefined => {
           if (!old) return old;
           const targetType = vars.checkTypes?.[0] || recheckCheckType;
+          if (res && typeof res === 'object' && 'checks' in res && Array.isArray(res.checks)) {
+            return applyCheckResponseToDossier(
+              old,
+              res as AdminWorkerVerificationResponse,
+              vars.checkId,
+              targetType
+            );
+          }
           const existingCheck = old.checks?.[targetType];
           const newHistoryItem: VerificationCheckEvent = {
             fromStatus: 'APPROVED',
@@ -1306,6 +1314,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
             updatedChecks[targetType] = {
               ...existingCheck,
               status: 'IN_REVIEW',
+              claimedAt: undefined,
+              reviewerUserId: undefined,
               rejectionRemarks: vars.instructions,
               history: [...(existingCheck.history || []), newHistoryItem],
             };

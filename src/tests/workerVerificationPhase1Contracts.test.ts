@@ -60,13 +60,27 @@ describe('Phase 1: Verification Repository and API Contract Fixes', () => {
       expect(calledParams.reviewerId).toBeUndefined();
     });
 
-    it('forwards categoryId, search, and pagination parameters correctly', async () => {
-      const getSpy = vi.spyOn(httpClient, 'get').mockResolvedValueOnce({
-        data: { success: true, data: [], meta: { totalItems: 0 } },
-      } as any);
+    it('forwards categoryId and search while batch-fetching checks for consolidated pagination', async () => {
+      const eighteenWorkerChecks = Array.from({ length: 18 }, (_, i) => ({
+        checkId: `chk-sunita-${i + 1}`,
+        workerId: `wrk-sunita-${String(i + 1).padStart(2, '0')}`,
+        workerName: `Sunita ${i + 1}`,
+        category: 'House Maid',
+        status: 'SUBMITTED',
+        submittedAt: `2026-10-${String(i + 1).padStart(2, '0')}T09:00:00Z`,
+      }));
+      const getSpy = vi.spyOn(httpClient, 'get').mockImplementation(async (url, config) => {
+        const statusParam = (config as { params?: { status?: string } } | undefined)?.params?.status;
+        if (url === '/admin/verification/queue' && !statusParam) {
+          return {
+            data: { success: true, data: eighteenWorkerChecks, meta: { totalItems: 18 } },
+          } as any;
+        }
+        return { data: { success: true, data: [], meta: { totalItems: 0 } } } as any;
+      });
 
       const repo = new RealVerificationRepository();
-      await repo.getVerificationQueue({
+      const res = await repo.getVerificationQueue({
         categoryId: 'cat-uuid-housemaid',
         searchTerm: 'Sunita',
         page: 2,
@@ -77,10 +91,15 @@ describe('Phase 1: Verification Repository and API Contract Fixes', () => {
         params: expect.objectContaining({
           categoryId: 'cat-uuid-housemaid',
           search: 'Sunita',
-          page: 2,
-          limit: 15,
+          page: 1,
+          limit: 100,
         }),
       });
+      expect(res.page).toBe(2);
+      expect(res.pageSize).toBe(15);
+      expect(res.totalCount).toBe(18);
+      expect(res.totalPages).toBe(2);
+      expect(res.items).toHaveLength(3);
     });
   });
 
@@ -228,7 +247,7 @@ describe('Phase 1: Verification Repository and API Contract Fixes', () => {
         }),
       });
       const calledParams = getSpy.mock.calls[0][1]?.params as Record<string, unknown>;
-      expect(calledParams.onboardingStatus).toBeUndefined();
+      expect(calledParams.onboardingStatus).toBe('SUBMITTED');
     });
 
     it('sends verified=false when filtering by unverified status', async () => {
@@ -245,7 +264,7 @@ describe('Phase 1: Verification Repository and API Contract Fixes', () => {
         }),
       });
       const calledParams = getSpy.mock.calls[0][1]?.params as Record<string, unknown>;
-      expect(calledParams.onboardingStatus).toBeUndefined();
+      expect(calledParams.onboardingStatus).toBe('SUBMITTED');
     });
 
     it('respects explicit verified boolean filter', async () => {

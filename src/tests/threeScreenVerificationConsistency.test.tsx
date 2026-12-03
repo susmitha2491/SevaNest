@@ -279,10 +279,11 @@ describe('SevaNest Three-Screen Verification Data Consistency (Dashboard, Verifi
     expect(qInReview.items.map((i) => i.workerId).sort()).toEqual(['w-charan-rev', 'w-kabir']);
     expect(wmInReview.items.map((w) => w.id).sort()).toEqual(['w-charan-rev', 'w-kabir']);
 
-    // 3. Corrections vs Terminal Rejection separation & consistency
-    expect(dashboard.overview?.correctionsRequired).toBe(2); // 1 ACTION_REQUIRED + 1 REJECTED in chart/overview
+    // 3. Three-screen consistency for Corrections / Rejected (all 3 screens show w-pigeon + w-term-rej)
+    expect(dashboard.overview?.correctionsRequired).toBe(2);
     expect(qCorrections.items.map((i) => i.workerId)).toEqual(['w-pigeon']);
-    expect(qRejected.items.map((i) => i.workerId)).toEqual(['w-term-rej']);
+    expect(qRejected.totalCount).toBe(2);
+    expect(qRejected.items.map((i) => i.workerId).sort()).toEqual(['w-pigeon', 'w-term-rej']);
     expect(wmRejected.total).toBe(2);
     expect(wmRejected.items.map((w) => w.id).sort()).toEqual(['w-pigeon', 'w-term-rej']);
 
@@ -393,5 +394,146 @@ describe('SevaNest Three-Screen Verification Data Consistency (Dashboard, Verifi
 
     vi.spyOn(httpClient, 'get').mockRejectedValue(new Error('503 Service Unavailable'));
     await expect(workerRepo.getWorkersPage({ verificationStatus: 'PENDING', verified: false }, 1, 20)).rejects.toThrow();
+  });
+
+  it('reconciles RECHECK_DUE count and records across Dashboard, Verification Queue, and Workers Management via dossier history enrichment', async () => {
+    const workersList = [
+      {
+        id: 'w-john-rc',
+        name: 'John',
+        applicationReference: 'SEVA00000065',
+        applicationStatus: 'UNDER_REVIEW',
+        onboardingStatus: 'SUBMITTED',
+        verificationLevel: 'IN_PROGRESS',
+        isFullyVerified: false,
+      },
+      {
+        id: 'w-vtw-rc',
+        name: 'Verification Test Worker',
+        applicationReference: 'SEVA00000014',
+        applicationStatus: 'UNDER_REVIEW',
+        onboardingStatus: 'SUBMITTED',
+        verificationLevel: 'IN_PROGRESS',
+        isFullyVerified: false,
+      },
+      {
+        id: 'w-std-rev',
+        name: 'Standard In Review Worker',
+        applicationReference: 'SEVA00000090',
+        applicationStatus: 'UNDER_REVIEW',
+        onboardingStatus: 'SUBMITTED',
+        verificationLevel: 'IN_PROGRESS',
+        isFullyVerified: false,
+      },
+    ];
+
+    // Backend /admin/verification/queue omits history/recheckAt/isRecheck fields
+    const queueInReviewRows = [
+      { checkId: 'chk-j-id', workerId: 'w-john-rc', workerName: 'John', checkType: 'IDENTITY', status: 'IN_REVIEW' },
+      { checkId: 'chk-j-addr', workerId: 'w-john-rc', workerName: 'John', checkType: 'ADDRESS', status: 'IN_REVIEW' },
+      { checkId: 'chk-vtw-skill', workerId: 'w-vtw-rc', workerName: 'Verification Test Worker', checkType: 'SKILL_CERTIFICATE', status: 'IN_REVIEW' },
+      { checkId: 'chk-std-id', workerId: 'w-std-rev', workerName: 'Standard In Review Worker', checkType: 'IDENTITY', status: 'IN_REVIEW' },
+    ];
+
+    vi.spyOn(httpClient, 'get').mockImplementation(async (url, config) => {
+      const params = (config as { params?: Record<string, unknown> })?.params || {};
+      if (url === '/admin/dashboard') {
+        return { data: { sections: { workers: { registered: 3, verifiedAndActive: 0 } } } } as never;
+      }
+      if (url === '/admin/workers') {
+        return { data: { data: workersList, meta: { total: 3, page: 1, limit: 100 } } } as never;
+      }
+      if (url === '/admin/verification/queue') {
+        const st = params.status as string | undefined;
+        if (!st || st === 'IN_REVIEW') {
+          return { data: { data: queueInReviewRows, meta: { total: queueInReviewRows.length, page: 1, limit: 100 } } } as never;
+        }
+        return { data: { data: [], meta: { total: 0, page: 1, limit: 100 } } } as never;
+      }
+      if (url === '/admin/workers/w-john-rc/verification') {
+        return {
+          data: {
+            workerId: 'w-john-rc',
+            applicationStatus: 'UNDER_REVIEW',
+            level: 'IN_PROGRESS',
+            checks: [
+              {
+                checkId: 'chk-j-id',
+                checkType: 'IDENTITY',
+                status: 'IN_REVIEW',
+                history: [{ fromStatus: 'APPROVED', toStatus: 'IN_REVIEW', createdAt: '2026-12-02T04:34:33Z' }],
+              },
+              {
+                checkId: 'chk-j-addr',
+                checkType: 'ADDRESS',
+                status: 'IN_REVIEW',
+                history: [{ fromStatus: 'APPROVED', toStatus: 'IN_REVIEW', createdAt: '2026-12-02T04:34:38Z' }],
+              },
+            ],
+          },
+        } as never;
+      }
+      if (url === '/admin/workers/w-vtw-rc/verification') {
+        return {
+          data: {
+            workerId: 'w-vtw-rc',
+            applicationStatus: 'UNDER_REVIEW',
+            level: 'IN_PROGRESS',
+            checks: [
+              {
+                checkId: 'chk-vtw-skill',
+                checkType: 'SKILL_CERTIFICATE',
+                status: 'IN_REVIEW',
+                history: [{ fromStatus: 'APPROVED', toStatus: 'IN_REVIEW', createdAt: '2026-12-02T10:05:07Z' }],
+              },
+            ],
+          },
+        } as never;
+      }
+      if (url === '/admin/workers/w-std-rev/verification') {
+        return {
+          data: {
+            workerId: 'w-std-rev',
+            applicationStatus: 'UNDER_REVIEW',
+            level: 'IN_PROGRESS',
+            checks: [
+              {
+                checkId: 'chk-std-id',
+                checkType: 'IDENTITY',
+                status: 'IN_REVIEW',
+                claimedAt: '2026-12-02T11:00:00Z',
+                history: [{ fromStatus: 'SUBMITTED', toStatus: 'IN_REVIEW', createdAt: '2026-12-02T11:00:00Z' }],
+              },
+            ],
+          },
+        } as never;
+      }
+      return { data: {} } as never;
+    });
+
+    const [dashboard, qRecheck, qInReview, wmRecheck, wmInReview] = await Promise.all([
+      dashRepo.getVerificationExecutiveDashboard(),
+      verifRepo.getVerificationQueue({ status: 'RECHECK_DUE', pageSize: 50 }),
+      verifRepo.getVerificationQueue({ status: 'IN_REVIEW', pageSize: 50 }),
+      workerRepo.getWorkersPage({ verificationStatus: 'RECHECK_DUE' }, 1, 20),
+      workerRepo.getWorkersPage({ verificationStatus: 'IN_REVIEW' }, 1, 20),
+    ]);
+
+    expect(dashboard.overview?.recheckDue).toBe(2);
+    expect(dashboard.kpis.reCheckDue).toBe(2);
+    expect(dashboard.statusDistribution?.find((d) => d.status === 'RECHECK_DUE')?.count).toBe(2);
+    expect(dashboard.queues.RECHECK_DUE?.map((q) => q.workerId).sort()).toEqual(['w-john-rc', 'w-vtw-rc']);
+    expect(dashboard.overview?.inReview).toBe(1);
+    expect(dashboard.statusDistribution?.find((d) => d.status === 'IN_REVIEW')?.count).toBe(1);
+
+    expect(qRecheck.totalCount).toBe(2);
+    expect(qRecheck.items.map((i) => i.workerId).sort()).toEqual(['w-john-rc', 'w-vtw-rc']);
+    expect(qInReview.totalCount).toBe(1);
+    expect(qInReview.items.map((i) => i.workerId)).toEqual(['w-std-rev']);
+
+    expect(wmRecheck.total).toBe(2);
+    expect(wmRecheck.items.map((w) => w.id).sort()).toEqual(['w-john-rc', 'w-vtw-rc']);
+    expect(wmInReview.total).toBe(1);
+    expect(wmInReview.items.map((w) => w.id)).toEqual(['w-std-rev']);
   });
 });
