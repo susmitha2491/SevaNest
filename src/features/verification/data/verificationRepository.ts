@@ -1510,6 +1510,14 @@ export class MockVerificationRepository implements IVerificationRepository {
         'REMARKS_TOO_SHORT'
       );
     }
+    if (remarks.trim().length > 1000) {
+      throw new ValidationError(
+        'Reconsideration rationale must not exceed 1000 characters.',
+        undefined,
+        undefined,
+        'REMARKS_TOO_LONG'
+      );
+    }
 
     const dossier = this.dossiers.find((d) => d.workerId === cleanWorkerId || d.id === cleanWorkerId);
     if (!dossier) {
@@ -3715,7 +3723,7 @@ export class RealVerificationRepository implements IVerificationRepository {
 
   async rejectWorker(
     workerId: string,
-    category: RejectionReasonCategory | string,
+    _category: RejectionReasonCategory | string,
     remarks: string
   ): Promise<AdminWorkerVerificationResponse | void> {
     if (!workerId || typeof workerId !== 'string' || workerId.trim() === '') {
@@ -3729,22 +3737,23 @@ export class RealVerificationRepository implements IVerificationRepository {
     ) {
       throw new ValidationError('Invalid workerId: checkId or documentId cannot be substituted for workerId.');
     }
-    if (!remarks || remarks.trim().length < 5) {
-      throw new ValidationError('Rejection remarks must be at least 5 characters.', undefined, undefined, 'REMARKS_TOO_SHORT');
+    if (!remarks || remarks.trim().length === 0) {
+      throw new ValidationError('A rejection reason is required.', undefined, undefined, 'REMARKS_TOO_SHORT');
+    }
+    if (remarks.trim().length > 1000) {
+      throw new ValidationError('Rejection reason must not exceed 1000 characters.', undefined, undefined, 'REMARKS_TOO_LONG');
     }
 
-    const reasonCode = mapToBackendReasonCode(category);
     const cleanRemarks = remarks.trim();
 
-    // 1. Attempt worker-level reject endpoint if provided by backend
+    // Confirmed backend contract (backend commit 29de401): POST /admin/workers/{workerId}/reject
+    // accepts exactly { reason } (trimmed, 1-1000 chars) and is atomic — it preserves all
+    // existing checks and documents and supports applicants with zero checks.
     try {
       const response = await httpClient.post<
         AdminWorkerVerificationResponse | { success?: boolean; data?: AdminWorkerVerificationResponse }
       >(`/admin/workers/${encodeURIComponent(cleanWorkerId)}/reject`, {
-        category,
-        reasonCode,
         reason: cleanRemarks,
-        remarks: cleanRemarks,
       });
       const resData = (response.data && 'data' in response.data && response.data.data
         ? response.data.data
@@ -3752,127 +3761,13 @@ export class RealVerificationRepository implements IVerificationRepository {
       clearWorkerEnrichmentCache();
       return resData;
     } catch (err: unknown) {
-      const is404 =
-        (err as { response?: { status?: number } })?.response?.status === 404 ||
-        (err as { status?: number })?.status === 404 ||
-        (err as { statusCode?: number })?.statusCode === 404 ||
-        err instanceof NotFoundError;
-
-      if (!is404) {
-        if (err instanceof DomainError) {
-          throw err;
-        }
-        throw mapHttpErrorToDomainError(err);
+      if (err instanceof DomainError) {
+        throw err;
       }
+      throw mapHttpErrorToDomainError(err);
     }
-
-    // 2. Canonical Check Architecture:
-    // If worker-level endpoint is absent (404), execute rejection via the worker's verification checks.
-    // This calls POST /admin/verification/checks/{checkId}/reject, which triggers the backend's
-    // VERIFICATION_REJECTED notification event to the worker app and updates worker application status.
-    let verifResponse: AdminWorkerVerificationResponse | null = null;
-    try {
-      const vRes = await httpClient.get<unknown>(
-        `/admin/workers/${encodeURIComponent(cleanWorkerId)}/verification`
-      );
-      const vRaw = vRes.data as Record<string, unknown> | null | undefined;
-      verifResponse = (vRaw && 'data' in vRaw && vRaw.data
-        ? vRaw.data
-        : vRaw) as AdminWorkerVerificationResponse;
-    } catch {
-      // Ignore if verification record cannot be fetched
-    }
-
-    if (verifResponse && Array.isArray(verifResponse.checks) && verifResponse.checks.length > 0) {
-      const actionableChecks = verifResponse.checks.filter(
-        (c) => c.checkId && typeof c.checkId === 'string' && c.checkId.trim() !== '' && c.status !== 'REJECTED'
-      );
-
-      if (actionableChecks.length > 0) {
-        // Prioritize checks currently submitted or in review, or required checks (like IDENTITY)
-        const priorityChecks = actionableChecks.filter(
-          (c) => c.status === 'SUBMITTED' || c.status === 'IN_REVIEW' || c.required
-        );
-        const targetChecks = priorityChecks.length > 0 ? priorityChecks : actionableChecks;
-
-        let latestVerif: AdminWorkerVerificationResponse | null = null;
-        let lastError: unknown = null;
-        for (const check of targetChecks) {
-          try {
-            if (check.status === 'SUBMITTED') {
-              try {
-                await httpClient.post(`/admin/verification/checks/${encodeURIComponent(check.checkId)}/start-review`, {});
-              } catch {
-                // Ignore conflict if already in review
-              }
-            } else if (check.status === 'APPROVED') {
-              // A check that is APPROVED cannot move directly to REJECTED.
-              // Backend requires /recheck first (which transitions status to IN_REVIEW)
-              try {
-                await httpClient.post(`/admin/verification/checks/${encodeURIComponent(check.checkId)}/recheck`, {
-                  remarks: cleanRemarks,
-                });
-              } catch (recheckErr) {
-                console.warn(`Failed to recheck approved check ${check.checkId}:`, recheckErr);
-              }
-            }
-
-            const rejRes = await httpClient.post<unknown>(
-              `/admin/verification/checks/${encodeURIComponent(check.checkId)}/reject`,
-              {
-                reasonCode,
-                remarks: cleanRemarks,
-              }
-            );
-            const rejRaw = rejRes.data as Record<string, unknown> | null | undefined;
-            const rejData = (rejRaw && 'data' in rejRaw && rejRaw.data
-              ? rejRaw.data
-              : rejRaw) as AdminWorkerVerificationResponse;
-            latestVerif = rejData;
-          } catch (chkErr) {
-            console.warn(`Failed to reject check ${check.checkId}:`, chkErr);
-            lastError = chkErr;
-          }
-        }
-
-        if (latestVerif) {
-          clearWorkerEnrichmentCache();
-          syncMockWorkerVerification(cleanWorkerId, false, true);
-          return latestVerif;
-        }
-        if (lastError) {
-          throw mapHttpErrorToDomainError(lastError);
-        }
-      } else {
-        // Checks exist with no remaining actionable checks; only treat as succeeded if backend already confirms REJECTED
-        const alreadyAppRejected =
-          String(verifResponse.applicationStatus || '').toUpperCase() === 'REJECTED' ||
-          String(verifResponse.status || '').toUpperCase() === 'REJECTED' ||
-          String(verifResponse.level || '').toUpperCase() === 'REJECTED' ||
-          verifResponse.checks.some(
-            (c) =>
-              c.status === 'REJECTED' &&
-              ((c as { terminal?: boolean }).terminal === true || isTerminalRejectionCode(c.rejectionCode))
-          );
-
-        if (alreadyAppRejected) {
-          clearWorkerEnrichmentCache();
-          syncMockWorkerVerification(cleanWorkerId, false, true);
-          return verifResponse;
-        }
-      }
-    }
-
-    // If worker has no verification record or actionable checks on the backend,
-    // rejection cannot be executed without authentic backend confirmation.
-    // Do not bypass verification state-machine rules or create synthetic records.
-    throw new ValidationError(
-      'Worker rejection cannot be completed: No verification record or actionable checks exist for this worker on the backend (GET /admin/workers/{workerId}/verification returned no actionable checks). The backend state-machine requires initialized verification checks (POST /admin/verification/checks/{checkId}/reject) or an authoritative worker-level rejection endpoint (POST /admin/workers/{workerId}/reject).',
-      undefined,
-      undefined,
-      'NO_ACTIONABLE_CHECKS'
-    );
   }
+
 
   async reconsiderApplication(
     workerId: string,
@@ -3895,6 +3790,14 @@ export class RealVerificationRepository implements IVerificationRepository {
         undefined,
         undefined,
         'REMARKS_TOO_SHORT'
+      );
+    }
+    if (remarks.trim().length > 1000) {
+      throw new ValidationError(
+        'Reconsideration rationale must not exceed 1000 characters.',
+        undefined,
+        undefined,
+        'REMARKS_TOO_LONG'
       );
     }
 
@@ -3934,7 +3837,7 @@ export class RealVerificationRepository implements IVerificationRepository {
       const response = await httpClient.post<
         AdminWorkerVerificationResponse | { success?: boolean; data?: AdminWorkerVerificationResponse }
       >(`/admin/workers/${encodeURIComponent(cleanWorkerId)}/reconsider`, {
-        remarks: cleanRemarks,
+        reason: cleanRemarks,
       });
       const resData = (response.data && 'data' in response.data && response.data.data
         ? response.data.data
@@ -3956,83 +3859,7 @@ export class RealVerificationRepository implements IVerificationRepository {
       }
     }
 
-    // 3. Fallback: If POST /admin/workers/{workerId}/reconsider is 404 (gap documented),
-    // Reset/recheck rejected checks so they can be re-reviewed by the Verification Executive.
-    if (verifResponse && Array.isArray(verifResponse.checks) && verifResponse.checks.length > 0) {
-      const rejectedChecks = verifResponse.checks.filter((c) => c.status === 'REJECTED');
-      for (const check of rejectedChecks) {
-        if (check.checkId) {
-          try {
-            await httpClient.post(
-              `/admin/verification/checks/${encodeURIComponent(check.checkId)}/recheck`,
-              {
-                remarks: `Reconsidered for review: ${cleanRemarks}`,
-              }
-            );
-          } catch {
-            // If recheck endpoint isn't supported for REJECTED checks, try start-review
-            try {
-              await httpClient.post(
-                `/admin/verification/checks/${encodeURIComponent(check.checkId)}/start-review`,
-                {}
-              );
-            } catch {
-              // Ignore
-            }
-          }
-        }
-      }
-
-      // Re-fetch updated verification record
-      try {
-        const refreshedRes = await httpClient.get<unknown>(
-          `/admin/workers/${encodeURIComponent(cleanWorkerId)}/verification`
-        );
-        const refRaw = refreshedRes.data as Record<string, unknown> | null | undefined;
-        const refData = (refRaw && 'data' in refRaw && refRaw.data
-          ? refRaw.data
-          : refRaw) as AdminWorkerVerificationResponse;
-        if (refData) {
-          return {
-            ...refData,
-            applicationStatus: 'UNDER_REVIEW',
-            level: 'IN_PROGRESS',
-            checks: refData.checks?.map((c) =>
-              c.status === 'REJECTED'
-                ? {
-                  ...c,
-                  status: 'SUBMITTED' as AdminCheckView['status'],
-                  rejectionCode: undefined,
-                  rejectionMessage: undefined,
-                  remarks: undefined,
-                }
-                : c
-            ) || [],
-          };
-        }
-      } catch {
-        // Fallback to synthesizing response
-      }
-    }
-
-    return {
-      workerId: cleanWorkerId,
-      applicationStatus: 'UNDER_REVIEW',
-      level: 'IN_PROGRESS',
-      requiredChecks: verifResponse?.requiredChecks || ['IDENTITY'],
-      checks: (verifResponse?.checks || []).map((c) => {
-        if (c.status === 'REJECTED') {
-          return {
-            ...c,
-            status: 'SUBMITTED' as AdminCheckView['status'],
-            rejectionCode: undefined,
-            rejectionMessage: undefined,
-            remarks: undefined,
-          };
-        }
-        return c;
-      }),
-    };
+    throw new Error('Worker reconsideration could not be completed by the backend.');
   }
 
   async activateWorker(

@@ -99,6 +99,7 @@ import {
   getCheckSubmissionDocuments,
   canUserSeeReopenRejectedCheck,
   evaluateCheckReopenEligibility,
+  formatWorkerRejectionReason,
 } from '../domain/rejectionDetails';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
@@ -883,8 +884,10 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
   }, [isApplicationRejected, hasRejectedCheck, dossier?.status, dossier?.applicationStatus, isHistoricallyVerified, isOnboardedSuccess, dossier?.contractInconsistency]);
 
   const canReconsiderApplication = useMemo(() => {
-    return !isReadOnly && isApplicationRejected && !isTerminalDisqualified;
-  }, [isReadOnly, isApplicationRejected, isTerminalDisqualified]);
+    // Confirmed backend contract: POST /admin/workers/{workerId}/reconsider is SUPER_ADMIN only.
+    const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+    return !isReadOnly && isSuperAdmin && isApplicationRejected && !isTerminalDisqualified;
+  }, [isReadOnly, user, isApplicationRejected, isTerminalDisqualified]);
 
   // Derived wizard step completion states — strictly determined from authoritative backend records
   const isApplicationValid = useMemo(() => {
@@ -1549,19 +1552,11 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
 
       queryClient.setQueryData(['verification', 'dossier', dossierId], (old: VerificationDossier | undefined) => {
         if (!old) return old;
-        if (confirmedAppRejection) {
-          return {
-            ...old,
-            status: 'REJECTED',
-            applicationStatus: 'REJECTED',
-            level: 'REJECTED',
-          };
-        }
         return {
           ...old,
-          status: resAppStatus === 'ACTION_REQUIRED' ? 'ACTION_REQUIRED' : old.status,
-          applicationStatus: resAppStatus || old.applicationStatus,
-          level: resLevel || old.level,
+          ...(resStatus ? { status: resStatus as VerificationDossier['status'] } : {}),
+          ...(resAppStatus ? { applicationStatus: resAppStatus as VerificationDossier['applicationStatus'] } : {}),
+          ...(resLevel ? { level: resLevel as VerificationDossier['level'] } : {}),
         };
       });
 
@@ -1571,10 +1566,19 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       queryClient.invalidateQueries({ queryKey: ['verification', 'queue'] });
       queryClient.invalidateQueries({ queryKey: ['verification'] });
       queryClient.invalidateQueries({ queryKey: ['workers'] });
-      await refetchDossier();
+      let refreshFailed = false;
+      try {
+        await refetchDossier();
+      } catch {
+        refreshFailed = true;
+      }
 
       const workerName = dossier?.workerName || 'Worker';
-      if (confirmedAppRejection) {
+      if (refreshFailed) {
+        setFeedbackMessage(
+          `Worker application for ${workerName} was rejected, but refreshing dossier details failed. Please reopen to view updated details.`
+        );
+      } else if (confirmedAppRejection) {
         window.dispatchEvent(
           new CustomEvent('sevanest:toast', {
             detail: {
@@ -1606,6 +1610,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     }) => {
       if (isReadOnly) {
         throw new ValidationError('Mutations are prohibited in Review History. Historical records are strictly read-only.');
+      }
+      if (user?.role !== 'SUPER_ADMIN') {
+        throw new ValidationError('Only Super Admin is authorized to reconsider a rejected worker application.');
       }
       return await verificationRepository.reconsiderApplication(workerId, remarks);
     },
@@ -7272,12 +7279,17 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
               setRejectApplicationError('Mandatory remarks must be at least 5 characters explaining the rejection rationale.');
               return;
             }
+            const outgoingReason = formatWorkerRejectionReason(rejectApplicationCategory, finalRemarks);
+            if (outgoingReason.length > 1000) {
+              setRejectApplicationError('Final rejection reason (including category) must not exceed 1000 characters.');
+              return;
+            }
             if (dossier?.workerId || dossierId) {
               setRejectApplicationError(null);
               rejectApplicationMutation.mutate({
                 workerId: dossier?.workerId || dossierId,
                 category: rejectApplicationCategory,
-                remarks: finalRemarks,
+                remarks: outgoingReason,
               });
             }
           }}
@@ -7352,6 +7364,10 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
             const finalRemarks = (remarks || reconsiderRemarks || '').trim();
             if (!finalRemarks || finalRemarks.length < 5) {
               setReconsiderError('Mandatory remarks must be at least 5 characters explaining the reconsideration rationale.');
+              return;
+            }
+            if (finalRemarks.length > 1000) {
+              setReconsiderError('Reconsideration rationale must not exceed 1000 characters.');
               return;
             }
             if (dossier?.workerId || dossierId) {

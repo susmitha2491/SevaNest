@@ -52,6 +52,7 @@ import { formatExperienceBadge, formatExperienceFull, hasExperienceValue } from 
 import { formatEngagementPreferenceLabel, formatAvailabilityDaysLabel, formatWorkerDateOfBirth, formatWorkerGender } from '../../../shared/formatters/workerProfile';
 
 import { formatDocumentSize, isSuspiciousMinimalDocument } from '../../verification/domain/documentUtils';
+import { formatWorkerRejectionReason } from '../../verification/domain/rejectionDetails';
 import {
   hasPendingReVerification,
   getPendingReVerificationReason,
@@ -853,25 +854,48 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       }
       return await workerRepository.rejectWorker(workerId, category, remarks);
     },
-    onSuccess: async () => {
+    onSuccess: async (res) => {
       setIsRejectWorkerDialogOpen(false);
       setRejectWorkerRemarks('');
       setRejectWorkerError(null);
 
-      // Optimistically update caches
+      const resRecord = res && typeof res === 'object' ? (res as unknown as Record<string, unknown>) : undefined;
+      const resAppStatus = resRecord?.applicationStatus ? String(resRecord.applicationStatus).toUpperCase() : 'REJECTED';
+      const resAppRejection = resRecord?.applicationRejection;
+
+      // Update only authoritative application-level fields; never fabricate verification/onboarding statuses.
       queryClient.setQueryData(['workers', 'detail', workerId], (old: unknown) => {
         if (!old || typeof old !== 'object') return old;
         return {
           ...(old as Record<string, unknown>),
-          verificationStatus: 'REJECTED',
-          applicationStatus: 'REJECTED',
-          onboardingStatus: 'REJECTED',
-          isFullyVerified: false,
-          matchingEligible: false,
+          applicationStatus: resAppStatus,
+          ...(resAppRejection !== undefined ? { applicationRejection: resAppRejection } : {}),
         };
       });
 
-      await invalidateAll();
+      let refreshFailed = false;
+      try {
+        await invalidateAll();
+      } catch {
+        refreshFailed = true;
+      }
+
+      if (refreshFailed) {
+        window.dispatchEvent(
+          new CustomEvent('sevanest:toast', {
+            detail: {
+              type: 'error',
+              message: 'Worker application rejected, but refreshing worker details failed. Please reload to view updated status.',
+            },
+          })
+        );
+        setActionFeedback({
+          type: 'error',
+          message: 'Worker application rejected, but refreshing the view failed. Please reload to see updated details.',
+        });
+        return;
+      }
+
       window.dispatchEvent(
         new CustomEvent('sevanest:toast', {
           detail: {
@@ -5669,13 +5693,18 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
             setRejectWorkerError('Rejection reason must be at least 5 characters');
             return;
           }
+          const outgoingReason = formatWorkerRejectionReason(rejectWorkerCategory, finalRemarks);
+          if (outgoingReason.length > 1000) {
+            setRejectWorkerError('Final rejection reason (including category) must not exceed 1000 characters.');
+            return;
+          }
           const targetId = worker?.id || workerId;
           if (targetId) {
             setRejectWorkerError(null);
             rejectWorkerMutation.mutate({
               workerId: targetId,
               category: rejectWorkerCategory,
-              remarks: finalRemarks,
+              remarks: outgoingReason,
             });
           }
         }}

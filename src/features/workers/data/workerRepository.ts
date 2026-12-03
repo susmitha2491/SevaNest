@@ -30,7 +30,6 @@ import { useAuthStore } from '../../../core/auth/authStore';
 import { hasPermission, PERMISSIONS } from '../../../core/rbac/permissions';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
 import { DomainError, ValidationError, NotFoundError, ConcurrencyConflictError } from '../../../core/errors/DomainError';
-import { mapToBackendReasonCode } from '../../verification/data/verificationRepository';
 import { deriveWorkerDisplayState, deriveWorkerLifecycleStatus } from '../../verification/domain/statusDerivation';
 import { fetchAllVerificationQueueChecks } from '../../verification/data/verificationQueueClient';
 
@@ -2782,7 +2781,7 @@ export class RealWorkerRepository implements IWorkerRepository {
     }
   }
 
-  async rejectWorker(workerId: string, category: string, remarks: string): Promise<void> {
+  async rejectWorker(workerId: string, _category: string, remarks: string): Promise<void> {
     if (!workerId || typeof workerId !== 'string' || workerId.trim() === '') {
       throw new ValidationError('A valid workerId is required for worker rejection.');
     }
@@ -2794,68 +2793,28 @@ export class RealWorkerRepository implements IWorkerRepository {
     ) {
       throw new ValidationError('Invalid workerId: checkId or documentId cannot be substituted for workerId.');
     }
-    if (remarks.trim().length < 5) {
-      throw new ValidationError('Rejection remarks must be at least 5 characters', undefined, undefined, 'REMARKS_TOO_SHORT');
+    const trimmedReason = (remarks || '').trim();
+    if (trimmedReason.length === 0) {
+      throw new ValidationError('A rejection reason is required.', undefined, undefined, 'REMARKS_TOO_SHORT');
+    }
+    if (trimmedReason.length > 1000) {
+      throw new ValidationError('Rejection reason must not exceed 1000 characters.', undefined, undefined, 'REMARKS_TOO_LONG');
     }
 
-    const reasonCode = mapToBackendReasonCode(category);
-    const cleanRemarks = remarks.trim();
+    const cleanRemarks = trimmedReason;
 
+    // Confirmed contract (backend commit 29de401): POST /admin/workers/{workerId}/reject
+    // takes exactly { reason } and is atomic — no check-level fallback, no silent success.
     try {
       await httpClient.post(`/admin/workers/${encodeURIComponent(cleanWorkerId)}/reject`, {
-        category,
-        reasonCode,
         reason: cleanRemarks,
-        remarks: cleanRemarks,
       });
       return;
-    } catch (err: unknown) {
-      const is404 =
-        (err as { response?: { status?: number } })?.response?.status === 404 ||
-        (err as { status?: number })?.status === 404 ||
-        (err as { statusCode?: number })?.statusCode === 404 ||
-        err instanceof NotFoundError;
-
-      if (!is404) {
-        if (err instanceof DomainError) throw err;
-        throw mapHttpErrorToDomainError(err);
+    } catch (err) {
+      if (err instanceof DomainError) {
+        throw err;
       }
-    }
-
-    // Fallback: Reject via verification checks to trigger backend's VERIFICATION_REJECTED notification to the worker app
-    try {
-      const vRes = await httpClient.get<{ checks?: Array<{ checkId?: string; status?: string; required?: boolean }> }>(
-        `/admin/workers/${encodeURIComponent(cleanWorkerId)}/verification`
-      );
-      const vData = (vRes.data && 'data' in (vRes.data as Record<string, unknown>) && (vRes.data as Record<string, unknown>).data
-        ? (vRes.data as Record<string, unknown>).data
-        : vRes.data) as { checks?: Array<{ checkId?: string; status?: string; required?: boolean }> };
-      const checks = vData?.checks;
-      if (Array.isArray(checks)) {
-        const actionable = checks.filter((c) => c.checkId && typeof c.checkId === 'string' && c.checkId.trim() !== '' && c.status !== 'REJECTED');
-        const targets = actionable.filter((c) => c.status === 'SUBMITTED' || c.status === 'IN_REVIEW' || c.required);
-        const toReject = targets.length > 0 ? targets : actionable;
-        for (const c of toReject) {
-          if (!c.checkId) continue;
-          try {
-            if (c.status === 'SUBMITTED') {
-              try {
-                await httpClient.post(`/admin/verification/checks/${encodeURIComponent(c.checkId)}/start-review`, {});
-              } catch {
-                // Ignore conflict if already in review
-              }
-            }
-            await httpClient.post(`/admin/verification/checks/${encodeURIComponent(c.checkId)}/reject`, {
-              reasonCode,
-              remarks: cleanRemarks,
-            });
-          } catch {
-            // continue
-          }
-        }
-      }
-    } catch {
-      // Fallback complete
+      throw mapHttpErrorToDomainError(err);
     }
   }
 
