@@ -7,11 +7,12 @@ import type { VerificationDocumentMetadata } from './types';
 
 /**
  * Authoritative document display name mapping aligned across SevaNest Mobile and Admin Portal.
- * Maps backend document/check types to standard human-readable display names:
+ * Maps backend document/check types to distinct human-readable display names:
  * - IDENTITY -> "Aadhaar Identity Card"
  * - ADDRESS -> "Residential Address Proof"
  * - POLICE_VERIFICATION -> "Police Clearance / Criminal Declaration"
- * - SKILL_CERTIFICATE -> "Skill Certificate / License"
+ * - SKILL_CERTIFICATE -> "Skill Certificate"
+ * - LICENSE -> "Driving License"
  */
 export function getDocumentTypeDisplayName(rawType?: string | null): string {
   if (!rawType) return 'Submitted Document';
@@ -57,18 +58,24 @@ export function getDocumentTypeDisplayName(rawType?: string | null): string {
     return 'Police Clearance / Criminal Declaration';
   }
 
-  // Skill Certificate / License
+  // Skill Certificate (distinct from Driving License so Step 2 cards do not collide)
   if (
     norm === 'SKILL_CERTIFICATE' ||
     norm === 'SKILL' ||
     norm === 'SKILL_CERTIFICATE_VERIFICATION' ||
+    norm.includes('SKILL_CERTIFICATE')
+  ) {
+    return 'Skill Certificate';
+  }
+
+  // Commercial / Driving License
+  if (
     norm === 'LICENSE' ||
     norm === 'DRIVING_LICENSE' ||
     norm === 'COMMERCIAL_DRIVING_LICENSE' ||
-    norm.includes('SKILL_CERTIFICATE') ||
     norm.includes('DRIVING_LICENSE')
   ) {
-    return 'Skill Certificate / License';
+    return 'Driving License';
   }
 
   // Prior Employee Reference

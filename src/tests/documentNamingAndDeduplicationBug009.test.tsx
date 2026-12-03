@@ -62,7 +62,7 @@ describe('BUG 009 — Document Naming and Deduplication', () => {
       expect(getDocumentTypeDisplayName('IDENTITY')).toBe('Aadhaar Identity Card');
       expect(getDocumentTypeDisplayName('ADDRESS')).toBe('Residential Address Proof');
       expect(getDocumentTypeDisplayName('POLICE_VERIFICATION')).toBe('Police Clearance / Criminal Declaration');
-      expect(getDocumentTypeDisplayName('SKILL_CERTIFICATE')).toBe('Skill Certificate / License');
+      expect(getDocumentTypeDisplayName('SKILL_CERTIFICATE')).toBe('Skill Certificate');
     });
 
     it('maps common aliases and check types consistently', () => {
@@ -71,8 +71,8 @@ describe('BUG 009 — Document Naming and Deduplication', () => {
       expect(getDocumentTypeDisplayName('RESIDENTIAL_ADDRESS')).toBe('Residential Address Proof');
       expect(getDocumentTypeDisplayName('POLICE_CLEARANCE')).toBe('Police Clearance / Criminal Declaration');
       expect(getDocumentTypeDisplayName('POLICE')).toBe('Police Clearance / Criminal Declaration');
-      expect(getDocumentTypeDisplayName('LICENSE')).toBe('Skill Certificate / License');
-      expect(getDocumentTypeDisplayName('DRIVING_LICENSE')).toBe('Skill Certificate / License');
+      expect(getDocumentTypeDisplayName('LICENSE')).toBe('Driving License');
+      expect(getDocumentTypeDisplayName('DRIVING_LICENSE')).toBe('Driving License');
       expect(getDocumentTypeDisplayName('PREVIOUS_EMPLOYMENT')).toBe('Prior Employee Reference');
       expect(getDocumentTypeDisplayName('EMERGENCY_CONTACT')).toBe('Emergency Contact Declaration');
     });
@@ -81,7 +81,7 @@ describe('BUG 009 — Document Naming and Deduplication', () => {
       expect(formatCheckTypeLabel('IDENTITY')).toBe('Aadhaar Identity Card');
       expect(formatCheckTypeLabel('ADDRESS')).toBe('Residential Address Proof');
       expect(formatCheckTypeLabel('POLICE_VERIFICATION')).toBe('Police Clearance / Criminal Declaration');
-      expect(formatCheckTypeLabel('SKILL_CERTIFICATE')).toBe('Skill Certificate / License');
+      expect(formatCheckTypeLabel('SKILL_CERTIFICATE')).toBe('Skill Certificate');
     });
   });
 
@@ -251,7 +251,7 @@ describe('BUG 009 — Document Naming and Deduplication', () => {
         'Aadhaar Identity Card',
         'Residential Address Proof',
         'Police Clearance / Criminal Declaration',
-        'Skill Certificate / License',
+        'Skill Certificate',
       ]);
     });
   });
@@ -493,7 +493,7 @@ describe('BUG 009 — Document Naming and Deduplication', () => {
       expect(screen.getAllByText('Aadhaar Identity Card').length).toBeGreaterThan(0);
       expect(screen.getAllByText('Residential Address Proof').length).toBeGreaterThan(0);
       expect(screen.getAllByText('Police Clearance / Criminal Declaration').length).toBeGreaterThan(0);
-      expect(screen.getAllByText('Skill Certificate / License').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('Skill Certificate').length).toBeGreaterThan(0);
 
       // Verify raw uppercase codes are NOT displayed as card titles
       expect(screen.queryByTitle('IDENTITY')).not.toBeInTheDocument();

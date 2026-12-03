@@ -47,6 +47,7 @@ import {
   getPendingReVerificationReason,
   canRequestReVerification,
   formatCheckTypeLabel,
+  validateDescriptiveRemarks,
   validateReVerificationReason,
   doesCheckRequireStartReview,
   isClaimConflictError,
@@ -568,6 +569,68 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
 
   const workflow = evaluateVerificationWorkflow(checks, preCheckOtpPassed);
 
+  const hasRejectedCheck = useMemo(() => {
+    return Boolean(
+      workflow?.hasRejectedCheck ||
+      (dossier?.checks && Object.values(dossier.checks).some((c) => c.status === 'REJECTED')) ||
+      dossier?.status === 'REJECTED' ||
+      dossier?.applicationStatus === 'REJECTED'
+    );
+  }, [workflow?.hasRejectedCheck, dossier?.checks, dossier?.status, dossier?.applicationStatus]);
+
+  // Active review checks vs historical verification state
+  const hasPendingOrInReviewChecks = useMemo(() => {
+    if (!dossier?.checks) return false;
+    return Object.values(dossier.checks).some(
+      (c) => c.status === 'SUBMITTED' || c.status === 'IN_REVIEW' || c.status === 'RECHECK_DUE'
+    );
+  }, [dossier?.checks]);
+
+  const isTerminalDisqualified = useMemo(() => {
+    if (!dossier?.checks) return false;
+    const hasTerminalCheck = Object.values(dossier.checks).some(
+      (c) => c.terminal === true || isTerminalRejectionCode(c.rejectionCode || c.rejectionCategory)
+    );
+    const hasTerminalInHistory = Boolean(
+      dossier.rejectionHistory &&
+      dossier.rejectionHistory.some((r) => r.terminal === true || isTerminalRejectionCode(r.reasonCode))
+    );
+    return hasTerminalCheck || hasTerminalInHistory;
+  }, [dossier?.checks, dossier?.rejectionHistory]);
+
+  const isApplicationRejected = useMemo(() => {
+    return Boolean(
+      dossier?.status === 'REJECTED' ||
+      dossier?.applicationStatus === 'REJECTED' ||
+      String(dossier?.level || '').toUpperCase() === 'REJECTED' ||
+      isTerminalDisqualified
+    );
+  }, [dossier?.status, dossier?.applicationStatus, dossier?.level, isTerminalDisqualified]);
+
+  const isHistoricallyVerified = useMemo(() => {
+    return Boolean(
+      dossier?.status === 'APPROVED' &&
+      !dossier?.contractInconsistency &&
+      !hasPendingOrInReviewChecks &&
+      !hasRejectedCheck &&
+      !isApplicationRejected
+    );
+  }, [dossier?.status, dossier?.contractInconsistency, hasPendingOrInReviewChecks, hasRejectedCheck, isApplicationRejected]);
+
+  const trustExplicitRequiredChecksOnly = useMemo(() => {
+    const hasAuthoritativeSignOff = Boolean(
+      dossier?.signedOffAt ||
+      dossier?.activatedAt ||
+      dossier?.applicationStatus === 'ACTIVE' ||
+      dossier?.applicationStatus === 'VERIFIED'
+    );
+    return Boolean(
+      isHistoricallyVerified &&
+      hasAuthoritativeSignOff &&
+      (dossier?.requiredChecks?.length ?? 0) > 0
+    );
+  }, [isHistoricallyVerified, dossier?.signedOffAt, dossier?.activatedAt, dossier?.applicationStatus, dossier?.requiredChecks]);
+
   const mandatoryChecks: {
     type: 'PHONE_OTP' | VerificationCheckType;
     title: string;
@@ -641,6 +704,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
         check: chk,
         backendRequiredChecks: dossier?.requiredChecks,
         category: dossier?.category,
+        categories: dossier?.categories,
+        trustExplicitRequiredChecksOnly,
       });
 
       list.push({
@@ -677,6 +742,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
           check: chk,
           backendRequiredChecks: dossier?.requiredChecks,
           category: dossier?.category,
+          categories: dossier?.categories,
+          trustExplicitRequiredChecksOnly,
         });
 
         list.push({
@@ -691,7 +758,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     }
 
     // 3. Ensure category-specific Driver License requirement is enforced even if omitted from dossier.checks
-    if (isDriverWorkerCategory(dossier?.category) && !seenNormalizedTypes.has('LICENSE')) {
+    if (!trustExplicitRequiredChecksOnly && isDriverWorkerCategory(dossier?.category, dossier?.categories) && !seenNormalizedTypes.has('LICENSE')) {
       seenNormalizedTypes.add('LICENSE');
       list.push({
         type: 'LICENSE',
@@ -703,7 +770,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     }
 
     return list;
-  }, [preCheckOtpPassed, checks, dossier?.checks, dossier?.requiredChecks, dossier?.category]);
+  }, [preCheckOtpPassed, checks, dossier?.checks, dossier?.requiredChecks, dossier?.category, dossier?.categories, trustExplicitRequiredChecksOnly]);
 
   const totalMandatoryCount = useMemo(() => {
     return mandatoryChecks.filter((c) => c.required).length;
@@ -715,14 +782,30 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     ).length;
   }, [mandatoryChecks]);
 
-  const hasRejectedCheck = useMemo(() => {
+  const approvedOperationalChecksCount = useMemo(() => {
+    return mandatoryChecks.filter(
+      (c) => !c.isPreCheck && c.required && c.status === 'APPROVED'
+    ).length;
+  }, [mandatoryChecks]);
+
+  const allSubmittedChecksRejected = useMemo(() => {
     return Boolean(
-      workflow?.hasRejectedCheck ||
-      (dossier?.checks && Object.values(dossier.checks).some((c) => c.status === 'REJECTED')) ||
-      dossier?.status === 'REJECTED' ||
-      dossier?.applicationStatus === 'REJECTED'
+      hasRejectedCheck &&
+      !hasPendingOrInReviewChecks &&
+      approvedOperationalChecksCount === 0
     );
-  }, [workflow?.hasRejectedCheck, dossier?.checks, dossier?.status, dossier?.applicationStatus]);
+  }, [hasRejectedCheck, hasPendingOrInReviewChecks, approvedOperationalChecksCount]);
+
+  const rejectionAvailability = useMemo(
+    () => evaluateWorkerRejectionAvailability({ isLoading, isError, dossier }),
+    [isLoading, isError, dossier]
+  );
+
+  const isActionRequiredExhaustedRejection = Boolean(
+    hasRejectedCheck &&
+    !hasPendingOrInReviewChecks &&
+    rejectionAvailability.status === 'NO_ACTIONABLE_CHECKS'
+  );
 
   const allMandatoryPassed = useMemo(() => {
     if (hasRejectedCheck) return false;
@@ -766,7 +849,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       });
     }
 
-    if (isDriverWorkerCategory(dossier?.category) && !standardKeys.has('LICENSE')) {
+    if (isDriverWorkerCategory(dossier?.category, dossier?.categories) && !standardKeys.has('LICENSE')) {
       items.push({
         type: 'LICENSE',
         stepNumber: items.length + 1,
@@ -784,45 +867,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     }
 
     return items;
-  }, [workflow.steps, dossier?.checks, dossier?.category]);
-
-  // Active review checks vs historical verification state
-  const hasPendingOrInReviewChecks = useMemo(() => {
-    if (!dossier?.checks) return false;
-    return Object.values(dossier.checks).some(
-      (c) => c.status === 'SUBMITTED' || c.status === 'IN_REVIEW' || c.status === 'RECHECK_DUE'
-    );
-  }, [dossier?.checks]);
-
-  const isHistoricallyVerified = useMemo(() => {
-    return Boolean(
-      dossier?.status === 'APPROVED' &&
-      allMandatoryPassed &&
-      !dossier?.contractInconsistency &&
-      !hasPendingOrInReviewChecks
-    );
-  }, [dossier?.status, allMandatoryPassed, dossier?.contractInconsistency, hasPendingOrInReviewChecks]);
-
-  const isTerminalDisqualified = useMemo(() => {
-    if (!dossier?.checks) return false;
-    const hasTerminalCheck = Object.values(dossier.checks).some(
-      (c) => c.terminal === true || isTerminalRejectionCode(c.rejectionCode || c.rejectionCategory)
-    );
-    const hasTerminalInHistory = Boolean(
-      dossier.rejectionHistory &&
-      dossier.rejectionHistory.some((r) => r.terminal === true || isTerminalRejectionCode(r.reasonCode))
-    );
-    return hasTerminalCheck || hasTerminalInHistory;
-  }, [dossier?.checks, dossier?.rejectionHistory]);
-
-  const isApplicationRejected = useMemo(() => {
-    return Boolean(
-      dossier?.status === 'REJECTED' ||
-      dossier?.applicationStatus === 'REJECTED' ||
-      String(dossier?.level || '').toUpperCase() === 'REJECTED' ||
-      isTerminalDisqualified
-    );
-  }, [dossier?.status, dossier?.applicationStatus, dossier?.level, isTerminalDisqualified]);
+  }, [workflow.steps, dossier?.checks, dossier?.category, dossier?.categories]);
 
   // Authoritative approved status strictly determined from backend response
   const isApprovedDossier = useMemo(() => {
@@ -874,7 +919,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
   const isSummaryStepCompleted = useMemo(() => {
     return Boolean(
       (isApprovedDossier || isHistoricallyVerified || isOnboardedSuccess || dossier?.status === 'APPROVED') &&
-      allMandatoryPassed
+      (allMandatoryPassed || isHistoricallyVerified || isOnboardedSuccess)
     );
   }, [isApprovedDossier, isHistoricallyVerified, isOnboardedSuccess, dossier?.status, allMandatoryPassed]);
 
@@ -1058,6 +1103,21 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       const currentCheck = checkType ? latestDossier?.checks?.[checkType] : undefined;
       const currentStatus = currentCheck?.status;
 
+      if (checkType) {
+        const reqClassification = classifyCheckRequirement(checkType, {
+          check: currentCheck,
+          backendRequiredChecks: latestDossier?.requiredChecks,
+          category: latestDossier?.category,
+          categories: latestDossier?.categories,
+          trustExplicitRequiredChecksOnly,
+        });
+        if (reqClassification === 'NOT_APPLICABLE') {
+          throw new ValidationError(
+            `${formatCheckTypeLabel(checkType)} is not applicable to ${latestDossier?.category || 'this worker role'} and cannot be approved.`
+          );
+        }
+      }
+
       if (
         currentStatus === 'APPROVED' ||
         currentStatus === 'REJECTED' ||
@@ -1205,6 +1265,20 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       }
       const latestDossier = queryClient.getQueryData<VerificationDossier>(['verification', 'dossier', dossierId]) || dossier;
       const currentCheck = checkType && latestDossier?.checks?.[checkType] ? latestDossier.checks[checkType] : undefined;
+      if (checkType) {
+        const reqClassification = classifyCheckRequirement(checkType, {
+          check: currentCheck,
+          backendRequiredChecks: latestDossier?.requiredChecks,
+          category: latestDossier?.category,
+          categories: latestDossier?.categories,
+          trustExplicitRequiredChecksOnly,
+        });
+        if (reqClassification === 'NOT_APPLICABLE') {
+          throw new ValidationError(
+            `${formatCheckTypeLabel(checkType)} is not applicable to ${latestDossier?.category || 'this worker role'} and cannot be rejected.`
+          );
+        }
+      }
       if (
         currentCheck?.status === 'REJECTED' ||
         currentCheck?.status === 'NOT_SUBMITTED' ||
@@ -1913,9 +1987,10 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       <StatusBadge
                         status={deriveEffectiveKycLevel({
                           backendLevel: dossier.level,
-                          allMandatoryPassed,
+                          allMandatoryPassed: Boolean(allMandatoryPassed || isHistoricallyVerified || isOnboardedSuccess),
                           hasRejectedCheck,
                           isApplicationRejected,
+                          allSubmittedChecksRejected,
                           approvedChecksCount,
                           hasInReviewOrSubmitted: hasPendingOrInReviewChecks,
                         })}
@@ -3297,12 +3372,20 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                   {/* Document Selection Grid */}
                   {submittedDocs.length > 0 ? (
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: 'var(--space-4)', minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
-                      {submittedDocs.map((docItem) => {
+                      {submittedDocs.map((docItem, docIdx) => {
                         const relatedCheck = resolveCheckForDocument(docItem, dossier.checks);
                         const isRecheckPending = hasPendingReVerification(relatedCheck);
                         const pendingRecheckReason = getPendingReVerificationReason(relatedCheck);
                         const isResubmitted = isResubmittedCheck(relatedCheck, docItem);
                         const submissionDocs = getCheckSubmissionDocuments(relatedCheck, docItem);
+                        const rawDisplayTitle = getDocumentTypeDisplayName(docItem.documentTypeName || docItem.checkType);
+                        const sameTitleDocs = submittedDocs.filter(
+                          (d) => getDocumentTypeDisplayName(d.documentTypeName || d.checkType) === rawDisplayTitle
+                        );
+                        const docDisplayTitle =
+                          sameTitleDocs.length > 1
+                            ? `${rawDisplayTitle} (#${sameTitleDocs.findIndex((d) => (d.documentId || d.id) === (docItem.documentId || docItem.id)) + 1 || docIdx + 1})`
+                            : rawDisplayTitle;
                         const docCheckId = (relatedCheck?.id || relatedCheck?.checkId || docItem.checkId || '').trim();
                         const canReqRecheck =
                           !isReadOnly &&
@@ -3341,9 +3424,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                     textOverflow: 'ellipsis',
                                     whiteSpace: 'nowrap',
                                   }}
-                                  title={getDocumentTypeDisplayName(docItem.documentTypeName || docItem.checkType)}
+                                  title={docDisplayTitle}
                                 >
-                                  {getDocumentTypeDisplayName(docItem.documentTypeName || docItem.checkType)}
+                                  {docDisplayTitle}
                                 </strong>
                               </div>
                               {cardBadge.kind === 'reverification_pending' ? (
@@ -3746,9 +3829,12 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         check,
                         backendRequiredChecks: dossier?.requiredChecks,
                         category: dossier?.category,
+                        categories: dossier?.categories,
+                        trustExplicitRequiredChecksOnly,
                       });
                       const requirementLabel = getCheckRequirementLabel(requirementClassification);
                       const isActionableState =
+                        requirementClassification !== 'NOT_APPLICABLE' &&
                         !isApproved &&
                         !isRejected &&
                         !isTerminal &&
@@ -3764,17 +3850,17 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
 
                       let unavailableLabel = 'Pending';
                       let unavailableTitle: string | undefined;
-                      if (isApproved) {
+                      if (requirementClassification === 'NOT_APPLICABLE') {
+                        unavailableLabel = 'Not Applicable';
+                        unavailableTitle = `${checkName} is not applicable to this worker role (${dossier?.category || 'General'}).`;
+                      } else if (isApproved) {
                         unavailableLabel = 'Approved';
                       } else if (isTerminal) {
                         unavailableLabel = 'Disqualified';
                       } else if (isRejected) {
                         unavailableLabel = 'Rejected';
                       } else if (isNotSubmitted || !checkId) {
-                        if (requirementClassification === 'NOT_APPLICABLE') {
-                          unavailableLabel = 'Not Applicable';
-                          unavailableTitle = 'Check is not applicable to this worker category.';
-                        } else if (requirementClassification === 'OPTIONAL') {
+                        if (requirementClassification === 'OPTIONAL') {
                           unavailableLabel = 'Not Required';
                           unavailableTitle = 'Optional check not submitted by worker; no admin verification required.';
                         } else {
@@ -5089,7 +5175,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       </div>
                     ) : (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
-                        {canRejectApplication && (
+                        {canRejectApplication && !isActionRequiredExhaustedRejection && (
                           <button
                             type="button"
                             data-testid="reject-application-btn"
@@ -6968,11 +7054,23 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
           isDestructive={true}
           requireRemarks={true}
           remarksPlaceholder="Enter mandatory operational remarks..."
+          validateRemarks={(val) => {
+            const trimmed = val.trim();
+            if (!trimmed) return null;
+            return validateDescriptiveRemarks(trimmed, 'Operational remarks');
+          }}
           isLoading={rejectCheckMutation.isPending}
           errorMessage={rejectionError || undefined}
           onConfirm={(remarks) => {
             if (rejectCheckMutation.isPending) return;
             const finalRemarks = (remarks || rejectionRemarks || '').trim();
+            const remarksValidation = finalRemarks
+              ? validateDescriptiveRemarks(finalRemarks, 'Operational remarks')
+              : null;
+            if (remarksValidation) {
+              setRejectionError(remarksValidation);
+              return;
+            }
             if (rejectionCategory === 'OTHER' && !finalRemarks) {
               setRejectionError('Mandatory remarks explanation is required when selecting rejection reason OTHER.');
               return;
@@ -7151,10 +7249,25 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
           isDestructive={true}
           requireRemarks={true}
           remarksPlaceholder="Enter mandatory rejection remarks / rationale (minimum 5 characters)..."
+          validateRemarks={(val) => {
+            const trimmed = val.trim();
+            if (!trimmed) return null;
+            if (trimmed.length < 5 && (trimmed.match(/\p{L}/gu) ?? []).length >= 3) {
+              return null;
+            }
+            return validateDescriptiveRemarks(trimmed, 'Operational remarks');
+          }}
           isLoading={rejectApplicationMutation.isPending}
           errorMessage={rejectApplicationError}
           onConfirm={(remarks) => {
             const finalRemarks = (remarks || rejectApplicationRemarks || '').trim();
+            const remarksFormatError = finalRemarks
+              ? validateDescriptiveRemarks(finalRemarks, 'Operational remarks')
+              : null;
+            if (remarksFormatError) {
+              setRejectApplicationError(remarksFormatError);
+              return;
+            }
             if (!finalRemarks || finalRemarks.length < 5) {
               setRejectApplicationError('Mandatory remarks must be at least 5 characters explaining the rejection rationale.');
               return;

@@ -480,26 +480,26 @@ export function formatCheckTypeLabel(checkType?: VerificationCheckType | string)
 }
 
 /**
- * Validates human-readable Re-verification Reason input.
+ * Validates human-readable operational remarks / justification input.
  * Rejects blank, symbol-only, numeric-only, and obvious repeated-number / numeric-spam text
  * while accepting normal explanations containing letters, spaces, punctuation, and contextual numbers.
  */
-export function validateReVerificationReason(rawReason: string): string | null {
+export function validateDescriptiveRemarks(rawReason: string, fieldLabel = 'Operational remarks'): string | null {
   const trimmed = rawReason.trim();
   if (!trimmed) {
-    return 'Re-verification reason is required.';
+    return `${fieldLabel} is required.`;
   }
 
   const letterMatches = trimmed.match(/\p{L}/gu) ?? [];
   if (letterMatches.length === 0) {
     if (/\d/.test(trimmed)) {
-      return 'Re-verification reason cannot be numeric-only. Please enter a clear explanation using words.';
+      return `${fieldLabel} cannot be numeric-only. Please enter a clear explanation using words.`;
     }
-    return 'Please enter a valid re-verification reason using words.';
+    return `Please enter valid ${fieldLabel.toLowerCase()} using words.`;
   }
 
   if (letterMatches.length < 3) {
-    return 'Please enter a descriptive re-verification reason with at least 3 letters.';
+    return `Please enter descriptive ${fieldLabel.toLowerCase()} with at least 3 letters.`;
   }
 
   const digitCount = (trimmed.match(/\d/g) ?? []).length;
@@ -510,13 +510,20 @@ export function validateReVerificationReason(rawReason: string): string | null {
     /(\b\d+\b)(?:[\s,;-]+\1){2,}/.test(trimmed);
 
   if (hasRepeatedDigitSpam) {
-    return 'Re-verification reason appears to contain repeated numbers or numeric spam. Please describe the actual issue.';
+    return `${fieldLabel} appears to contain repeated numbers or numeric spam. Please describe the actual issue.`;
   }
 
   if (digitCount >= 8 && digitCount >= letterMatches.length * 2) {
-    return 'Re-verification reason contains excessive numbers. Please provide a clear human-readable explanation.';
+    return `${fieldLabel} contains excessive numbers. Please provide a clear human-readable explanation.`;
   }
 
   return null;
+}
+
+/**
+ * Validates human-readable Re-verification Reason input.
+ */
+export function validateReVerificationReason(rawReason: string): string | null {
+  return validateDescriptiveRemarks(rawReason, 'Re-verification reason');
 }
 

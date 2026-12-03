@@ -2284,12 +2284,24 @@ export class RealVerificationRepository implements IVerificationRepository {
         ]);
 
         rawItems = dedupeChecksById([...submittedChecks, ...activeChecks, ...approvedChecks, ...rejectedChecks, ...notSubmittedChecks]);
+      } else if (filter.status === 'RECHECK_DUE') {
+        const [inReviewChecks, activeChecks, approvedChecks, rejectedChecks, notSubmittedChecks] = await Promise.all([
+          fetchStatusQueueChecks('IN_REVIEW', baseParams),
+          fetchStatusQueueChecks(undefined, baseParams),
+          fetchStatusQueueChecks('APPROVED', baseParams),
+          fetchStatusQueueChecks('REJECTED', baseParams),
+          fetchStatusQueueChecks('NOT_SUBMITTED', baseParams),
+        ]);
+
+        rawItems = dedupeChecksById([
+          ...inReviewChecks,
+          ...activeChecks,
+          ...approvedChecks,
+          ...rejectedChecks,
+          ...notSubmittedChecks,
+        ]);
       } else {
-        let targetStatus: string | undefined = filter.status;
-        if (filter.status === 'RECHECK_DUE') {
-          targetStatus = 'IN_REVIEW';
-        }
-        rawItems = await fetchStatusQueueChecks(targetStatus, baseParams);
+        rawItems = await fetchStatusQueueChecks(filter.status, baseParams);
       }
 
       if (filter?.assignedTo === 'me') {
@@ -2953,10 +2965,15 @@ export class RealVerificationRepository implements IVerificationRepository {
       let contractInconsistency: string | undefined = undefined;
       let hasContractInconsistency = false;
 
+      const isInProgressAppStatus =
+        rawAppStatus === 'UNDER_REVIEW' ||
+        rawAppStatus === 'SUBMITTED' ||
+        rawAppStatus === 'ACTION_REQUIRED' ||
+        rawAppStatus === 'CORRECTIONS_REQUIRED';
+
       const backendClaimsApproved =
         hasFinalSignOff ||
-        upperStatus === 'VERIFIED' ||
-        upperLevel === 'VERIFIED';
+        (!isInProgressAppStatus && (upperStatus === 'VERIFIED' || upperLevel === 'VERIFIED'));
 
       const rawChecksGiven = raw.checks !== undefined && raw.checks !== null &&
         (Array.isArray(raw.checks) ? raw.checks.length > 0 : Object.keys(raw.checks).length > 0);
@@ -3219,6 +3236,12 @@ export class RealVerificationRepository implements IVerificationRepository {
               allMandatoryPassed: preCheckOtpVerified && allRequiredChecksApproved,
               hasRejectedCheck: hasTerminalRejection || hasNonTerminalRejection,
               isApplicationRejected: isRejectedApplication,
+              allSubmittedChecksRejected:
+                (hasTerminalRejection || hasNonTerminalRejection) &&
+                !hasInReview &&
+                !hasSubmitted &&
+                !hasRecheck &&
+                approvedOpsCount === 0,
               approvedChecksCount: approvedOpsCount + (preCheckOtpVerified ? 1 : 0),
               hasInReviewOrSubmitted: hasInReview || hasSubmitted || hasRecheck,
             });

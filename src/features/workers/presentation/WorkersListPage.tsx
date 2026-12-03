@@ -15,7 +15,7 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
-import { workerRepository, resolveCategoryId, filterWorkersByVerificationStatus } from '../data/workerRepository';
+import { workerRepository, filterWorkersByVerificationStatus, workerMatchesCategory, skillMatchesCategory } from '../data/workerRepository';
 import { Worker, WorkerFilterCriteria } from '../domain/types';
 import { deriveWorkerDisplayState } from '../../verification/domain/statusDerivation';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
@@ -43,7 +43,10 @@ const WORKER_TABS: Array<{ key: VerificationFilterValue; label: string }> = [
   { key: 'RECHECK_DUE', label: 'Re-check Due' },
 ];
 
-function getPrimarySkillDisplay(worker: Worker): { primarySkill: string; extraCount: number } {
+function getPrimarySkillDisplay(
+  worker: Worker,
+  selectedCategory?: string
+): { primarySkill: string; extraCount: number; matchedSecondaryFrom?: string } {
   const fromCategories = Array.isArray(worker.categories)
     ? worker.categories.map((c) => String(c).trim()).filter(Boolean)
     : [];
@@ -69,9 +72,25 @@ function getPrimarySkillDisplay(worker: Worker): { primarySkill: string; extraCo
     }
   }
 
-  const primarySkill = uniqueSkills[0] || 'Domestic Worker';
-  const extraCount = uniqueSkills.length > 1 ? uniqueSkills.length - 1 : 0;
-  return { primarySkill, extraCount };
+  const originalPrimary = uniqueSkills[0] || 'Domestic Worker';
+  let orderedSkills = uniqueSkills;
+  let matchedSecondaryFrom: string | undefined;
+
+  if (selectedCategory && selectedCategory !== 'ALL' && uniqueSkills.length > 0) {
+    const matchIdx = uniqueSkills.findIndex((s) => skillMatchesCategory(s, selectedCategory));
+    if (matchIdx > 0) {
+      matchedSecondaryFrom = originalPrimary;
+      orderedSkills = [
+        uniqueSkills[matchIdx],
+        ...uniqueSkills.slice(0, matchIdx),
+        ...uniqueSkills.slice(matchIdx + 1),
+      ];
+    }
+  }
+
+  const primarySkill = orderedSkills[0] || 'Domestic Worker';
+  const extraCount = orderedSkills.length > 1 ? orderedSkills.length - 1 : 0;
+  return { primarySkill, extraCount, matchedSecondaryFrom };
 }
 
 function getVerificationBadgeSpec(worker: Worker) {
@@ -383,17 +402,7 @@ export const WorkersListPage: React.FC = () => {
     let result = allWorkers.filter((w) => w.applicationStatus !== 'DRAFT' && w.onboardingStatus !== 'DRAFT');
 
     if (categoryFilter !== 'ALL') {
-      const filterUuid = resolveCategoryId(categoryFilter);
-      result = result.filter((w) => {
-        if (w.category === categoryFilter || (w.categories && w.categories.includes(categoryFilter))) {
-          return true;
-        }
-        if (filterUuid) {
-          if (resolveCategoryId(w.category) === filterUuid) return true;
-          if (w.categories?.some((c) => resolveCategoryId(c) === filterUuid)) return true;
-        }
-        return false;
-      });
+      result = result.filter((w) => workerMatchesCategory(w, categoryFilter));
     }
 
     if (verificationFilter !== 'ALL') {
@@ -1029,7 +1038,7 @@ export const WorkersListPage: React.FC = () => {
                     (worker.phoneMasked && !worker.phoneMasked.includes('*') ? worker.phoneMasked : null) ||
                     '';
                   const displayMobile = rawMobile ? formatPhoneNumber(rawMobile) : '';
-                  const { primarySkill, extraCount } = getPrimarySkillDisplay(worker);
+                  const { primarySkill, extraCount, matchedSecondaryFrom } = getPrimarySkillDisplay(worker, categoryFilter);
                   const displayState = deriveWorkerDisplayState({ worker });
                   const badge = getVerificationBadgeSpec(worker);
                   const BadgeIcon = badge.Icon;
@@ -1116,6 +1125,18 @@ export const WorkersListPage: React.FC = () => {
                               }}
                             >
                               +{extraCount} {extraCount === 1 ? 'skill' : 'skills'}
+                            </span>
+                          )}
+                          {matchedSecondaryFrom && (
+                            <span
+                              data-testid="matched-secondary-skill-note"
+                              style={{
+                                fontSize: '10px',
+                                color: 'var(--color-text-muted)',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              (Primary: {matchedSecondaryFrom})
                             </span>
                           )}
                         </div>

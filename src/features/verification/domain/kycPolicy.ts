@@ -62,12 +62,14 @@ export interface CheckRequirementContext {
   backendRequiredChecks?: string[] | null;
   category?: string | null;
   categories?: string[] | null;
+  trustExplicitRequiredChecksOnly?: boolean;
 }
 
 /**
  * Classifies a verification check as REQUIRED, OPTIONAL, or NOT_APPLICABLE under
  * SevaNest's approved verification policy:
- * - Core 5 checks (IDENTITY, ADDRESS, EMERGENCY_CONTACT, REFERENCE, POLICE_CLEARANCE) are always REQUIRED.
+ * - Core 5 checks (IDENTITY, ADDRESS, EMERGENCY_CONTACT, REFERENCE, POLICE_CLEARANCE) are always REQUIRED
+ *   during active verification, unless evaluating a signed-off historical dossier with explicit backend requiredChecks.
  * - LICENSE is REQUIRED for Driver category or when explicitly required by backend; OPTIONAL if uploaded by non-driver; NOT_APPLICABLE otherwise.
  * - SKILL_CERTIFICATE is REQUIRED when explicitly required by backend policy; OPTIONAL if uploaded; NOT_APPLICABLE otherwise.
  */
@@ -78,7 +80,7 @@ export function classifyCheckRequirement(
   const rawUpper = String(checkType || '').trim().toUpperCase();
   const normalized = normalizePolicyCheckType(rawUpper);
 
-  if (CORE_MANDATORY_SET.has(normalized)) {
+  if (!context.trustExplicitRequiredChecksOnly && CORE_MANDATORY_SET.has(normalized)) {
     return 'REQUIRED';
   }
 
@@ -95,10 +97,11 @@ export function classifyCheckRequirement(
     rawBackendSet.has(rawUpper);
 
   if (normalized === 'LICENSE') {
-    if (isDriverWorkerCategory(context.category, context.categories) || isExplicitlyRequired) {
+    if ((!context.trustExplicitRequiredChecksOnly && isDriverWorkerCategory(context.category, context.categories)) || isExplicitlyRequired) {
       return 'REQUIRED';
     }
-    return hasSubmittedOrReviewedCheckEvidence(context.check) ? 'OPTIONAL' : 'NOT_APPLICABLE';
+    // Driving License checks are strictly role-specific to Driver workers.
+    return 'NOT_APPLICABLE';
   }
 
   if (normalized === 'SKILL_CERTIFICATE') {
@@ -159,6 +162,7 @@ export function deriveEffectiveKycLevel(params: {
   allMandatoryPassed: boolean;
   hasRejectedCheck: boolean;
   isApplicationRejected: boolean;
+  allSubmittedChecksRejected?: boolean;
   approvedChecksCount: number;
   hasInReviewOrSubmitted: boolean;
 }): 'VERIFIED' | 'IN_PROGRESS' | 'NOT_STARTED' | 'REJECTED' {
@@ -169,6 +173,9 @@ export function deriveEffectiveKycLevel(params: {
   }
 
   if (params.hasRejectedCheck) {
+    if (params.allSubmittedChecksRejected && !params.hasInReviewOrSubmitted) {
+      return 'REJECTED';
+    }
     return upperBackend === 'NOT_STARTED' ? 'NOT_STARTED' : 'IN_PROGRESS';
   }
 

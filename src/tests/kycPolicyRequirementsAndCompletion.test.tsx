@@ -315,4 +315,63 @@ describe('KYC Policy Requirements, Completion & Lifecycle Decoupling', () => {
     await user.click(step5Bubble);
     expect(screen.queryByText(/Step 5 — Final Approval/i)).not.toBeInTheDocument();
   });
+
+  it('marks all workflow step bubbles completed and KYC Level Verified for historically signed-off/active workers like December', async () => {
+    const repo = new RealVerificationRepository();
+
+    const signedOffPayload: AdminWorkerVerificationResponse & Record<string, unknown> = {
+      workerId: 'w-december-01',
+      fullName: 'December',
+      phone: '+918528528520',
+      category: 'Cook',
+      applicationStatus: 'ACTIVE',
+      level: 'VERIFIED',
+      requiredChecks: ['IDENTITY', 'LICENSE'],
+      preCheckOtpVerified: true,
+      signedOffAt: '2026-12-01T16:58:16.524Z',
+      activatedAt: '2026-12-01T16:58:16.880Z',
+      checks: [
+        {
+          checkId: 'chk-dec-id',
+          checkType: 'IDENTITY',
+          status: 'APPROVED',
+          required: true,
+          documents: [{ documentId: 'doc-dec-id', documentType: 'Aadhaar Card', status: 'UPLOADED', reviewable: true, available: true }],
+        },
+        { checkId: 'chk-dec-addr', checkType: 'ADDRESS', status: 'APPROVED', required: false },
+        { checkId: 'chk-dec-ec', checkType: 'EMERGENCY_CONTACT', status: 'APPROVED', required: false },
+        { checkId: 'chk-dec-ref', checkType: 'PREVIOUS_EMPLOYMENT', status: 'NOT_SUBMITTED', required: false },
+        { checkId: 'chk-dec-pcc', checkType: 'POLICE_VERIFICATION', status: 'APPROVED', required: false },
+        { checkId: 'chk-dec-skill', checkType: 'SKILL_CERTIFICATE', status: 'NOT_SUBMITTED', required: false },
+        { checkId: 'chk-dec-lic', checkType: 'LICENSE', status: 'APPROVED', required: true },
+      ],
+    };
+
+    vi.spyOn(httpClient, 'get').mockImplementation(async (url: string) => {
+      if (url.includes('/admin/workers/w-december-01/verification')) {
+        return { data: signedOffPayload } as never;
+      }
+      if (url.includes('/admin/workers/w-december-01')) {
+        return { data: { id: 'w-december-01', fullName: 'December', onboardingStatus: 'SUBMITTED' } } as never;
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    const resolvedDossier = await repo.getDossierById('w-december-01');
+    expect(resolvedDossier?.status).toBe('APPROVED');
+    expect(resolvedDossier?.level).toBe('VERIFIED');
+
+    renderModal(resolvedDossier!);
+
+    expect(await screen.findByText(/Verification Approved & Complete — Dossier is in Read-Only Mode/i)).toBeInTheDocument();
+    expect(screen.getByText(/KYC Level:/i).parentElement).toHaveTextContent('Verified');
+    expect(screen.getByText(/App Status:/i).parentElement).toHaveTextContent('Active');
+
+    for (const stepNum of [1, 2, 3, 4, 5]) {
+      const bubble = await screen.findByTestId(`step-bubble-${stepNum}`);
+      expect(bubble).toHaveAttribute('title', expect.stringMatching(/\(Completed\)$/));
+    }
+    expect(within(screen.getByTestId('step-bubble-3')).queryByText('3')).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('step-bubble-4')).queryByText('4')).not.toBeInTheDocument();
+  });
 });

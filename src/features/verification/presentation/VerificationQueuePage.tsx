@@ -20,7 +20,7 @@ import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { formatExperienceBadge } from '../../../shared/formatters/experience';
 import { VerificationFilterCriteria, VerificationDossier } from '../domain/types';
 import { getVerificationProgressStage, getNextActionDescription } from '../domain/verificationWorkflow';
-import { verificationRepository } from '../data/verificationRepository';
+import { verificationRepository, clearWorkerEnrichmentCache } from '../data/verificationRepository';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
 import { ConcurrencyConflictError, ValidationError } from '../../../core/errors/DomainError';
@@ -281,6 +281,7 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
 
   // Cross-entity cache invalidation helper
   const invalidateRelated = () => {
+    clearWorkerEnrichmentCache();
     queryClient.invalidateQueries({ queryKey: ['verification'] });
     queryClient.invalidateQueries({ queryKey: ['workers'] });
     queryClient.invalidateQueries({ queryKey: ['dashboard'] });
@@ -440,7 +441,10 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => refetch()}
+              onClick={() => {
+                clearWorkerEnrichmentCache();
+                refetch();
+              }}
               disabled={isFetching}
               aria-label="Refresh"
               style={{
