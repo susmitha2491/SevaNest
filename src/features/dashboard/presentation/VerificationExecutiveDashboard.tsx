@@ -388,7 +388,7 @@ export const VerificationExecutiveDashboard: React.FC = () => {
             color: item.color,
           }))}
           emptyMessage="No application records in status distribution"
-          maxItems={5}
+          maxItems={Math.max(statusDistribution.length, 5)}
           ariaLabel="Application Status Distribution Chart"
         />
       </div>

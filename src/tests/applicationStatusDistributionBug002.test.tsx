@@ -96,4 +96,29 @@ describe('BUG 002 — Application Status Distribution Count Wording Audit', () =
     expect(screen.queryByText('15 apps')).not.toBeInTheDocument();
     expect(screen.queryByText(/\bapps\b/i)).not.toBeInTheDocument();
   });
+
+  it('reconciles Application Status Distribution Total with Registered Workers when Not Submitted workers are included', async () => {
+    vi.spyOn(dashboardRepository, 'getVerificationExecutiveDashboard').mockResolvedValueOnce({
+      ...mockDashboardData,
+      statusDistribution: [
+        ...mockDashboardData.statusDistribution!,
+        { status: 'UNSUBMITTED', label: 'Not Submitted', count: 12, color: '#64748B' },
+      ],
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/dashboard']}>
+          <Routes>
+            <Route path="/dashboard" element={<VerificationExecutiveDashboard />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText('Application Status Distribution')).toBeInTheDocument();
+    expect(screen.getByText('40 Total')).toBeInTheDocument();
+    expect(screen.getByText('Not Submitted')).toBeInTheDocument();
+    expect(screen.getByText('12 applications')).toBeInTheDocument();
+  });
 });

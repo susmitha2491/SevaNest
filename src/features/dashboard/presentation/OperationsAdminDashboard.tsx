@@ -775,18 +775,20 @@ export const OperationsAdminDashboard: React.FC = () => {
         )}
       </div>
 
-      {/* H. Recent Operational Activity (only when permitted/supported by backend) */}
-      <section style={cardSurfaceStyle} aria-label="Recent Operational Activity">
-        <div style={cardHeaderStyle}>
-          <div>
-            <h2 style={{ fontSize: 'var(--font-size-md)', fontWeight: 700, color: 'var(--color-navy)', margin: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <Activity size={16} color="var(--color-primary)" />
-              <span>Recent Operational Activity</span>
-            </h2>
+      {/* H. Recent Operational Activity (strictly gated on backend availability & role authorization) */}
+      {Boolean(operationsOverview?.activityAvailable) &&
+        Array.isArray(operationsOverview?.recentActivity) &&
+        operationsOverview.recentActivity.length > 0 && (
+        <section style={cardSurfaceStyle} aria-label="Recent Operational Activity">
+          <div style={cardHeaderStyle}>
+            <div>
+              <h2 style={{ fontSize: 'var(--font-size-md)', fontWeight: 700, color: 'var(--color-navy)', margin: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Activity size={16} color="var(--color-primary)" />
+                <span>Recent Operational Activity</span>
+              </h2>
+            </div>
           </div>
-        </div>
 
-        {operationsOverview?.activityAvailable && operationsOverview.recentActivity && operationsOverview.recentActivity.length > 0 ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {operationsOverview.recentActivity.map((act) => (
               <div
@@ -812,13 +814,8 @@ export const OperationsAdminDashboard: React.FC = () => {
               </div>
             ))}
           </div>
-        ) : (
-          <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-            {operationsOverview?.activityUnavailableReason ||
-              'No dedicated recent operational activity feed is exposed by the backend for this role.'}
-          </div>
-        )}
-      </section>
+        </section>
+      )}
 
       <OperationalAlertsDrawer
         isOpen={isAlertsDrawerOpen}

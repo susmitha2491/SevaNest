@@ -147,13 +147,11 @@ describe('Verification Dashboard Status Filter Defaults & Interactions', () => {
       );
     });
 
-    // The All button should have the active background style (brand-600)
-    const allButton = await screen.findByRole('button', { name: /^All$/i });
-    expect(allButton).toHaveStyle({ backgroundColor: 'var(--color-brand-600)' });
-
-    // The Pending button should NOT have the active background style
-    const pendingButton = screen.getByRole('button', { name: /^Pending$/i });
-    expect(pendingButton).not.toHaveStyle({ backgroundColor: 'var(--color-brand-600)' });
+    // The status dropdown should default to ALL ("Verification: All") and old pill buttons should be absent
+    const statusSelect = await screen.findByTestId('verification-status-filter');
+    expect(statusSelect).toHaveValue('ALL');
+    expect(screen.queryByRole('button', { name: /^All$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Pending$/i })).not.toBeInTheDocument();
   });
 
   it('2. All records are displayed initially on /verification load', async () => {
@@ -203,8 +201,8 @@ describe('Verification Dashboard Status Filter Defaults & Interactions', () => {
     renderWithProviders('/verification');
     expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
 
-    const pendingButton = screen.getByRole('button', { name: /^Pending$/i });
-    await user.click(pendingButton);
+    const statusSelect = screen.getByTestId('verification-status-filter');
+    await user.selectOptions(statusSelect, 'PENDING_REVIEW');
 
     await waitFor(() => {
       expect(queueSpy).toHaveBeenCalledWith(
@@ -217,7 +215,7 @@ describe('Verification Dashboard Status Filter Defaults & Interactions', () => {
     expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
     expect(screen.queryByText('Rajesh Kumar')).not.toBeInTheDocument();
     expect(screen.queryByText('Lakshmi Bai')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Pending$/i })).toHaveStyle({ backgroundColor: 'var(--color-brand-600)' });
+    expect(screen.getByTestId('verification-status-filter')).toHaveValue('PENDING_REVIEW');
   });
 
   it('4. Selecting In Review displays only in-review records', async () => {
@@ -245,8 +243,8 @@ describe('Verification Dashboard Status Filter Defaults & Interactions', () => {
     renderWithProviders('/verification');
     expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
 
-    const inReviewButton = screen.getByRole('button', { name: /^In Review$/i });
-    await user.click(inReviewButton);
+    const statusSelect = screen.getByTestId('verification-status-filter');
+    await user.selectOptions(statusSelect, 'IN_REVIEW');
 
     await waitFor(() => {
       expect(queueSpy).toHaveBeenCalledWith(
@@ -259,7 +257,7 @@ describe('Verification Dashboard Status Filter Defaults & Interactions', () => {
     expect(await screen.findByText('Rajesh Kumar')).toBeInTheDocument();
     expect(screen.queryByText('Sunita Devi')).not.toBeInTheDocument();
     expect(screen.queryByText('Lakshmi Bai')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^In Review$/i })).toHaveStyle({ backgroundColor: 'var(--color-brand-600)' });
+    expect(screen.getByTestId('verification-status-filter')).toHaveValue('IN_REVIEW');
   });
 
   it('5. Selecting Approved displays only approved records', async () => {
@@ -287,8 +285,8 @@ describe('Verification Dashboard Status Filter Defaults & Interactions', () => {
     renderWithProviders('/verification');
     expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
 
-    const approvedButton = screen.getByRole('button', { name: /^Approved$/i });
-    await user.click(approvedButton);
+    const statusSelect = screen.getByTestId('verification-status-filter');
+    await user.selectOptions(statusSelect, 'APPROVED');
 
     await waitFor(() => {
       expect(queueSpy).toHaveBeenCalledWith(
@@ -301,7 +299,7 @@ describe('Verification Dashboard Status Filter Defaults & Interactions', () => {
     expect(await screen.findByText('Lakshmi Bai')).toBeInTheDocument();
     expect(screen.queryByText('Sunita Devi')).not.toBeInTheDocument();
     expect(screen.queryByText('Rajesh Kumar')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Approved$/i })).toHaveStyle({ backgroundColor: 'var(--color-brand-600)' });
+    expect(screen.getByTestId('verification-status-filter')).toHaveValue('APPROVED');
   });
 
   it('6. Re-Check Due and Rejected filters work correctly', async () => {
@@ -321,27 +319,26 @@ describe('Verification Dashboard Status Filter Defaults & Interactions', () => {
     renderWithProviders('/verification');
     expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
 
-    // Click Re-Check Due
-    const recheckBtn = screen.getByRole('button', { name: /^Re-Check Due$/i });
-    await user.click(recheckBtn);
+    // Select Re-Check Due
+    const statusSelect = screen.getByTestId('verification-status-filter');
+    await user.selectOptions(statusSelect, 'RECHECK_DUE');
 
     await waitFor(() => {
       expect(queueSpy).toHaveBeenCalledWith(expect.objectContaining({ status: 'RECHECK_DUE' }));
     });
     expect(await screen.findByText('Ramesh Yadav')).toBeInTheDocument();
     expect(screen.queryByText('Sunita Devi')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Re-Check Due$/i })).toHaveStyle({ backgroundColor: 'var(--color-brand-600)' });
+    expect(screen.getByTestId('verification-status-filter')).toHaveValue('RECHECK_DUE');
 
-    // Click Rejected
-    const rejectedBtn = screen.getByRole('button', { name: /^Rejected$/i });
-    await user.click(rejectedBtn);
+    // Select Rejected
+    await user.selectOptions(statusSelect, 'REJECTED');
 
     await waitFor(() => {
       expect(queueSpy).toHaveBeenCalledWith(expect.objectContaining({ status: 'REJECTED' }));
     });
     expect(await screen.findByText('Anita Sharma')).toBeInTheDocument();
     expect(screen.queryByText('Ramesh Yadav')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Rejected$/i })).toHaveStyle({ backgroundColor: 'var(--color-brand-600)' });
+    expect(screen.getByTestId('verification-status-filter')).toHaveValue('REJECTED');
   });
 
   it('7. Refreshing or switching back to All restores full queue without selecting Pending', async () => {
@@ -358,16 +355,15 @@ describe('Verification Dashboard Status Filter Defaults & Interactions', () => {
     expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
 
     // Select Pending first
-    const pendingButton = screen.getByRole('button', { name: /^Pending$/i });
-    await user.click(pendingButton);
+    const statusSelect = screen.getByTestId('verification-status-filter');
+    await user.selectOptions(statusSelect, 'PENDING_REVIEW');
     await waitFor(() => {
       expect(queueSpy).toHaveBeenCalledWith(expect.objectContaining({ status: 'PENDING_REVIEW' }));
     });
     expect(screen.queryByText('Rajesh Kumar')).not.toBeInTheDocument();
 
-    // Now click All to return to the full queue
-    const allButton = screen.getByRole('button', { name: /^All$/i });
-    await user.click(allButton);
+    // Now select All to return to the full queue
+    await user.selectOptions(statusSelect, 'ALL');
 
     await waitFor(() => {
       expect(queueSpy).toHaveBeenCalledWith(expect.objectContaining({ status: 'ALL' }));
@@ -375,7 +371,6 @@ describe('Verification Dashboard Status Filter Defaults & Interactions', () => {
 
     expect(await screen.findByText('Rajesh Kumar')).toBeInTheDocument();
     expect(screen.getByText('Lakshmi Bai')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^All$/i })).toHaveStyle({ backgroundColor: 'var(--color-brand-600)' });
-    expect(screen.getByRole('button', { name: /^Pending$/i })).not.toHaveStyle({ backgroundColor: 'var(--color-brand-600)' });
+    expect(screen.getByTestId('verification-status-filter')).toHaveValue('ALL');
   });
 });

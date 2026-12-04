@@ -291,21 +291,19 @@ describe('BUG-026: Corrections Required Dashboard KPI vs Workstation Queue Recon
     expect(await screen.findByText('Correction Cases Queue (10)', {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.queryByText('No worker dossiers found')).not.toBeInTheDocument();
 
-    // Corrections Required pill is active; Rejected pill is NOT active
-    const correctionsBtn = screen.getByRole('button', { name: /^Corrections Required$/i });
-    const rejectedBtn = screen.getByRole('button', { name: /^Rejected$/i });
-    expect(correctionsBtn).toHaveStyle({ backgroundColor: 'var(--color-brand-600)' });
-    expect(rejectedBtn).not.toHaveStyle({ backgroundColor: 'var(--color-brand-600)' });
+    // Corrections Required option is active in status dropdown; Rejected is NOT selected
+    const statusSelect = screen.getByTestId('verification-status-filter');
+    expect(statusSelect).toHaveValue('CORRECTIONS');
 
     // Switching to Rejected shows the same 10 dossiers as Dashboard's Rejected/Corrections metric
-    await user.click(rejectedBtn);
+    await user.selectOptions(statusSelect, 'REJECTED');
     await waitFor(() => {
       expect(screen.getByText('Correction Cases Queue (10)')).toBeInTheDocument();
     });
     expect(screen.queryByText('No worker dossiers found')).not.toBeInTheDocument();
 
     // Switching to All shows all 13 dossiers (10 corrections + 1 pending + 1 in-review + 1 approved) and stays on All
-    await user.click(screen.getByRole('button', { name: /^All$/i }));
+    await user.selectOptions(statusSelect, 'ALL');
     await waitFor(() => {
       expect(screen.getByText('Correction Cases Queue (13)')).toBeInTheDocument();
     });

@@ -154,19 +154,26 @@ describe('SevaNest Verification Dashboard Filter Audit and Correction Suite', ()
       });
 
       renderWithProviders('/verification');
-      await screen.findByRole('button', { name: /^All$/i });
+      const statusSelect = await screen.findByTestId('verification-status-filter');
 
-      // Check buttons in exact order: All, Pending, In Review, Re-Check Due, Rejected, Approved
-      const expectedLabels = ['All', 'Pending', 'In Review', 'Re-Check Due', 'Rejected', 'Approved'];
-      const buttons = screen.getAllByRole('button');
-      const filterButtons = buttons.filter((btn) => expectedLabels.includes(btn.textContent?.trim() || ''));
+      // Check dropdown options in exact order: Verification: All, Pending, In Review, Re-Check Due, Rejected, Approved
+      const expectedLabels = [
+        'Verification: All',
+        'Verification: Pending',
+        'Verification: In Review',
+        'Verification: Re-Check Due',
+        'Verification: Rejected',
+        'Verification: Approved',
+      ];
+      const optionLabels = Array.from(statusSelect.querySelectorAll('option')).map((opt) =>
+        opt.textContent?.trim()
+      );
+      expect(optionLabels).toEqual(expectedLabels);
 
-      expect(filterButtons.map((b) => b.textContent?.trim())).toEqual(expectedLabels);
-
-      // Verify "Corrections / Rejected" is NOT present
+      // Verify old status pill buttons are replaced by the inline dropdown
       expect(screen.queryByRole('button', { name: /Corrections \/ Rejected/i })).not.toBeInTheDocument();
-      // Verify "Rejected" IS present
-      expect(screen.getByRole('button', { name: /^Rejected$/i })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^All$/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Rejected$/i })).not.toBeInTheDocument();
     });
 
     it('defaults to All filter selected when opening /verification without query parameters', async () => {
@@ -184,8 +191,8 @@ describe('SevaNest Verification Dashboard Filter Audit and Correction Suite', ()
         expect(queueSpy).toHaveBeenCalledWith(expect.objectContaining({ status: 'ALL' }));
       });
 
-      const allBtn = await screen.findByRole('button', { name: /^All$/i });
-      expect(allBtn).toHaveStyle({ backgroundColor: 'var(--color-brand-600)' });
+      const statusSelect = await screen.findByTestId('verification-status-filter');
+      expect(statusSelect).toHaveValue('ALL');
     });
   });
 
@@ -467,7 +474,7 @@ describe('SevaNest Verification Dashboard Filter Audit and Correction Suite', ()
       });
 
       renderWithProviders('/verification');
-      await screen.findByRole('button', { name: /^All$/i });
+      await screen.findByTestId('verification-status-filter');
 
       // Search input
       const searchInput = screen.getByLabelText(/Search verification queue/i);
@@ -505,7 +512,7 @@ describe('SevaNest Verification Dashboard Filter Audit and Correction Suite', ()
       });
 
       renderWithProviders('/verification');
-      await screen.findByRole('button', { name: /^All$/i });
+      await screen.findByTestId('verification-status-filter');
 
       const sortBtn = screen.getByRole('button', { name: /Ordered Latest-First/i });
       await user.click(sortBtn);
@@ -531,16 +538,13 @@ describe('SevaNest Verification Dashboard Filter Audit and Correction Suite', ()
 
       renderWithProviders('/verification');
 
-      const inReviewBtn = await screen.findByRole('button', { name: /^In Review$/i });
-      await user.click(inReviewBtn);
+      const statusSelect = await screen.findByTestId('verification-status-filter');
+      await user.selectOptions(statusSelect, 'IN_REVIEW');
 
-      // In Review button should be visually highlighted (re-query after re-render)
+      // Dropdown value should reflect IN_REVIEW
       await waitFor(() => {
-        expect(screen.getByRole('button', { name: /^In Review$/i })).toHaveStyle({ backgroundColor: 'var(--color-brand-600)' });
+        expect(screen.getByTestId('verification-status-filter')).toHaveValue('IN_REVIEW');
       });
-      // Only one filter should be active at a time
-      const allBtn = screen.getByRole('button', { name: /^All$/i });
-      expect(allBtn).not.toHaveStyle({ backgroundColor: 'var(--color-brand-600)' });
     });
 
     it('13. Switching filters resets to page 1 and does not show stale results', async () => {
@@ -566,8 +570,8 @@ describe('SevaNest Verification Dashboard Filter Audit and Correction Suite', ()
 
       renderWithProviders('/verification?page=2');
 
-      const rejectedBtn = await screen.findByRole('button', { name: /^Rejected$/i });
-      await user.click(rejectedBtn);
+      const statusSelect = await screen.findByTestId('verification-status-filter');
+      await user.selectOptions(statusSelect, 'REJECTED');
 
       await waitFor(() => {
         expect(queueSpy).toHaveBeenCalledWith(

@@ -691,7 +691,7 @@ export class MockDashboardRepository implements IDashboardRepository {
         ],
         recentActivity: null,
         activityAvailable: false,
-        activityUnavailableReason: 'Recent operational activity feed requires audit.view permission or a dedicated activity endpoint.',
+        activityUnavailableReason: 'Recent operational activity feed is restricted for this role.',
       },
     };
   }
@@ -1615,7 +1615,7 @@ export class RealDashboardRepository implements IDashboardRepository {
       recentActivity,
       activityAvailable: canAudit && Boolean(recentActivity),
       activityUnavailableReason: !canAudit
-        ? 'Recent operational activity feed is unavailable: this role does not hold audit.view and no standalone /admin/activity endpoint exists.'
+        ? 'Recent operational activity feed is restricted for this role.'
         : undefined,
     };
   }
@@ -2343,12 +2343,23 @@ export class RealDashboardRepository implements IDashboardRepository {
         }
         : undefined;
 
+      const notSubmittedAppCount = rawWorkersList.filter((w) => {
+        const wId = w?.id ? String(w.id) : '';
+        if (!wId || workerMap.has(wId)) return false;
+        const onb = String(w.onboardingStatus || '').toUpperCase();
+        const app = String(w.applicationStatus || '').toUpperCase();
+        return onb !== 'DRAFT' && app !== 'DRAFT';
+      }).length;
+
       const statusDistribution: VerificationStatusDistributionItem[] = [
         { status: 'PENDING_REVIEW', label: 'Pending Review', count: pendingApplications ?? 0, color: '#F59E0B' },
         { status: 'IN_REVIEW', label: 'In Review', count: inReview ?? 0, color: '#3B82F6' },
         { status: 'REJECTED', label: 'Corrections Required / Rejected', count: correctionsRequired ?? 0, color: '#EF4444' },
         { status: 'RECHECK_DUE', label: 'Re-check Due', count: recheckDue ?? 0, color: '#8B5CF6' },
         { status: 'APPROVED', label: 'Approved', count: approvedTotal ?? (verifiedAndActiveWorkers ?? 0), color: '#10B981' },
+        ...(notSubmittedAppCount > 0
+          ? [{ status: 'UNSUBMITTED', label: 'Not Submitted', count: notSubmittedAppCount, color: '#64748B' }]
+          : []),
       ];
 
       const openAlerts = dashboardAlerts?.open !== undefined
