@@ -168,12 +168,12 @@ describe('Manual Approval for Employer Reference and Police Certificate', () => 
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
 
-    expect(await screen.findByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
 
-    // Employer Reference is accessible and shows Approve Check & Reject Check in simplified Step 3
+    // Employer Reference is accessible and shows Approve Check in simplified Step 3 without Reject Check
     const refCard = screen.getByTestId('check-card-REFERENCE');
     expect(within(refCard).getByRole('button', { name: /Approve Check/i })).toBeInTheDocument();
-    expect(within(refCard).getByRole('button', { name: /Reject Check/i })).toBeInTheDocument();
+    expect(within(refCard).queryByRole('button', { name: /Reject Check/i })).not.toBeInTheDocument();
 
     // Police Certificate must NOT be locked and must be directly accessible
     const polCard = screen.getByTestId('check-card-POLICE_CLEARANCE');
@@ -241,13 +241,32 @@ describe('Manual Approval for Employer Reference and Police Certificate', () => 
     expect(await screen.findByText(/Check marked as verified & approved\./i)).toBeInTheDocument();
   });
 
-  it('calls start-review before approve for Identity Proof and handles 409 claim conflict recovery', async () => {
+  it('calls start-review before approve for Identity Proof in Step 2 Document Viewer and handles 409 claim conflict recovery', async () => {
     const dossier = createMockDossier();
     dossier.reviewerUserId = 'adm-001';
     dossier.checks.IDENTITY.status = 'IN_REVIEW';
     dossier.checks.IDENTITY.reviewerUserId = 'adm-001';
+    dossier.submittedDocuments = [
+      {
+        id: 'doc-id-001',
+        documentId: 'doc-id-001',
+        documentTypeName: 'Aadhaar Card',
+        checkType: 'IDENTITY',
+        checkTitle: 'Identity Proof',
+        checkId: 'chk-id-001',
+        status: 'UPLOADED',
+        reviewable: true,
+        available: true,
+        mimeType: 'image/jpeg',
+      },
+    ];
 
     vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(dossier);
+    vi.spyOn(verificationRepository, 'getSignedDocumentUrl').mockResolvedValue({
+      signedUrl: 'https://storage.example.com/aadhaar.jpg',
+      expiresAt: '2026-12-31T00:00:00Z',
+      mimeType: 'image/jpeg',
+    });
     const claimSpy = vi.spyOn(verificationRepository, 'claimCheck').mockResolvedValue();
     let approveCallCount = 0;
     const approveSpy = vi.spyOn(verificationRepository, 'approveCheck').mockImplementation(async () => {
@@ -265,10 +284,11 @@ describe('Manual Approval for Employer Reference and Police Certificate', () => 
 
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-    await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+    expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
 
-    const idCard = await screen.findByTestId('check-card-IDENTITY');
-    await user.click(within(idCard).getByRole('button', { name: /Approve Check/i }));
+    const viewBtn = await screen.findByTestId('view-document-btn-doc-id-001');
+    await user.click(viewBtn);
+    await user.click(await screen.findByRole('button', { name: /Approve Check/i }));
     await user.click(await screen.findByRole('button', { name: /Confirm Approval/i }));
 
     await waitFor(() => {
@@ -351,17 +371,17 @@ describe('Manual Approval for Employer Reference and Police Certificate', () => 
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
 
-    expect(await screen.findByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
 
     // Police Certificate must now be UNLOCKED
     const polCard = screen.getByTestId('check-card-POLICE_CLEARANCE');
     expect(within(polCard).queryByTestId('badge-locked-POLICE_CLEARANCE')).not.toBeInTheDocument();
     expect(within(polCard).queryByTestId('locked-notice-POLICE_CLEARANCE')).not.toBeInTheDocument();
 
-    // Action buttons must be present
+    // Approve Check must be present without individual Reject Check button
     const polApproveBtn = within(polCard).getByRole('button', { name: /Approve Check/i });
     expect(polApproveBtn).toBeInTheDocument();
-    expect(within(polCard).getByRole('button', { name: /Reject Check/i })).toBeInTheDocument();
+    expect(within(polCard).queryByRole('button', { name: /Reject Check/i })).not.toBeInTheDocument();
 
     // Approve Police Certificate directly without digital document attachment
     await user.click(polApproveBtn);

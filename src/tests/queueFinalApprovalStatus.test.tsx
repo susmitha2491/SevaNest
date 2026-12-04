@@ -213,7 +213,7 @@ describe('Worker Verification Queue Final Approval Status & Stage Accuracy', () 
     expect(getNextActionDescription(allQueue.items[0])).toBe('Verification Completed');
   });
 
-  it('3. Optional checks marked Not Required do not block final approval in Step 5', async () => {
+  it('3. Optional checks marked Not Required do not block final approval in Step 4', async () => {
     const user = userEvent.setup();
     const hyyDossier = buildHyyDossier();
     vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(hyyDossier);
@@ -233,10 +233,10 @@ describe('Worker Verification Queue Final Approval Status & Stage Accuracy', () 
       />
     );
 
-    const step5Bubble = await screen.findByTestId('step-bubble-5');
-    await user.click(step5Bubble);
+    const step4Bubble = await screen.findByTestId('step-bubble-4');
+    await user.click(step4Bubble);
 
-    expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
     const approveBtn = screen.getByRole('button', { name: /Approve Verification Worker/i });
     expect(approveBtn).toBeEnabled();
 
@@ -352,7 +352,7 @@ describe('Worker Verification Queue Final Approval Status & Stage Accuracy', () 
 
     // Open dossier and attempt Final Approval that fails on backend
     await user.click(hyyRow);
-    await user.click(await screen.findByTestId('step-bubble-5'));
+    await user.click(await screen.findByTestId('step-bubble-4'));
     await user.click(await screen.findByRole('button', { name: /Approve Verification Worker/i }));
     await user.click(await screen.findByRole('button', { name: /Confirm Final Approval/i }));
 

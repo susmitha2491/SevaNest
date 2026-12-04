@@ -144,7 +144,7 @@ const mockDossierAllApproved: VerificationDossier = {
   } as unknown as Record<string, VerificationCheck>,
 };
 
-describe('Worker Verification & Onboarding Wizard (5 Steps & Progress Bubbles)', () => {
+describe('Worker Verification & Onboarding Wizard (4 Steps & Progress Bubbles)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     useAuthStore.setState({
@@ -179,23 +179,23 @@ describe('Worker Verification & Onboarding Wizard (5 Steps & Progress Bubbles)',
     cleanup();
   });
 
-  it('renders all 5 progress bubbles with mandatory labels and highlights current step', async () => {
+  it('renders all 4 progress bubbles with mandatory labels and highlights current step', async () => {
     renderModal({ dossierId: 'W-10482', initialDossier: mockDossierPending });
 
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
 
-    // Check all 5 bubble labels
-    expect(screen.getByText('Application')).toBeInTheDocument();
-    expect(screen.getByText('Documents')).toBeInTheDocument();
-    expect(screen.getByText('KYC Verification')).toBeInTheDocument();
-    expect(screen.getByText('Summary')).toBeInTheDocument();
-    expect(screen.getByText('Final Approval')).toBeInTheDocument();
+    // Check all 4 bubble labels
+    expect(screen.getByText('Application Details')).toBeInTheDocument();
+    expect(screen.getByText('Documents Review')).toBeInTheDocument();
+    expect(screen.getByText('KYC & Background Verification')).toBeInTheDocument();
+    expect(screen.getByText('Final Review & Approval')).toBeInTheDocument();
+    expect(screen.queryByTestId('step-bubble-5')).not.toBeInTheDocument();
 
     // Current step 1 heading
     expect(screen.getByRole('heading', { name: /Step 1 — Worker Application Details/i })).toBeInTheDocument();
   });
 
-  it('displays full unmasked mobile number in Step 1, 4, and 5', async () => {
+  it('displays full unmasked mobile number in Step 1 and Step 4', async () => {
     const user = userEvent.setup();
     vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(
       JSON.parse(JSON.stringify(mockDossierAllApproved))
@@ -214,20 +214,15 @@ describe('Worker Verification & Onboarding Wizard (5 Steps & Progress Bubbles)',
 
     // Navigate to Step 3
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-    expect(await screen.findByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
 
-    // Navigate to Step 4: Verification Summary
+    // Navigate to Step 4: Final Review & Approval
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-    expect(await screen.findByText(/Step 4 — Verification Summary/i)).toBeInTheDocument();
-    expect(screen.getAllByText('+91 98765 43210').length).toBeGreaterThan(0);
-
-    // Navigate to Step 5: Final Approval
-    await user.click(within(dialog).getByRole('button', { name: /Continue to Final Approval/i }));
-    expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
     expect(screen.getAllByText('+91 98765 43210').length).toBeGreaterThan(0);
   });
 
-  it('provides backward and forward navigation while preserving review state', async () => {
+  it('provides backward and forward navigation while gating Step 3 on approved Step 2 documents', async () => {
     const user = userEvent.setup();
     renderModal({ dossierId: 'W-10482', initialDossier: mockDossierPending });
 
@@ -237,17 +232,12 @@ describe('Worker Verification & Onboarding Wizard (5 Steps & Progress Bubbles)',
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
     expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
 
+    // Step 2 blocks forward Next while Identity/Address docs are pending
+    expect(within(dialog).getByRole('button', { name: /^Next$/i })).toBeDisabled();
+
     // Step 2 -> Previous -> Step 1
     await user.click(within(dialog).getByRole('button', { name: /Previous/i }));
     expect(await screen.findByText(/Step 1 — Worker Application Details/i)).toBeInTheDocument();
-
-    // Step 1 -> Next -> Step 2
-    await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-    expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
-
-    // Step 2 -> Next -> Step 3
-    await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-    expect(await screen.findByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
   });
 
   it('navigates to Step 2 without auto-opening document preview and opens preview only on explicit click', async () => {
@@ -304,41 +294,50 @@ describe('Worker Verification & Onboarding Wizard (5 Steps & Progress Bubbles)',
 
   it('blocks forward navigation from Step 3 when mandatory checks remain incomplete', async () => {
     const user = userEvent.setup();
-    renderModal({ dossierId: 'W-10482', initialDossier: mockDossierPending });
+    const docsApprovedPendingManual: VerificationDossier = {
+      ...mockDossierPending,
+      checks: {
+        ...mockDossierPending.checks,
+        IDENTITY: { ...mockDossierPending.checks.IDENTITY, status: 'APPROVED' },
+        ADDRESS: { ...mockDossierPending.checks.ADDRESS, status: 'APPROVED' },
+      } as unknown as Record<string, VerificationCheck>,
+    };
+    vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(docsApprovedPendingManual);
+    renderModal({ dossierId: 'W-10482', initialDossier: docsApprovedPendingManual });
 
     const dialog = await screen.findByRole('dialog');
 
-    // Go to Step 3
+    // Go to Step 3 (unlocked now that docs are APPROVED)
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-    expect(await screen.findByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
 
-    // Next button on Step 3 must be disabled
+    // Next button on Step 3 must be disabled while manual checks remain pending
     const step3NextBtn = within(dialog).getByRole('button', { name: /^Next/i });
     expect(step3NextBtn).toBeDisabled();
 
     // Clicking Next does NOT advance
     await user.click(step3NextBtn);
-    expect(screen.queryByText(/Step 4 — Verification Summary/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Step 4 — Final Review & Approval/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
   });
 
-  it('prevents jumping ahead to Step 4 or 5 via progress bubbles when checks incomplete', async () => {
+  it('prevents jumping ahead to Step 3 or 4 via progress bubbles when checks incomplete', async () => {
     const user = userEvent.setup();
     renderModal({ dossierId: 'W-10482', initialDossier: mockDossierPending });
 
     await screen.findByRole('dialog');
 
-    // Try clicking Summary or Final Approval bubbles directly from Step 1
-    const summaryBubble = screen.getByText('Summary');
-    await user.click(summaryBubble);
+    // Try clicking Final Review & Approval bubble directly from Step 1
+    const finalReviewBubble = screen.getByText('Final Review & Approval');
+    await user.click(finalReviewBubble);
 
     // Must remain on Step 1
     expect(screen.getByText(/Step 1 — Worker Application Details/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Step 4 — Verification Summary/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Step 4 — Final Review & Approval/i)).not.toBeInTheDocument();
   });
 
-  it('renders Approve Verification Worker button ONLY on Step 5 and confirms approval', async () => {
+  it('renders Approve Verification Worker button ONLY on Step 4 and confirms approval', async () => {
     const user = userEvent.setup();
     vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(
       JSON.parse(JSON.stringify(mockDossierAllApproved))
@@ -350,6 +349,8 @@ describe('Worker Verification & Onboarding Wizard (5 Steps & Progress Bubbles)',
         success: true,
         workerId: 'W-10482',
         status: 'ACTIVE',
+        activated: true,
+        signedOff: true,
         message: 'Worker verified and activated.',
       });
 
@@ -370,11 +371,7 @@ describe('Worker Verification & Onboarding Wizard (5 Steps & Progress Bubbles)',
 
     // Advance to Step 4
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-    expect(screen.queryByRole('button', { name: /Approve Verification Worker/i })).not.toBeInTheDocument();
-
-    // Advance to Step 5
-    await user.click(within(dialog).getByRole('button', { name: /Continue to Final Approval/i }));
-    expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
 
     // Approve Verification Worker button is NOW present
     const approveBtn = screen.getByRole('button', { name: /Approve Verification Worker/i });
@@ -425,13 +422,12 @@ describe('Worker Verification & Onboarding Wizard (5 Steps & Progress Bubbles)',
 
     const dialog = await screen.findByRole('dialog');
 
-    // Advance through steps to Step 5
+    // Advance through steps to Step 4
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-    await user.click(within(dialog).getByRole('button', { name: /Continue to Final Approval/i }));
 
-    expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
 
     const approveBtn = screen.getByRole('button', { name: /Approve Verification Worker/i });
     expect(approveBtn).toBeDisabled();
@@ -452,11 +448,10 @@ describe('Worker Verification & Onboarding Wizard (5 Steps & Progress Bubbles)',
 
     const dialog = await screen.findByRole('dialog');
 
-    // Advance to Step 5
+    // Advance to Step 4
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-    await user.click(within(dialog).getByRole('button', { name: /Continue to Final Approval/i }));
 
     const approveBtn = await screen.findByRole('button', { name: /Approve Verification Worker/i });
     await user.click(approveBtn);
@@ -476,17 +471,17 @@ describe('Worker Verification & Onboarding Wizard (5 Steps & Progress Bubbles)',
     expect(screen.getByText(/Database lock timeout during onboarding/i)).toBeInTheDocument();
   });
 
-  it('does not prematurely display completed checkmarks on Steps 2, 3, 4, 5 for pending worker on initial load', async () => {
+  it('does not prematurely display completed checkmarks on Steps 2, 3, 4 for pending worker on initial load', async () => {
     renderModal({ dossierId: 'W-10482', initialDossier: mockDossierPending });
 
     await screen.findByRole('dialog');
 
-    // Step 1 is active, so numbers 1, 2, 3, 4, 5 are visible in stepper circles rather than premature checkmarks
+    // Step 1 is active, so numbers 1, 2, 3, 4 are visible in stepper circles rather than premature checkmarks
     expect(screen.getByText('1')).toBeInTheDocument();
     expect(screen.getByText('2')).toBeInTheDocument();
     expect(screen.getByText('3')).toBeInTheDocument();
     expect(screen.getByText('4')).toBeInTheDocument();
-    expect(screen.getByText('5')).toBeInTheDocument();
+    expect(screen.queryByText('5')).not.toBeInTheDocument();
 
     // Pending review badge is shown, NOT Approved or Verified
     expect(screen.getAllByText('Pending review').length).toBeGreaterThan(0);
@@ -516,7 +511,7 @@ describe('Worker Verification & Onboarding Wizard (5 Steps & Progress Bubbles)',
     expect(screen.queryByRole('button', { name: /Approve Verification Worker/i })).not.toBeInTheDocument();
   });
 
-  it('clicking Step 4 or Step 5 only navigates without marking steps completed or triggering mutations', async () => {
+  it('clicking Step 4 only navigates without marking steps completed or triggering mutations', async () => {
     const user = userEvent.setup();
     const claimSpy = vi.spyOn(verificationRepository, 'claimCheck');
     const approveSpy = vi.spyOn(verificationRepository, 'approveCheck');
@@ -541,21 +536,11 @@ describe('Worker Verification & Onboarding Wizard (5 Steps & Progress Bubbles)',
     const step4Bubble = screen.getByTestId('step-bubble-4');
     await user.click(step4Bubble);
 
-    expect(await screen.findByText(/Step 4 — Verification Summary/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
 
     // Step 4 is active (shows 4, not a checkmark)
     const step4Circle = within(step4Bubble).getByText('4');
     expect(step4Circle).toBeInTheDocument();
-
-    // Click on Step 5 bubble
-    const step5Bubble = screen.getByTestId('step-bubble-5');
-    await user.click(step5Bubble);
-
-    expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
-
-    // Step 5 is active (shows 5, not a checkmark)
-    const step5Circle = within(step5Bubble).getByText('5');
-    expect(step5Circle).toBeInTheDocument();
 
     // Step 4 must NOT be marked completed because supervisor sign-off has not occurred on backend
     expect(step4Bubble).toHaveAttribute('title', expect.stringContaining('(In Review)'));
@@ -583,21 +568,20 @@ describe('Worker Verification & Onboarding Wizard (5 Steps & Progress Bubbles)',
 
     await screen.findByRole('dialog');
 
-    // Step 3, 4, 5 bubbles have rejected titles and do not show completed checkmarks
+    // Step 3 and Step 4 bubbles have rejected titles and do not show completed checkmarks
     const step3Bubble = screen.getByTestId('step-bubble-3');
     const step4Bubble = screen.getByTestId('step-bubble-4');
-    const step5Bubble = screen.getByTestId('step-bubble-5');
 
-    expect(step3Bubble).toHaveAttribute('title', 'Step 3: KYC Verification (Rejected)');
-    expect(step4Bubble).toHaveAttribute('title', 'Step 4: Summary (Rejected)');
-    expect(step5Bubble).toHaveAttribute('title', 'Step 5: Final Approval (Rejected)');
+    expect(step3Bubble).toHaveAttribute('title', 'Step 3: KYC & Background Verification (Rejected)');
+    expect(step4Bubble).toHaveAttribute('title', 'Step 4: Final Review & Approval (Rejected)');
+    expect(screen.queryByTestId('step-bubble-5')).not.toBeInTheDocument();
 
-    // Navigate to Step 5
-    await user.click(step5Bubble);
-    expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+    // Navigate to Step 4
+    await user.click(step4Bubble);
+    expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
 
-    // Step 5 does not show completed checkmark
-    expect(within(step5Bubble).getByText('5')).toBeInTheDocument();
+    // Step 4 does not show completed checkmark
+    expect(within(step4Bubble).getByText('4')).toBeInTheDocument();
   });
 
   it('enforces popup layout structure: responsive dialog sizing, pinned header/stepper/footer, and scrollable content', async () => {

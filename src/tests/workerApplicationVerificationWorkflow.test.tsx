@@ -149,14 +149,14 @@ describe('Worker Application & Verification Complete Workflow', () => {
       const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
       await user.click(inspectButtons[0]);
 
-      // Navigate through wizard to Step 3: KYC Verification
+      // Navigate to Step 2 Document Viewer to approve Identity Proof check
       const dialog = await screen.findByRole('dialog');
-      const nextBtn1 = within(dialog).getByRole('button', { name: /^Next/i });
-      await user.click(nextBtn1);
-      const nextBtn2 = within(dialog).getByRole('button', { name: /^Next/i });
-      await user.click(nextBtn2);
+      await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+      expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
 
-      const approveBtn = (await screen.findAllByRole('button', { name: /Approve Check/i }))[0];
+      const viewBtns = await within(dialog).findAllByRole('button', { name: /View Document/i });
+      await user.click(viewBtns[0]);
+      const approveBtn = await screen.findByRole('button', { name: /Approve Check/i });
       expect(approveBtn).toBeInTheDocument();
 
       await user.click(approveBtn);
@@ -167,7 +167,7 @@ describe('Worker Application & Verification Complete Workflow', () => {
       expect(approveSpy).toHaveBeenCalledWith('chk-identity-101', 'IDENTITY', expect.any(String));
     });
 
-    it('requires mandatory remarks and category when rejecting a check', async () => {
+    it('requires mandatory remarks and category when rejecting a document check in Step 2 Viewer', async () => {
       const user = userEvent.setup();
       const rejectSpy = vi.spyOn(verificationRepository, 'rejectCheck');
 
@@ -176,17 +176,16 @@ describe('Worker Application & Verification Complete Workflow', () => {
       const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
       await user.click(inspectButtons[0]);
 
-      // Navigate to Step 3: KYC Verification
+      // Navigate to Step 2: Documents Review -> View Document Overlay
       const dialog = await screen.findByRole('dialog');
-      const nextBtn1 = within(dialog).getByRole('button', { name: /^Next/i });
-      await user.click(nextBtn1);
-      const nextBtn2 = within(dialog).getByRole('button', { name: /^Next/i });
-      await user.click(nextBtn2);
+      await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+      const viewBtns = await within(dialog).findAllByRole('button', { name: /View Document/i });
+      await user.click(viewBtns[0]);
 
-      const rejectBtn = (await screen.findAllByRole('button', { name: /Reject Check/i }))[0];
+      const rejectBtn = await screen.findByRole('button', { name: /^Reject$/i });
       await user.click(rejectBtn);
 
-      expect(await screen.findByText(/Reject Identity Proof/i)).toBeInTheDocument();
+      expect(await screen.findByText(/Reject (Identity Proof|Aadhaar Identity Card)/i)).toBeInTheDocument();
       const confirmBtn = screen.getByRole('button', { name: /Confirm Rejection/i });
       expect(confirmBtn).toBeDisabled();
 
@@ -217,18 +216,16 @@ describe('Worker Application & Verification Complete Workflow', () => {
       const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
       await user.click(inspectButtons[0]);
 
-      // Approve Identity Proof in Step 3 so its document becomes eligible (APPROVED) for re-verification
+      // Approve Identity Proof in Step 2 Document Viewer so its document becomes eligible (APPROVED) for re-verification
       const dialog = await screen.findByRole('dialog');
       await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-      await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-
-      const idCard = await screen.findByTestId('check-card-IDENTITY');
-      await user.click(within(idCard).getByRole('button', { name: /Approve Check/i }));
-      await user.click(await screen.findByRole('button', { name: /Confirm Approval/i }));
-
-      // Return to Step 2: Documents Review where Request Re-verification lives
-      await user.click(within(dialog).getByRole('button', { name: /^Previous/i }));
       expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
+
+      const viewBtns = await within(dialog).findAllByRole('button', { name: /View Document/i });
+      await user.click(viewBtns[0]);
+      await user.click(await screen.findByRole('button', { name: /Approve Check/i }));
+      await user.click(await screen.findByRole('button', { name: /Confirm Approval/i }));
+      await user.click(screen.getByRole('button', { name: /Close document preview/i }));
 
       const recheckBtn = await screen.findByRole('button', { name: /Request Re-verification/i });
       await user.click(recheckBtn);
@@ -279,21 +276,20 @@ describe('Worker Application & Verification Complete Workflow', () => {
       const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
       await user.click(inspectButtons[0]);
 
-      // Navigate to Step 3
+      // Navigate to Step 2 and inspect Document Preview
       const dialog = await screen.findByRole('dialog');
-      const nextBtn1 = within(dialog).getByRole('button', { name: /^Next/i });
-      await user.click(nextBtn1);
-      const nextBtn2 = within(dialog).getByRole('button', { name: /^Next/i });
-      await user.click(nextBtn2);
+      await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+      expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
 
-      // Approve and Reject buttons are NOT rendered
+      const viewBtns = await within(dialog).findAllByRole('button', { name: /View Document/i });
+      await user.click(viewBtns[0]);
+
+      // Approve and Reject buttons are NOT rendered in Preview
       expect(screen.queryByRole('button', { name: /Approve Check/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /Reject Check/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Reject$/i })).not.toBeInTheDocument();
 
-      // Read-only advisory is displayed
-      expect(
-        screen.getByText(/Verification decisions reserved for Verification Executives/i)
-      ).toBeInTheDocument();
+      // View is read-only for non-executive
+      expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
     });
 
     it('blocks Support Executive from accessing verification queue', async () => {

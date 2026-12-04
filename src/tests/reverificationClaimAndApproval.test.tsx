@@ -357,6 +357,8 @@ describe('Re-verification Resubmitted Documents — Claim (start-review), Cache 
         ADDRESS: {
           ...addrDossier.checks.ADDRESS,
           status: claimed ? 'IN_REVIEW' : 'SUBMITTED',
+          reviewerUserId: claimed ? '01a12fa2-3c86-7560-aff4-2da59d4b0a9e' : undefined,
+          claimedAt: claimed ? '2026-12-02T09:35:00Z' : undefined,
         },
       },
     }));
@@ -412,9 +414,10 @@ describe('Re-verification Resubmitted Documents — Claim (start-review), Cache 
     );
 
     const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByTestId('step-bubble-3'));
-    const addrCard = await screen.findByTestId('check-card-ADDRESS');
-    await user.click(within(addrCard).getByRole('button', { name: /Approve Check/i }));
+    await user.click(within(dialog).getByTestId('step-bubble-2'));
+    await user.click(await screen.findByTestId('view-document-btn-doc-addr-v2'));
+    await user.click(await screen.findByTestId('preview-start-recheck-review-btn'));
+    await user.click(await screen.findByRole('button', { name: /Approve Check/i }));
     await user.click(await screen.findByRole('button', { name: /Confirm Approval/i }));
 
     await waitFor(() => {
@@ -465,6 +468,15 @@ describe('Re-verification Resubmitted Documents — Claim (start-review), Cache 
       };
     });
 
+    const addrInReviewDossier = createResubmittedReVerificationDossier('ADDRESS', {
+      checkStatus: 'IN_REVIEW',
+      reviewerUserId: '01a12fa2-3c86-7560-aff4-2da59d4b0a9e',
+      claimedAt: '2026-12-02T09:40:00Z',
+    });
+    vi.spyOn(verificationRepository, 'getDossierById')
+      .mockResolvedValueOnce(addrDossier)
+      .mockResolvedValue(addrInReviewDossier);
+
     const queryClient = createQueryClient();
     render(
       <QueryClientProvider client={queryClient}>
@@ -479,9 +491,14 @@ describe('Re-verification Resubmitted Documents — Claim (start-review), Cache 
     );
 
     const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByTestId('step-bubble-3'));
-    const addrCard = await screen.findByTestId('check-card-ADDRESS');
-    await user.click(within(addrCard).getByRole('button', { name: /Reject Check/i }));
+    // Step 3 stays locked while ADDRESS document check awaits re-verification; claim & reject happen inside Step 2 Preview
+    expect(within(dialog).getByTestId('step-bubble-3')).toHaveAttribute('aria-disabled', 'true');
+    await user.click(within(dialog).getByTestId('step-bubble-2'));
+    await user.click(await screen.findByTestId('view-document-btn-doc-addr-v2'));
+    await user.click(await screen.findByTestId('preview-start-recheck-review-btn'));
+
+    const rejectBtn = await screen.findByRole('button', { name: /^Reject$/i });
+    await user.click(rejectBtn);
 
     await user.type(await screen.findByPlaceholderText(/Enter mandatory operational remarks/i), 'Updated utility bill is still blurry');
     await user.click(screen.getByTestId('confirm-destructive-checkbox'));
@@ -551,8 +568,9 @@ describe('Re-verification Resubmitted Documents — Claim (start-review), Cache 
     );
 
     const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByTestId('step-bubble-3'));
-    await user.click(within(screen.getByTestId('check-card-IDENTITY')).getByRole('button', { name: /Approve Check/i }));
+    await user.click(within(dialog).getByTestId('step-bubble-2'));
+    await user.click(await screen.findByTestId('view-document-btn-doc-id-v2'));
+    await user.click(await screen.findByRole('button', { name: /Approve Check/i }));
     await user.click(await screen.findByRole('button', { name: /Confirm Approval/i }));
 
     await waitFor(() => {
@@ -595,8 +613,9 @@ describe('Re-verification Resubmitted Documents — Claim (start-review), Cache 
     );
 
     const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByTestId('step-bubble-3'));
-    await user.click(within(screen.getByTestId('check-card-IDENTITY')).getByRole('button', { name: /Approve Check/i }));
+    await user.click(within(dialog).getByTestId('step-bubble-2'));
+    await user.click(await screen.findByTestId('view-document-btn-doc-id-v2'));
+    await user.click(await screen.findByRole('button', { name: /Approve Check/i }));
     await user.click(await screen.findByRole('button', { name: /Confirm Approval/i }));
 
     await waitFor(() => {
@@ -607,7 +626,9 @@ describe('Re-verification Resubmitted Documents — Claim (start-review), Cache 
 
   it('6. Failed claim prevents approveCheck from running and displays meaningful error', async () => {
     const user = userEvent.setup();
-    const submittedDossier = createResubmittedReVerificationDossier('IDENTITY', { checkStatus: 'SUBMITTED' });
+    const submittedDossier = createResubmittedReVerificationDossier('IDENTITY', { checkStatus: 'IN_REVIEW' });
+    submittedDossier.checks.IDENTITY.claimedAt = undefined;
+    submittedDossier.checks.IDENTITY.reviewerUserId = undefined;
     vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(submittedDossier);
 
     const claimSpy = vi.spyOn(verificationRepository, 'claimCheck').mockRejectedValue(
@@ -632,8 +653,9 @@ describe('Re-verification Resubmitted Documents — Claim (start-review), Cache 
     );
 
     const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByTestId('step-bubble-3'));
-    await user.click(within(screen.getByTestId('check-card-IDENTITY')).getByRole('button', { name: /Approve Check/i }));
+    await user.click(within(dialog).getByTestId('step-bubble-2'));
+    await user.click(await screen.findByTestId('view-document-btn-doc-id-v2'));
+    await user.click(await screen.findByRole('button', { name: /Approve Check/i }));
     await user.click(await screen.findByRole('button', { name: /Confirm Approval/i }));
 
     await waitFor(() => {
@@ -962,21 +984,36 @@ describe('Re-verification Resubmitted Documents — Claim (start-review), Cache 
       ],
     });
 
-    vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(freshServerDossier);
-    const claimSpy = vi.spyOn(verificationRepository, 'claimCheck').mockResolvedValue({
-      workerId: freshServerDossier.workerId,
-      level: 'IN_PROGRESS',
-      requiredChecks: ['IDENTITY'],
-      checks: [
-        {
-          checkId: 'chk-id-recheck-01',
-          checkType: 'IDENTITY',
-          status: 'IN_REVIEW',
-          required: true,
-          reviewerUserId: '01a12fa2-3c86-7560-aff4-2da59d4b0a9e',
-          claimedAt: '2026-12-03T09:20:00Z',
+    let claimed = false;
+    vi.spyOn(verificationRepository, 'getDossierById').mockImplementation(async () => ({
+      ...freshServerDossier,
+      checks: {
+        ...freshServerDossier.checks,
+        IDENTITY: {
+          ...freshServerDossier.checks.IDENTITY,
+          status: claimed ? 'IN_REVIEW' : 'SUBMITTED',
+          reviewerUserId: claimed ? '01a12fa2-3c86-7560-aff4-2da59d4b0a9e' : undefined,
+          claimedAt: claimed ? '2026-12-03T09:20:00Z' : undefined,
         },
-      ],
+      },
+    }));
+    const claimSpy = vi.spyOn(verificationRepository, 'claimCheck').mockImplementation(async () => {
+      claimed = true;
+      return {
+        workerId: freshServerDossier.workerId,
+        level: 'IN_PROGRESS',
+        requiredChecks: ['IDENTITY'],
+        checks: [
+          {
+            checkId: 'chk-id-recheck-01',
+            checkType: 'IDENTITY',
+            status: 'IN_REVIEW',
+            required: true,
+            reviewerUserId: '01a12fa2-3c86-7560-aff4-2da59d4b0a9e',
+            claimedAt: '2026-12-03T09:20:00Z',
+          },
+        ],
+      };
     });
     const approveSpy = vi.spyOn(verificationRepository, 'approveCheck').mockResolvedValue({
       workerId: freshServerDossier.workerId,
@@ -1005,9 +1042,9 @@ describe('Re-verification Resubmitted Documents — Claim (start-review), Cache 
       expect(screen.queryByText('Re-verification Pending')).not.toBeInTheDocument();
     });
 
-    await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-    const idCard = await screen.findByTestId('check-card-IDENTITY');
-    await user.click(within(idCard).getByRole('button', { name: /Approve Check/i }));
+    await user.click(await screen.findByTestId('view-document-btn-doc-id-v2'));
+    await user.click(await screen.findByTestId('preview-start-recheck-review-btn'));
+    await user.click(await screen.findByRole('button', { name: /Approve Check/i }));
     await user.click(await screen.findByRole('button', { name: /Confirm Approval/i }));
 
     await waitFor(() => {

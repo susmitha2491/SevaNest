@@ -23,7 +23,7 @@ import { httpClient } from '../../../core/api/httpClient';
 import { findRecordInPaginatedList } from '../../../core/api/entityResolution';
 import { env } from '../../../core/config/env';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
-import { DomainError, ServerFailureError, ValidationError, ConcurrencyConflictError, NotFoundError } from '../../../core/errors/DomainError';
+import { DomainError, ServerFailureError, ValidationError, ConcurrencyConflictError, NotFoundError, ForbiddenError, UnauthorizedError } from '../../../core/errors/DomainError';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
 import { getMockWorkerById, syncMockWorkerVerification, resolveCategoryId } from '../../workers/data/workerRepository';
@@ -1664,11 +1664,11 @@ export class MockVerificationRepository implements IVerificationRepository {
     }
     const hasSignedOffEvidence = Boolean(
       dossier.signedOffAt ||
-        dossier.activatedAt ||
-        dossier.applicationStatus === 'VERIFIED' ||
-        dossier.applicationStatus === 'ACTIVE' ||
-        dossier.status === 'APPROVED' ||
-        dossier.level === 'VERIFIED'
+      dossier.activatedAt ||
+      dossier.applicationStatus === 'VERIFIED' ||
+      dossier.applicationStatus === 'ACTIVE' ||
+      dossier.status === 'APPROVED' ||
+      dossier.level === 'VERIFIED'
     );
     if (!hasSignedOffEvidence) {
       throw new ConcurrencyConflictError(
@@ -1759,7 +1759,7 @@ export class MockVerificationRepository implements IVerificationRepository {
 
 export function normalizeCheckType(rawType: unknown): VerificationCheckType | null {
   if (typeof rawType !== 'string') return null;
-  const upper = rawType.trim().toUpperCase();
+  const upper = rawType.trim().toUpperCase().replace(/[\s-]+/g, '_');
   switch (upper) {
     case 'IDENTITY':
       return 'IDENTITY';
@@ -1768,6 +1768,7 @@ export function normalizeCheckType(rawType: unknown): VerificationCheckType | nu
     case 'EMERGENCY_CONTACT':
       return 'EMERGENCY_CONTACT';
     case 'PREVIOUS_EMPLOYMENT':
+    case 'EMPLOYER_REFERENCE':
     case 'REFERENCE':
       return 'REFERENCE';
     case 'POLICE_VERIFICATION':
@@ -2665,6 +2666,24 @@ export class RealVerificationRepository implements IVerificationRepository {
           }
         });
 
+        const queueRequiredRaw: string[] = [];
+        rawChecks.forEach((rc) => {
+          if (Array.isArray(rc.requiredChecks)) {
+            (rc.requiredChecks as string[]).forEach((k) => {
+              if (k) queueRequiredRaw.push(String(k));
+            });
+          }
+          if (rc.required === true && rc.checkType) {
+            queueRequiredRaw.push(String(rc.checkType));
+          }
+        });
+        const queueRequiredChecks = resolveEffectiveRequiredCheckKeys({
+          checks: g.checksMap,
+          backendRequiredChecks: queueRequiredRaw,
+          category: g.category,
+          categories: enriched?.categories,
+        });
+
         return {
           id: g.id,
           checkId,
@@ -2695,6 +2714,7 @@ export class RealVerificationRepository implements IVerificationRepository {
           preCheckOtpVerified: true,
           checks: g.checksMap,
           submittedDocuments: queueSubmittedDocs,
+          requiredChecks: queueRequiredChecks,
         };
       });
 
@@ -2887,20 +2907,23 @@ export class RealVerificationRepository implements IVerificationRepository {
           : [];
 
       const rawCategory = String(raw.category || raw.serviceCategory || worker?.category || workerData?.category || '');
-      const rawCategories = Array.isArray(workerData?.categories)
+      const extractedCatSkills = extractWorkerCategoriesAndSkills([workerData, worker, raw]);
+      const categories = extractedCatSkills.categories.length > 0 ? extractedCatSkills.categories : undefined;
+      const skills = extractedCatSkills.skills;
+      const fallbackRawCategories = Array.isArray(workerData?.categories)
         ? workerData.categories.map((c) =>
-            typeof c === 'object' && c !== null
-              ? String((c as { name?: string; code?: string }).name || (c as { code?: string }).code || '')
-              : String(c)
-          )
+          typeof c === 'object' && c !== null
+            ? String((c as { name?: string; code?: string }).name || (c as { code?: string }).code || '')
+            : String(c)
+        )
         : undefined;
 
       // Enforce approved core verification checks plus backend and category-specific requirements
       const effectiveRequiredCheckKeys = resolveEffectiveRequiredCheckKeys({
         checks: mappedChecks,
         backendRequiredChecks: rawRequiredChecks,
-        category: rawCategory,
-        categories: rawCategories,
+        category: extractedCatSkills.category || rawCategory,
+        categories: categories && categories.length > 0 ? categories : fallbackRawCategories,
       });
 
       const checkLabelMap: Record<string, string> = {
@@ -3079,10 +3102,6 @@ export class RealVerificationRepository implements IVerificationRepository {
           ? (raw.languages as string[])
           : ['Hindi', 'Telugu'];
 
-      const extractedCatSkills = extractWorkerCategoriesAndSkills([workerData, worker, raw]);
-      const categories = extractedCatSkills.categories.length > 0 ? extractedCatSkills.categories : undefined;
-      const skills = extractedCatSkills.skills;
-
       const availabilitySchedule = parseWorkerAvailabilitySchedule([
         availData,
         workerData?.availabilitySchedule,
@@ -3229,22 +3248,22 @@ export class RealVerificationRepository implements IVerificationRepository {
       const effectiveLevel =
         ((!rawChecksGiven && !isWorkerOnboardingDraft && !isRejectedApplication && backendClaimsApproved) ||
           (hasFinalSignOff && allRequiredChecksApproved)) &&
-        level
+          level
           ? level
           : deriveEffectiveKycLevel({
-              backendLevel: level,
-              allMandatoryPassed: preCheckOtpVerified && allRequiredChecksApproved,
-              hasRejectedCheck: hasTerminalRejection || hasNonTerminalRejection,
-              isApplicationRejected: isRejectedApplication,
-              allSubmittedChecksRejected:
-                (hasTerminalRejection || hasNonTerminalRejection) &&
-                !hasInReview &&
-                !hasSubmitted &&
-                !hasRecheck &&
-                approvedOpsCount === 0,
-              approvedChecksCount: approvedOpsCount + (preCheckOtpVerified ? 1 : 0),
-              hasInReviewOrSubmitted: hasInReview || hasSubmitted || hasRecheck,
-            });
+            backendLevel: level,
+            allMandatoryPassed: preCheckOtpVerified && allRequiredChecksApproved,
+            hasRejectedCheck: hasTerminalRejection || hasNonTerminalRejection,
+            isApplicationRejected: isRejectedApplication,
+            allSubmittedChecksRejected:
+              (hasTerminalRejection || hasNonTerminalRejection) &&
+              !hasInReview &&
+              !hasSubmitted &&
+              !hasRecheck &&
+              approvedOpsCount === 0,
+            approvedChecksCount: approvedOpsCount + (preCheckOtpVerified ? 1 : 0),
+            hasInReviewOrSubmitted: hasInReview || hasSubmitted || hasRecheck,
+          });
 
       return {
         id: returnedWorkerId,
@@ -3752,13 +3771,16 @@ export class RealVerificationRepository implements IVerificationRepository {
       clearWorkerEnrichmentCache();
       return resData;
     } catch (err: unknown) {
-      const is404 =
-        (err as { response?: { status?: number } })?.response?.status === 404 ||
-        (err as { status?: number })?.status === 404 ||
-        (err as { statusCode?: number })?.statusCode === 404 ||
-        err instanceof NotFoundError;
+      const responseData = (err as { response?: { data?: { code?: string; message?: string } } })?.response?.data;
+      const errCode = responseData?.code || (err as { errorCode?: string })?.errorCode;
+      const isRouteMissing404 =
+        ((err as { response?: { status?: number } })?.response?.status === 404 ||
+          (err as { status?: number })?.status === 404 ||
+          (err as { statusCode?: number })?.statusCode === 404 ||
+          err instanceof NotFoundError) &&
+        errCode !== 'WORKER_NOT_FOUND';
 
-      if (!is404) {
+      if (!isRouteMissing404) {
         if (err instanceof DomainError) {
           throw err;
         }
@@ -3771,6 +3793,7 @@ export class RealVerificationRepository implements IVerificationRepository {
     // This calls POST /admin/verification/checks/{checkId}/reject, which triggers the backend's
     // VERIFICATION_REJECTED notification event to the worker app and updates worker application status.
     let verifResponse: AdminWorkerVerificationResponse | null = null;
+    let verifFetchError: unknown = null;
     try {
       const vRes = await httpClient.get<unknown>(
         `/admin/workers/${encodeURIComponent(cleanWorkerId)}/verification`
@@ -3779,8 +3802,25 @@ export class RealVerificationRepository implements IVerificationRepository {
       verifResponse = (vRaw && 'data' in vRaw && vRaw.data
         ? vRaw.data
         : vRaw) as AdminWorkerVerificationResponse;
-    } catch {
-      // Ignore if verification record cannot be fetched
+    } catch (fetchErr: unknown) {
+      verifFetchError = fetchErr;
+    }
+
+    if (verifFetchError) {
+      const fetchStatus =
+        (verifFetchError as { response?: { status?: number } })?.response?.status ||
+        (verifFetchError as { status?: number; statusCode?: number })?.status ||
+        (verifFetchError as { statusCode?: number })?.statusCode;
+      if (fetchStatus === 401 || verifFetchError instanceof UnauthorizedError) {
+        throw new UnauthorizedError(
+          'Session expired or unauthenticated while verifying worker checks.'
+        );
+      }
+      if (fetchStatus === 403 || verifFetchError instanceof ForbiddenError) {
+        throw new ForbiddenError(
+          'Worker rejection requires Verification Executive check access (verification.review) because the worker-level rejection endpoint is unavailable on the backend.'
+        );
+      }
     }
 
     if (verifResponse && Array.isArray(verifResponse.checks) && verifResponse.checks.length > 0) {
@@ -3902,6 +3942,7 @@ export class RealVerificationRepository implements IVerificationRepository {
 
     // 1. Fetch current verification details to inspect checks and terminal rejection codes
     let verifResponse: AdminWorkerVerificationResponse | null = null;
+    let verifFetchError: unknown = null;
     try {
       const vRes = await httpClient.get<unknown>(
         `/admin/workers/${encodeURIComponent(cleanWorkerId)}/verification`
@@ -3910,8 +3951,25 @@ export class RealVerificationRepository implements IVerificationRepository {
       verifResponse = (vRaw && 'data' in vRaw && vRaw.data
         ? vRaw.data
         : vRaw) as AdminWorkerVerificationResponse;
-    } catch {
-      // Ignore if verification record cannot be fetched
+    } catch (fetchErr: unknown) {
+      verifFetchError = fetchErr;
+    }
+
+    if (verifFetchError) {
+      const fetchStatus =
+        (verifFetchError as { response?: { status?: number } })?.response?.status ||
+        (verifFetchError as { status?: number; statusCode?: number })?.status ||
+        (verifFetchError as { statusCode?: number })?.statusCode;
+      if (fetchStatus === 401 || verifFetchError instanceof UnauthorizedError) {
+        throw new UnauthorizedError(
+          'Session expired or unauthenticated while checking verification records.'
+        );
+      }
+      if (fetchStatus === 403 || verifFetchError instanceof ForbiddenError) {
+        throw new ForbiddenError(
+          'Application reconsideration requires Verification Executive check access (verification.review).'
+        );
+      }
     }
 
     // Check for terminal disqualification under backend compliance governance
@@ -3942,13 +4000,16 @@ export class RealVerificationRepository implements IVerificationRepository {
       clearWorkerEnrichmentCache();
       return resData;
     } catch (err: unknown) {
-      const is404 =
-        (err as { response?: { status?: number } })?.response?.status === 404 ||
-        (err as { status?: number })?.status === 404 ||
-        (err as { statusCode?: number })?.statusCode === 404 ||
-        err instanceof NotFoundError;
+      const responseData = (err as { response?: { data?: { code?: string; message?: string } } })?.response?.data;
+      const errCode = responseData?.code || (err as { errorCode?: string })?.errorCode;
+      const isRouteMissing404 =
+        ((err as { response?: { status?: number } })?.response?.status === 404 ||
+          (err as { status?: number })?.status === 404 ||
+          (err as { statusCode?: number })?.statusCode === 404 ||
+          err instanceof NotFoundError) &&
+        errCode !== 'WORKER_NOT_FOUND';
 
-      if (!is404) {
+      if (!isRouteMissing404) {
         if (err instanceof DomainError) {
           throw err;
         }

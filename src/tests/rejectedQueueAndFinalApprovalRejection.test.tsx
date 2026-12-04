@@ -30,6 +30,7 @@ function setVerifExecSession() {
         PERMISSIONS.VERIFICATION_DECIDE,
         PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
         PERMISSIONS.VERIFICATION_SIGNOFF,
+        PERMISSIONS.WORKER_REJECT,
       ],
     },
     accessToken: 'test-token',
@@ -426,13 +427,17 @@ describe('Rejected Verification Queue & Step 5 Final Approval State', () => {
       );
 
       const dialog = await screen.findByRole('dialog');
-      await user.click(within(dialog).getByTestId('step-bubble-5'));
-      expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+      await user.click(within(dialog).getByTestId('step-bubble-4'));
+      expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
 
       const rejectBtn = screen.getByTestId('reject-application-btn');
       expect(rejectBtn).toBeEnabled();
       await user.click(rejectBtn);
 
+      await user.selectOptions(
+        screen.getByTestId('reject-app-reason-category-select'),
+        'SUSPECTED_TAMPERING'
+      );
       await user.type(
         screen.getByPlaceholderText(/Enter mandatory rejection remarks \/ rationale/i),
         'Terminal compliance failure confirmed on verification check.'
@@ -440,9 +445,9 @@ describe('Rejected Verification Queue & Step 5 Final Approval State', () => {
       await user.click(screen.getByRole('checkbox'));
       await user.click(screen.getByRole('button', { name: /Confirm Reject Application/i }));
 
-      // Remains on Step 5 and reflects rejected terminal state immediately
+      // Remains on Step 4 and reflects rejected terminal state immediately
       await waitFor(() => {
-        expect(screen.getByTestId('application-rejected-step5-card')).toBeInTheDocument();
+        expect(screen.getByTestId('application-rejected-notice')).toBeInTheDocument();
       });
       expect(screen.queryByTestId('reject-application-btn')).not.toBeInTheDocument();
       expect(screen.getByTestId('application-rejected-header-banner')).toBeInTheDocument();
@@ -465,8 +470,8 @@ describe('Rejected Verification Queue & Step 5 Final Approval State', () => {
       const reopenedDialog = await screen.findByRole('dialog');
       expect((await within(reopenedDialog).findByText(/KYC Level:/i)).parentElement).toHaveTextContent('Rejected');
       expect(within(reopenedDialog).getByText(/App Status:/i).parentElement).toHaveTextContent('Rejected');
-      await user.click(within(reopenedDialog).getByTestId('step-bubble-5'));
-      expect(await screen.findByTestId('application-rejected-step5-card')).toBeInTheDocument();
+      await user.click(within(reopenedDialog).getByTestId('step-bubble-4'));
+      expect(await screen.findByTestId('application-rejected-notice')).toBeInTheDocument();
       expect(screen.queryByTestId('reject-application-btn')).not.toBeInTheDocument();
     });
 

@@ -415,7 +415,7 @@ describe('Part 1 & Part 2 Regression: New Worker Status Accuracy and Rejected/Re
     expect(await screen.findByText('Pending One')).toBeInTheDocument();
     expect(screen.getByText('Rejected Two')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /^Rejected$/i }));
+    await user.selectOptions(screen.getByTestId('verification-status-filter'), 'REJECTED');
     await waitFor(() => {
       expect(screen.queryByText('Pending One')).not.toBeInTheDocument();
       expect(screen.getByText('Rejected Two')).toBeInTheDocument();

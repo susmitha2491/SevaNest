@@ -405,7 +405,7 @@ describe('Police Certificate Document Preview & Verification', () => {
     expect(approveSpy).not.toHaveBeenCalled();
   });
 
-  it('rejects Police Certificate via SUBMITTED -> IN_REVIEW -> REJECTED transition', async () => {
+  it('rejects Police Certificate from document preview via SUBMITTED -> IN_REVIEW -> REJECTED transition while Step 3 omits individual Reject buttons', async () => {
     const dossier = createPoliceDossier();
     vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(dossier);
 
@@ -424,10 +424,10 @@ describe('Police Certificate Document Preview & Verification', () => {
 
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-    await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
 
-    const polCard = await screen.findByTestId('check-card-POLICE_CLEARANCE');
-    await user.click(within(polCard).getByRole('button', { name: /Reject Check/i }));
+    // Step 2 Document Preview retains check rejection
+    await user.click(await screen.findByTestId('view-document-btn-01a1b9dd-b836-7621-b8cb-0e90d1a8895e'));
+    await user.click(await screen.findByRole('button', { name: /^Reject$/i }));
 
     await user.type(await screen.findByPlaceholderText(/Enter mandatory operational remarks/i), 'Blurred police seal');
     await user.click(screen.getByTestId('confirm-destructive-checkbox'));
@@ -442,6 +442,11 @@ describe('Police Certificate Document Preview & Verification', () => {
       );
       expect(callOrder).toEqual(['start-review', 'reject']);
     });
+
+    // Step 3 omits individual Reject Check button for Police Certificate
+    await user.click(within(dialog).getByTestId('step-bubble-3'));
+    const polCard = await screen.findByTestId('check-card-POLICE_CLEARANCE');
+    expect(within(polCard).queryByRole('button', { name: /Reject Check/i })).not.toBeInTheDocument();
   });
 
   it('WorkerDetailModal calls start-review BEFORE updateDocumentDetails when Police Certificate is SUBMITTED', async () => {

@@ -20,6 +20,7 @@ export const PERMISSIONS = {
   WORKERS_MANAGE: 'worker.manage', // Backward-compatible alias
   WORKERS_MANAGE_STATUS: 'user.status.manage', // Canonical backend user status manage
   WORKER_ACTIVATE: 'worker.activate',
+  WORKER_REJECT: 'worker.reject',
   WORKER_REVEAL_EMERGENCY_CONTACT: 'worker.reveal_emergency_contact',
   WORKER_BLACKLIST: 'worker.blacklist',
   WORKER_BLACKLIST_LIFT: 'worker.blacklist.lift',

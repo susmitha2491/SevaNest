@@ -564,13 +564,15 @@ describe('Rejected Verification Check Details & Recheck Approval Workflow', () =
     renderDossierModal(unreviewableDocDossier);
     const dialog = await screen.findByRole('dialog');
 
-    // Step 3 check card allows rejecting an IN_REVIEW check and requires mandatory remarks
-    await user.click(within(dialog).getByTestId('step-bubble-3'));
-    const idCard = await screen.findByTestId('check-card-IDENTITY');
-    await user.click(within(idCard).getByRole('button', { name: /Reject Check/i }));
+    // Document-backed IDENTITY stays in Step 2 (omits Approve/Reject in Step 3); Step 3 stays locked until Step 2 doc is approved
+    expect(within(dialog).getByTestId('step-bubble-3')).toHaveAttribute('aria-disabled', 'true');
+    await user.click(within(dialog).getByTestId('step-bubble-2'));
+    expect(await screen.findByTestId('step2-progression-banner')).toBeInTheDocument();
 
-    const confirmRejBtn = await screen.findByRole('button', { name: /Confirm Rejection/i });
-    expect(confirmRejBtn).toBeDisabled();
+    // Application-level Reject dialog requires category + mandatory remarks
+    await user.click(within(dialog).getByTestId('footer-reject-application-btn'));
+    const confirmAppRejBtn = await screen.findByRole('button', { name: /Confirm Reject Application/i });
+    expect(confirmAppRejBtn).toBeDisabled();
   });
 
   it('11. Unauthorized roles cannot access Start Review, Approve, or Reject actions on resubmitted or active checks', async () => {

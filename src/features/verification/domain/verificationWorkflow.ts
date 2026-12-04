@@ -2,11 +2,14 @@ import {
   VerificationCheckType,
   VerificationCheckStatus,
   VerificationCheck,
+  VerificationDocumentMetadata,
 } from './types';
 import {
+  classifyCheckRequirement,
   normalizePolicyCheckType,
   resolveEffectiveRequiredCheckKeys,
 } from './kycPolicy';
+import { hasPendingReVerification } from './recheckHelper';
 
 export interface VerificationStepDefinition {
   type: VerificationCheckType;
@@ -492,7 +495,12 @@ export function evaluateWorkerRejectionAvailability(params: {
   }
 
   const hasActionableCheck = checksList.some((c) => {
-    const checkId = typeof c?.id === 'string' ? c.id.trim() : '';
+    const checkId =
+      typeof c?.id === 'string' && c.id.trim() !== ''
+        ? c.id.trim()
+        : typeof c?.checkId === 'string'
+          ? c.checkId.trim()
+          : '';
     const status = String(c?.status || '').toUpperCase();
     return Boolean(checkId) && status !== 'REJECTED' && status !== 'NOT_SUBMITTED';
   });
@@ -521,4 +529,241 @@ export function formatWorkerRejectionError(err: unknown): string {
     return WORKER_REJECTION_NO_CHECKS_MESSAGE;
   }
   return rawMessage || 'Failed to reject worker.';
+}
+
+export interface DocumentStepReadiness {
+  isComplete: boolean;
+  requiredDocumentTypes: VerificationCheckType[];
+  pendingDocumentTypes: VerificationCheckType[];
+  rejectedDocumentTypes: VerificationCheckType[];
+  recheckPendingDocumentTypes: VerificationCheckType[];
+  missingDocumentTypes: VerificationCheckType[];
+  blockerReason: string | null;
+}
+
+const DOC_BACKED_REQUIRED_DEFAULTS = new Set<string>(['IDENTITY', 'ADDRESS']);
+
+function formatDocTypeName(type: VerificationCheckType): string {
+  const norm = normalizePolicyCheckType(type);
+  if (norm === 'IDENTITY') return 'Identity Proof';
+  if (norm === 'ADDRESS') return 'Address Proof';
+  if (norm === 'LICENSE') return 'Commercial / Driving License';
+  if (norm === 'POLICE_CLEARANCE') return 'Police Clearance';
+  if (norm === 'SKILL_CERTIFICATE') return 'Skill Certificate';
+  return String(type).replace(/_/g, ' ');
+}
+
+function resolveCheckByType(
+  checks: Record<string, VerificationCheck>,
+  normType: VerificationCheckType
+): VerificationCheck | undefined {
+  if (checks[normType]) return checks[normType];
+  if (normType === 'POLICE_CLEARANCE') {
+    return checks['POLICE_VERIFICATION'] || checks['POLICE'];
+  }
+  if (normType === 'REFERENCE') {
+    return checks['PREVIOUS_EMPLOYMENT'] || checks['EMPLOYER_REFERENCE'];
+  }
+  if (normType === 'LICENSE') {
+    return (
+      checks['DRIVING_LICENSE'] ||
+      checks['DRIVER_LICENSE'] ||
+      checks['COMMERCIAL_LICENSE'] ||
+      checks['DRIVING_LICENCE']
+    );
+  }
+  if (normType === 'SKILL_CERTIFICATE') {
+    return checks['SKILL'] || checks['SKILLS'] || checks['SKILL_CERT'] || checks['TRAINING_CERTIFICATE'];
+  }
+  return Object.values(checks).find(
+    (c) => c && normalizePolicyCheckType(c.type) === normType
+  );
+}
+
+function resolveDocAssociatedCheck(
+  doc: VerificationDocumentMetadata,
+  checks?: Record<string, VerificationCheck> | null
+): VerificationCheck | undefined {
+  if (!checks) return undefined;
+  const rawType = doc.checkType ? normalizePolicyCheckType(doc.checkType) : undefined;
+  if (rawType) {
+    const matchedByType = resolveCheckByType(checks, rawType);
+    if (matchedByType) return matchedByType;
+  }
+  if (doc.checkType && checks[doc.checkType]) return checks[doc.checkType];
+  if (doc.checkId) {
+    return Object.values(checks).find((c) => c?.id === doc.checkId || c?.checkId === doc.checkId);
+  }
+  return undefined;
+}
+
+/**
+ * Evaluates whether Step 2 (Documents Review) satisfies PRD & backend requirements
+ * to unlock Step 3 (KYC & Background Verification).
+ *
+ * Rules:
+ * - Required document-backed checks (`IDENTITY`, `ADDRESS`, Driver/backend-required `LICENSE`,
+ *   backend/category-required `SKILL_CERTIFICATE`, or other required `DOCUMENT_INSPECTION` checks)
+ *   must reach `APPROVED` status.
+ * - Optional or non-applicable uploaded documents never block progression unless rejected or
+ *   pending re-verification.
+ * - `POLICE_CLEARANCE` supports manual certificate tracking without an uploaded file in Step 3,
+ *   unless its `evaluationMethod === 'DOCUMENT_INSPECTION'` or a submitted police document is
+ *   currently `REJECTED` or pending re-verification.
+ * - Any rejected, non-approved required check, or re-verification-pending document blocks forward progression.
+ */
+export function evaluateDocumentStepReadiness(params: {
+  checks?: Record<string, VerificationCheck> | null;
+  submittedDocs?: VerificationDocumentMetadata[];
+  backendRequiredChecks?: string[] | null;
+  category?: string | null;
+  categories?: string[] | null;
+  trustExplicitRequiredChecksOnly?: boolean;
+}): DocumentStepReadiness {
+  const checks = params.checks || {};
+  const submittedDocs = params.submittedDocs || [];
+
+  const requiredSet = new Set<VerificationCheckType>();
+  const candidateTypes = new Set<VerificationCheckType>(['IDENTITY', 'ADDRESS', 'LICENSE', 'SKILL_CERTIFICATE']);
+  Object.keys(checks).forEach((k) => {
+    candidateTypes.add(normalizePolicyCheckType(k));
+  });
+  (params.backendRequiredChecks || []).forEach((k) => {
+    if (k && String(k).trim() !== '') {
+      candidateTypes.add(normalizePolicyCheckType(k));
+    }
+  });
+  submittedDocs.forEach((d) => {
+    if (d.checkType) {
+      candidateTypes.add(normalizePolicyCheckType(d.checkType));
+    }
+  });
+
+  candidateTypes.forEach((normType) => {
+    const chk = resolveCheckByType(checks, normType);
+
+    const classification = classifyCheckRequirement(normType, {
+      check: chk,
+      backendRequiredChecks: params.backendRequiredChecks,
+      category: params.category,
+      categories: params.categories,
+      trustExplicitRequiredChecksOnly: params.trustExplicitRequiredChecksOnly,
+    });
+    if (classification !== 'REQUIRED') return;
+
+    const hasUploadedDocForCheck =
+      submittedDocs.some((d) => normalizePolicyCheckType(d.checkType || '') === normType) ||
+      Boolean(chk?.documentMetadata?.documentId) ||
+      Boolean(Array.isArray(chk?.documents) && chk.documents.some((d) => Boolean(d?.documentId || d?.id)));
+
+    const isConditionalDocType = normType === 'LICENSE' || normType === 'SKILL_CERTIFICATE';
+    const isDocInspection =
+      DOC_BACKED_REQUIRED_DEFAULTS.has(normType) ||
+      (isConditionalDocType
+        ? hasUploadedDocForCheck ||
+          (chk?.evaluationMethod !== 'CERTIFICATE_TRACKING' && chk?.evaluationMethod !== 'TELEPHONIC_VETTING')
+        : chk?.evaluationMethod === 'DOCUMENT_INSPECTION');
+    if (isDocInspection) {
+      requiredSet.add(normType);
+    }
+  });
+
+  const requiredDocumentTypes = Array.from(requiredSet);
+  const pendingDocumentTypes: VerificationCheckType[] = [];
+  const rejectedDocumentTypes: VerificationCheckType[] = [];
+  const recheckPendingDocumentTypes: VerificationCheckType[] = [];
+  const missingDocumentTypes: VerificationCheckType[] = [];
+
+  requiredDocumentTypes.forEach((normType) => {
+    const chk = resolveCheckByType(checks, normType);
+    const matchingSubmittedDocs = submittedDocs.filter(
+      (d) => normalizePolicyCheckType(d.checkType || '') === normType
+    );
+    const hasUploadedDoc =
+      matchingSubmittedDocs.length > 0 ||
+      Boolean(chk?.documentMetadata?.documentId) ||
+      Boolean(Array.isArray(chk?.documents) && chk.documents.some((d) => Boolean(d?.documentId || d?.id)));
+
+    const docStatuses = matchingSubmittedDocs.map((d) => String(d.status || '').toUpperCase());
+    const hasRejectedDocStatus = docStatuses.includes('REJECTED');
+    const hasRecheckDocStatus =
+      docStatuses.includes('RECHECK_DUE') ||
+      docStatuses.includes('RECHECK_REQUESTED') ||
+      docStatuses.includes('NEEDS_RECHECK');
+
+    if (chk?.status === 'REJECTED' || hasRejectedDocStatus) {
+      rejectedDocumentTypes.push(normType);
+      return;
+    }
+
+    if (chk?.status === 'RECHECK_DUE' || hasPendingReVerification(chk) || hasRecheckDocStatus) {
+      recheckPendingDocumentTypes.push(normType);
+      return;
+    }
+
+    if (!chk || chk.status === 'NOT_SUBMITTED') {
+      if (!hasUploadedDoc) {
+        missingDocumentTypes.push(normType);
+      }
+      pendingDocumentTypes.push(normType);
+      return;
+    }
+
+    if (chk.status !== 'APPROVED') {
+      pendingDocumentTypes.push(normType);
+    }
+  });
+
+  // Also block if any uploaded document (including optional/certificate-tracked checks like Police Clearance
+  // or optional Skill Certificate) is currently REJECTED or awaiting re-verification.
+  submittedDocs.forEach((doc) => {
+    const chk = resolveDocAssociatedCheck(doc, checks);
+    const normType = normalizePolicyCheckType(chk?.type || doc.checkType || '');
+    if (!normType || requiredSet.has(normType)) return;
+    const upperDocStatus = String(doc.status || '').toUpperCase();
+    if ((chk?.status === 'REJECTED' || upperDocStatus === 'REJECTED') && !rejectedDocumentTypes.includes(normType)) {
+      rejectedDocumentTypes.push(normType);
+    } else if (
+      (chk?.status === 'RECHECK_DUE' ||
+        hasPendingReVerification(chk) ||
+        upperDocStatus === 'RECHECK_DUE' ||
+        upperDocStatus === 'RECHECK_REQUESTED') &&
+      !recheckPendingDocumentTypes.includes(normType)
+    ) {
+      recheckPendingDocumentTypes.push(normType);
+    }
+  });
+
+  const isComplete =
+    pendingDocumentTypes.length === 0 &&
+    rejectedDocumentTypes.length === 0 &&
+    recheckPendingDocumentTypes.length === 0;
+
+  const blockerParts: string[] = [];
+  if (rejectedDocumentTypes.length > 0) {
+    blockerParts.push(
+      `${rejectedDocumentTypes.map(formatDocTypeName).join(', ')} rejected — candidate correction & re-verification required`
+    );
+  }
+  if (recheckPendingDocumentTypes.length > 0) {
+    blockerParts.push(
+      `${recheckPendingDocumentTypes.map(formatDocTypeName).join(', ')} pending re-verification`
+    );
+  }
+  if (pendingDocumentTypes.length > 0) {
+    blockerParts.push(
+      `required documents must be approved in Step 2: ${pendingDocumentTypes.map(formatDocTypeName).join(', ')}`
+    );
+  }
+  const blockerReason = blockerParts.length > 0 ? `Step 3 is locked: ${blockerParts.join('; ')}.` : null;
+
+  return {
+    isComplete,
+    requiredDocumentTypes,
+    pendingDocumentTypes,
+    rejectedDocumentTypes,
+    recheckPendingDocumentTypes,
+    missingDocumentTypes,
+    blockerReason,
+  };
 }

@@ -40,7 +40,7 @@ const createMockFullyApprovedDossier = (): VerificationDossier => ({
   workerId: '01a21b42-50f5-774d-b945-b2d2d7362a6c',
   applicationId: 'SEVA00000054',
   workerName: 'Vishnu',
-  category: 'Driver',
+  category: 'Cook',
   locality: 'HITEC City, Hyderabad',
   experienceYears: 2,
   phoneMasked: '+91 86882 *****',
@@ -93,8 +93,8 @@ const createMockFullyApprovedDossier = (): VerificationDossier => ({
       checkId: 'chk-04',
       type: 'REFERENCE',
       title: 'Employer Reference',
-      status: 'NOT_SUBMITTED',
-      required: false,
+      status: 'APPROVED',
+      required: true,
       evaluationMethod: 'TELEPHONIC_VETTING',
     },
     POLICE_CLEARANCE: {
@@ -139,10 +139,10 @@ describe('BUG 010 — Verification Executive Final Approval Authorization & RBAC
     const user = userEvent.setup();
     renderModal({ dossierId: dossier.workerId, initialDossier: dossier });
 
-    const step5Bubble = await screen.findByTestId('step-bubble-5');
-    await user.click(step5Bubble);
+    const step4Bubble = await screen.findByTestId('step-bubble-4');
+    await user.click(step4Bubble);
 
-    expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
 
     // Verify permission restriction callout is rendered citing verification.signoff and authorized roles
     expect(
@@ -192,10 +192,10 @@ describe('BUG 010 — Verification Executive Final Approval Authorization & RBAC
     const user = userEvent.setup();
     renderModal({ dossierId: dossier.workerId, initialDossier: dossier });
 
-    const step5Bubble = await screen.findByTestId('step-bubble-5');
-    await user.click(step5Bubble);
+    const step4Bubble = await screen.findByTestId('step-bubble-4');
+    await user.click(step4Bubble);
 
-    expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
 
     // No permission restriction callout
     expect(
@@ -248,8 +248,8 @@ describe('BUG 010 — Verification Executive Final Approval Authorization & RBAC
     const user = userEvent.setup();
     renderModal({ dossierId: dossier.workerId, initialDossier: dossier });
 
-    const step5Bubble = await screen.findByTestId('step-bubble-5');
-    await user.click(step5Bubble);
+    const step4Bubble = await screen.findByTestId('step-bubble-4');
+    await user.click(step4Bubble);
 
     expect(await screen.findByText(/Permission Restricted: You do not have the required permission/i)).toBeInTheDocument();
     const approveBtn = screen.getByRole('button', { name: /Approve Verification Worker/i });
@@ -277,14 +277,14 @@ describe('BUG 010 — Verification Executive Final Approval Authorization & RBAC
     const user = userEvent.setup();
     renderModal({ dossierId: dossier.workerId, initialDossier: dossier });
 
-    const step5Bubble = await screen.findByTestId('step-bubble-5');
-    expect(step5Bubble).toHaveAttribute('title', 'Blocked: All KYC checks must be approved before advancing');
+    const step4Bubble = await screen.findByTestId('step-bubble-4');
+    expect(step4Bubble).toHaveAttribute('title', expect.stringMatching(/Locked: Complete required verification checks/i));
 
-    // Clicking blocked step 5 does not advance
-    await user.click(step5Bubble);
+    // Clicking blocked step 4 does not advance
+    await user.click(step4Bubble);
 
-    // Modal stays on current step and does not show Step 5
-    expect(screen.queryByText(/Step 5 — Final Approval/i)).not.toBeInTheDocument();
+    // Modal stays on current step and does not show Step 4
+    expect(screen.queryByText(/Step 4 — Final Review & Approval/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Approve Verification Worker/i })).not.toBeInTheDocument();
   });
 
@@ -309,20 +309,12 @@ describe('BUG 010 — Verification Executive Final Approval Authorization & RBAC
     const user = userEvent.setup();
     renderModal({ dossierId: dossier.workerId, initialDossier: dossier });
 
-    const step5Bubble = await screen.findByTestId('step-bubble-5');
-    await user.click(step5Bubble);
-
-    // Warning callout indicating prerequisite rejection
-    expect(
-      screen.getByText(/Prerequisites Incomplete — Candidate Correction Required/i)
-    ).toBeInTheDocument();
-
-    const approveBtn = screen.getByRole('button', { name: /Approve Verification Worker/i });
-    expect(approveBtn).toBeDisabled();
-    expect(approveBtn).toHaveAttribute(
-      'title',
-      'One or more verification checks are rejected. Corrections are required before approval.'
-    );
+    // Step 3 and Step 4 are locked when required Step 2 Address Proof is rejected
+    const step4Bubble = await screen.findByTestId('step-bubble-4');
+    expect(step4Bubble).toHaveAttribute('aria-disabled', 'true');
+    await user.click(step4Bubble);
+    expect(screen.queryByText(/Step 4 — Final Review & Approval/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Approve Verification Worker/i })).not.toBeInTheDocument();
   });
 
   it('6. Handles backend 403 Forbidden failure: keeps confirm dialog open and displays authoritative server error', async () => {
@@ -350,8 +342,8 @@ describe('BUG 010 — Verification Executive Final Approval Authorization & RBAC
     const user = userEvent.setup();
     renderModal({ dossierId: dossier.workerId, initialDossier: dossier });
 
-    const step5Bubble = await screen.findByTestId('step-bubble-5');
-    await user.click(step5Bubble);
+    const step4Bubble = await screen.findByTestId('step-bubble-4');
+    await user.click(step4Bubble);
 
     const approveBtn = screen.getByRole('button', { name: /Approve Verification Worker/i });
     await user.click(approveBtn);
@@ -445,8 +437,8 @@ describe('BUG 010 — Verification Executive Final Approval Authorization & RBAC
     const user = userEvent.setup();
     renderModal({ dossierId: dossier.workerId, initialDossier: dossier });
 
-    await user.click(await screen.findByTestId('step-bubble-5'));
-    expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+    await user.click(await screen.findByTestId('step-bubble-4'));
+    expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
     expect(
       screen.queryByText(/Permission Restricted: You do not have the required permission/i)
     ).not.toBeInTheDocument();
@@ -491,16 +483,14 @@ describe('BUG 010 — Verification Executive Final Approval Authorization & RBAC
     const user = userEvent.setup();
     const { unmount } = renderModal({ dossierId: incompleteDossier.workerId, initialDossier: incompleteDossier });
 
-    await user.click(await screen.findByTestId('step-bubble-3'));
-    expect(screen.getByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
+    // Unapproved IDENTITY blocks Step 3 and Step 4 from Step 2
+    await user.click(await screen.findByTestId('step-bubble-2'));
+    expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Next$/i })).toBeDisabled();
 
-    // Step 3 Next is blocked when mandatory checks are incomplete
-    const nextBtn = screen.getByRole('button', { name: /^Next$/i });
-    expect(nextBtn).toBeDisabled();
-
-    // Step 5 cannot be reached while KYC checks are incomplete
-    await user.click(screen.getByTestId('step-bubble-5'));
-    expect(screen.queryByText(/Step 5 — Final Approval/i)).not.toBeInTheDocument();
+    // Step 4 cannot be reached while KYC checks are incomplete
+    await user.click(screen.getByTestId('step-bubble-4'));
+    expect(screen.queryByText(/Step 4 — Final Review & Approval/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Approve Verification Worker/i })).not.toBeInTheDocument();
     unmount();
 
@@ -511,9 +501,10 @@ describe('BUG 010 — Verification Executive Final Approval Authorization & RBAC
     vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(rejectedDossier);
 
     renderModal({ dossierId: rejectedDossier.workerId, initialDossier: rejectedDossier });
-    await user.click(await screen.findByTestId('step-bubble-5'));
-    expect(await screen.findByText(/Prerequisites Incomplete — Candidate Correction Required/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Approve Verification Worker/i })).toBeDisabled();
+    expect(await screen.findByTestId('step-bubble-4')).toHaveAttribute('aria-disabled', 'true');
+    await user.click(screen.getByTestId('step-bubble-4'));
+    expect(screen.queryByText(/Step 4 — Final Review & Approval/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Approve Verification Worker/i })).not.toBeInTheDocument();
   });
 
   it('11. Blocks SUPPORT_EXECUTIVE from executing final sign-off', async () => {
@@ -535,8 +526,8 @@ describe('BUG 010 — Verification Executive Final Approval Authorization & RBAC
     const user = userEvent.setup();
     renderModal({ dossierId: dossier.workerId, initialDossier: dossier });
 
-    await user.click(await screen.findByTestId('step-bubble-5'));
-    expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+    await user.click(await screen.findByTestId('step-bubble-4'));
+    expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
     expect(
       screen.getByText(/Permission Restricted: You do not have the required permission/i)
     ).toBeInTheDocument();
@@ -618,7 +609,7 @@ describe('BUG 010 — Verification Executive Final Approval Authorization & RBAC
       accessToken: 'super-token',
     });
     renderModal({ dossierId: dossier.workerId, initialDossier: dossier });
-    await user.click(await screen.findByTestId('step-bubble-5'));
+    await user.click(await screen.findByTestId('step-bubble-4'));
     expect(await screen.findByRole('button', { name: /Approve Verification Worker/i })).toBeEnabled();
   });
 });

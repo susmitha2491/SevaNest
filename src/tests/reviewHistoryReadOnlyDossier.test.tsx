@@ -196,17 +196,12 @@ const mockActivePendingDossier: VerificationDossier = {
   status: 'IN_REVIEW',
   checks: {
     ...mockHistoricalApprovedDossier.checks,
-    IDENTITY: {
-      id: 'chk-id-003',
-      type: 'IDENTITY',
-      title: 'Identity Proof',
+    EMERGENCY_CONTACT: {
+      id: 'chk-ec-003',
+      type: 'EMERGENCY_CONTACT',
+      title: 'Emergency Contact',
       status: 'IN_REVIEW',
-      evaluationMethod: 'DOCUMENT_INSPECTION',
-      documentMetadata: {
-        documentId: 'doc-aadhaar-001',
-        documentTypeName: 'Aadhaar Card',
-        docNumberMasked: 'XXXX-XXXX-1234',
-      },
+      evaluationMethod: 'TELEPHONIC_VETTING',
     },
   },
 };
@@ -296,7 +291,7 @@ describe('Verification Executive — Review History Strict Read-Only Dossier Aud
     await user.click(step3Bubble);
 
     await waitFor(() => {
-      expect(screen.getByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
+      expect(screen.getByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
       expect(screen.getByText(/Progress:/i)).toBeInTheDocument();
     });
   });
@@ -359,7 +354,7 @@ describe('Verification Executive — Review History Strict Read-Only Dossier Aud
     expect(screen.queryByRole('button', { name: /Request Re-Verification/i })).not.toBeInTheDocument();
   });
 
-  it('6. In Step 5: Displays finalized read-only notice and Close Dossier button without mutation actions', async () => {
+  it('6. In Step 4: Displays finalized read-only notice and Close Dossier button without mutation actions', async () => {
     const handleClose = vi.fn();
     renderModal({
       dossierId: 'HIST-DOSSIER-001',
@@ -368,9 +363,9 @@ describe('Verification Executive — Review History Strict Read-Only Dossier Aud
       onClose: handleClose,
     });
 
-    // Navigate to Step 5
-    const step5Bubble = screen.getByTestId('step-bubble-5');
-    await user.click(step5Bubble);
+    // Navigate to Step 4
+    const step4Bubble = screen.getByTestId('step-bubble-4');
+    await user.click(step4Bubble);
 
     await waitFor(() => {
       expect(screen.getByTestId('read-only-historical-decision-notice')).toBeInTheDocument();
@@ -389,21 +384,21 @@ describe('Verification Executive — Review History Strict Read-Only Dossier Aud
     expect(handleClose).toHaveBeenCalledTimes(1);
   });
 
-  it('7. In Step 5 with Rejected Historical Dossier: Displays rejection history and close button without mutation actions', async () => {
+  it('7. In Step 4 with Rejected Historical Dossier: Displays rejection history and close button without mutation actions', async () => {
     renderModal({
       dossierId: 'HIST-REJ-002',
       initialDossier: mockHistoricalRejectedDossier,
       readOnly: true,
     });
 
-    // Navigate to Step 5
-    const step5Bubble = screen.getByTestId('step-bubble-5');
-    await user.click(step5Bubble);
+    // Navigate to Step 4
+    const step4Bubble = screen.getByTestId('step-bubble-4');
+    await user.click(step4Bubble);
 
     await waitFor(() => {
       expect(screen.getByTestId('read-only-historical-decision-notice')).toBeInTheDocument();
       expect(screen.getByTestId('close-historical-dossier-btn')).toBeInTheDocument();
-      expect(screen.getByText(/Adverse record identified by local station/i)).toBeInTheDocument();
+      expect(screen.getByTestId('audit-rejection-0')).toHaveTextContent(/Adverse record identified by local station/i);
     });
 
     // Neither Reconsider nor Reject should be present
@@ -427,9 +422,9 @@ describe('Verification Executive — Review History Strict Read-Only Dossier Aud
     await user.click(step3Bubble);
 
     await waitFor(() => {
-      // Simplified Step 3 displays only Approve Check and Reject Check for pending checks
+      // Simplified Step 3 displays Approve Check for pending checks without individual Reject Check buttons
       expect(screen.getAllByRole('button', { name: /Approve Check/i }).length).toBeGreaterThan(0);
-      expect(screen.getAllByRole('button', { name: /Reject Check/i }).length).toBeGreaterThan(0);
+      expect(screen.queryByRole('button', { name: /Reject Check/i })).not.toBeInTheDocument();
     });
   });
 

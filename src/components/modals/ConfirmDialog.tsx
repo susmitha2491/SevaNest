@@ -15,6 +15,8 @@ interface ConfirmDialogProps {
   remarksLabel?: string;
   remarksPlaceholder?: string;
   validateRemarks?: (remarks: string) => string | null;
+  confirmDisabled?: boolean;
+  onDisabledConfirmClick?: () => void;
   errorMessage?: string | null;
   onConfirm: (remarks?: string) => void;
   onCancel: () => void;
@@ -39,6 +41,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   remarksLabel,
   remarksPlaceholder = 'Enter mandatory operational rationale / remarks...',
   validateRemarks,
+  confirmDisabled = false,
+  onDisabledConfirmClick,
   errorMessage = null,
   onConfirm,
   onCancel,
@@ -70,6 +74,10 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 
   const handleConfirm = () => {
     setHasEditedRemarks(true);
+    if (confirmDisabled) {
+      onDisabledConfirmClick?.();
+      return;
+    }
     if (requireRemarks && !trimmedRemarks) return;
     if (remarksValidationError) return;
     if (isDestructive && !isConfirmedCheckbox) return;
@@ -78,6 +86,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 
   const isSubmitDisabled =
     isLoading ||
+    confirmDisabled ||
     (requireRemarks && !trimmedRemarks) ||
     Boolean(remarksValidationError) ||
     (isDestructive && !isConfirmedCheckbox);
@@ -259,7 +268,12 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
               id="confirm-destructive-checkbox"
               data-testid="confirm-destructive-checkbox"
               checked={isConfirmedCheckbox}
-              onChange={(e) => setIsConfirmedCheckbox(e.target.checked)}
+              onChange={(e) => {
+                setIsConfirmedCheckbox(e.target.checked);
+                if (e.target.checked && confirmDisabled) {
+                  onDisabledConfirmClick?.();
+                }
+              }}
               style={{ accentColor: 'var(--color-error)' }}
             />
             <span>I confirm this action adheres to operational guidelines.</span>

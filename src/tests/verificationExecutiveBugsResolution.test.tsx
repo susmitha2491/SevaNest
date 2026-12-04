@@ -32,6 +32,7 @@ function setExecutiveSession() {
         PERMISSIONS.VERIFICATION_DECIDE,
         PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
         PERMISSIONS.VERIFICATION_SIGNOFF,
+        PERMISSIONS.WORKER_REJECT,
       ],
     },
     accessToken: 'test-token',
@@ -92,7 +93,7 @@ describe('Verification Executive Open & Reopen Bugs Resolution', () => {
 
     renderWithQuery(<WorkerVerificationReviewModal dossierId="w-shruti" initialDossier={dossier} onClose={vi.fn()} />);
 
-    await user.click(await screen.findByTestId('step-bubble-5'));
+    await user.click(await screen.findByTestId('step-bubble-4'));
     await user.click(await screen.findByTestId('reject-application-btn'));
 
     const remarksInput = await screen.findByPlaceholderText(/Enter mandatory rejection remarks \/ rationale/i);
@@ -204,8 +205,9 @@ describe('Verification Executive Open & Reopen Bugs Resolution', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/KYC Level:/i).parentElement).toHaveTextContent('Rejected');
 
-    await user.click(within(dialog).getByTestId('step-bubble-5'));
-    expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+    // Rejected KYC level still permits viewing Step 4 Final Review & Approval, while hiding Reject Application when no actionable checks remain
+    await user.click(within(dialog).getByTestId('step-bubble-4'));
+    expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
     expect(screen.queryByTestId('reject-application-btn')).not.toBeInTheDocument();
   });
 
@@ -270,7 +272,8 @@ describe('Verification Executive Open & Reopen Bugs Resolution', () => {
       preCheckOtpVerified: true,
       requiredChecks: ['IDENTITY'],
       checks: {
-        IDENTITY: { id: 'c-id', checkId: 'c-id', type: 'IDENTITY', title: 'Identity Proof', status: 'IN_REVIEW', evaluationMethod: 'DOCUMENT_INSPECTION' },
+        IDENTITY: { id: 'c-id', checkId: 'c-id', type: 'IDENTITY', title: 'Identity Proof', status: 'APPROVED', evaluationMethod: 'DOCUMENT_INSPECTION' },
+        ADDRESS: { id: 'c-addr', checkId: 'c-addr', type: 'ADDRESS', title: 'Address Proof', status: 'APPROVED', evaluationMethod: 'DOCUMENT_INSPECTION' },
         LICENSE: { id: 'c-lic', checkId: 'c-lic', type: 'LICENSE', title: 'Commercial / Driving License Verification', status: 'IN_REVIEW', required: false, evaluationMethod: 'DOCUMENT_INSPECTION' },
       },
       submittedDocuments: [],

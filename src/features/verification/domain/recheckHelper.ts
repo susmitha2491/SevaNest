@@ -281,13 +281,20 @@ function mapReturnedCheckStatus(status?: string): VerificationCheck['status'] {
 
 function getAliasCheckTypes(type?: VerificationCheckType): VerificationCheckType[] {
   if (!type) return [];
-  if (type === 'REFERENCE' || type === 'PREVIOUS_EMPLOYMENT') {
+  const upper = String(type).trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (upper === 'REFERENCE' || upper === 'PREVIOUS_EMPLOYMENT' || upper === 'EMPLOYER_REFERENCE') {
     return ['REFERENCE', 'PREVIOUS_EMPLOYMENT'];
   }
-  if (type === 'POLICE_CLEARANCE' || type === 'POLICE_VERIFICATION') {
+  if (upper === 'POLICE_CLEARANCE' || upper === 'POLICE_VERIFICATION' || upper === 'POLICE') {
     return ['POLICE_CLEARANCE', 'POLICE_VERIFICATION'];
   }
-  return [type];
+  if (upper === 'DRIVING_LICENSE' || upper === 'DRIVER_LICENSE' || upper === 'COMMERCIAL_LICENSE' || upper === 'DRIVING_LICENCE') {
+    return ['LICENSE'];
+  }
+  if (upper === 'SKILL' || upper === 'SKILLS' || upper === 'SKILL_CERT' || upper === 'TRAINING_CERTIFICATE') {
+    return ['SKILL_CERTIFICATE'];
+  }
+  return [upper as VerificationCheckType];
 }
 
 /**
@@ -313,11 +320,23 @@ export function applyCheckResponseToDossier(
       candidateKeys.find((k) => updatedChecks[k]) ||
       (targetCheckType && (bc.checkId === targetCheckId || rawType === targetCheckType)
         ? targetCheckType
-        : rawType);
+        : candidateKeys[0] || rawType);
 
     if (!matchingKey) return;
-    const existing = updatedChecks[matchingKey];
-    if (!existing) return;
+    const existing: VerificationCheck = updatedChecks[matchingKey] || {
+      id: bc.checkId || undefined,
+      checkId: bc.checkId || undefined,
+      type: matchingKey,
+      title: getDocumentTypeDisplayName(matchingKey),
+      status: mapReturnedCheckStatus(bc.status),
+      required: typeof bc.required === 'boolean' ? bc.required : undefined,
+      evaluationMethod:
+        matchingKey === 'EMERGENCY_CONTACT' || matchingKey === 'REFERENCE' || matchingKey === 'PREVIOUS_EMPLOYMENT'
+          ? 'TELEPHONIC_VETTING'
+          : matchingKey === 'POLICE_CLEARANCE' || matchingKey === 'POLICE_VERIFICATION'
+            ? 'CERTIFICATE_TRACKING'
+            : 'DOCUMENT_INSPECTION',
+    };
 
     const mappedStatus = mapReturnedCheckStatus(bc.status);
     const nextHistory =
@@ -336,6 +355,7 @@ export function applyCheckResponseToDossier(
     const patched: VerificationCheck = {
       ...existing,
       status: mappedStatus,
+      required: typeof bc.required === 'boolean' ? bc.required : existing.required,
       ...(bc.checkId ? { id: bc.checkId, checkId: bc.checkId } : {}),
       reviewerUserId:
         isUnclaimedReset || justRecheckedUnclaimed
@@ -365,6 +385,11 @@ export function applyCheckResponseToDossier(
     });
   });
 
+  const nextRequiredChecks =
+    Array.isArray(response.requiredChecks) && response.requiredChecks.length > 0
+      ? Array.from(new Set([...(dossier.requiredChecks || []), ...response.requiredChecks]))
+      : dossier.requiredChecks;
+
   const nextLevel = response.level ? String(response.level) : dossier.level;
   const nextAppStatus = response.applicationStatus
     ? (String(response.applicationStatus) as VerificationDossier['applicationStatus'])
@@ -390,6 +415,7 @@ export function applyCheckResponseToDossier(
     level: nextLevel,
     applicationStatus: nextAppStatus,
     checks: updatedChecks,
+    ...(nextRequiredChecks ? { requiredChecks: nextRequiredChecks } : {}),
   };
 }
 

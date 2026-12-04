@@ -59,6 +59,7 @@ describe('Worker KYC Review & Application Acceptance Workflow (Strict Audit Veri
           PERMISSIONS.VERIFICATION_DECIDE,
           PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
           PERMISSIONS.DOCUMENTS_VIEW_RESTRICTED,
+          PERMISSIONS.WORKER_REJECT,
         ],
       },
       'verif-exec-token'
@@ -115,16 +116,30 @@ describe('Worker KYC Review & Application Acceptance Workflow (Strict Audit Veri
     // Opens verification dossier
     expect(await screen.findByText(/Verification Dossier: Sunita Devi/i)).toBeInTheDocument();
 
-    // Navigate to Step 3: KYC Verification
+    // Step 2 Document Viewer approves Identity & Address documents to unlock Step 3
     const dialog = await screen.findByRole('dialog');
-    const nextBtn1 = within(dialog).getByRole('button', { name: /^Next/i });
-    await user.click(nextBtn1);
+    await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+    expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
+
+    const step2Btns = await within(dialog).findAllByRole('button', { name: /View Document/i });
+    for (let i = 0; i < step2Btns.length; i++) {
+      const currentBtns = await within(dialog).findAllByRole('button', { name: /View Document/i });
+      await user.click(currentBtns[i]);
+      const approveInPreview = screen.queryByRole('button', { name: /Approve Check/i });
+      if (approveInPreview) {
+        await user.click(approveInPreview);
+        await user.click(await screen.findByRole('button', { name: /Confirm Approval/i }));
+      }
+      await user.click(screen.getByRole('button', { name: /Close document preview/i }));
+    }
+
     const nextBtn2 = within(dialog).getByRole('button', { name: /^Next/i });
     await user.click(nextBtn2);
 
-    expect(await screen.findByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
 
     // Checks exist in canonical sequential order
+    expect(screen.getByTestId('check-card-PHONE_OTP')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Identity Proof/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Address Proof/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Emergency Contact/i })).toBeInTheDocument();
@@ -138,20 +153,35 @@ describe('Worker KYC Review & Application Acceptance Workflow (Strict Audit Veri
 
     expect(await screen.findByText(/Verification Dossier: Sunita Devi/i)).toBeInTheDocument();
 
-    // Navigate to Step 3: KYC Verification
+    // Navigate to Step 2 and approve documents to unlock Step 3
     const dialog = await screen.findByRole('dialog');
-    const nextBtn1 = within(dialog).getByRole('button', { name: /^Next/i });
-    await user.click(nextBtn1);
-    const nextBtn2 = within(dialog).getByRole('button', { name: /^Next/i });
-    await user.click(nextBtn2);
+    await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+    expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: /^Next/i })).toBeDisabled();
 
-    // Sunita Devi has checks pending, so Step 3 Next button is disabled
+    const step2Btns = await within(dialog).findAllByRole('button', { name: /View Document/i });
+    for (let i = 0; i < step2Btns.length; i++) {
+      const currentBtns = await within(dialog).findAllByRole('button', { name: /View Document/i });
+      await user.click(currentBtns[i]);
+      const approveInPreview = screen.queryByRole('button', { name: /Approve Check/i });
+      if (approveInPreview) {
+        await user.click(approveInPreview);
+        await user.click(await screen.findByRole('button', { name: /Confirm Approval/i }));
+      }
+      await user.click(screen.getByRole('button', { name: /Close document preview/i }));
+    }
+
+    await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+    expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
+
+    // Sunita Devi has Emergency Contact unapproved -> Employer Reference is sequentially locked and Next is disabled
+    expect(screen.getByTestId('step3-dependency-lock-REFERENCE')).toBeInTheDocument();
     const nextBtn3 = within(dialog).getByRole('button', { name: /^Next/i });
     expect(nextBtn3).toBeDisabled();
-    expect(nextBtn3).toHaveAttribute('title', expect.stringMatching(/All 5 KYC checks and mobile OTP must be approved/i));
+    expect(nextBtn3).toHaveAttribute('title', expect.stringMatching(/All mandatory KYC checks and mobile OTP must be approved/i));
   });
 
-  it('5. Approving an actionable check advances to next step without unexpectedly closing the dossier', async () => {
+  it('5. Approving an actionable check in Step 2 Document Viewer persists without closing the dossier', async () => {
     const user = userEvent.setup();
     const approveSpy = vi.spyOn(verificationRepository, 'approveCheck');
 
@@ -159,19 +189,17 @@ describe('Worker KYC Review & Application Acceptance Workflow (Strict Audit Veri
 
     expect(await screen.findByText(/Verification Dossier: Sunita Devi/i)).toBeInTheDocument();
 
-    // Navigate to Step 3
+    // Navigate to Step 2 and inspect Identity Proof document
     const dialog = await screen.findByRole('dialog');
-    const nextBtn1 = within(dialog).getByRole('button', { name: /^Next/i });
-    await user.click(nextBtn1);
-    const nextBtn2 = within(dialog).getByRole('button', { name: /^Next/i });
-    await user.click(nextBtn2);
+    await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+    expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
 
-    // Identity Proof is currently active and actionable
-    const approveBtn = (await screen.findAllByRole('button', { name: /Approve Check/i }))[0];
+    const viewBtns = await within(dialog).findAllByRole('button', { name: /View Document/i });
+    await user.click(viewBtns[0]);
+    const approveBtn = await screen.findByRole('button', { name: /Approve Check/i });
     expect(approveBtn).not.toBeDisabled();
     await user.click(approveBtn);
 
-    // Dialog opens
     const confirmBtn = await screen.findByRole('button', { name: /Confirm Approval/i });
     await user.click(confirmBtn);
 
@@ -189,37 +217,35 @@ describe('Worker KYC Review & Application Acceptance Workflow (Strict Audit Veri
 
   it('6. Rejection records required category and remarks and preserves dossier state', async () => {
     const user = userEvent.setup();
-    const rejectSpy = vi.spyOn(verificationRepository, 'rejectCheck');
+    const rejectWorkerSpy = vi.spyOn(verificationRepository, 'rejectWorker');
 
     renderApp('/verification?workerId=W-10482&dossierId=W-10482');
 
     expect(await screen.findByText(/Verification Dossier: Sunita Devi/i)).toBeInTheDocument();
 
-    // Navigate to Step 3
+    // Step 2 & Step 3 omit individual Reject Check buttons outside Previewer; application rejection runs from footer Reject button
     const dialog = await screen.findByRole('dialog');
-    const nextBtn1 = within(dialog).getByRole('button', { name: /^Next/i });
-    await user.click(nextBtn1);
-    const nextBtn2 = within(dialog).getByRole('button', { name: /^Next/i });
-    await user.click(nextBtn2);
+    await user.click(within(dialog).getByTestId('step-bubble-2'));
+    expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: /Reject Check/i })).not.toBeInTheDocument();
 
-    const rejectBtn = (await screen.findAllByRole('button', { name: /Reject Check/i }))[0];
-    await user.click(rejectBtn);
+    await user.click(within(dialog).getByTestId('footer-reject-application-btn'));
+    expect(await screen.findByText(/Reject Application: Sunita Devi/i)).toBeInTheDocument();
 
-    expect(await screen.findByText(/Reject Identity Proof/i)).toBeInTheDocument();
-    const remarksInput = screen.getByPlaceholderText(/Enter mandatory operational remarks/i);
+    await user.selectOptions(screen.getByTestId('reject-app-reason-category-select'), 'BLURRY_IMAGE');
+    const remarksInput = screen.getByPlaceholderText(/Enter mandatory rejection remarks \/ rationale/i);
     await user.type(remarksInput, 'Document image unreadable and blurred.');
 
     const checkbox = screen.getByRole('checkbox');
     await user.click(checkbox);
 
-    const confirmRejectBtn = screen.getByRole('button', { name: /Confirm Rejection/i });
+    const confirmRejectBtn = screen.getByRole('button', { name: /Confirm Reject Application/i });
     await user.click(confirmRejectBtn);
 
     await waitFor(() => {
-      expect(rejectSpy).toHaveBeenCalledWith(
-        'chk-identity-101',
-        'IDENTITY',
-        expect.any(String),
+      expect(rejectWorkerSpy).toHaveBeenCalledWith(
+        'W-10482',
+        'BLURRY_IMAGE',
         'Document image unreadable and blurred.'
       );
     });
@@ -236,18 +262,16 @@ describe('Worker KYC Review & Application Acceptance Workflow (Strict Audit Veri
 
     expect(await screen.findByText(/Verification Dossier: Sunita Devi/i)).toBeInTheDocument();
 
-    // Navigate to Step 3 and approve IDENTITY so it becomes eligible for re-verification
+    // Navigate to Step 2 and approve IDENTITY via Document Preview Overlay so it becomes eligible for re-verification
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-    await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-
-    const idCard = await screen.findByTestId('check-card-IDENTITY');
-    await user.click(within(idCard).getByRole('button', { name: /Approve Check/i }));
-    await user.click(await screen.findByRole('button', { name: /Confirm Approval/i }));
-
-    // Go back to Step 2: Documents Review
-    await user.click(within(dialog).getByRole('button', { name: /^Previous/i }));
     expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
+
+    const viewBtns = await within(dialog).findAllByRole('button', { name: /View Document/i });
+    await user.click(viewBtns[0]);
+    await user.click(await screen.findByRole('button', { name: /Approve Check/i }));
+    await user.click(await screen.findByRole('button', { name: /Confirm Approval/i }));
+    await user.click(screen.getByRole('button', { name: /Close document preview/i }));
 
     const recheckBtn = await screen.findByRole('button', { name: /Request Re-verification/i });
     await user.click(recheckBtn);

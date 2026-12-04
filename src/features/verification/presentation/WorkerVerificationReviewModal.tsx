@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   FileText,
+  Globe,
   ExternalLink,
   ShieldCheck,
   ChevronLeft,
@@ -24,6 +25,10 @@ import {
   Award,
   Eye,
   RotateCcw,
+  RotateCw,
+  ZoomIn,
+  ZoomOut,
+  Download,
   History,
   ArrowLeft,
 } from 'lucide-react';
@@ -31,6 +36,7 @@ import { ValidationError, NotFoundError, ForbiddenError } from '../../../core/er
 import {
   evaluateVerificationWorkflow,
   evaluateWorkerRejectionAvailability,
+  evaluateDocumentStepReadiness,
   formatWorkerRejectionError,
   VerificationStepDefinition,
 } from '../domain/verificationWorkflow';
@@ -73,8 +79,11 @@ import {
   getCheckRequirementLabel,
   deriveEffectiveKycLevel,
   isDriverWorkerCategory,
+  resolveEffectiveRequiredCheckKeys,
+  normalizePolicyCheckType,
   CheckRequirementClassification,
 } from '../domain/kycPolicy';
+import { formatPhoneNumber } from '../../../core/utils/phoneDirectory';
 import {
   VerificationCheckType,
   VerificationCheckStatus,
@@ -113,14 +122,13 @@ export interface WorkerVerificationReviewModalProps {
   readOnly?: boolean;
 }
 
-type WizardStep = 1 | 2 | 3 | 4 | 5;
+type WizardStep = 1 | 2 | 3 | 4;
 
 const STEP_LABELS: Record<WizardStep, string> = {
-  1: 'Application',
-  2: 'Documents',
-  3: 'KYC Verification',
-  4: 'Summary',
-  5: 'Final Approval',
+  1: 'Application Details',
+  2: 'Documents Review',
+  3: 'KYC & Background Verification',
+  4: 'Final Review & Approval',
 };
 
 const RouterProfileReturnButton: React.FC<{ onClose: () => void }> = ({ onClose }) => {
@@ -255,17 +263,19 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
 
   const canRejectApplication =
     !isReadOnly &&
-    (hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_DECIDE) ||
-      hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_SIGNOFF));
+    hasPermission(user?.permissions, PERMISSIONS.WORKER_REJECT);
 
   const canViewDocuments =
     hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_DOCUMENT_VIEW) ||
     hasPermission(user?.permissions, PERMISSIONS.DOCUMENTS_VIEW_RESTRICTED);
+  const canRevealEmergencyContact = hasPermission(
+    user?.permissions,
+    PERMISSIONS.WORKER_REVEAL_EMERGENCY_CONTACT
+  );
   const canSeeReopenRejectedCheck = canUserSeeReopenRejectedCheck(user, isReadOnly);
 
   // Wizard navigation state
   const [currentStep, setCurrentStep] = useState<WizardStep>(1);
-  const [inspectedDocIds, setInspectedDocIds] = useState<Set<string>>(new Set());
 
   // Document inspection state for Step 2
   const [activeDocType, setActiveDocType] = useState<VerificationCheckType>('IDENTITY');
@@ -279,6 +289,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
   } | null>(null);
   const [reopenError, setReopenError] = useState<string | null>(null);
   const [imageLoadError, setImageLoadError] = useState(false);
+  const [docZoom, setDocZoom] = useState<number>(1);
+  const [docRotation, setDocRotation] = useState<number>(0);
 
   // Operational check action dialogs
   const [checkToApprove, setCheckToApprove] = useState<{
@@ -316,9 +328,21 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
 
   // Reject application dialog state
   const [isConfirmRejectApplicationOpen, setIsConfirmRejectApplicationOpen] = useState(false);
-  const [rejectApplicationCategory, setRejectApplicationCategory] = useState<RejectionReasonCategory>('OTHER');
+  const [rejectApplicationCategory, setRejectApplicationCategory] = useState<RejectionReasonCategory | ''>('');
+  const [rejectApplicationCategoryTouched, setRejectApplicationCategoryTouched] = useState(false);
   const [rejectApplicationRemarks, setRejectApplicationRemarks] = useState('');
   const [rejectApplicationError, setRejectApplicationError] = useState<string | null>(null);
+
+  const isValidRejectApplicationCategory = REJECTION_CATEGORIES.some(
+    (cat) => cat.key === rejectApplicationCategory
+  );
+
+  const resetRejectApplicationState = () => {
+    setRejectApplicationCategory('');
+    setRejectApplicationCategoryTouched(false);
+    setRejectApplicationRemarks('');
+    setRejectApplicationError(null);
+  };
 
   // Reconsider application dialog state
   const [isConfirmReconsiderOpen, setIsConfirmReconsiderOpen] = useState(false);
@@ -338,6 +362,11 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
   // Modal accessibility refs
   const modalContentRef = useRef<React.ComponentRef<'div'> | null>(null);
   const closeButtonRef = useRef<React.ComponentRef<'button'> | null>(null);
+  const hasFetchedFromApiRef = useRef(false);
+
+  useEffect(() => {
+    hasFetchedFromApiRef.current = false;
+  }, [dossierId]);
 
   // Query genuine worker dossier details
   const {
@@ -351,9 +380,13 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     queryFn: async () => {
       try {
         const res = await verificationRepository.getDossierById(dossierId);
-        return res || initialDossier || null;
+        if (res) {
+          hasFetchedFromApiRef.current = true;
+          return res;
+        }
+        return initialDossier || null;
       } catch (err) {
-        if (initialDossier) return initialDossier;
+        if (!hasFetchedFromApiRef.current && initialDossier) return initialDossier;
         throw err;
       }
     },
@@ -526,9 +559,11 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     retry: false,
   });
 
-  // Reset image load error state when document selection or preview state changes
+  // Reset image load error & transform state when document selection or preview state changes
   useEffect(() => {
     setImageLoadError(false);
+    setDocZoom(1);
+    setDocRotation(0);
   }, [activeDocId, isDocPreviewOpen]);
 
   // Ensure document preview modal is closed when navigating between steps
@@ -549,19 +584,6 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isDocPreviewOpen]);
-
-  // Track document inspection
-  const markDocInspected = useCallback((docId: string | null | undefined) => {
-    if (docId) {
-      setInspectedDocIds((prev) => new Set([...prev, docId]));
-    }
-  }, []);
-
-  useEffect(() => {
-    if (isDocPreviewOpen && activeDocId) {
-      markDocInspected(activeDocId);
-    }
-  }, [isDocPreviewOpen, activeDocId, markDocInspected]);
 
   // Check evaluations and progress
   const preCheckOtpPassed = Boolean(dossier?.preCheckOtpVerified);
@@ -608,14 +630,43 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
   }, [dossier?.status, dossier?.applicationStatus, dossier?.level, isTerminalDisqualified]);
 
   const isHistoricallyVerified = useMemo(() => {
-    return Boolean(
-      dossier?.status === 'APPROVED' &&
-      !dossier?.contractInconsistency &&
-      !hasPendingOrInReviewChecks &&
-      !hasRejectedCheck &&
-      !isApplicationRejected
-    );
-  }, [dossier?.status, dossier?.contractInconsistency, hasPendingOrInReviewChecks, hasRejectedCheck, isApplicationRejected]);
+    const upperAppStatus = String(dossier?.applicationStatus || '').toUpperCase();
+    if (
+      !dossier ||
+      dossier.status !== 'APPROVED' ||
+      dossier.contractInconsistency ||
+      hasPendingOrInReviewChecks ||
+      hasRejectedCheck ||
+      isApplicationRejected ||
+      upperAppStatus === 'UNDER_REVIEW' ||
+      upperAppStatus === 'SUBMITTED' ||
+      upperAppStatus === 'ACTION_REQUIRED' ||
+      upperAppStatus === 'DRAFT'
+    ) {
+      return false;
+    }
+    // Authoritatively signed-off / activated historical dossiers (e.g., December) are already validated by RealVerificationRepository
+    if (dossier.signedOffAt || dossier.activatedAt) {
+      return true;
+    }
+    const keysToValidate = resolveEffectiveRequiredCheckKeys({
+      checks: dossier.checks,
+      backendRequiredChecks: dossier.requiredChecks,
+      category: dossier.category,
+      categories: dossier.categories,
+    });
+    return keysToValidate.every((rawKey) => {
+      const normKey = normalizePolicyCheckType(rawKey);
+      const chk =
+        dossier.checks?.[normKey] ||
+        dossier.checks?.[rawKey] ||
+        (normKey === 'REFERENCE' ? dossier.checks?.['PREVIOUS_EMPLOYMENT'] : undefined) ||
+        (normKey === 'POLICE_CLEARANCE' ? dossier.checks?.['POLICE_VERIFICATION'] : undefined);
+      // Partial legacy fixtures (e.g. Kavita Reddy) omit optional/unfetched checks from `checks`;
+      // if a required check key is present in `checks`, it MUST be APPROVED.
+      return !chk || chk.status === 'APPROVED';
+    });
+  }, [dossier, hasPendingOrInReviewChecks, hasRejectedCheck, isApplicationRejected]);
 
   const trustExplicitRequiredChecksOnly = useMemo(() => {
     const hasAuthoritativeSignOff = Boolean(
@@ -869,18 +920,85 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     return items;
   }, [workflow.steps, dossier?.checks, dossier?.category, dossier?.categories]);
 
-  // Authoritative approved status strictly determined from backend response
+  // Authoritative approved status strictly determined from backend response & completed checks
   const isApprovedDossier = useMemo(() => {
-    if (isApplicationRejected || hasRejectedCheck) return false;
+    if (isApplicationRejected || hasRejectedCheck || hasPendingOrInReviewChecks) return false;
+    const hasSignOff = Boolean(dossier?.signedOffAt || dossier?.activatedAt);
+    const upperAppStatus = String(dossier?.applicationStatus || '').toUpperCase();
+    const isInProgressAppStatus =
+      upperAppStatus === 'UNDER_REVIEW' ||
+      upperAppStatus === 'SUBMITTED' ||
+      upperAppStatus === 'ACTION_REQUIRED' ||
+      upperAppStatus === 'DRAFT';
+    if (!hasSignOff && isInProgressAppStatus) return false;
+    const hasIncompletePresentCheck =
+      !isHistoricallyVerified &&
+      !isOnboardedSuccess &&
+      Object.entries(dossier?.checks || {}).some(([rawKey, chk]) => {
+        if (!chk || chk.status === 'APPROVED') return false;
+        const norm = normalizePolicyCheckType(chk.type || rawKey);
+        return (
+          classifyCheckRequirement(norm, {
+            check: chk,
+            backendRequiredChecks: dossier?.requiredChecks,
+            category: dossier?.category,
+            categories: dossier?.categories,
+            trustExplicitRequiredChecksOnly,
+          }) === 'REQUIRED'
+        );
+      });
+    if (hasIncompletePresentCheck) return false;
     return Boolean(
       (dossier?.status === 'APPROVED' ||
       dossier?.applicationStatus === 'APPROVED' ||
       dossier?.applicationStatus === 'VERIFIED' ||
+      dossier?.applicationStatus === 'ACTIVE' ||
+      Boolean(dossier?.activatedAt) ||
+      Boolean(dossier?.signedOffAt) ||
       isHistoricallyVerified ||
       isOnboardedSuccess) &&
       !dossier?.contractInconsistency
     );
-  }, [isApplicationRejected, hasRejectedCheck, dossier?.status, dossier?.applicationStatus, isHistoricallyVerified, isOnboardedSuccess, dossier?.contractInconsistency]);
+  }, [
+    isApplicationRejected,
+    hasRejectedCheck,
+    hasPendingOrInReviewChecks,
+    dossier?.signedOffAt,
+    dossier?.activatedAt,
+    dossier?.applicationStatus,
+    dossier?.status,
+    dossier?.checks,
+    dossier?.requiredChecks,
+    dossier?.category,
+    dossier?.categories,
+    dossier?.contractInconsistency,
+    trustExplicitRequiredChecksOnly,
+    isHistoricallyVerified,
+    isOnboardedSuccess,
+  ]);
+
+  const isWorkerApprovedOrActivated = Boolean(
+    isApprovedDossier ||
+    (!dossier?.contractInconsistency &&
+      !hasPendingOrInReviewChecks &&
+      !hasRejectedCheck &&
+      (Boolean(dossier?.activatedAt) ||
+        String(dossier?.applicationStatus || '').toUpperCase() === 'ACTIVE'))
+  );
+
+  // Show overall application rejection when RBAC permits and dossier is an active non-finalized application.
+  // Do not gate solely on rejectionAvailability === 'READY' because eligible Pending Review dossiers may have
+  // NOT_SUBMITTED checks with checkIds or use the authoritative worker-level reject endpoint.
+  const canShowApplicationRejectAction = Boolean(
+    canRejectApplication &&
+    !isLoading &&
+    !isError &&
+    dossier &&
+    String(dossier.applicationStatus || '').toUpperCase() !== 'DRAFT' &&
+    !isApplicationRejected &&
+    !isWorkerApprovedOrActivated &&
+    !isActionRequiredExhaustedRejection
+  );
 
   const canReconsiderApplication = useMemo(() => {
     return !isReadOnly && isApplicationRejected && !isTerminalDisqualified;
@@ -893,37 +1011,44 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     return Boolean(dossier.submissionTime || dossier.applicationSubmittedAt || dossier.workerName);
   }, [dossier]);
 
+  // Step 2: Documents readiness strictly derived from required backend document checks
+  const docStepReadiness = useMemo(
+    () =>
+      evaluateDocumentStepReadiness({
+        checks: dossier?.checks,
+        submittedDocs,
+        backendRequiredChecks: dossier?.requiredChecks,
+        category: dossier?.category,
+        categories: dossier?.categories,
+        trustExplicitRequiredChecksOnly,
+      }),
+    [
+      dossier?.checks,
+      submittedDocs,
+      dossier?.requiredChecks,
+      dossier?.category,
+      dossier?.categories,
+      trustExplicitRequiredChecksOnly,
+    ]
+  );
+
   // Step 1: Completed if valid worker application details exist on backend
   const isApplicationStepCompleted = useMemo(() => {
     return isApplicationValid;
   }, [isApplicationValid]);
 
-  // Step 2: Completed if documents are approved or all submitted documents are satisfied/inspected
+  // Step 2: Completed ONLY when required document-backed checks are APPROVED and none are rejected/recheck-pending
   const isDocumentsStepCompleted = useMemo(() => {
     if (isHistoricallyVerified || isOnboardedSuccess) return true;
-    if (isApplicationRejected) return true;
-    if (submittedDocs.length === 0) return isApplicationValid;
-    return submittedDocs.every((doc) => {
-      const docId = doc.documentId || doc.id;
-      const relatedCheck = doc.checkType ? dossier?.checks?.[doc.checkType] : undefined;
-      return (docId && inspectedDocIds.has(docId)) || relatedCheck?.status === 'APPROVED';
-    });
-  }, [isHistoricallyVerified, isOnboardedSuccess, isApplicationRejected, submittedDocs, isApplicationValid, inspectedDocIds, dossier?.checks]);
+    return Boolean(docStepReadiness.isComplete && !isApplicationRejected);
+  }, [isHistoricallyVerified, isOnboardedSuccess, docStepReadiness.isComplete, isApplicationRejected]);
 
-  // Step 3: Completed ONLY if all mandatory KYC checks have passed in authoritative records
+  // Step 3: Completed ONLY if all mandatory KYC & background checks (including OTP) have passed in authoritative records
   const isKycStepCompleted = useMemo(() => {
     return Boolean(allMandatoryPassed || isHistoricallyVerified || isOnboardedSuccess);
   }, [allMandatoryPassed, isHistoricallyVerified, isOnboardedSuccess]);
 
-  // Step 4: Summary is completed ONLY if KYC checks passed AND supervisor sign-off / approval is recorded
-  const isSummaryStepCompleted = useMemo(() => {
-    return Boolean(
-      (isApprovedDossier || isHistoricallyVerified || isOnboardedSuccess || dossier?.status === 'APPROVED') &&
-      (allMandatoryPassed || isHistoricallyVerified || isOnboardedSuccess)
-    );
-  }, [isApprovedDossier, isHistoricallyVerified, isOnboardedSuccess, dossier?.status, allMandatoryPassed]);
-
-  // Step 5: Final Approval is completed ONLY if worker is actually approved in backend records
+  // Step 4: Final Review & Approval is completed ONLY if worker is actually approved/signed off in backend records
   const isFinalApprovalStepCompleted = useMemo(() => {
     if (isApplicationRejected || hasRejectedCheck) return false;
     return Boolean(
@@ -946,14 +1071,18 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
 
       case 2:
         if (isHistoricallyVerified || isOnboardedSuccess) return 'COMPLETED';
+        if (docStepReadiness.rejectedDocumentTypes.length > 0) return 'REJECTED';
         if (isApplicationRejected) {
           const hasDocRejection = submittedDocs.some(
             (doc) => doc.checkType && dossier.checks?.[doc.checkType]?.status === 'REJECTED'
           );
-          return hasDocRejection ? 'REJECTED' : 'COMPLETED';
+          return hasDocRejection ? 'REJECTED' : (docStepReadiness.isComplete ? 'COMPLETED' : 'PENDING');
         }
         if (isDocumentsStepCompleted) return 'COMPLETED';
-        if (submittedDocs.some((d) => d.checkType && dossier.checks?.[d.checkType]?.status === 'IN_REVIEW')) {
+        if (
+          docStepReadiness.recheckPendingDocumentTypes.length > 0 ||
+          submittedDocs.some((d) => d.checkType && dossier.checks?.[d.checkType]?.status === 'IN_REVIEW')
+        ) {
           return 'IN_REVIEW';
         }
         return 'PENDING';
@@ -968,15 +1097,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
         return 'PENDING';
 
       case 4:
-        if (isSummaryStepCompleted) return 'COMPLETED';
-        if (isApplicationRejected || hasRejectedCheck) return 'REJECTED';
-        if (allMandatoryPassed) return 'IN_REVIEW';
-        return 'PENDING';
-
-      case 5:
         if (isFinalApprovalStepCompleted) return 'COMPLETED';
         if (isApplicationRejected || dossier.status === 'REJECTED' || hasRejectedCheck) return 'REJECTED';
-        if (dossier.status === 'IN_REVIEW') return 'IN_REVIEW';
+        if (allMandatoryPassed || dossier.status === 'IN_REVIEW') return 'IN_REVIEW';
         return 'PENDING';
 
       default:
@@ -987,13 +1110,15 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     isApplicationStepCompleted,
     isHistoricallyVerified,
     isOnboardedSuccess,
+    docStepReadiness.rejectedDocumentTypes.length,
+    docStepReadiness.recheckPendingDocumentTypes.length,
+    docStepReadiness.isComplete,
     isApplicationRejected,
     submittedDocs,
     isDocumentsStepCompleted,
     isKycStepCompleted,
     hasRejectedCheck,
     hasPendingOrInReviewChecks,
-    isSummaryStepCompleted,
     allMandatoryPassed,
     isFinalApprovalStepCompleted,
   ]);
@@ -1148,8 +1273,13 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       ) {
         try {
           await verificationRepository.addCheckNote(checkId, metadata.callNotes.trim(), 'CALL');
-        } catch {
-          // If note logging fails or already logged, proceed to approval
+        } catch (err: unknown) {
+          if (isClaimConflictError(err)) {
+            await ensureCheckClaimedForReview(checkId, checkType, true);
+            await verificationRepository.addCheckNote(checkId, metadata.callNotes.trim(), 'CALL');
+          } else {
+            throw err;
+          }
         }
       }
 
@@ -1524,8 +1654,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     },
     onSuccess: async (res, variables) => {
       setIsConfirmRejectApplicationOpen(false);
-      setRejectApplicationRemarks('');
-      setRejectApplicationError(null);
+      resetRejectApplicationState();
       clearWorkerEnrichmentCache();
 
       const resRecord = res && typeof res === 'object' ? (res as unknown as Record<string, unknown>) : undefined;
@@ -1615,7 +1744,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       setReconsiderError(null);
       invalidateRelated();
       refetchDossier();
-      setCurrentStep(3);
+      setCurrentStep(docStepReadiness.isComplete ? 3 : 2);
       const workerName = dossier?.workerName || 'Worker';
       window.dispatchEvent(
         new CustomEvent('sevanest:toast', {
@@ -1738,13 +1867,42 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     }
   };
 
-  // Safe navigation handlers
+  const isDocDecisionInFlight = Boolean(
+    approveCheckMutation.isPending ||
+    rejectCheckMutation.isPending ||
+    requestRecheckMutation.isPending ||
+    startCheckReviewMutation.isPending
+  );
+
+  // Prevent landing/remaining on Step 3+ if required Step 2 documents become incomplete on refresh/recheck
+  useEffect(() => {
+    if (
+      !isLoading &&
+      !isReadOnly &&
+      !isHistoricallyVerified &&
+      !isApplicationRejected &&
+      !isApprovedDossier &&
+      currentStep >= 3 &&
+      !docStepReadiness.isComplete
+    ) {
+      setCurrentStep(2);
+    }
+  }, [
+    isLoading,
+    isReadOnly,
+    isHistoricallyVerified,
+    isApplicationRejected,
+    isApprovedDossier,
+    currentStep,
+    docStepReadiness.isComplete,
+  ]);
+
+  // Safe navigation handlers (strict 4-step workflow progression)
   const canAdvanceFromStep = (step: WizardStep): boolean => {
     if (isReadOnly || isHistoricallyVerified || isApplicationRejected || isApprovedDossier) return true;
     if (step === 1) return isApplicationValid;
-    if (step === 2) return true;
-    if (step === 3) return allMandatoryPassed;
-    if (step === 4) return allMandatoryPassed;
+    if (step === 2) return docStepReadiness.isComplete && !isDocDecisionInFlight;
+    if (step === 3) return docStepReadiness.isComplete && allMandatoryPassed && !isDocDecisionInFlight;
     return false;
   };
 
@@ -1754,36 +1912,33 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       setCurrentStep(targetStep);
       return;
     }
-    // Allow clicking backwards at any time
+    // Allow clicking backwards at any time (respecting Step 2 lock if jumping back from Step 4 to 3 would violate Step 2)
     if (targetStep < currentStep) {
+      if (targetStep === 3 && (!docStepReadiness.isComplete || isDocDecisionInFlight)) {
+        return;
+      }
       setCurrentStep(targetStep);
       return;
     }
-    // Prevent clicking ahead if prerequisites not satisfied
-    if (targetStep > currentStep) {
-      if (targetStep === 2 && isApplicationValid) {
-        setCurrentStep(2);
-      } else if (targetStep === 3 && isApplicationValid) {
-        setCurrentStep(3);
-      } else if ((targetStep === 4 || targetStep === 5) && (allMandatoryPassed || hasRejectedCheck)) {
-        setCurrentStep(targetStep);
-      }
+    // Enforce backend prerequisite gates when advancing forward
+    if (targetStep === 2 && isApplicationValid) {
+      setCurrentStep(2);
+    } else if (targetStep === 3 && isApplicationValid && docStepReadiness.isComplete && !isDocDecisionInFlight) {
+      setCurrentStep(3);
+    } else if (
+      targetStep === 4 &&
+      isApplicationValid &&
+      docStepReadiness.isComplete &&
+      allMandatoryPassed &&
+      !isDocDecisionInFlight
+    ) {
+      setCurrentStep(4);
     }
   };
 
   const handleNext = () => {
-    if (currentStep < 5 && canAdvanceFromStep(currentStep)) {
+    if (currentStep < 4 && canAdvanceFromStep(currentStep)) {
       const nextStep = (currentStep + 1) as WizardStep;
-      if (currentStep === 2 && submittedDocs.length > 0) {
-        setInspectedDocIds((prev) => {
-          const next = new Set(prev);
-          submittedDocs.forEach((d) => {
-            const id = d.documentId || d.id;
-            if (id) next.add(id);
-          });
-          return next;
-        });
-      }
       setCurrentStep(nextStep);
     }
   };
@@ -2224,7 +2379,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     gap: 'var(--space-2)',
                   }}
                 >
-                  {([1, 2, 3, 4, 5] as WizardStep[]).map((stepNum, idx) => {
+                  {([1, 2, 3, 4] as WizardStep[]).map((stepNum, idx) => {
                     const isCurrent = stepNum === currentStep;
                     const stepStatus = getStepStatus(stepNum);
                     const isStepCompleted = stepStatus === 'COMPLETED';
@@ -2233,18 +2388,31 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
 
                     const isBlocked = !isReadOnly && !isHistoricallyVerified && !isApplicationRejected && !isApprovedDossier && (
                       (stepNum === 2 && !isApplicationValid) ||
-                      ((stepNum === 4 || stepNum === 5) && !allMandatoryPassed && !hasRejectedCheck)
+                      (stepNum === 3 && (!isApplicationValid || !docStepReadiness.isComplete || isDocDecisionInFlight)) ||
+                      (stepNum === 4 && (!isApplicationValid || !docStepReadiness.isComplete || !allMandatoryPassed || isDocDecisionInFlight))
                     );
 
-                    const canClick = isReadOnly || isHistoricallyVerified || isApplicationRejected || isApprovedDossier || (stepNum <= 3 && isApplicationValid) || allMandatoryPassed || hasRejectedCheck;
+                    const canClick =
+                      isReadOnly ||
+                      isHistoricallyVerified ||
+                      isApplicationRejected ||
+                      isApprovedDossier ||
+                      !isBlocked ||
+                      (stepNum < currentStep && !(stepNum === 3 && (!docStepReadiness.isComplete || isDocDecisionInFlight)));
 
                     const lineCompleted = isStepCompleted;
+
+                    const blockedTooltip =
+                      stepNum === 3 && docStepReadiness.blockerReason
+                        ? `Locked: ${docStepReadiness.blockerReason}`
+                        : 'Locked: Complete required verification checks in previous steps before advancing';
 
                     return (
                       <React.Fragment key={stepNum}>
                         {/* Bubble + Label */}
                         <div
                           data-testid={`step-bubble-${stepNum}`}
+                          aria-disabled={!canClick}
                           style={{
                             display: 'flex',
                             flexDirection: 'column',
@@ -2259,7 +2427,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                           }}
                           title={
                             isBlocked
-                              ? 'Blocked: All KYC checks must be approved before advancing'
+                              ? blockedTooltip
                               : isStepCompleted
                                 ? `Step ${stepNum}: ${STEP_LABELS[stepNum]} (Completed)`
                                 : isStepRejected
@@ -2348,7 +2516,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         </div>
 
                         {/* Connecting Line between bubbles */}
-                        {idx < 4 && (
+                        {idx < 3 && (
                           <div
                             style={{
                               flex: 1,
@@ -2428,7 +2596,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         margin: '0 0 var(--space-2) 0',
                       }}
                     >
-                      Worker Successfully Onboarded
+                      {onboardedResult.activationStatus === 'ACTIVE'
+                        ? 'Worker Successfully Onboarded'
+                        : 'Verification Sign-Off Recorded'}
                     </h2>
                     <p
                       style={{
@@ -2437,7 +2607,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         margin: 0,
                       }}
                     >
-                      The worker application has been formally verified, approved, and the worker is now active on the SevaNest platform roster.
+                      {onboardedResult.activationStatus === 'ACTIVE'
+                        ? 'The worker application has been formally verified, approved, and the worker is now active on the SevaNest platform roster.'
+                        : 'Final verification sign-off is saved on the backend. Worker activation remains pending until platform activation completes.'}
                     </p>
                   </div>
 
@@ -2497,15 +2669,25 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         Confirmed Worker Activation Status
                       </span>
                       <span
+                        data-testid="confirmed-activation-status"
                         style={{
                           display: 'inline-block',
                           padding: '2px 8px',
                           borderRadius: 'var(--radius-sm)',
                           fontSize: '11px',
                           fontWeight: 700,
-                          backgroundColor: 'var(--color-status-success-bg)',
-                          color: 'var(--color-status-success-text)',
-                          border: '1px solid var(--color-status-success-border)',
+                          backgroundColor:
+                            onboardedResult.activationStatus === 'ACTIVE'
+                              ? 'var(--color-status-success-bg)'
+                              : '#fffbeb',
+                          color:
+                            onboardedResult.activationStatus === 'ACTIVE'
+                              ? 'var(--color-status-success-text)'
+                              : '#b45309',
+                          border:
+                            onboardedResult.activationStatus === 'ACTIVE'
+                              ? '1px solid var(--color-status-success-border)'
+                              : '1px solid #fde68a',
                         }}
                       >
                         {onboardedResult.activationStatus}
@@ -2673,20 +2855,19 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                           >
                             Worker ID: <strong style={{ color: 'var(--color-text-primary)' }}>{dossier.workerId || dossier.id}</strong>
                           </span>
-                          {dossier.applicationId && (
-                            <span
-                              style={{
-                                fontSize: '11.5px',
-                                color: 'var(--color-text-secondary)',
-                                backgroundColor: 'var(--color-surface)',
-                                padding: '2px 8px',
-                                borderRadius: 'var(--radius-sm)',
-                                border: '1px solid var(--color-border)',
-                              }}
-                            >
-                              • App ID: <strong style={{ color: 'var(--color-text-primary)' }}>{dossier.applicationId}</strong>
-                            </span>
-                          )}
+                          <span
+                            data-testid="step1-application-id"
+                            style={{
+                              fontSize: '11.5px',
+                              color: 'var(--color-text-secondary)',
+                              backgroundColor: 'var(--color-surface)',
+                              padding: '2px 8px',
+                              borderRadius: 'var(--radius-sm)',
+                              border: '1px solid var(--color-border)',
+                            }}
+                          >
+                            • App ID: <strong style={{ color: 'var(--color-text-primary)' }}>{dossier.applicationId || 'Unavailable'}</strong>
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -2809,10 +2990,26 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                           border: '1px solid var(--color-border-subtle)',
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-                          <Phone size={13} color="var(--color-primary)" />
-                          <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-secondary)' }}>
-                            Mobile Number
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', marginBottom: '4px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <Phone size={13} color="var(--color-primary)" />
+                            <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-secondary)' }}>
+                              Mobile Number
+                            </span>
+                          </div>
+                          <span
+                            data-testid="step1-mobile-otp-status"
+                            style={{
+                              fontSize: '10.5px',
+                              fontWeight: 700,
+                              padding: '2px 7px',
+                              borderRadius: 'var(--radius-full)',
+                              backgroundColor: preCheckOtpPassed ? 'var(--color-status-success-bg)' : '#fffbeb',
+                              color: preCheckOtpPassed ? 'var(--color-status-success-text)' : '#b45309',
+                              border: `1px solid ${preCheckOtpPassed ? 'var(--color-status-success-border)' : '#fde68a'}`,
+                            }}
+                          >
+                            {preCheckOtpPassed ? 'Mobile OTP: Verified (Automated SMS)' : 'Mobile OTP: Pending Verification'}
                           </span>
                         </div>
                         <div style={{ marginTop: '2px' }}>
@@ -2826,7 +3023,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                           />
                         </div>
                         <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
-                          {dossier.phone || dossier.phoneMasked ? 'Registered primary mobile number' : 'Number not available'}
+                          {dossier.phone || dossier.phoneMasked
+                            ? 'OTP confirms phone ownership only; identity & document review occur in Steps 2–3'
+                            : 'Number not available'}
                         </div>
                       </div>
 
@@ -2909,8 +3108,56 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--color-text-primary)' }}>
                           {dossier.category || 'Unavailable'}
                         </div>
-                        <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
+                        {dossier.categories && dossier.categories.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '4px' }}>
+                            {dossier.categories.map((cat, cIdx) => (
+                              <span
+                                key={`${cat}-${cIdx}`}
+                                style={{
+                                  fontSize: '10.5px',
+                                  fontWeight: 600,
+                                  padding: '1px 7px',
+                                  borderRadius: 'var(--radius-sm)',
+                                  backgroundColor: 'var(--color-surface)',
+                                  border: '1px solid var(--color-border)',
+                                  color: 'var(--color-text-secondary)',
+                                }}
+                              >
+                                {cat}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginTop: '4px' }}>
                           Experience: <strong>{formatExperienceFull(dossier)}</strong>
+                        </div>
+                      </div>
+
+                      {/* Languages Spoken */}
+                      <div
+                        style={{
+                          padding: 'var(--space-3)',
+                          backgroundColor: 'var(--color-bg-subtle)',
+                          borderRadius: 'var(--radius-sm)',
+                          border: '1px solid var(--color-border-subtle)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
+                          <Globe size={13} color="var(--color-primary)" />
+                          <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-secondary)' }}>
+                            Languages Spoken
+                          </span>
+                        </div>
+                        <div
+                          data-testid="dossier-languages-value"
+                          style={{
+                            fontSize: '13.5px',
+                            fontWeight: dossier.languages && dossier.languages.length > 0 ? 700 : 500,
+                            color: dossier.languages && dossier.languages.length > 0 ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
+                            fontStyle: dossier.languages && dossier.languages.length > 0 ? 'normal' : 'italic',
+                          }}
+                        >
+                          {dossier.languages && dossier.languages.length > 0 ? dossier.languages.join(', ') : 'Unavailable'}
                         </div>
                       </div>
 
@@ -3365,9 +3612,57 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       Step 2 — Documents Review
                     </h3>
                     <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', margin: 0 }}>
-                      Inspect submitted KYC documents securely via authorized vault links. Click &apos;View Document&apos; to view in the secure previewer.
+                      Inspect submitted KYC documents securely via authorized vault links. Click &apos;View Document&apos; to review, zoom, rotate, and approve or reject document checks.
                     </p>
                   </div>
+
+                  {/* Step 2 Document Gate / Missing Required Documents Banner */}
+                  {!isApplicationRejected && !isApprovedDossier && !isReadOnly && (
+                    <div
+                      data-testid="step2-progression-banner"
+                      style={{
+                        padding: 'var(--space-3) var(--space-4)',
+                        borderRadius: 'var(--radius-md)',
+                        backgroundColor: docStepReadiness.isComplete && !isDocDecisionInFlight ? '#f0fdf4' : '#fffbeb',
+                        border: `1px solid ${docStepReadiness.isComplete && !isDocDecisionInFlight ? '#bbf7d0' : '#fde68a'}`,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '6px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        {docStepReadiness.isComplete && !isDocDecisionInFlight ? (
+                          <CheckCircle2 size={16} color="#15803d" style={{ flexShrink: 0 }} />
+                        ) : (
+                          <AlertTriangle size={16} color="#d97706" style={{ flexShrink: 0 }} />
+                        )}
+                        <strong
+                          style={{
+                            fontSize: 'var(--font-size-xs)',
+                            color: docStepReadiness.isComplete && !isDocDecisionInFlight ? '#166534' : '#92400e',
+                          }}
+                        >
+                          {docStepReadiness.isComplete && !isDocDecisionInFlight
+                            ? 'All required documents are approved. Step 3 — KYC & Background Verification is unlocked.'
+                            : isDocDecisionInFlight
+                              ? 'Updating verification status from backend before evaluating Step 3 readiness...'
+                              : docStepReadiness.blockerReason ||
+                                'Approve all required documents and resolve any rejected or re-verification items before advancing to Step 3.'}
+                        </strong>
+                      </div>
+                      {docStepReadiness.missingDocumentTypes.length > 0 && (
+                        <div
+                          data-testid="step2-missing-required-docs"
+                          style={{ fontSize: '11.5px', color: '#92400e', paddingLeft: '24px' }}
+                        >
+                          Missing required document submission(s):{' '}
+                          <strong>
+                            {docStepReadiness.missingDocumentTypes.map((t) => formatCheckTypeLabel(t)).join(', ')}
+                          </strong>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Document Selection Grid */}
                   {submittedDocs.length > 0 ? (
@@ -3518,6 +3813,14 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                     : ''}
                                 </span>
                               </div>
+                              {(docItem.submittedAt || docItem.createdAt) && (
+                                <div style={{ minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+                                  <span>Uploaded: </span>
+                                  <strong style={{ color: 'var(--color-text-primary)' }}>
+                                    {formatDateTimeIST(docItem.submittedAt || docItem.createdAt)}
+                                  </strong>
+                                </div>
+                              )}
                               {isRecheckPending && pendingRecheckReason && (
                                 <div
                                   data-testid={`recheck-reason-${docItem.documentId || docItem.id}`}
@@ -3569,6 +3872,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                 aria-label={`View Document — ${getDocumentTypeDisplayName(docItem.documentTypeName || docItem.checkType)} (${getDocumentTypeDisplayName(docItem.checkTitle || docItem.checkType || '')})`}
                                 onClick={(e) => {
                                   e.stopPropagation();
+                                  setDocZoom(1);
+                                  setDocRotation(0);
                                   setSelectedDocId(docItem.documentId || docItem.id || null);
                                   if (docItem.checkType) setActiveDocType(docItem.checkType);
                                   setIsDocPreviewOpen(true);
@@ -3751,7 +4056,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         margin: 0,
                       }}
                     >
-                      Step 3 — KYC Verification
+                      Step 3 — KYC & Background Verification
                     </h3>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
                       <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
@@ -3808,8 +4113,68 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     </div>
                   )}
 
-                  {/* Minimal Check List: Check Name + Approve / Reject */}
+                  {/* KYC & Background Verification Checks */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+                    {/* Read-only Mobile OTP Verification card */}
+                    <div
+                      data-testid="check-card-PHONE_OTP"
+                      style={{
+                        border: '1px solid var(--color-border)',
+                        borderRadius: 'var(--radius-md)',
+                        backgroundColor: 'var(--color-bg-subtle)',
+                        padding: 'var(--space-3) var(--space-4)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 'var(--space-3)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, flex: '1 1 auto' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                          <h4 style={{ fontSize: 'var(--font-size-sm)', fontWeight: 600, color: 'var(--color-text-primary)', margin: 0 }}>
+                            Mobile OTP Verification
+                          </h4>
+                          <span
+                            data-testid="check-requirement-PHONE_OTP"
+                            style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-navy)' }}
+                          >
+                            Mandatory
+                          </span>
+                          <span
+                            style={{
+                              fontSize: '10.5px',
+                              fontWeight: 600,
+                              padding: '1px 6px',
+                              borderRadius: 'var(--radius-sm)',
+                              backgroundColor: 'var(--color-surface)',
+                              border: '1px solid var(--color-border)',
+                              color: 'var(--color-text-secondary)',
+                            }}
+                          >
+                            Automated SMS OTP
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)' }}>
+                          Automated mobile ownership verification at worker registration (read-only).
+                        </div>
+                      </div>
+                      <span
+                        data-testid="step3-otp-status"
+                        style={{
+                          padding: '2px 10px',
+                          borderRadius: 'var(--radius-full)',
+                          fontSize: 'var(--font-size-xs)',
+                          fontWeight: 700,
+                          backgroundColor: preCheckOtpPassed ? 'var(--color-status-success-bg)' : '#fffbeb',
+                          color: preCheckOtpPassed ? 'var(--color-status-success-text)' : '#b45309',
+                          border: `1px solid ${preCheckOtpPassed ? 'var(--color-status-success-border)' : '#fde68a'}`,
+                        }}
+                      >
+                        {preCheckOtpPassed ? 'Verified' : 'Pending'}
+                      </span>
+                    </div>
+
                     {allCheckItems.map((item) => {
                       const check = checks?.[item.type] || item.check || {
                         id: undefined,
@@ -3818,9 +4183,17 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         status: item.status,
                         evaluationMethod: item.evaluationMethod,
                       };
+                      const normType = normalizePolicyCheckType(check.type);
+                      const isStep2DocumentCheck =
+                        normType === 'IDENTITY' ||
+                        normType === 'ADDRESS' ||
+                        docStepReadiness.requiredDocumentTypes.includes(normType);
                       const isApproved = check.status === 'APPROVED';
                       const isRejected = check.status === 'REJECTED';
                       const isNotSubmitted = check.status === 'NOT_SUBMITTED';
+                      const isPendingRecheck = hasPendingReVerification(check);
+                      const isRecheckDue = check.status === 'RECHECK_DUE' || isPendingRecheck;
+                      const isInReview = check.status === 'IN_REVIEW' && !isPendingRecheck;
                       const isTerminal = check.terminal === true || isTerminalRejectionCode(check.rejectionCode || check.rejectionCategory);
                       const rawCheckId = check.id || check.checkId || (item.type ? checks?.[item.type]?.id : undefined);
                       const checkId = rawCheckId && typeof rawCheckId === 'string' && rawCheckId.trim() !== '' ? rawCheckId.trim() : '';
@@ -3833,7 +4206,25 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         trustExplicitRequiredChecksOnly,
                       });
                       const requirementLabel = getCheckRequirementLabel(requirementClassification);
+
+                      const emergencyCheck = checks?.EMERGENCY_CONTACT;
+                      const emergencyRequirement = classifyCheckRequirement('EMERGENCY_CONTACT', {
+                        check: emergencyCheck,
+                        backendRequiredChecks: dossier?.requiredChecks,
+                        category: dossier?.category,
+                        categories: dossier?.categories,
+                        trustExplicitRequiredChecksOnly,
+                      });
+                      const isDependencyLocked =
+                        !isReadOnly &&
+                        !isHistoricallyVerified &&
+                        !isApplicationRejected &&
+                        (normType === 'REFERENCE' || (normType as string) === 'PREVIOUS_EMPLOYMENT') &&
+                        emergencyRequirement === 'REQUIRED' &&
+                        emergencyCheck?.status !== 'APPROVED';
+
                       const isActionableState =
+                        !isStep2DocumentCheck &&
                         requirementClassification !== 'NOT_APPLICABLE' &&
                         !isApproved &&
                         !isRejected &&
@@ -3848,6 +4239,16 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         canDecide &&
                         isActionableState;
 
+                      const methodLabel =
+                        isStep2DocumentCheck || check.evaluationMethod === 'DOCUMENT_INSPECTION'
+                          ? 'Document Inspection'
+                          : check.evaluationMethod === 'CERTIFICATE_TRACKING' || isPoliceCheckType(normType)
+                            ? 'Certificate / Offline Tracking'
+                            : 'Telephonic Vetting';
+
+                      const rawFirstNote = check.notes && check.notes.length > 0 ? check.notes[0] : undefined;
+                      const latestNote = typeof rawFirstNote === 'string' ? rawFirstNote : undefined;
+
                       let unavailableLabel = 'Pending';
                       let unavailableTitle: string | undefined;
                       if (requirementClassification === 'NOT_APPLICABLE') {
@@ -3859,6 +4260,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         unavailableLabel = 'Disqualified';
                       } else if (isRejected) {
                         unavailableLabel = 'Rejected';
+                      } else if (isStep2DocumentCheck) {
+                        unavailableLabel = isNotSubmitted ? 'Awaiting Submission' : isRecheckDue ? 'Re-check Due' : 'Review in Step 2';
+                        unavailableTitle = 'Identity and Address documents are verified directly in Step 2 — Documents Review.';
                       } else if (isNotSubmitted || !checkId) {
                         if (requirementClassification === 'OPTIONAL') {
                           unavailableLabel = 'Not Required';
@@ -3867,6 +4271,12 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                           unavailableLabel = 'Awaiting Submission';
                           unavailableTitle = 'Waiting for worker to submit this required check before admin review.';
                         }
+                      } else if (isRecheckDue) {
+                        unavailableLabel = 'Re-check Due';
+                        unavailableTitle = 'Re-verification requested; awaiting updated submission or review.';
+                      } else if (isInReview) {
+                        unavailableLabel = 'In Review';
+                        unavailableTitle = 'Verification check is currently under review.';
                       } else if (!canReview || !canDecide) {
                         unavailableLabel = 'Pending Review';
                         unavailableTitle = 'Verification decisions reserved for authorized Verification Executives.';
@@ -3888,47 +4298,152 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                             gap: 'var(--space-3)',
                           }}
                         >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-                            <h4 style={{ fontSize: 'var(--font-size-sm)', fontWeight: 600, color: 'var(--color-text-primary)', margin: 0 }}>
-                              {checkName}
-                            </h4>
-                            <span
-                              data-testid={`check-requirement-${check.type}`}
-                              style={{
-                                fontSize: '11px',
-                                fontWeight: requirementClassification === 'REQUIRED' ? 600 : 500,
-                                color:
-                                  requirementClassification === 'REQUIRED'
-                                    ? 'var(--color-navy)'
-                                    : requirementClassification === 'OPTIONAL'
-                                      ? 'var(--color-text-secondary)'
-                                      : 'var(--color-text-muted)',
-                              }}
-                            >
-                              {requirementLabel}
-                            </span>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0, flex: '1 1 auto' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                              <h4 style={{ fontSize: 'var(--font-size-sm)', fontWeight: 600, color: 'var(--color-text-primary)', margin: 0 }}>
+                                {checkName}
+                              </h4>
+                              <span
+                                data-testid={`check-requirement-${check.type}`}
+                                style={{
+                                  fontSize: '11px',
+                                  fontWeight: requirementClassification === 'REQUIRED' ? 600 : 500,
+                                  color:
+                                    requirementClassification === 'REQUIRED'
+                                      ? 'var(--color-navy)'
+                                      : requirementClassification === 'OPTIONAL'
+                                        ? 'var(--color-text-secondary)'
+                                        : 'var(--color-text-muted)',
+                                }}
+                              >
+                                {requirementLabel}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: '10.5px',
+                                  fontWeight: 500,
+                                  padding: '1px 6px',
+                                  borderRadius: 'var(--radius-sm)',
+                                  backgroundColor: 'var(--color-bg-subtle)',
+                                  border: '1px solid var(--color-border)',
+                                  color: 'var(--color-text-secondary)',
+                                }}
+                              >
+                                {methodLabel}
+                              </span>
+                            </div>
+
+                            {/* Contextual metadata per check type respecting RBAC */}
+                            {normType === 'EMERGENCY_CONTACT' && check.contactDetails && (
+                              <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)' }}>
+                                {canRevealEmergencyContact ? (
+                                  <span>
+                                    Contact: <strong style={{ color: 'var(--color-text-primary)' }}>{check.contactDetails.contactName}</strong>
+                                    {check.contactDetails.relationshipOrRole ? ` (${check.contactDetails.relationshipOrRole})` : ''}
+                                    {check.contactDetails.phoneMasked ? ` • ${formatPhoneNumber(check.contactDetails.phoneMasked)}` : ''}
+                                  </span>
+                                ) : (
+                                  <span style={{ fontStyle: 'italic' }}>
+                                    Emergency contact details protected (requires contact access permission)
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            {(normType === 'REFERENCE' || (normType as string) === 'PREVIOUS_EMPLOYMENT') && (
+                              <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)' }}>
+                                {check.contactDetails?.contactName ? (
+                                  <span>
+                                    Reference: <strong style={{ color: 'var(--color-text-primary)' }}>{check.contactDetails.contactName}</strong>
+                                    {check.contactDetails.relationshipOrRole ? ` (${check.contactDetails.relationshipOrRole})` : ''}
+                                    {check.contactDetails.phoneMasked ? ` • ${formatPhoneNumber(check.contactDetails.phoneMasked)}` : ''}
+                                  </span>
+                                ) : (
+                                  <span>Telephonic reference vetting — call verification note recorded on approval</span>
+                                )}
+                              </div>
+                            )}
+                            {isPoliceCheckType(normType) && (
+                              <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)' }}>
+                                {check.referenceNumber || check.documentMetadata?.docNumberMasked ? (
+                                  <span>
+                                    Certificate Ref:{' '}
+                                    <strong style={{ color: 'var(--color-text-primary)' }}>
+                                      {check.referenceNumber || check.documentMetadata?.docNumberMasked}
+                                    </strong>
+                                    {(check.expiresOn || check.documentMetadata?.expiryDate) &&
+                                      ` • Valid until: ${String(check.expiresOn || check.documentMetadata?.expiryDate).split('T')[0]}`}
+                                  </span>
+                                ) : (
+                                  <span>Manual/offline certificate tracking supported without mandatory file upload</span>
+                                )}
+                              </div>
+                            )}
+                            {isStep2DocumentCheck && check.documentMetadata?.docNumberMasked && (
+                              <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)' }}>
+                                Verified Doc Ref: <strong style={{ color: 'var(--color-text-primary)' }}>{check.documentMetadata.docNumberMasked}</strong>
+                              </div>
+                            )}
+                            {latestNote && !isRejected && (
+                              <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)' }}>
+                                Note: <span style={{ color: 'var(--color-text-primary)' }}>{latestNote}</span>
+                              </div>
+                            )}
+                            {isDependencyLocked && showDecisionButtons && (
+                              <div
+                                data-testid={`step3-dependency-lock-${check.type}`}
+                                style={{
+                                  fontSize: '11.5px',
+                                  color: '#92400e',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                }}
+                              >
+                                <Lock size={12} color="#d97706" />
+                                <span>Approve required Emergency Contact first to unlock Employer Reference.</span>
+                              </div>
+                            )}
+                            {isRejected && check.rejectionRemarks && (
+                              <div
+                                data-testid={`step3-check-correction-note-${check.type}`}
+                                style={{
+                                  fontSize: 'var(--font-size-xs)',
+                                  color: 'var(--color-error-dark, #b91c1c)',
+                                  wordBreak: 'break-word',
+                                }}
+                              >
+                                {check.rejectionRemarks}
+                              </div>
+                            )}
                           </div>
 
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
                             {showDecisionButtons ? (
                               <>
+                                {(isRecheckDue || isInReview) && (
+                                  <StatusBadge status={isRecheckDue ? 'RECHECK_DUE' : 'IN_REVIEW'} />
+                                )}
                                 <button
                                   type="button"
                                   aria-label="Approve Check"
                                   onClick={() => {
                                     openApproveCheckDialog(checkId, check.type, item.title, check);
                                   }}
-                                  disabled={approveCheckMutation.isPending}
-                                  title="Approve Check"
+                                  disabled={approveCheckMutation.isPending || isDependencyLocked}
+                                  title={
+                                    isDependencyLocked
+                                      ? 'Locked: Approve Emergency Contact before Employer Reference'
+                                      : 'Approve Check'
+                                  }
                                   style={{
                                     padding: '6px 14px',
                                     borderRadius: 'var(--radius-sm)',
-                                    backgroundColor: 'var(--color-success)',
-                                    color: '#ffffff',
+                                    backgroundColor: isDependencyLocked ? 'var(--color-bg-disabled, #e2e8f0)' : 'var(--color-success)',
+                                    color: isDependencyLocked ? 'var(--color-text-disabled, #64748b)' : '#ffffff',
                                     border: 'none',
                                     fontSize: 'var(--font-size-xs)',
                                     fontWeight: 600,
-                                    cursor: 'pointer',
+                                    cursor: isDependencyLocked ? 'not-allowed' : 'pointer',
                                     display: 'inline-flex',
                                     alignItems: 'center',
                                     gap: '4px',
@@ -3937,21 +4452,40 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                   <Check size={13} />
                                   Approve
                                 </button>
-
+                              </>
+                            ) : isRejected ? (
+                              <>
+                                {isTerminal ? (
+                                  <span
+                                    role="status"
+                                    aria-label="Status: Disqualified"
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      padding: '2px 8px',
+                                      fontSize: 'var(--font-size-xs)',
+                                      fontWeight: 600,
+                                      borderRadius: 'var(--radius-full)',
+                                      backgroundColor: 'var(--color-status-danger-bg)',
+                                      border: '1px solid var(--color-status-danger-border)',
+                                      color: 'var(--color-status-danger-text)',
+                                    }}
+                                  >
+                                    Disqualified
+                                  </span>
+                                ) : (
+                                  <StatusBadge status="REJECTED" />
+                                )}
                                 <button
                                   type="button"
-                                  aria-label="Reject Check"
-                                  onClick={() => {
-                                    setCheckToReject({ checkId, checkType: check.type, title: item.title });
-                                  }}
-                                  disabled={rejectCheckMutation.isPending}
-                                  title="Reject Check"
+                                  data-testid={`step3-view-rejection-details-btn-${check.type}`}
+                                  onClick={() => setRejectionDetailsCheckType(check.type)}
                                   style={{
-                                    padding: '6px 14px',
+                                    padding: '4px 10px',
                                     borderRadius: 'var(--radius-sm)',
-                                    backgroundColor: 'var(--color-error)',
-                                    color: '#ffffff',
-                                    border: 'none',
+                                    backgroundColor: 'var(--color-error-bg)',
+                                    color: 'var(--color-error-dark)',
+                                    border: '1px solid var(--color-error)',
                                     fontSize: 'var(--font-size-xs)',
                                     fontWeight: 600,
                                     cursor: 'pointer',
@@ -3960,31 +4494,30 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                     gap: '4px',
                                   }}
                                 >
-                                  <X size={13} />
-                                  Reject
+                                  <XCircle size={13} />
+                                  View Rejection Details
                                 </button>
                               </>
-                            ) : isRejected ? (
+                            ) : isStep2DocumentCheck && !isApproved && !isReadOnly && !isApplicationRejected && requirementClassification !== 'NOT_APPLICABLE' ? (
                               <button
                                 type="button"
-                                data-testid={`step3-view-rejection-details-btn-${check.type}`}
-                                onClick={() => setRejectionDetailsCheckType(check.type)}
+                                data-testid={`review-in-step2-${check.type}`}
+                                onClick={() => {
+                                  setActiveDocType(check.type);
+                                  setCurrentStep(2);
+                                }}
                                 style={{
                                   padding: '4px 10px',
                                   borderRadius: 'var(--radius-sm)',
-                                  backgroundColor: 'var(--color-error-bg)',
-                                  color: 'var(--color-error-dark)',
-                                  border: '1px solid var(--color-error)',
+                                  backgroundColor: 'var(--color-bg-subtle)',
+                                  color: 'var(--color-primary)',
+                                  border: '1px solid var(--color-border)',
                                   fontSize: 'var(--font-size-xs)',
                                   fontWeight: 600,
                                   cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '4px',
                                 }}
                               >
-                                <XCircle size={13} />
-                                View Rejection Details
+                                Review in Step 2
                               </button>
                             ) : (
                               <span
@@ -4010,9 +4543,10 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                 </div>
               )}
 
-              {/* STEP 4: VERIFICATION SUMMARY */}
+              {/* STEP 4: FINAL REVIEW & APPROVAL */}
               {!isOnboardedSuccess && currentStep === 4 && (
                 <div
+                  data-testid="step4-final-review-page"
                   style={{
                     backgroundColor: 'var(--color-surface)',
                     borderRadius: 'var(--radius-lg)',
@@ -4032,14 +4566,34 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         margin: '0 0 4px 0',
                       }}
                     >
-                      Step 4 — Verification Summary
+                      Step 4 — Final Review & Approval
                     </h3>
                     <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', margin: 0 }}>
-                      Consolidated summary of worker identity, verification checklist progress, and approval eligibility.
+                      Consolidated verification summary, executive audit trail, and final authorization to sign off or reject the worker application.
                     </p>
                   </div>
 
-                  {/* Worker Identity Overview Banner */}
+                  {/* Final Approval Error Banner (if mutation failed and dialog closed) */}
+                  {!isConfirmFinalApproveOpen && finalApprovalError && (
+                    <div
+                      style={{
+                        padding: 'var(--space-3) var(--space-4)',
+                        backgroundColor: 'var(--color-error-bg)',
+                        border: '1px solid var(--color-error-border)',
+                        borderRadius: 'var(--radius-md)',
+                        color: 'var(--color-error-dark)',
+                        fontSize: 'var(--font-size-xs)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 'var(--space-2)',
+                      }}
+                    >
+                      <AlertTriangle size={16} />
+                      <span>{finalApprovalError}</span>
+                    </div>
+                  )}
+
+                  {/* Worker Identity & Application Overview Banner */}
                   <div
                     style={{
                       padding: 'var(--space-4)',
@@ -4047,7 +4601,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       borderRadius: 'var(--radius-md)',
                       border: '1px solid var(--color-border)',
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
                       gap: 'var(--space-3)',
                     }}
                   >
@@ -4066,9 +4620,25 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     </div>
 
                     <div>
+                      <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>Application ID</span>
+                      <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
+                        {dossier.applicationId || 'Not provided'}
+                      </strong>
+                    </div>
+
+                    <div>
                       <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>Mobile Number</span>
                       <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
                         {displayMobileNumber}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>Service Category</span>
+                      <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
+                        {dossier.categories && dossier.categories.length > 0
+                          ? dossier.categories.join(', ')
+                          : dossier.category || 'General'}
                       </strong>
                     </div>
 
@@ -4078,10 +4648,10 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     </div>
                   </div>
 
-                  {/* Checklist Verification Results Table */}
+                  {/* Consolidated Checklist Verification Results Table */}
                   <div>
                     <h4 style={{ fontSize: 'var(--font-size-sm)', fontWeight: 700, color: 'var(--color-navy)', marginBottom: 'var(--space-3)' }}>
-                      Results of All 6 Verification Checks
+                      Consolidated Verification Summary ({mandatoryChecks.length} Tracked Criteria)
                     </h4>
 
                     <div style={{ border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
@@ -4090,13 +4660,32 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                           <tr style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)' }}>
                             <th style={{ padding: '8px 12px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Check Name</th>
                             <th style={{ padding: '8px 12px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Evaluation Method</th>
-                            <th style={{ padding: '8px 12px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Backend Result</th>
+                            <th style={{ padding: '8px 12px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Evidence / Reference / Notes</th>
                             <th style={{ padding: '8px 12px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Status</th>
                           </tr>
                         </thead>
                         <tbody>
                           {mandatoryChecks.map((item, idx) => {
                             const isCheckApproved = item.status === 'APPROVED' || (item.isPreCheck && item.status === 'PASSED');
+                            const normType = normalizePolicyCheckType(item.type);
+                            const rawCheckNote = item.check?.notes?.[0];
+                            const checkNote = typeof rawCheckNote === 'string' ? rawCheckNote : undefined;
+                            const evidenceSummary = item.isPreCheck
+                              ? item.status === 'PASSED'
+                                ? 'Mobile OTP Verified (Automated SMS)'
+                                : 'OTP Pending'
+                              : !item.required && item.status !== 'APPROVED'
+                                ? 'Not Required by Protocol'
+                                : normType === 'EMERGENCY_CONTACT'
+                                  ? canRevealEmergencyContact && item.check?.contactDetails?.contactName
+                                    ? `${item.check.contactDetails.contactName}${item.check.contactDetails.phoneMasked ? ` (${formatPhoneNumber(item.check.contactDetails.phoneMasked)})` : ''}`
+                                    : checkNote || 'Protected Contact Vetted'
+                                  : item.check?.referenceNumber
+                                    ? `Ref: ${item.check.referenceNumber}${item.check.expiresOn ? ` • Exp: ${String(item.check.expiresOn).split('T')[0]}` : ''}`
+                                    : item.check?.documentMetadata?.docNumberMasked ||
+                                      checkNote ||
+                                      item.check?.contactDetails?.contactName ||
+                                      (item.status === 'NOT_SUBMITTED' ? 'Not Submitted' : 'Submitted');
                             return (
                               <tr
                                 key={idx}
@@ -4107,13 +4696,13 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                 onClick={() => {
                                   if (item.type === 'PHONE_OTP') {
                                     setCurrentStep(1);
-                                  } else if (item.type === 'EMERGENCY_CONTACT' || item.type === 'REFERENCE') {
-                                    setCurrentStep(3);
-                                  } else {
+                                  } else if (normType === 'IDENTITY' || normType === 'ADDRESS') {
                                     setCurrentStep(2);
                                     if (item.type) {
                                       setActiveDocType(item.type as VerificationCheckType);
                                     }
+                                  } else {
+                                    setCurrentStep(3);
                                   }
                                 }}
                                 onKeyDown={(e) => {
@@ -4121,13 +4710,13 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                     e.preventDefault();
                                     if (item.type === 'PHONE_OTP') {
                                       setCurrentStep(1);
-                                    } else if (item.type === 'EMERGENCY_CONTACT' || item.type === 'REFERENCE') {
-                                      setCurrentStep(3);
-                                    } else {
+                                    } else if (normType === 'IDENTITY' || normType === 'ADDRESS') {
                                       setCurrentStep(2);
                                       if (item.type) {
                                         setActiveDocType(item.type as VerificationCheckType);
                                       }
+                                    } else {
+                                      setCurrentStep(3);
                                     }
                                   }
                                 }}
@@ -4140,14 +4729,10 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                   {item.title}
                                 </td>
                                 <td style={{ padding: '8px 12px', color: 'var(--color-text-secondary)' }}>
-                                  {item.isPreCheck ? 'AUTOMATED_SMS_OTP' : item.check?.evaluationMethod || (item.required ? 'DOCUMENT_INSPECTION' : 'NOT_APPLICABLE')}
+                                  {item.isPreCheck ? 'AUTOMATED_SMS_OTP' : item.check?.evaluationMethod || (item.required ? 'MANUAL_VERIFICATION' : 'NOT_APPLICABLE')}
                                 </td>
                                 <td style={{ padding: '8px 12px', color: 'var(--color-text-secondary)' }}>
-                                  {item.isPreCheck
-                                    ? item.status === 'PASSED' ? 'Mobile OTP Verified Authentic' : 'OTP Pending'
-                                    : !item.required && item.status !== 'APPROVED'
-                                      ? 'Not Required by Protocol'
-                                      : item.check?.documentMetadata?.docNumberMasked || item.check?.contactDetails?.contactName || 'Submitted'}
+                                  {evidenceSummary}
                                 </td>
                                 <td style={{ padding: '8px 12px' }}>
                                   {isCheckApproved ? (
@@ -4204,373 +4789,10 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     </div>
                   )}
 
-                  {/* Verification Decision & Audit History Card */}
-                  {((dossier.rejectionHistory && dossier.rejectionHistory.length > 0) ||
-                    (dossier.reconsiderationHistory && dossier.reconsiderationHistory.length > 0) ||
-                    (dossier.approvalHistory && dossier.approvalHistory.length > 0)) && (
-                    <div
-                      data-testid="verification-audit-trail-card"
-                      style={{
-                        padding: 'var(--space-4)',
-                        borderRadius: 'var(--radius-md)',
-                        border: '1px solid var(--color-border)',
-                        backgroundColor: 'var(--color-bg-subtle)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: 'var(--space-3)' }}>
-                        <Clock size={16} color="var(--color-text-secondary)" />
-                        <h4
-                          style={{
-                            fontSize: 'var(--font-size-xs)',
-                            fontWeight: 700,
-                            textTransform: 'uppercase',
-                            color: 'var(--color-text-secondary)',
-                            margin: 0,
-                          }}
-                        >
-                          Verification Decision & Audit History
-                        </h4>
-                      </div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: 'var(--font-size-xs)' }}>
-                        {/* Rejections */}
-                        {dossier.rejectionHistory?.map((rej, idx) => (
-                          <div
-                            key={`rej-${idx}`}
-                            data-testid={`audit-rejection-${idx}`}
-                            style={{
-                              padding: '8px 12px',
-                              backgroundColor: '#fff5f5',
-                              borderRadius: 'var(--radius-sm)',
-                              borderLeft: '4px solid #ef4444',
-                              display: 'flex',
-                              flexDirection: 'column',
-                              gap: '2px',
-                            }}
-                          >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                              <span style={{ fontWeight: 700, color: '#b91c1c' }}>
-                                • Rejection #{idx + 1}: {rej.reasonCode || 'OPERATIONAL_REJECTION'} {rej.terminal ? '(Permanent Compliance Disqualification)' : '(Eligible for Reconsideration)'}
-                              </span>
-                              <span style={{ color: 'var(--color-text-tertiary)', fontSize: '11px' }}>
-                                {formatDateTimeIST(rej.rejectedAt)}
-                              </span>
-                            </div>
-                            {rej.remarks && (
-                              <div style={{ color: 'var(--color-text-primary)' }}>
-                                <strong>Reason Remarks:</strong> {rej.remarks}
-                              </div>
-                            )}
-                          </div>
-                        ))}
-
-                        {/* Reconsiderations */}
-                        {dossier.reconsiderationHistory?.map((rec, idx) => (
-                          <div
-                            key={`rec-${idx}`}
-                            data-testid={`audit-reconsideration-${idx}`}
-                            style={{
-                              padding: '8px 12px',
-                              backgroundColor: '#eff6ff',
-                              borderRadius: 'var(--radius-sm)',
-                              borderLeft: '4px solid #3b82f6',
-                              display: 'flex',
-                              flexDirection: 'column',
-                              gap: '2px',
-                            }}
-                          >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                              <span style={{ fontWeight: 700, color: '#1d4ed8' }}>
-                                • Reconsideration #{idx + 1} for KYC Re-Review
-                              </span>
-                              <span style={{ color: 'var(--color-text-tertiary)', fontSize: '11px' }}>
-                                {formatDateTimeIST(rec.reconsideredAt)}
-                              </span>
-                            </div>
-                            <div style={{ color: 'var(--color-text-primary)' }}>
-                              <strong>Executive Rationale:</strong> {rec.remarks}
-                            </div>
-                          </div>
-                        ))}
-
-                        {/* Approvals */}
-                        {dossier.approvalHistory?.map((appr, idx) => (
-                          <div
-                            key={`appr-${idx}`}
-                            data-testid={`audit-approval-${idx}`}
-                            style={{
-                              padding: '8px 12px',
-                              backgroundColor: '#f0fdf4',
-                              borderRadius: 'var(--radius-sm)',
-                              borderLeft: '4px solid #22c55e',
-                              display: 'flex',
-                              flexDirection: 'column',
-                              gap: '2px',
-                            }}
-                          >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                              <span style={{ fontWeight: 700, color: '#15803d' }}>
-                                • Approved & Signed Off #{idx + 1}
-                              </span>
-                              <span style={{ color: 'var(--color-text-tertiary)', fontSize: '11px' }}>
-                                {formatDateTimeIST(appr.approvedAt)}
-                              </span>
-                            </div>
-                            {appr.remarks && (
-                              <div style={{ color: 'var(--color-text-primary)' }}>
-                                <strong>Sign-Off Notes:</strong> {appr.remarks}
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Readiness Banner */}
-                  {isApprovedDossier ? (
-                    <div
-                      style={{
-                        padding: 'var(--space-3) var(--space-4)',
-                        backgroundColor: 'var(--color-status-success-bg)',
-                        border: '1px solid var(--color-status-success-border)',
-                        borderRadius: 'var(--radius-md)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 'var(--space-3)',
-                      }}
-                    >
-                      <CheckCircle2 size={20} color="var(--color-status-success-text)" />
-                      <div>
-                        <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-status-success-text)', display: 'block' }}>
-                          Worker Verification Completed & Approved
-                        </strong>
-                        <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                          Application has met all mandatory KYC standards and final approval has been granted.
-                        </span>
-                      </div>
-                    </div>
-                  ) : isApplicationRejected ? (
-                    <div
-                      style={{
-                        padding: 'var(--space-3) var(--space-4)',
-                        backgroundColor: 'var(--color-error-bg)',
-                        border: '1px solid var(--color-error-border)',
-                        borderRadius: 'var(--radius-md)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 'var(--space-3)',
-                      }}
-                    >
-                      <AlertTriangle size={20} color="var(--color-error-dark)" />
-                      <div>
-                        <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-error-dark)', display: 'block' }}>
-                          Application Rejected
-                        </strong>
-                        <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-error-dark)' }}>
-                          This application has been rejected. View Step 5 for rejection details and outcome.
-                        </span>
-                      </div>
-                    </div>
-                  ) : allMandatoryPassed && !dossier.contractInconsistency ? (
-                    <div
-                      style={{
-                        padding: 'var(--space-3) var(--space-4)',
-                        backgroundColor: 'var(--color-status-success-bg)',
-                        border: '1px solid var(--color-status-success-border)',
-                        borderRadius: 'var(--radius-md)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 'var(--space-3)',
-                      }}
-                    >
-                      <CheckCircle2 size={20} color="var(--color-status-success-text)" />
-                      <div>
-                        <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-status-success-text)', display: 'block' }}>
-                          All {totalMandatoryCount} Verification Criteria Satisfied
-                        </strong>
-                        <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                          Application has met all mandatory KYC standards and is eligible for final executive approval.
-                        </span>
-                      </div>
-                    </div>
-                  ) : (
-                    <div
-                      style={{
-                        padding: 'var(--space-3) var(--space-4)',
-                        backgroundColor: 'var(--color-warning-bg)',
-                        border: '1px solid var(--color-warning-border)',
-                        borderRadius: 'var(--radius-md)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 'var(--space-3)',
-                      }}
-                    >
-                      <AlertTriangle size={20} color="var(--color-warning-text)" />
-                      <div>
-                        <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-warning-text)', display: 'block' }}>
-                          Verification Incomplete — Final Approval Blocked
-                        </strong>
-                        <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-warning-text)' }}>
-                          {mandatoryChecks
-                            .filter((c) => c.required && c.status !== 'APPROVED' && (!c.isPreCheck || c.status !== 'PASSED'))
-                            .map((c) => c.title)
-                            .join(', ')}{' '}
-                          must be approved before continuing to final approval.
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* STEP 5: FINAL APPROVAL */}
-              {!isOnboardedSuccess && currentStep === 5 && (
-                <div
-                  style={{
-                    backgroundColor: 'var(--color-surface)',
-                    borderRadius: 'var(--radius-lg)',
-                    border: '1px solid var(--color-border)',
-                    padding: 'var(--space-6)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 'var(--space-5)',
-                  }}
-                >
-                  <div style={{ borderBottom: '1px solid var(--color-border)', paddingBottom: 'var(--space-3)' }}>
-                    <h3
-                      style={{
-                        fontSize: 'var(--font-size-lg)',
-                        fontWeight: 800,
-                        color: 'var(--color-navy)',
-                        margin: '0 0 4px 0',
-                      }}
-                    >
-                      Step 5 — Final Approval
-                    </h3>
-                    <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', margin: 0 }}>
-                      Final confirmation of worker identity and authorization to sign off verification and activate on the platform.
-                    </p>
-                  </div>
-
-                  {/* Final Approval Error Banner (if mutation failed and dialog closed) */}
-                  {!isConfirmFinalApproveOpen && finalApprovalError && (
-                    <div
-                      style={{
-                        padding: 'var(--space-3) var(--space-4)',
-                        backgroundColor: 'var(--color-error-bg)',
-                        border: '1px solid var(--color-error-border)',
-                        borderRadius: 'var(--radius-md)',
-                        color: 'var(--color-error-dark)',
-                        fontSize: 'var(--font-size-xs)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 'var(--space-2)',
-                      }}
-                    >
-                      <AlertTriangle size={16} />
-                      <span>{finalApprovalError}</span>
-                    </div>
-                  )}
-
-                  {/* Worker Confirmation Card */}
-                  <div
-                    style={{
-                      padding: 'var(--space-4)',
-                      backgroundColor: 'var(--color-bg-subtle)',
-                      borderRadius: 'var(--radius-md)',
-                      border: '1px solid var(--color-border)',
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                      gap: 'var(--space-4)',
-                    }}
-                  >
-                    <div>
-                      <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>Candidate</span>
-                      <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
-                        {dossier.workerName}
-                      </strong>
-                    </div>
-
-                    <div>
-                      <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>Worker ID</span>
-                      <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
-                        {dossier.workerId || dossier.id}
-                      </strong>
-                    </div>
-
-                    <div>
-                      <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>Mobile Number</span>
-                      <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
-                        {displayMobileNumber}
-                      </strong>
-                    </div>
-
-                    <div>
-                      <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>Service Category</span>
-                      <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
-                        {dossier.category || 'General'}
-                      </strong>
-                    </div>
-                  </div>
-
-                  {/* Readiness Checklist Card */}
-                  <div
-                    style={{
-                      padding: 'var(--space-4)',
-                      borderRadius: 'var(--radius-md)',
-                      border: '1px solid var(--color-border)',
-                      backgroundColor: 'var(--color-surface)',
-                    }}
-                  >
-                    <h4 style={{ fontSize: 'var(--font-size-xs)', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-secondary)', marginBottom: 'var(--space-3)' }}>
-                      Prerequisite Verification Criteria
-                    </h4>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '8px', fontSize: 'var(--font-size-xs)' }}>
-                      {mandatoryChecks.map((item, idx) => {
-                        const isRejected = item.status === 'REJECTED' || (item.check && item.check.status === 'REJECTED');
-                        const isApproved = !isRejected && (item.status === 'APPROVED' || (item.isPreCheck && item.status === 'PASSED'));
-                        const isNotRequired = !isRejected && !item.required && item.status !== 'APPROVED';
-                        return (
-                          <div
-                            key={idx}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '6px',
-                              color: isApproved
-                                ? 'var(--color-status-success-text)'
-                                : isNotRequired
-                                  ? 'var(--color-text-secondary)'
-                                  : 'var(--color-error)',
-                            }}
-                          >
-                            {isApproved ? (
-                              <CheckCircle2 size={14} color="var(--color-status-success-text)" />
-                            ) : isNotRequired ? (
-                              <CheckCircle2 size={14} color="var(--color-text-tertiary)" />
-                            ) : (
-                              <AlertTriangle size={14} color="var(--color-error)" />
-                            )}
-                            <span>
-                              {idx + 1}. {item.title}{' '}
-                              {isApproved
-                                ? (item.isPreCheck ? 'Passed' : 'Approved')
-                                : isNotRequired
-                                  ? '(Not Required by Protocol)'
-                                  : isRejected
-                                    ? 'Rejected (Candidate Action Required)'
-                                    : 'Pending Approval'}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Application Rejected Alert Card in Step 5 */}
+                  {/* Application Rejected Alert Card */}
                   {isApplicationRejected && (
                     <div
-                      data-testid="application-rejected-step5-card"
+                      data-testid="application-rejected-notice"
                       style={{
                         padding: 'var(--space-4)',
                         backgroundColor: '#fef2f2',
@@ -4590,91 +4812,6 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       <p style={{ margin: 0, fontSize: 'var(--font-size-xs)', color: '#7f1d1d', lineHeight: 1.5 }}>
                         This worker application has been rejected and closed. Final verification sign-off and commercial platform activation are disabled.
                       </p>
-                    </div>
-                  )}
-
-                  {/* Action Required Alert Card in Step 5 */}
-                  {!isApplicationRejected && hasRejectedCheck && (
-                    <div
-                      data-testid="application-action-required-step5-card"
-                      style={{
-                        padding: 'var(--space-4)',
-                        backgroundColor: '#fffbeb',
-                        border: '1px solid #fde68a',
-                        borderRadius: 'var(--radius-md)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 'var(--space-2)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-                        <AlertTriangle size={18} color="#d97706" />
-                        <strong style={{ fontSize: 'var(--font-size-sm)', color: '#92400e' }}>
-                          Prerequisites Incomplete — Candidate Correction Required
-                        </strong>
-                      </div>
-                      <p style={{ margin: 0, fontSize: 'var(--font-size-xs)', color: '#78350f', lineHeight: 1.5 }}>
-                        One or more verification checks have been rejected with <strong>ACTION REQUIRED</strong>. Final verification sign-off and commercial activation are blocked until all prerequisite checks are satisfied.
-                      </p>
-                    </div>
-                  )}
-
-                  {/* RBAC Permission Callout if Unauthorized */}
-                  {!canApproveWorker && !isHistoricallyVerified && dossier.status !== 'APPROVED' && !isApplicationRejected && !hasRejectedCheck && (
-                    <div
-                      style={{
-                        padding: 'var(--space-3) var(--space-4)',
-                        backgroundColor: 'var(--color-warning-bg)',
-                        border: '1px solid var(--color-warning-border)',
-                        borderRadius: 'var(--radius-md)',
-                        fontSize: 'var(--font-size-xs)',
-                        color: 'var(--color-warning-text)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 'var(--space-2)',
-                      }}
-                    >
-                      <Lock size={16} />
-                      <span>
-                        Permission Restricted: You do not have the required permission (<code>verification.signoff</code>) to execute final verification sign-off. Only Verification Executive and Super Admin accounts granted <code>verification.signoff</code> are authorized for final worker approval.
-                      </span>
-                    </div>
-                  )}
-
-                  {/* Already Approved Notice */}
-                  {(isHistoricallyVerified || dossier.status === 'APPROVED') && (
-                    <div
-                      style={{
-                        padding: 'var(--space-3) var(--space-4)',
-                        backgroundColor: 'var(--color-status-success-bg)',
-                        border: '1px solid var(--color-status-success-border)',
-                        borderRadius: 'var(--radius-md)',
-                        fontSize: 'var(--font-size-xs)',
-                        color: 'var(--color-status-success-text)',
-                      }}
-                    >
-                      Worker application is already signed off and approved.
-                    </div>
-                  )}
-
-                  {/* Application Rejected Notice */}
-                  {isApplicationRejected && (
-                    <div
-                      data-testid="application-rejected-notice"
-                      style={{
-                        padding: 'var(--space-3) var(--space-4)',
-                        backgroundColor: 'var(--color-error-bg)',
-                        border: '1px solid var(--color-error-border)',
-                        borderRadius: 'var(--radius-md)',
-                        fontSize: 'var(--font-size-xs)',
-                        color: 'var(--color-error-dark)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 'var(--space-2)',
-                      }}
-                    >
-                      <AlertTriangle size={16} />
-                      <span>Worker application has been rejected. Platform activation is disabled.</span>
                     </div>
                   )}
 
@@ -4732,7 +4869,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                           </span>
                         </div>
                       </div>
-                      {!isReadOnly && (
+                      {!isReadOnly && canReconsiderApplication && (
                         <button
                           type="button"
                           data-testid="reconsider-application-banner-btn"
@@ -4764,7 +4901,128 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     </div>
                   )}
 
-                  {/* Verification Decision & Audit History Card */}
+                  {/* Action Required Alert Card */}
+                  {!isApplicationRejected && hasRejectedCheck && (
+                    <div
+                      data-testid="application-action-required-step4-card"
+                      style={{
+                        padding: 'var(--space-4)',
+                        backgroundColor: '#fffbeb',
+                        border: '1px solid #fde68a',
+                        borderRadius: 'var(--radius-md)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 'var(--space-2)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                        <AlertTriangle size={18} color="#d97706" />
+                        <strong style={{ fontSize: 'var(--font-size-sm)', color: '#92400e' }}>
+                          Prerequisites Incomplete — Candidate Correction Required
+                        </strong>
+                      </div>
+                      <p style={{ margin: 0, fontSize: 'var(--font-size-xs)', color: '#78350f', lineHeight: 1.5 }}>
+                        One or more verification checks have been rejected with <strong>ACTION REQUIRED</strong>. Final verification sign-off and platform activation are blocked until all prerequisite checks are satisfied.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* RBAC Permission Callout if Unauthorized */}
+                  {!canApproveWorker && !isHistoricallyVerified && dossier.status !== 'APPROVED' && !isApplicationRejected && !hasRejectedCheck && (
+                    <div
+                      style={{
+                        padding: 'var(--space-3) var(--space-4)',
+                        backgroundColor: 'var(--color-warning-bg)',
+                        border: '1px solid var(--color-warning-border)',
+                        borderRadius: 'var(--radius-md)',
+                        fontSize: 'var(--font-size-xs)',
+                        color: 'var(--color-warning-text)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 'var(--space-2)',
+                      }}
+                    >
+                      <Lock size={16} />
+                      <span>
+                        Permission Restricted: You do not have the required permission (<code>verification.signoff</code>) to execute final verification sign-off. Only Verification Executive and Super Admin accounts granted <code>verification.signoff</code> are authorized for final worker approval.
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Readiness / Already Approved Banner */}
+                  {isApprovedDossier || isHistoricallyVerified ? (
+                    <div
+                      style={{
+                        padding: 'var(--space-3) var(--space-4)',
+                        backgroundColor: 'var(--color-status-success-bg)',
+                        border: '1px solid var(--color-status-success-border)',
+                        borderRadius: 'var(--radius-md)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 'var(--space-3)',
+                      }}
+                    >
+                      <CheckCircle2 size={20} color="var(--color-status-success-text)" />
+                      <div>
+                        <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-status-success-text)', display: 'block' }}>
+                          Worker Verification Completed & Signed Off
+                        </strong>
+                        <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
+                          Application has met all mandatory KYC standards and final sign-off has been granted.
+                        </span>
+                      </div>
+                    </div>
+                  ) : !isApplicationRejected && allMandatoryPassed && !dossier.contractInconsistency ? (
+                    <div
+                      style={{
+                        padding: 'var(--space-3) var(--space-4)',
+                        backgroundColor: 'var(--color-status-success-bg)',
+                        border: '1px solid var(--color-status-success-border)',
+                        borderRadius: 'var(--radius-md)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 'var(--space-3)',
+                      }}
+                    >
+                      <CheckCircle2 size={20} color="var(--color-status-success-text)" />
+                      <div>
+                        <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-status-success-text)', display: 'block' }}>
+                          All {totalMandatoryCount} Verification Criteria Satisfied
+                        </strong>
+                        <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
+                          Application has met all mandatory KYC standards and is eligible for final executive approval below.
+                        </span>
+                      </div>
+                    </div>
+                  ) : !isApplicationRejected && !hasRejectedCheck ? (
+                    <div
+                      style={{
+                        padding: 'var(--space-3) var(--space-4)',
+                        backgroundColor: 'var(--color-warning-bg)',
+                        border: '1px solid var(--color-warning-border)',
+                        borderRadius: 'var(--radius-md)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 'var(--space-3)',
+                      }}
+                    >
+                      <AlertTriangle size={20} color="var(--color-warning-text)" />
+                      <div>
+                        <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-warning-text)', display: 'block' }}>
+                          Verification Incomplete — Final Approval Blocked
+                        </strong>
+                        <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-warning-text)' }}>
+                          {mandatoryChecks
+                            .filter((c) => c.required && c.status !== 'APPROVED' && (!c.isPreCheck || c.status !== 'PASSED'))
+                            .map((c) => c.title)
+                            .join(', ')}{' '}
+                          must be approved before final verification sign-off.
+                        </span>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {/* Single Audit History Card */}
                   {((dossier.rejectionHistory && dossier.rejectionHistory.length > 0) ||
                     (dossier.reconsiderationHistory && dossier.reconsiderationHistory.length > 0) ||
                     (dossier.approvalHistory && dossier.approvalHistory.length > 0)) && (
@@ -4792,11 +5050,10 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         </h4>
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: 'var(--font-size-xs)' }}>
-                        {/* Rejections */}
                         {dossier.rejectionHistory?.map((rej, idx) => (
                           <div
-                            key={`rej-s5-${idx}`}
-                            data-testid={`audit-rejection-s5-${idx}`}
+                            key={`rej-${idx}`}
+                            data-testid={`audit-rejection-${idx}`}
                             style={{
                               padding: '8px 12px',
                               backgroundColor: '#fff5f5',
@@ -4823,11 +5080,10 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                           </div>
                         ))}
 
-                        {/* Reconsiderations */}
                         {dossier.reconsiderationHistory?.map((rec, idx) => (
                           <div
-                            key={`rec-s5-${idx}`}
-                            data-testid={`audit-reconsideration-s5-${idx}`}
+                            key={`rec-${idx}`}
+                            data-testid={`audit-reconsideration-${idx}`}
                             style={{
                               padding: '8px 12px',
                               backgroundColor: '#eff6ff',
@@ -4852,11 +5108,10 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                           </div>
                         ))}
 
-                        {/* Approvals */}
                         {dossier.approvalHistory?.map((appr, idx) => (
                           <div
-                            key={`appr-s5-${idx}`}
-                            data-testid={`audit-approval-s5-${idx}`}
+                            key={`appr-${idx}`}
+                            data-testid={`audit-approval-${idx}`}
                             style={{
                               padding: '8px 12px',
                               backgroundColor: '#f0fdf4',
@@ -4892,6 +5147,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
             {/* WIZARD NAVIGATION BAR (AT BOTTOM OF EACH STEP) */}
             {!isOnboardedSuccess && (
               <div
+                aria-hidden={Boolean(isDocPreviewOpen && activeDoc) || undefined}
                 style={{
                   flexShrink: 0,
                   padding: 'var(--space-3) var(--space-6)',
@@ -4900,10 +5156,11 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
+                  flexWrap: 'wrap',
                   gap: 'var(--space-3)',
                 }}
               >
-                {/* Left: Previous Button (on steps 2 to 5) */}
+                {/* Left: Previous Button (on steps 2 to 4) */}
                 <div>
                   {currentStep > 1 && (
                     <button
@@ -4930,21 +5187,58 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                 </div>
 
                 {/* Right: Step-Specific Action Button */}
-                <div>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'flex-end',
+                    gap: 'var(--space-3)',
+                    flexWrap: 'wrap',
+                    marginLeft: 'auto',
+                  }}
+                >
+                  {currentStep < 4 && canShowApplicationRejectAction && (
+                    <button
+                      type="button"
+                      data-testid="footer-reject-application-btn"
+                      onClick={() => {
+                        resetRejectApplicationState();
+                        setIsConfirmRejectApplicationOpen(true);
+                      }}
+                      disabled={rejectApplicationMutation.isPending}
+                      style={{
+                        padding: 'var(--space-2) var(--space-5)',
+                        borderRadius: 'var(--radius-md)',
+                        backgroundColor: '#dc2626',
+                        color: '#ffffff',
+                        border: '1px solid #b91c1c',
+                        fontSize: 'var(--font-size-sm)',
+                        fontWeight: 700,
+                        cursor: rejectApplicationMutation.isPending ? 'not-allowed' : 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        boxShadow: '0 2px 4px rgba(220, 38, 38, 0.2)',
+                      }}
+                    >
+                      Reject
+                    </button>
+                  )}
                   {/* Step 1: Next */}
                   {currentStep === 1 && (
                     <button
                       type="button"
                       onClick={handleNext}
+                      disabled={!canAdvanceFromStep(1)}
                       style={{
                         padding: 'var(--space-2) var(--space-5)',
                         borderRadius: 'var(--radius-md)',
-                        backgroundColor: 'var(--color-primary)',
-                        color: '#ffffff',
+                        backgroundColor: canAdvanceFromStep(1) ? 'var(--color-primary)' : 'var(--color-bg-disabled)',
+                        color: canAdvanceFromStep(1) ? '#ffffff' : 'var(--color-text-disabled)',
                         border: 'none',
                         fontSize: 'var(--font-size-sm)',
                         fontWeight: 600,
-                        cursor: 'pointer',
+                        cursor: canAdvanceFromStep(1) ? 'pointer' : 'not-allowed',
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: '4px',
@@ -4955,20 +5249,26 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     </button>
                   )}
 
-                  {/* Step 2: Next */}
+                  {/* Step 2: Next (blocked until required docs approved & no unresolved doc rejection) */}
                   {currentStep === 2 && (
                     <button
                       type="button"
                       onClick={handleNext}
+                      disabled={!canAdvanceFromStep(2)}
+                      title={
+                        !canAdvanceFromStep(2)
+                          ? docStepReadiness.blockerReason || 'Approve all required documents before proceeding'
+                          : 'Proceed to Step 3 — KYC & Background Verification'
+                      }
                       style={{
                         padding: 'var(--space-2) var(--space-5)',
                         borderRadius: 'var(--radius-md)',
-                        backgroundColor: 'var(--color-primary)',
-                        color: '#ffffff',
+                        backgroundColor: canAdvanceFromStep(2) ? 'var(--color-primary)' : 'var(--color-bg-disabled)',
+                        color: canAdvanceFromStep(2) ? '#ffffff' : 'var(--color-text-disabled)',
                         border: 'none',
                         fontSize: 'var(--font-size-sm)',
                         fontWeight: 600,
-                        cursor: 'pointer',
+                        cursor: canAdvanceFromStep(2) ? 'pointer' : 'not-allowed',
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: '4px',
@@ -4979,26 +5279,26 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     </button>
                   )}
 
-                  {/* Step 3: Next (blocked if incomplete) */}
+                  {/* Step 3: Next (blocked if mandatory KYC checks & OTP are incomplete) */}
                   {currentStep === 3 && (
                     <button
                       type="button"
                       onClick={handleNext}
-                      disabled={!allMandatoryPassed && !hasRejectedCheck && !isHistoricallyVerified && !isApplicationRejected}
+                      disabled={!canAdvanceFromStep(3)}
                       title={
-                        !allMandatoryPassed && !hasRejectedCheck && !isHistoricallyVerified && !isApplicationRejected
-                          ? 'All 5 KYC checks and mobile OTP must be approved before proceeding'
-                          : 'Proceed to Verification Summary'
+                        !canAdvanceFromStep(3)
+                          ? 'All mandatory KYC checks and mobile OTP must be approved before proceeding'
+                          : 'Proceed to Step 4 — Final Review & Approval'
                       }
                       style={{
                         padding: 'var(--space-2) var(--space-5)',
                         borderRadius: 'var(--radius-md)',
-                        backgroundColor: (allMandatoryPassed || hasRejectedCheck || isHistoricallyVerified || isApplicationRejected) ? 'var(--color-primary)' : 'var(--color-bg-disabled)',
-                        color: (allMandatoryPassed || hasRejectedCheck || isHistoricallyVerified || isApplicationRejected) ? '#ffffff' : 'var(--color-text-disabled)',
+                        backgroundColor: canAdvanceFromStep(3) ? 'var(--color-primary)' : 'var(--color-bg-disabled)',
+                        color: canAdvanceFromStep(3) ? '#ffffff' : 'var(--color-text-disabled)',
                         border: 'none',
                         fontSize: 'var(--font-size-sm)',
                         fontWeight: 600,
-                        cursor: (allMandatoryPassed || hasRejectedCheck || isHistoricallyVerified || isApplicationRejected) ? 'pointer' : 'not-allowed',
+                        cursor: canAdvanceFromStep(3) ? 'pointer' : 'not-allowed',
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: '4px',
@@ -5009,53 +5309,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     </button>
                   )}
 
-                  {/* Step 4: Continue to Final Approval / View Final Approval */}
+                  {/* Step 4: Final Decision Actions */}
                   {currentStep === 4 && (
-                    <button
-                      type="button"
-                      data-testid={
-                        isApprovedDossier
-                          ? 'view-final-approval-btn'
-                          : isApplicationRejected
-                            ? 'view-final-decision-btn'
-                            : 'continue-to-final-approval-btn'
-                      }
-                      onClick={handleNext}
-                      disabled={!allMandatoryPassed && !isHistoricallyVerified && !isApplicationRejected && !isApprovedDossier}
-                      title={
-                        isApprovedDossier
-                          ? 'View Final Approval'
-                          : isApplicationRejected
-                            ? 'View Final Decision'
-                            : !allMandatoryPassed
-                              ? 'All mandatory checks must be approved before continuing to final approval'
-                              : 'Continue to Final Approval'
-                      }
-                      style={{
-                        padding: 'var(--space-2) var(--space-5)',
-                        borderRadius: 'var(--radius-md)',
-                        backgroundColor: (allMandatoryPassed || isHistoricallyVerified || isApplicationRejected || isApprovedDossier) ? 'var(--color-primary)' : 'var(--color-bg-disabled)',
-                        color: (allMandatoryPassed || isHistoricallyVerified || isApplicationRejected || isApprovedDossier) ? '#ffffff' : 'var(--color-text-disabled)',
-                        border: 'none',
-                        fontSize: 'var(--font-size-sm)',
-                        fontWeight: 600,
-                        cursor: (allMandatoryPassed || isHistoricallyVerified || isApplicationRejected || isApprovedDossier) ? 'pointer' : 'not-allowed',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                      }}
-                    >
-                      {isApprovedDossier
-                        ? 'View Final Approval'
-                        : isApplicationRejected
-                          ? 'View Final Decision'
-                          : 'Continue to Final Approval'}
-                      <ChevronRight size={16} />
-                    </button>
-                  )}
-
-                  {/* Step 5: Final Decision Actions */}
-                  {currentStep === 5 && (
                     isReadOnly ? (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
                         <div
@@ -5175,12 +5430,12 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       </div>
                     ) : (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
-                        {canRejectApplication && !isActionRequiredExhaustedRejection && (
+                        {canShowApplicationRejectAction && (
                           <button
                             type="button"
                             data-testid="reject-application-btn"
                             onClick={() => {
-                              setRejectApplicationError(null);
+                              resetRejectApplicationState();
                               setIsConfirmRejectApplicationOpen(true);
                             }}
                             disabled={rejectApplicationMutation.isPending}
@@ -5392,7 +5647,11 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                   data-testid="close-document-preview-overlay"
                   aria-label="Close document preview"
                   title="Close document preview"
-                  onClick={() => setIsDocPreviewOpen(false)}
+                  onClick={() => {
+                    setDocZoom(1);
+                    setDocRotation(0);
+                    setIsDocPreviewOpen(false);
+                  }}
                   className="modal-close-btn"
                 >
                   <X size={18} />
@@ -5531,7 +5790,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                   position: 'relative',
                 }}
               >
-                {/* Confidentiality Notice Bar & External Link */}
+                {/* Confidentiality Notice Bar, Zoom/Rotate Controls & Authorized Download */}
                 <div
                   style={{
                     backgroundColor: '#0f172a',
@@ -5541,6 +5800,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
+                    gap: 'var(--space-3)',
+                    flexWrap: 'wrap',
                     borderBottom: '1px solid #1e293b',
                     flexShrink: 0,
                   }}
@@ -5549,26 +5810,153 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     <ShieldCheck size={14} color="#38bdf8" />
                     CONFIDENTIAL KYC ATTACHMENT • Authorized Document Vault Record • Watermarked for Confidential Inspection
                   </span>
-                  {signedDocUrlData?.signedUrl && (
-                    <a
-                      href={signedDocUrlData.signedUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      data-testid="open-document-new-tab"
-                      aria-label="Open Secure Document Link in new tab"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                        color: '#38bdf8',
-                        fontWeight: 600,
-                        textDecoration: 'none',
-                      }}
-                    >
-                      Open Secure Document Link (Open in New Tab)
-                      <ExternalLink size={12} />
-                    </a>
-                  )}
+                  {signedDocUrlData?.signedUrl && canViewDocuments && (() => {
+                    const toolbarMime = (
+                      signedDocUrlData.mimeType ||
+                      activeDocMetadata?.mimeType ||
+                      activeDocMetadata?.contentType ||
+                      ''
+                    ).toLowerCase();
+                    const isToolbarImage =
+                      toolbarMime.startsWith('image/') ||
+                      Boolean(signedDocUrlData.signedUrl.match(/\.(jpg|jpeg|png|webp|gif|svg)($|\?)/i));
+                    return (
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      {isToolbarImage && (
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                          <button
+                            type="button"
+                            data-testid="doc-zoom-out-btn"
+                            onClick={() => setDocZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+                            aria-label="Zoom out document"
+                            title="Zoom Out"
+                            style={{
+                              padding: '3px 7px',
+                              borderRadius: 'var(--radius-sm)',
+                              backgroundColor: '#1e293b',
+                              color: '#e2e8f0',
+                              border: '1px solid #334155',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '3px',
+                              fontSize: '11px',
+                            }}
+                          >
+                            <ZoomOut size={12} />
+                          </button>
+                          <span style={{ fontSize: '11px', color: '#cbd5e1', minWidth: '38px', textAlign: 'center' }}>
+                            {Math.round(docZoom * 100)}%
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="doc-zoom-in-btn"
+                            onClick={() => setDocZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
+                            aria-label="Zoom in document"
+                            title="Zoom In"
+                            style={{
+                              padding: '3px 7px',
+                              borderRadius: 'var(--radius-sm)',
+                              backgroundColor: '#1e293b',
+                              color: '#e2e8f0',
+                              border: '1px solid #334155',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '3px',
+                              fontSize: '11px',
+                            }}
+                          >
+                            <ZoomIn size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="doc-rotate-btn"
+                            onClick={() => setDocRotation((r) => (r + 90) % 360)}
+                            aria-label="Rotate document 90 degrees"
+                            title="Rotate 90°"
+                            style={{
+                              padding: '3px 7px',
+                              borderRadius: 'var(--radius-sm)',
+                              backgroundColor: '#1e293b',
+                              color: '#e2e8f0',
+                              border: '1px solid #334155',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '3px',
+                              fontSize: '11px',
+                            }}
+                          >
+                            <RotateCw size={12} />
+                            <span>{docRotation}°</span>
+                          </button>
+                          {(docZoom !== 1 || docRotation !== 0) && (
+                            <button
+                              type="button"
+                              data-testid="doc-reset-view-btn"
+                              onClick={() => {
+                                setDocZoom(1);
+                                setDocRotation(0);
+                              }}
+                              aria-label="Reset zoom and rotation"
+                              style={{
+                                padding: '3px 7px',
+                                borderRadius: 'var(--radius-sm)',
+                                backgroundColor: '#1e293b',
+                                color: '#e2e8f0',
+                                border: '1px solid #334155',
+                                cursor: 'pointer',
+                                fontSize: '11px',
+                              }}
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      <a
+                        href={signedDocUrlData.signedUrl}
+                        download={activeDocMetadata?.documentTypeName || activeDocMetadata?.documentId || 'kyc-document'}
+                        data-testid="doc-download-btn"
+                        aria-label="Download Authorized Document"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '3px 8px',
+                          borderRadius: 'var(--radius-sm)',
+                          backgroundColor: '#1e293b',
+                          color: '#e2e8f0',
+                          border: '1px solid #334155',
+                          fontWeight: 600,
+                          textDecoration: 'none',
+                        }}
+                      >
+                        <Download size={12} />
+                        Download
+                      </a>
+                      <a
+                        href={signedDocUrlData.signedUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="open-document-new-tab"
+                        aria-label="Open Secure Document Link in new tab"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          color: '#38bdf8',
+                          fontWeight: 600,
+                          textDecoration: 'none',
+                        }}
+                      >
+                        Open Secure Document Link (Open in New Tab)
+                        <ExternalLink size={12} />
+                      </a>
+                    </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Warning Banner for Minimal or Empty Document Attachment */}
@@ -5649,7 +6037,11 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       </p>
                       <button
                         type="button"
-                        onClick={() => setIsDocPreviewOpen(false)}
+                        onClick={() => {
+                    setDocZoom(1);
+                    setDocRotation(0);
+                    setIsDocPreviewOpen(false);
+                  }}
                         style={{
                           marginTop: '8px',
                           padding: '4px 14px',
@@ -5713,7 +6105,11 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                           )}
                           <button
                             type="button"
-                            onClick={() => setIsDocPreviewOpen(false)}
+                            onClick={() => {
+                    setDocZoom(1);
+                    setDocRotation(0);
+                    setIsDocPreviewOpen(false);
+                  }}
                             style={{
                               padding: '6px 14px',
                               borderRadius: 'var(--radius-md)',
@@ -5817,6 +6213,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                   objectFit: 'contain',
                                   borderRadius: 'var(--radius-sm)',
                                   boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.5)',
+                                  transform: `scale(${docZoom}) rotate(${docRotation}deg)`,
+                                  transformOrigin: 'center center',
+                                  transition: 'transform 0.15s ease',
                                 }}
                               />
                             </div>
@@ -6256,7 +6655,11 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                   )}
                   <button
                     type="button"
-                    onClick={() => setIsDocPreviewOpen(false)}
+                    onClick={() => {
+                    setDocZoom(1);
+                    setDocRotation(0);
+                    setIsDocPreviewOpen(false);
+                  }}
                     style={{
                       padding: '6px 14px',
                       borderRadius: 'var(--radius-sm)',
@@ -7258,8 +7661,19 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
             return validateDescriptiveRemarks(trimmed, 'Operational remarks');
           }}
           isLoading={rejectApplicationMutation.isPending}
+          confirmDisabled={!isValidRejectApplicationCategory}
+          onDisabledConfirmClick={() => {
+            if (!isValidRejectApplicationCategory) {
+              setRejectApplicationCategoryTouched(true);
+            }
+          }}
           errorMessage={rejectApplicationError}
           onConfirm={(remarks) => {
+            if (!isValidRejectApplicationCategory) {
+              setRejectApplicationCategoryTouched(true);
+              setRejectApplicationError('Please select a rejection reason category.');
+              return;
+            }
             const finalRemarks = (remarks || rejectApplicationRemarks || '').trim();
             const remarksFormatError = finalRemarks
               ? validateDescriptiveRemarks(finalRemarks, 'Operational remarks')
@@ -7283,36 +7697,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
           }}
           onCancel={() => {
             setIsConfirmRejectApplicationOpen(false);
-            setRejectApplicationRemarks('');
-            setRejectApplicationError(null);
+            resetRejectApplicationState();
           }}
         >
-          {(() => {
-            const availability = evaluateWorkerRejectionAvailability({
-              isLoading,
-              isError,
-              dossier,
-            });
-            if (!availability.message) return null;
-            return (
-              <div
-                role="status"
-                data-testid="worker-rejection-availability-notice"
-                style={{
-                  padding: 'var(--space-3)',
-                  marginBottom: 'var(--space-2)',
-                  borderRadius: 'var(--radius-md)',
-                  backgroundColor: availability.status === 'LOADING' ? '#f8fafc' : '#fffbeb',
-                  border: `1px solid ${availability.status === 'LOADING' ? '#cbd5e1' : '#fde68a'}`,
-                  color: availability.status === 'LOADING' ? '#334155' : '#92400e',
-                  fontSize: 'var(--font-size-xs)',
-                  lineHeight: 1.4,
-                }}
-              >
-                {availability.message}
-              </div>
-            );
-          })()}
           <div style={{ marginBottom: 'var(--space-2)' }}>
             <label
               htmlFor="reject-app-reason-category-select"
@@ -7323,17 +7710,44 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
             <CustomSelect
               id="reject-app-reason-category-select"
               testId="reject-app-reason-category-select"
+              ariaLabel="Rejection Reason Code / Category"
+              placeholder="Select rejection reason"
               value={rejectApplicationCategory}
               onChange={(val) => {
-                setRejectApplicationCategory(val as RejectionReasonCategory);
+                setRejectApplicationCategory(val as RejectionReasonCategory | '');
+                setRejectApplicationCategoryTouched(true);
                 if (rejectApplicationError) setRejectApplicationError(null);
               }}
               options={REJECTION_CATEGORIES.map((cat) => ({
                 value: cat.key,
                 label: `${cat.label} (${cat.key})`,
               }))}
+              triggerStyle={{
+                color: isValidRejectApplicationCategory
+                  ? 'var(--color-text-primary, #0f172a)'
+                  : 'var(--color-text-muted, #64748b)',
+                borderColor:
+                  rejectApplicationCategoryTouched && !isValidRejectApplicationCategory
+                    ? 'var(--color-error, #dc2626)'
+                    : undefined,
+              }}
               width="100%"
             />
+            {rejectApplicationCategoryTouched && !isValidRejectApplicationCategory && (
+              <p
+                id="reject-app-category-error"
+                data-testid="reject-app-category-error"
+                role="alert"
+                style={{
+                  margin: '4px 0 0 0',
+                  fontSize: 'var(--font-size-xs)',
+                  color: 'var(--color-status-danger-text, #b91c1c)',
+                  lineHeight: 1.4,
+                }}
+              >
+                Please select a rejection reason category.
+              </p>
+            )}
           </div>
         </ConfirmDialog>
 

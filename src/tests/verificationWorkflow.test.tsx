@@ -36,6 +36,7 @@ describe('Worker Verification & Trust Workstation', () => {
           PERMISSIONS.VERIFICATION_DECIDE,
           PERMISSIONS.DOCUMENTS_VIEW_RESTRICTED,
           PERMISSIONS.WORKERS_VIEW,
+          PERMISSIONS.WORKER_REJECT,
         ],
       },
       isAuthenticated: true,
@@ -50,8 +51,9 @@ describe('Worker Verification & Trust Workstation', () => {
     ).toBeInTheDocument();
 
     expect(screen.getByPlaceholderText(/Search by worker name, ID, locality/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^All$/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Pending$/i })).toBeInTheDocument();
+    const statusSelect = screen.getByTestId('verification-status-filter');
+    expect(statusSelect).toHaveValue('ALL');
+    expect(screen.getByLabelText(/Filter by category/i)).toBeInTheDocument();
 
     // Verify worker items in queue table
     expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
@@ -87,27 +89,15 @@ describe('Worker Verification & Trust Workstation', () => {
     expect(await screen.findByText(/CONFIDENTIAL KYC ATTACHMENT/i)).toBeInTheDocument();
     expect(screen.getByText(/Authorized Document Vault Record • Watermarked for Confidential Inspection/i)).toBeInTheDocument();
 
-    // Close preview overlay before advancing
+    // Close preview overlay and verify Step 2 progression banner blocks Next while docs unapproved
     const closePreviewBtn = screen.getByRole('button', { name: /Close document preview/i });
     await user.click(closePreviewBtn);
 
-    // Navigate to Step 3: KYC Verification
-    const nextBtn2 = within(dialog).getByRole('button', { name: /^Next/i });
-    await user.click(nextBtn2);
-    expect(await screen.findByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
-
-    // Simplified Step 3 omits redundant pre-check banner clutter
-    expect(screen.queryByText(/Mobile OTP Pre-Check/i)).not.toBeInTheDocument();
-
-    // Check all required operational checks
-    expect(screen.getAllByText('Identity Proof').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Address Proof').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Emergency Contact').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Employer Reference').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Police Certificate').length).toBeGreaterThan(0);
+    expect(await screen.findByTestId('step2-progression-banner')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: /^Next/i })).toBeDisabled();
   });
 
-  it('allows reviewing emergency contact check with Approve and Reject actions in simplified Step 3', async () => {
+  it('allows reviewing emergency contact check with Approve action in Step 3 without individual Reject buttons when Step 2 docs approved', async () => {
     const user = userEvent.setup();
     renderWithProviders(<VerificationQueuePage />);
 
@@ -116,21 +106,35 @@ describe('Worker Verification & Trust Workstation', () => {
 
     const dialog = await screen.findByRole('dialog');
 
-    // Advance to Step 3 (KYC Verification)
+    // Approve each submitted document in Step 2 (Identity & Address) so Step 3 unlocks
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
     expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-    expect(await screen.findByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
+    const step2DocButtons = await within(dialog).findAllByRole('button', { name: /View Document/i });
+    for (let i = 0; i < step2DocButtons.length; i++) {
+      const currentButtons = await within(dialog).findAllByRole('button', { name: /View Document/i });
+      await user.click(currentButtons[i]);
+      const approveInPreview = screen.queryByRole('button', { name: /Approve Check/i });
+      if (approveInPreview) {
+        await user.click(approveInPreview);
+        await user.click(await screen.findByRole('button', { name: /Confirm Approval/i }));
+      }
+      await user.click(screen.getByRole('button', { name: /Close document preview/i }));
+    }
 
-    // Emergency Contact check is displayed with Approve and Reject buttons without metadata clutter
+    // Advance to Step 3 (KYC & Background Verification)
+    await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+    expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
+
+    // Mobile OTP + all operational checks visible cleanly without individual Reject buttons
+    expect(screen.getByTestId('check-card-PHONE_OTP')).toBeInTheDocument();
     const ecCard = screen.getByTestId('check-card-EMERGENCY_CONTACT');
     expect(within(ecCard).getByText('Emergency Contact')).toBeInTheDocument();
     expect(within(ecCard).getByRole('button', { name: /Approve Check/i })).toBeInTheDocument();
-    expect(within(ecCard).getByRole('button', { name: /Reject Check/i })).toBeInTheDocument();
+    expect(within(ecCard).queryByRole('button', { name: /Reject Check/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/Rajesh Devi/i)).not.toBeInTheDocument();
   });
 
-  it('approves an individual verification check', async () => {
+  it('approves an individual verification check in Step 2 or Step 3', async () => {
     const user = userEvent.setup();
     renderWithProviders(<VerificationQueuePage />);
 
@@ -139,11 +143,24 @@ describe('Worker Verification & Trust Workstation', () => {
 
     const dialog = await screen.findByRole('dialog');
 
-    // Advance to Step 3 (KYC Verification)
+    // Step 2 documents review: inspect a document and advance to Step 3 when docs approved
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
     expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
+
+    const step2DocButtons = await within(dialog).findAllByRole('button', { name: /View Document/i });
+    for (let i = 0; i < step2DocButtons.length; i++) {
+      const currentButtons = await within(dialog).findAllByRole('button', { name: /View Document/i });
+      await user.click(currentButtons[i]);
+      const approveInPreview = screen.queryByRole('button', { name: /Approve Check/i });
+      if (approveInPreview) {
+        await user.click(approveInPreview);
+        await user.click(await screen.findByRole('button', { name: /Confirm Approval/i }));
+      }
+      await user.click(screen.getByRole('button', { name: /Close document preview/i }));
+    }
+
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-    expect(await screen.findByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
 
     const approveButtons = await within(dialog).findAllByRole('button', { name: /Approve Check/i });
     expect(approveButtons.length).toBeGreaterThan(0);
@@ -152,7 +169,7 @@ describe('Worker Verification & Trust Workstation', () => {
     await user.click(confirmButton);
   });
 
-  it('opens reject check dialog requiring category selection and mandatory operational remarks', async () => {
+  it('opens reject application dialog from dossier footer requiring category selection and mandatory operational remarks', async () => {
     const user = userEvent.setup();
     renderWithProviders(<VerificationQueuePage />);
 
@@ -161,27 +178,28 @@ describe('Worker Verification & Trust Workstation', () => {
 
     const dialog = await screen.findByRole('dialog');
 
-    // Advance to Step 3 (KYC Verification)
-    await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+    // Navigate to Step 2 and verify no individual check Reject buttons outside Document Previewer
+    await user.click(within(dialog).getByTestId('step-bubble-2'));
     expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-    expect(await screen.findByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: /Reject Check/i })).not.toBeInTheDocument();
 
-    const rejectButtons = await within(dialog).findAllByRole('button', { name: /Reject Check/i });
-    expect(rejectButtons.length).toBeGreaterThan(0);
-    await user.click(rejectButtons[0]);
+    // Footer Reject button opens application-level rejection dialog
+    const footerRejectBtn = within(dialog).getByTestId('footer-reject-application-btn');
+    await user.click(footerRejectBtn);
 
     // Verify ConfirmDialog opens with category selection
-    expect(await screen.findByText(/Reject (Identity|Address) Proof/i)).toBeInTheDocument();
-    expect(screen.getByText(/Rejection Category/i)).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/Enter mandatory operational remarks/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Reject Application:/i)).toBeInTheDocument();
+    expect(screen.getByText(/Rejection Reason Code \/ Category/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/Enter mandatory rejection remarks \/ rationale/i)).toBeInTheDocument();
 
-    // Confirm button is disabled if remarks are empty
-    const confirmBtn = screen.getByRole('button', { name: /Confirm Rejection/i });
+    // Confirm button is disabled until category + remarks + checkbox are completed
+    const confirmBtn = screen.getByRole('button', { name: /Confirm Reject Application/i });
     expect(confirmBtn).toBeDisabled();
 
+    await user.selectOptions(screen.getByTestId('reject-app-reason-category-select'), 'BLURRY_IMAGE');
+
     // Enter remarks
-    const remarksInput = screen.getByPlaceholderText(/Enter mandatory operational remarks/i);
+    const remarksInput = screen.getByPlaceholderText(/Enter mandatory rejection remarks \/ rationale/i);
     await user.type(remarksInput, 'Document image is blurred and unreadable.');
 
     // Confirm checkbox for destructive action

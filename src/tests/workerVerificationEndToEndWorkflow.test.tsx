@@ -65,7 +65,7 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
       expect(screen.getAllByText(/App: APP-10483/i).length).toBeGreaterThan(0);
     });
 
-    it('opens clean review modal when dossier row is clicked and displays 5-step wizard with visual stepper', async () => {
+    it('opens clean review modal when dossier row is clicked and displays 4-step wizard with visual stepper', async () => {
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />);
 
@@ -78,11 +78,11 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
 
       // Stepper progress bubbles and Step 1 details
       expect(screen.getByRole('navigation', { name: /Verification Progress/i })).toBeInTheDocument();
-      expect(screen.getByText('Application')).toBeInTheDocument();
-      expect(screen.getByText('Documents')).toBeInTheDocument();
-      expect(screen.getByText('KYC Verification')).toBeInTheDocument();
-      expect(screen.getByText('Summary')).toBeInTheDocument();
-      expect(screen.getByText('Final Approval')).toBeInTheDocument();
+      expect(screen.getByText('Application Details')).toBeInTheDocument();
+      expect(screen.getByText('Documents Review')).toBeInTheDocument();
+      expect(screen.getByText('KYC & Background Verification')).toBeInTheDocument();
+      expect(screen.getByText('Final Review & Approval')).toBeInTheDocument();
+      expect(screen.queryByTestId('step-bubble-5')).not.toBeInTheDocument();
       expect(screen.getByText(/Step 1 — Worker Application Details/i)).toBeInTheDocument();
     });
   });
@@ -101,24 +101,32 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
       expect(screen.getAllByText('W-10482').length).toBeGreaterThan(0);
       expect(screen.getAllByText('APP-10482').length).toBeGreaterThan(0);
       expect(screen.getByText('+91 98765 43210')).toBeInTheDocument();
+      expect(screen.getByTestId('step1-mobile-otp-status')).toBeInTheDocument();
 
       // Residential address / locality
       expect(screen.getAllByText(/Kondapur/i).length).toBeGreaterThan(0);
 
-      // Navigate to Step 2 -> Step 3 for Emergency Contact check
+      // Step 2 document gate blocks Step 3 until Step 2 documents are approved
       const dialog = await screen.findByRole('dialog');
-      const nextBtn1 = within(dialog).getByRole('button', { name: /^Next/i });
-      await user.click(nextBtn1);
-      const nextBtn2 = within(dialog).getByRole('button', { name: /^Next/i });
-      await user.click(nextBtn2);
-
-      const ecCard = screen.getByTestId('check-card-EMERGENCY_CONTACT');
-      expect(within(ecCard).getByText('Emergency Contact')).toBeInTheDocument();
-      expect(within(ecCard).getByRole('button', { name: /Approve Check/i })).toBeInTheDocument();
+      await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+      expect(await screen.findByTestId('step2-progression-banner')).toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: /^Next$/i })).toBeDisabled();
     });
 
-    it('displays Work Profile in Step 1 and clean Employer Reference check in Step 3', async () => {
+    it('displays Work Profile in Step 1 and clean Employer Reference check in Step 3 after Step 2 docs approved', async () => {
       const user = userEvent.setup();
+      // Mock a dossier copy with Step 2 docs already approved so global mock dossier stays unmutated for Test 3
+      const baseDossier = await verificationRepository.getDossierById('W-10482');
+      const docsApprovedDossier = {
+        ...baseDossier!,
+        checks: {
+          ...baseDossier!.checks,
+          IDENTITY: { ...baseDossier!.checks.IDENTITY, status: 'APPROVED' as const },
+          ADDRESS: { ...baseDossier!.checks.ADDRESS, status: 'APPROVED' as const },
+        },
+      };
+      vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(docsApprovedDossier);
+
       renderWithProviders(<VerificationQueuePage />);
 
       const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
@@ -128,12 +136,10 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
       expect(screen.getAllByText(/House Maid/i).length).toBeGreaterThan(0);
       expect(screen.getByText(/6 Years/i)).toBeInTheDocument();
 
-      // Navigate to Step 3 for employer reference check
       const dialog = await screen.findByRole('dialog');
-      const nextBtn1 = within(dialog).getByRole('button', { name: /^Next/i });
-      await user.click(nextBtn1);
-      const nextBtn2 = within(dialog).getByRole('button', { name: /^Next/i });
-      await user.click(nextBtn2);
+      await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+      await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+      expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
 
       const refCard = screen.getByTestId('check-card-REFERENCE');
       expect(within(refCard).getByText('Employer Reference')).toBeInTheDocument();
@@ -166,6 +172,17 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
 
     it('displays 6-Point Compliance Checklist with progress indicator in Step 3', async () => {
       const user = userEvent.setup();
+      const baseDossier = await verificationRepository.getDossierById('W-10482');
+      const docsApprovedDossier = {
+        ...baseDossier!,
+        checks: {
+          ...baseDossier!.checks,
+          IDENTITY: { ...baseDossier!.checks.IDENTITY, status: 'APPROVED' as const },
+          ADDRESS: { ...baseDossier!.checks.ADDRESS, status: 'APPROVED' as const },
+        },
+      };
+      vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(docsApprovedDossier);
+
       renderWithProviders(<VerificationQueuePage />);
 
       const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
@@ -173,15 +190,14 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
 
       expect(await screen.findByText(/Verification Dossier: Sunita Devi/i)).toBeInTheDocument();
 
-      // Navigate to Step 3: KYC Verification
+      // Navigate to Step 2 and Step 3 once docs approved
       const dialog = await screen.findByRole('dialog');
-      const nextBtn1 = within(dialog).getByRole('button', { name: /^Next/i });
-      await user.click(nextBtn1);
-      const nextBtn2 = within(dialog).getByRole('button', { name: /^Next/i });
-      await user.click(nextBtn2);
+      await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+      await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
 
-      expect(await screen.findByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
+      expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
       expect(screen.getByText(/Checks Approved/i)).toBeInTheDocument();
+      expect(screen.getByTestId('check-card-PHONE_OTP')).toBeInTheDocument();
       expect(screen.getByRole('heading', { name: /Identity Proof/i })).toBeInTheDocument();
       expect(screen.getByRole('heading', { name: /Address Proof/i })).toBeInTheDocument();
       expect(screen.getByRole('heading', { name: /Emergency Contact/i })).toBeInTheDocument();
@@ -204,7 +220,7 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
   });
 
   describe('3. Execution of Verification Actions', () => {
-    it('executes check approval and triggers cache invalidation in Step 3', async () => {
+    it('executes check approval in Step 2 Document Viewer and triggers repository contract', async () => {
       const user = userEvent.setup();
       const approveSpy = vi.spyOn(verificationRepository, 'approveCheck');
 
@@ -215,14 +231,15 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
 
       expect(await screen.findByText(/Verification Dossier: Sunita Devi/i)).toBeInTheDocument();
 
-      // Navigate to Step 3: KYC Verification
+      // Navigate to Step 2: Documents Review
       const dialog = await screen.findByRole('dialog');
-      const nextBtn1 = within(dialog).getByRole('button', { name: /^Next/i });
-      await user.click(nextBtn1);
-      const nextBtn2 = within(dialog).getByRole('button', { name: /^Next/i });
-      await user.click(nextBtn2);
+      await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
+      expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
 
-      const approveBtn = (await within(dialog).findAllByRole('button', { name: /Approve Check/i }))[0];
+      const viewBtns = await within(dialog).findAllByRole('button', { name: /View Document/i });
+      await user.click(viewBtns[0]);
+
+      const approveBtn = await screen.findByRole('button', { name: /Approve Check/i });
       await user.click(approveBtn);
 
       const confirmBtn = await screen.findByRole('button', { name: /Confirm Approval/i });

@@ -13,10 +13,15 @@ export const CORE_MANDATORY_CHECK_TYPES: VerificationCheckType[] = [
 const CORE_MANDATORY_SET = new Set<string>(CORE_MANDATORY_CHECK_TYPES);
 
 export function normalizePolicyCheckType(rawType?: string | null): VerificationCheckType {
-  const upper = String(rawType || '').trim().toUpperCase();
-  if (upper === 'PREVIOUS_EMPLOYMENT') return 'REFERENCE';
-  if (upper === 'POLICE_VERIFICATION') return 'POLICE_CLEARANCE';
-  if (upper === 'DRIVING_LICENSE') return 'LICENSE';
+  const upper = String(rawType || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (upper === 'PREVIOUS_EMPLOYMENT' || upper === 'EMPLOYER_REFERENCE') return 'REFERENCE';
+  if (upper === 'POLICE_VERIFICATION' || upper === 'POLICE') return 'POLICE_CLEARANCE';
+  if (upper === 'DRIVING_LICENSE' || upper === 'DRIVER_LICENSE' || upper === 'COMMERCIAL_LICENSE' || upper === 'DRIVING_LICENCE') {
+    return 'LICENSE';
+  }
+  if (upper === 'SKILL' || upper === 'SKILLS' || upper === 'SKILL_CERT' || upper === 'TRAINING_CERTIFICATE') {
+    return 'SKILL_CERTIFICATE';
+  }
   return upper as VerificationCheckType;
 }
 

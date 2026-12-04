@@ -355,10 +355,6 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
     return <NoAccessView moduleName="Worker Verification & Trust Operations" requiredPermission={PERMISSIONS.VERIFICATION_REVIEW} />;
   }
 
-  if (isLoading && !queueData && !searchTerm) {
-    return <LoadingSpinner message="Loading worker verification queue..." />;
-  }
-
   if (isError && !queueData) {
     return (
       <div
@@ -555,135 +551,97 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
           <div
             style={{
               backgroundColor: 'var(--color-surface, #ffffff)',
-              padding: '12px 16px',
+              padding: '10px 12px',
               borderRadius: 'var(--radius-lg, 12px)',
               border: '1px solid var(--color-border, #e2e8f0)',
               boxShadow: 'var(--shadow-sm, 0 1px 2px 0 rgba(0, 0, 0, 0.05))',
               display: 'flex',
-              flexDirection: 'column',
               gap: '10px',
+              alignItems: 'center',
+              flexWrap: 'wrap',
               width: '100%',
             }}
           >
-            <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
-              <SearchInput
-                value={searchTerm}
-                onChange={(val) => setSearchTerm(val)}
-                placeholder="Search by worker name, ID, locality..."
-                ariaLabel="Search verification queue"
-                isLoading={isFetching && debouncedSearchTerm.trim().length > 0}
-                containerStyle={{ flex: '1 1 260px', minWidth: 'min(100%, 220px)' }}
-              />
+            <SearchInput
+              value={searchTerm}
+              onChange={(val) => setSearchTerm(val)}
+              placeholder="Search by worker name, ID, locality..."
+              ariaLabel="Search verification queue"
+              isLoading={isFetching && debouncedSearchTerm.trim().length > 0}
+              containerStyle={{ flex: '1 1 240px', minWidth: 'min(100%, 200px)' }}
+            />
 
-              {/* Category Dropdown */}
-              <CustomSelect
-                value={selectedCategory}
-                onChange={(cat) => {
-                  setSelectedCategory(cat);
-                  setCurrentPage(1);
-                  updateUrlParams({ category: cat, page: 1 });
-                }}
-                options={[
-                  { value: 'ALL', label: 'All Service Categories' },
-                  { value: 'House Maid', label: 'House Maid' },
-                  { value: 'Driver', label: 'Driver' },
-                  { value: 'Cook', label: 'Cook' },
-                  { value: 'Babysitter', label: 'Babysitter' },
-                  { value: 'Elderly Care Helper', label: 'Elderly Care Helper' },
-                  { value: 'Cleaning Helper', label: 'Cleaning Helper' },
-                ]}
-                ariaLabel="Filter by category"
-                minWidth="195px"
-              />
-            </div>
-
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '12px',
-                flexWrap: 'wrap',
-                minHeight: '32px',
+            {/* Status Filter Dropdown (placed right beside the search box) */}
+            <CustomSelect
+              value={
+                selectedStatus === 'SUBMITTED'
+                  ? 'PENDING_REVIEW'
+                  : selectedStatus === 'ACTION_REQUIRED' && effectiveViewMode === 'corrections'
+                    ? 'CORRECTIONS'
+                    : selectedStatus
+              }
+              onChange={(nextStatus) => {
+                setSelectedStatus(nextStatus);
+                setCurrentPage(1);
+                updateUrlParams({ status: nextStatus, page: 1 });
               }}
-            >
-              {/* Status filter buttons */}
-              <div
+              options={[
+                { value: 'ALL', label: 'Verification: All' },
+                { value: 'PENDING_REVIEW', label: 'Verification: Pending' },
+                { value: 'IN_REVIEW', label: 'Verification: In Review' },
+                { value: 'RECHECK_DUE', label: 'Verification: Re-Check Due' },
+                ...(effectiveViewMode === 'corrections'
+                  ? [{ value: 'CORRECTIONS', label: 'Verification: Corrections Required' }]
+                  : []),
+                { value: 'REJECTED', label: 'Verification: Rejected' },
+                { value: 'APPROVED', label: 'Verification: Approved' },
+              ]}
+              ariaLabel="Filter by verification status"
+              data-testid="verification-status-filter"
+              minWidth="195px"
+            />
+
+            {/* Category Dropdown */}
+            <CustomSelect
+              value={selectedCategory}
+              onChange={(cat) => {
+                setSelectedCategory(cat);
+                setCurrentPage(1);
+                updateUrlParams({ category: cat, page: 1 });
+              }}
+              options={[
+                { value: 'ALL', label: 'All Service Categories' },
+                { value: 'House Maid', label: 'House Maid' },
+                { value: 'Driver', label: 'Driver' },
+                { value: 'Cook', label: 'Cook' },
+                { value: 'Babysitter', label: 'Babysitter' },
+                { value: 'Elderly Care Helper', label: 'Elderly Care Helper' },
+                { value: 'Cleaning Helper', label: 'Cleaning Helper' },
+              ]}
+              ariaLabel="Filter by category"
+              minWidth="195px"
+            />
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                data-testid="verification-reset-filters"
+                onClick={handleResetFilters}
                 style={{
-                  display: 'inline-flex',
-                  flexWrap: 'wrap',
+                  padding: '6px 12px',
                   borderRadius: 'var(--radius-md)',
                   border: '1px solid var(--color-border)',
-                  overflow: 'hidden',
+                  backgroundColor: 'var(--color-bg-subtle)',
+                  color: 'var(--color-text-secondary)',
+                  fontSize: 'var(--font-size-xs)',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
                 }}
               >
-                {[
-                  { key: 'ALL', label: 'All' },
-                  { key: 'PENDING_REVIEW', label: 'Pending' },
-                  { key: 'IN_REVIEW', label: 'In Review' },
-                  { key: 'RECHECK_DUE', label: 'Re-Check Due' },
-                  ...(effectiveViewMode === 'corrections'
-                    ? [{ key: 'CORRECTIONS', label: 'Corrections Required' }]
-                    : []),
-                  { key: 'REJECTED', label: 'Rejected' },
-                  { key: 'APPROVED', label: 'Approved' },
-                ].map((st, idx, arr) => (
-                  <button
-                    key={st.key}
-                    onClick={() => {
-                      setSelectedStatus(st.key);
-                      setCurrentPage(1);
-                      updateUrlParams({ status: st.key, page: 1 });
-                    }}
-                    style={{
-                      padding: '6px 12px',
-                      border: 'none',
-                      backgroundColor:
-                        (selectedStatus === st.key ||
-                          (st.key === 'PENDING_REVIEW' && selectedStatus === 'SUBMITTED') ||
-                          (st.key === 'CORRECTIONS' && selectedStatus === 'ACTION_REQUIRED'))
-                          ? 'var(--color-brand-600)'
-                          : 'var(--color-surface)',
-                      color:
-                        (selectedStatus === st.key ||
-                          (st.key === 'PENDING_REVIEW' && selectedStatus === 'SUBMITTED') ||
-                          (st.key === 'CORRECTIONS' && selectedStatus === 'ACTION_REQUIRED'))
-                          ? '#ffffff'
-                          : 'var(--color-text-secondary)',
-                      fontSize: 'var(--font-size-xs)',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      borderRight: idx < arr.length - 1 ? '1px solid var(--color-border)' : 'none',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {st.label}
-                  </button>
-                ))}
-              </div>
-
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  data-testid="verification-reset-filters"
-                  onClick={handleResetFilters}
-                  style={{
-                    padding: '6px 12px',
-                    borderRadius: 'var(--radius-md)',
-                    border: '1px solid var(--color-border)',
-                    backgroundColor: 'var(--color-bg-subtle)',
-                    color: 'var(--color-text-secondary)',
-                    fontSize: 'var(--font-size-xs)',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                    marginLeft: 'auto',
-                  }}
-                >
-                  Reset Filters
-                </button>
-              )}
-            </div>
+                Reset Filters
+              </button>
+            )}
           </div>
 
           {/* Main Verification Queue Directory (Full-Width) */}

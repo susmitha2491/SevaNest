@@ -301,6 +301,12 @@ describe('SevaNest Three-Screen Verification Data Consistency (Dashboard, Verifi
 
     // 6. Mutual exclusivity across the 9 unique queue applications
     expect(qAll.totalCount).toBe(9); // 2 + 2 + 1 + 1 + 1 + 2 = 9
+
+    // 7. Registered Workers matches total count in Application Status Distribution (including w-mee as Not Submitted)
+    const distTotal = (dashboard.statusDistribution || []).reduce((acc, item) => acc + item.count, 0);
+    expect(dashboard.kpis.registeredWorkers).toBe(10);
+    expect(distTotal).toBe(dashboard.kpis.registeredWorkers);
+    expect(dashboard.statusDistribution?.find((d) => d.status === 'UNSUBMITTED')?.count).toBe(1);
   });
 
   it('paginates beyond 100 workers on /admin/workers without missing Pending Verification records', async () => {

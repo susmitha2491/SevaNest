@@ -47,6 +47,7 @@ export const DEMO_ADMIN_ACCOUNTS: Record<
       PERMISSIONS.WORKERS_MANAGE,
       PERMISSIONS.WORKERS_MANAGE_STATUS,
       PERMISSIONS.WORKER_ACTIVATE,
+      PERMISSIONS.WORKER_REJECT,
       'verification.reassign',
       PERMISSIONS.BOOKINGS_VIEW,
       PERMISSIONS.BOOKINGS_MANAGE,
@@ -71,6 +72,7 @@ export const DEMO_ADMIN_ACCOUNTS: Record<
       PERMISSIONS.VERIFICATION_DECIDE,
       PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
       PERMISSIONS.VERIFICATION_SIGNOFF,
+      PERMISSIONS.WORKER_REJECT,
     ],
     aliases: ['verification.executive@sevanest.example.com', 'verification.exec@sevanest.internal'],
     password: 'Verification@2026',
@@ -86,6 +88,7 @@ export const DEMO_ADMIN_ACCOUNTS: Record<
       PERMISSIONS.VERIFICATION_DECIDE,
       PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
       PERMISSIONS.VERIFICATION_SIGNOFF,
+      PERMISSIONS.WORKER_REJECT,
     ],
     aliases: ['verif.exec@sevanest.internal', 'verif@sevanest.internal', 'verification.restricted@sevanest.internal', 'verif.restricted@sevanest.internal'],
     password: 'Verification@2026',
@@ -140,6 +143,7 @@ export function getDefaultPermissionsForRole(role: AdminRole): string[] {
         PERMISSIONS.WORKERS_MANAGE,
         PERMISSIONS.WORKERS_MANAGE_STATUS,
         PERMISSIONS.WORKER_ACTIVATE,
+        PERMISSIONS.WORKER_REJECT,
         'verification.reassign',
         PERMISSIONS.BOOKINGS_VIEW,
         PERMISSIONS.BOOKINGS_MANAGE,
@@ -158,6 +162,7 @@ export function getDefaultPermissionsForRole(role: AdminRole): string[] {
         PERMISSIONS.VERIFICATION_DECIDE,
         PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
         PERMISSIONS.VERIFICATION_SIGNOFF,
+        PERMISSIONS.WORKER_REJECT,
       ];
     case 'VERIFICATION_SUPERVISOR':
       return [
@@ -168,6 +173,7 @@ export function getDefaultPermissionsForRole(role: AdminRole): string[] {
         'verification.reassign',
         PERMISSIONS.VERIFICATION_SIGNOFF,
         PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
+        PERMISSIONS.WORKER_REJECT,
       ];
     case 'SUPPORT_EXECUTIVE':
       return [

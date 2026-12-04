@@ -661,6 +661,17 @@ describe('Worker Verification Queue UX & Actions Suite', () => {
 
     it('12. redesigned dossier displays step-by-step wizard workflow with Application Details, Documents, and KYC Checks', async () => {
       const user = userEvent.setup();
+      // Provide dossier with Step 2 docs approved so Step 3 KYC & Background Verification unlocks
+      const baseDossier = await verificationRepository.getDossierById('W-10482');
+      vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue({
+        ...baseDossier!,
+        checks: {
+          ...baseDossier!.checks,
+          IDENTITY: { ...baseDossier!.checks.IDENTITY, status: 'APPROVED' as const },
+          ADDRESS: { ...baseDossier!.checks.ADDRESS, status: 'APPROVED' as const },
+        },
+      });
+
       renderWithProviders(<VerificationQueuePage />, '/verification');
 
       const rowBtn = await screen.findByRole('button', { name: /Open verification dossier for Sunita Devi/i });
@@ -672,15 +683,14 @@ describe('Worker Verification Queue UX & Actions Suite', () => {
       expect(screen.getByText(/Step 1 — Worker Application Details/i)).toBeInTheDocument();
       expect(screen.getAllByText('W-10482').length).toBeGreaterThan(0);
 
-      // Navigate to Step 2: Documents Review
       const nextBtn1 = within(dialog).getByRole('button', { name: /^Next/i });
       await user.click(nextBtn1);
       expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
 
-      // Navigate to Step 3: KYC Verification
+      // Navigate to Step 3: KYC & Background Verification
       const nextBtn2 = within(dialog).getByRole('button', { name: /^Next/i });
       await user.click(nextBtn2);
-      expect(await screen.findByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
+      expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
 
       // Operational checks rendered in simplified Step 3
       expect(screen.getAllByText('Identity Proof').length).toBeGreaterThan(0);

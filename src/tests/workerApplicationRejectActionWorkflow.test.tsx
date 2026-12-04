@@ -3,7 +3,8 @@ import { render, screen, waitFor, within, cleanup } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { WorkerVerificationReviewModal } from '../features/verification/presentation/WorkerVerificationReviewModal';
-import { verificationRepository } from '../features/verification/data/verificationRepository';
+import { verificationRepository, RealVerificationRepository } from '../features/verification/data/verificationRepository';
+import { httpClient } from '../core/api/httpClient';
 import { useAuthStore } from '../core/auth/authStore';
 import { PERMISSIONS } from '../core/rbac/permissions';
 import { VerificationDossier, VerificationCheck } from '../features/verification/domain/types';
@@ -104,6 +105,7 @@ describe('Worker Application Reject Action Workflow', () => {
           PERMISSIONS.VERIFICATION_SIGNOFF,
           PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
           PERMISSIONS.WORKER_VIEW,
+          PERMISSIONS.WORKER_REJECT,
         ],
       },
       isAuthenticated: true,
@@ -118,7 +120,7 @@ describe('Worker Application Reject Action Workflow', () => {
     cleanup();
   });
 
-  it('renders Reject Application button on Step 5 and enables application-level rejection', async () => {
+  it('renders Reject Application button on Step 4 and enables application-level rejection', async () => {
     const user = userEvent.setup();
     const rejectSpy = vi.spyOn(verificationRepository, 'rejectWorker').mockResolvedValue({
       workerId: 'W-TEST-REJECT-01',
@@ -132,15 +134,14 @@ describe('Worker Application Reject Action Workflow', () => {
 
     const dialog = await screen.findByRole('dialog');
 
-    // Advance to Step 5
+    // Advance to Step 4 (Final Review & Approval)
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-    await user.click(within(dialog).getByRole('button', { name: /Continue to Final Approval/i }));
 
-    expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
 
-    // Reject Application button is present in Step 5 footer
+    // Reject Application button is present in Step 4 footer
     const rejectBtn = screen.getByTestId('reject-application-btn');
     expect(rejectBtn).toBeInTheDocument();
     expect(rejectBtn).toHaveTextContent(/Reject Application/i);
@@ -148,25 +149,32 @@ describe('Worker Application Reject Action Workflow', () => {
     // Click Reject Application
     await user.click(rejectBtn);
 
-    // Confirmation dialog is displayed
+    // Confirmation dialog is displayed with no default category selected
     expect(await screen.findByText(/Reject Application: Ramesh Patel/i)).toBeInTheDocument();
-    expect(screen.getByTestId('reject-app-reason-category-select')).toBeInTheDocument();
+    const categorySelect = screen.getByTestId('reject-app-reason-category-select');
+    expect(categorySelect).toBeInTheDocument();
+    expect(categorySelect).toHaveValue('');
+    expect(screen.getAllByText('Select rejection reason').length).toBeGreaterThanOrEqual(1);
 
-    // Fill remarks (at least 5 characters) and acknowledge destructive checkbox
+    const confirmBtn = screen.getByRole('button', { name: /Confirm Reject Application/i });
+    expect(confirmBtn).toBeDisabled();
+
+    // Select category, fill remarks (at least 5 characters), and acknowledge destructive checkbox
+    await user.selectOptions(categorySelect, 'SUSPECTED_TAMPERING');
     const remarksInput = screen.getByPlaceholderText(/Enter mandatory rejection remarks \/ rationale/i);
     await user.type(remarksInput, 'Document tampered and unverified background check.');
 
     const confirmCheckbox = screen.getByRole('checkbox');
     await user.click(confirmCheckbox);
 
-    const confirmBtn = screen.getByRole('button', { name: /Confirm Reject Application/i });
+    expect(confirmBtn).toBeEnabled();
     await user.click(confirmBtn);
 
     // Assert repository rejectWorker was called with workerId, category, and remarks
     await waitFor(() => {
       expect(rejectSpy).toHaveBeenCalledWith(
         'W-TEST-REJECT-01',
-        expect.any(String),
+        'SUSPECTED_TAMPERING',
         'Document tampered and unverified background check.'
       );
     });
@@ -180,14 +188,16 @@ describe('Worker Application Reject Action Workflow', () => {
 
     const dialog = await screen.findByRole('dialog');
 
-    // Advance to Step 5
+    // Advance to Step 4
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
-    await user.click(within(dialog).getByRole('button', { name: /Continue to Final Approval/i }));
 
     const rejectBtn = screen.getByTestId('reject-application-btn');
     await user.click(rejectBtn);
+
+    // Select a category first so remarks-length guard is exercised
+    await user.selectOptions(screen.getByTestId('reject-app-reason-category-select'), 'OTHER');
 
     // Acknowledge destructive checkbox
     const confirmCheckbox = screen.getByRole('checkbox');
@@ -217,7 +227,7 @@ describe('Worker Application Reject Action Workflow', () => {
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
 
-    expect(await screen.findByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
 
     // Verification progress indicator and check statuses remain visible
     expect(within(dialog).getByText(/Progress:/i)).toBeInTheDocument();
@@ -248,11 +258,11 @@ describe('Worker Application Reject Action Workflow', () => {
     // Header banner shows rejected state
     expect(screen.getByTestId('application-rejected-header-banner')).toBeInTheDocument();
 
-    // Navigate to Step 5
-    const finalStepBubble = screen.getByTestId('step-bubble-5');
+    // Navigate to Step 4
+    const finalStepBubble = screen.getByTestId('step-bubble-4');
     await user.click(finalStepBubble);
 
-    expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
     expect(screen.getByTestId('application-rejected-notice')).toBeInTheDocument();
 
     // Close dossier button for rejected application is present
@@ -293,12 +303,12 @@ describe('Worker Application Reject Action Workflow', () => {
     // Rejection banner is present
     expect(screen.getByTestId('application-rejected-header-banner')).toBeInTheDocument();
 
-    // Navigate to Step 5
-    await user.click(screen.getByTestId('step-bubble-5'));
-    expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+    // Navigate to Step 4
+    await user.click(screen.getByTestId('step-bubble-4'));
+    expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
 
-    // Rejection alert card is present in Step 5
-    expect(screen.getByTestId('application-rejected-step5-card')).toBeInTheDocument();
+    // Rejection alert card is present in Step 4
+    expect(screen.getByTestId('application-rejected-notice')).toBeInTheDocument();
 
     // RBAC signoff permission restriction notice is NOT present because application is rejected
     expect(screen.queryByText(/Permission Restricted: You do not have the required permission/i)).not.toBeInTheDocument();
@@ -344,18 +354,478 @@ describe('Worker Application Reject Action Workflow', () => {
     // Contradictory criteria satisfied banner MUST NOT be present
     expect(screen.queryByText(/Verification Criteria Satisfied/i)).not.toBeInTheDocument();
 
-    // Navigate to Step 5
-    await user.click(screen.getByTestId('step-bubble-5'));
-    expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+    // Step 4 Final Review & Approval stays locked while rejected IDENTITY check requires candidate correction
+    const step4Bubble = screen.getByTestId('step-bubble-4');
+    expect(step4Bubble).toHaveAttribute('aria-disabled', 'true');
+    await user.click(step4Bubble);
+    expect(screen.queryByText(/Step 4 — Final Review & Approval/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Approve Verification Worker/i })).not.toBeInTheDocument();
+  });
 
-    // Action Required alert card is present in Step 5
-    expect(screen.getByTestId('application-action-required-step5-card')).toBeInTheDocument();
+  describe('Worker-Level Application Rejection Without Check-Level Fallback Warnings', () => {
+    it('rejects submitted application with all checks NOT_SUBMITTED without showing check-level warning notice', async () => {
+      const user = userEvent.setup();
+      const postSpy = vi.spyOn(httpClient, 'post').mockResolvedValueOnce({
+        data: {
+          data: {
+            workerId: 'W-NISSY-NOTSUB',
+            status: 'REJECTED',
+            applicationStatus: 'REJECTED',
+            level: 'NOT_STARTED',
+            checks: [],
+          },
+        },
+      } as never);
+      const rejectCheckSpy = vi.spyOn(verificationRepository, 'rejectCheck');
 
-    // Prerequisite item displays Rejected (Candidate Action Required)
-    expect(screen.getByText(/Identity Proof Rejected \(Candidate Action Required\)/i)).toBeInTheDocument();
+      const notSubmittedDossier: VerificationDossier = {
+        ...mockDossierApprovedChecks,
+        id: 'W-NISSY-NOTSUB',
+        workerId: 'W-NISSY-NOTSUB',
+        workerName: 'Nissy',
+        status: 'PENDING_REVIEW',
+        applicationStatus: 'SUBMITTED',
+        level: 'NOT_STARTED',
+        checks: {
+          IDENTITY: {
+            id: 'chk-nissy-id',
+            checkId: 'chk-nissy-id',
+            type: 'IDENTITY',
+            title: 'Identity Proof',
+            status: 'NOT_SUBMITTED',
+            evaluationMethod: 'DOCUMENT_INSPECTION',
+          },
+          ADDRESS: {
+            id: 'chk-nissy-addr',
+            checkId: 'chk-nissy-addr',
+            type: 'ADDRESS',
+            title: 'Address Proof',
+            status: 'NOT_SUBMITTED',
+            evaluationMethod: 'DOCUMENT_INSPECTION',
+          },
+        } as unknown as Record<string, VerificationCheck>,
+      };
 
-    // Approve Verification Worker button is disabled
-    const approveBtn = screen.getByRole('button', { name: /Approve Verification Worker/i });
-    expect(approveBtn).toBeDisabled();
+      const realRepo = new RealVerificationRepository();
+      vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(notSubmittedDossier);
+      vi.spyOn(verificationRepository, 'rejectWorker').mockImplementation((wId, cat, rem) =>
+        realRepo.rejectWorker(wId, cat, rem)
+      );
+
+      renderModal({ dossierId: 'W-NISSY-NOTSUB', initialDossier: notSubmittedDossier });
+      await screen.findByRole('dialog');
+
+      await user.click(screen.getByTestId('footer-reject-application-btn'));
+      expect(await screen.findByText(/Reject Application: Nissy/i)).toBeInTheDocument();
+      expect(screen.queryByTestId('worker-rejection-availability-notice')).not.toBeInTheDocument();
+
+      // Mandatory remarks (< 5 chars) still blocked
+      const remarksInput = screen.getByPlaceholderText(/Enter mandatory rejection remarks \/ rationale/i);
+      await user.type(remarksInput, 'no');
+      await user.click(screen.getByRole('checkbox'));
+      await user.click(screen.getByRole('button', { name: /Confirm Reject Application/i }));
+      expect(postSpy).not.toHaveBeenCalled();
+
+      // Valid submission calls POST /admin/workers/{id}/reject directly
+      await user.clear(remarksInput);
+      await user.type(remarksInput, 'Applicant failed intake eligibility check.');
+      await user.selectOptions(screen.getByTestId('reject-app-reason-category-select'), 'OTHER');
+      await user.click(screen.getByRole('button', { name: /Confirm Reject Application/i }));
+
+      await waitFor(() => {
+        expect(postSpy).toHaveBeenCalledWith(
+          '/admin/workers/W-NISSY-NOTSUB/reject',
+          expect.objectContaining({
+            category: 'OTHER',
+            reasonCode: 'OTHER',
+            reason: 'Applicant failed intake eligibility check.',
+            remarks: 'Applicant failed intake eligibility check.',
+          })
+        );
+      });
+      expect(rejectCheckSpy).not.toHaveBeenCalled();
+    });
+
+    it('rejects submitted application with empty checks list directly without check-level warning', async () => {
+      const user = userEvent.setup();
+      const postSpy = vi.spyOn(httpClient, 'post').mockResolvedValueOnce({
+        data: {
+          data: {
+            workerId: 'W-EMPTY-CHKS',
+            status: 'REJECTED',
+            applicationStatus: 'REJECTED',
+            level: 'NOT_STARTED',
+            checks: [],
+          },
+        },
+      } as never);
+
+      const emptyChecksDossier: VerificationDossier = {
+        ...mockDossierApprovedChecks,
+        id: 'W-EMPTY-CHKS',
+        workerId: 'W-EMPTY-CHKS',
+        workerName: 'Empty Checks Applicant',
+        status: 'PENDING_REVIEW',
+        applicationStatus: 'SUBMITTED',
+        level: 'NOT_STARTED',
+        checks: {} as unknown as Record<string, VerificationCheck>,
+      };
+
+      const realRepo = new RealVerificationRepository();
+      vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(emptyChecksDossier);
+      vi.spyOn(verificationRepository, 'rejectWorker').mockImplementation((wId, cat, rem) =>
+        realRepo.rejectWorker(wId, cat, rem)
+      );
+
+      renderModal({ dossierId: 'W-EMPTY-CHKS', initialDossier: emptyChecksDossier });
+      await screen.findByRole('dialog');
+
+      await user.click(screen.getByTestId('footer-reject-application-btn'));
+      expect(await screen.findByText(/Reject Application: Empty Checks Applicant/i)).toBeInTheDocument();
+      expect(screen.queryByTestId('worker-rejection-availability-notice')).not.toBeInTheDocument();
+
+      await user.selectOptions(screen.getByTestId('reject-app-reason-category-select'), 'INCOMPLETE_DOCUMENT');
+      await user.type(
+        screen.getByPlaceholderText(/Enter mandatory rejection remarks \/ rationale/i),
+        'Missing mandatory application onboarding details.'
+      );
+      await user.click(screen.getByRole('checkbox'));
+      await user.click(screen.getByRole('button', { name: /Confirm Reject Application/i }));
+
+      await waitFor(() => {
+        expect(postSpy).toHaveBeenCalledWith(
+          '/admin/workers/W-EMPTY-CHKS/reject',
+          expect.objectContaining({
+            category: 'INCOMPLETE_DOCUMENT',
+            remarks: 'Missing mandatory application onboarding details.',
+          })
+        );
+      });
+    });
+
+    it('rejects submitted application with missing check IDs without requiring individual check IDs', async () => {
+      const user = userEvent.setup();
+      const postSpy = vi.spyOn(httpClient, 'post').mockResolvedValueOnce({
+        data: {
+          data: {
+            workerId: 'W-MISSING-IDS',
+            status: 'REJECTED',
+            applicationStatus: 'REJECTED',
+            level: 'NOT_STARTED',
+            checks: [],
+          },
+        },
+      } as never);
+
+      const missingIdsDossier: VerificationDossier = {
+        ...mockDossierApprovedChecks,
+        id: 'W-MISSING-IDS',
+        workerId: 'W-MISSING-IDS',
+        workerName: 'Missing Check IDs Worker',
+        status: 'PENDING_REVIEW',
+        applicationStatus: 'SUBMITTED',
+        level: 'NOT_STARTED',
+        checks: {
+          IDENTITY: {
+            id: '',
+            checkId: '',
+            type: 'IDENTITY',
+            title: 'Identity Proof',
+            status: 'NOT_SUBMITTED',
+            evaluationMethod: 'DOCUMENT_INSPECTION',
+          },
+        } as unknown as Record<string, VerificationCheck>,
+      };
+
+      const realRepo = new RealVerificationRepository();
+      vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(missingIdsDossier);
+      vi.spyOn(verificationRepository, 'rejectWorker').mockImplementation((wId, cat, rem) =>
+        realRepo.rejectWorker(wId, cat, rem)
+      );
+
+      renderModal({ dossierId: 'W-MISSING-IDS', initialDossier: missingIdsDossier });
+      await screen.findByRole('dialog');
+
+      await user.click(screen.getByTestId('footer-reject-application-btn'));
+      expect(await screen.findByText(/Reject Application: Missing Check IDs Worker/i)).toBeInTheDocument();
+      expect(screen.queryByTestId('worker-rejection-availability-notice')).not.toBeInTheDocument();
+
+      await user.selectOptions(screen.getByTestId('reject-app-reason-category-select'), 'OTHER');
+      await user.type(
+        screen.getByPlaceholderText(/Enter mandatory rejection remarks \/ rationale/i),
+        'Application does not meet regional service criteria.'
+      );
+      await user.click(screen.getByRole('checkbox'));
+      await user.click(screen.getByRole('button', { name: /Confirm Reject Application/i }));
+
+      await waitFor(() => {
+        expect(postSpy).toHaveBeenCalledWith(
+          '/admin/workers/W-MISSING-IDS/reject',
+          expect.objectContaining({
+            category: 'OTHER',
+            remarks: 'Application does not meet regional service criteria.',
+          })
+        );
+      });
+    });
+
+    it('surfaces backend rejection failure (e.g. 403 Forbidden) without faking rejected status', async () => {
+      const user = userEvent.setup();
+      const forbiddenErr = Object.assign(new Error('You do not have permission to perform this action'), {
+        response: {
+          status: 403,
+          data: { code: 'FORBIDDEN', message: 'You do not have permission to perform this action' },
+        },
+      });
+      vi.spyOn(httpClient, 'post').mockRejectedValueOnce(forbiddenErr);
+      const realRepo = new RealVerificationRepository();
+      vi.spyOn(verificationRepository, 'rejectWorker').mockImplementation((wId, cat, rem) =>
+        realRepo.rejectWorker(wId, cat, rem)
+      );
+
+      const pendingDossier: VerificationDossier = {
+        ...mockDossierApprovedChecks,
+        id: 'W-FORBIDDEN-01',
+        workerId: 'W-FORBIDDEN-01',
+        workerName: 'Nissy',
+        status: 'PENDING_REVIEW',
+        applicationStatus: 'SUBMITTED',
+        level: 'NOT_STARTED',
+        checks: {} as unknown as Record<string, VerificationCheck>,
+      };
+      vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(pendingDossier);
+
+      renderModal({ dossierId: 'W-FORBIDDEN-01', initialDossier: pendingDossier });
+      await screen.findByRole('dialog');
+
+      await user.click(screen.getByTestId('footer-reject-application-btn'));
+      await user.selectOptions(screen.getByTestId('reject-app-reason-category-select'), 'OTHER');
+      await user.type(
+        screen.getByPlaceholderText(/Enter mandatory rejection remarks \/ rationale/i),
+        'Rejecting unverified intake submission.'
+      );
+      await user.click(screen.getByRole('checkbox'));
+      await user.click(screen.getByRole('button', { name: /Confirm Reject Application/i }));
+
+      expect(
+        await screen.findByText(/You do not have permission to perform this action/i)
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId('application-rejected-header-banner')).not.toBeInTheDocument();
+    });
+
+    it('blocks unauthorized users and ineligible (DRAFT, already rejected, terminal, approved, activated) applications', async () => {
+      // 1. Unauthorized role
+      useAuthStore.setState({
+        user: {
+          id: 'ops-no-verif',
+          email: 'ops@sevanest.local',
+          name: 'Ops Only',
+          role: 'OPERATIONS_ADMIN',
+          permissions: [PERMISSIONS.VERIFICATION_REVIEW],
+        },
+        isAuthenticated: true,
+      });
+      const pending: VerificationDossier = {
+        ...mockDossierApprovedChecks,
+        status: 'PENDING_REVIEW',
+        applicationStatus: 'SUBMITTED',
+      };
+      vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(pending);
+      const r1 = renderModal({ dossierId: 'W-TEST-REJECT-01', initialDossier: pending });
+      await screen.findByRole('dialog');
+      expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
+      r1.unmount();
+
+      // Restore VE permissions
+      useAuthStore.setState({
+        user: {
+          id: 'verif-exec-01',
+          email: 've@sevanest.local',
+          name: 'Pooja Nair',
+          role: 'VERIFICATION_EXECUTIVE',
+          permissions: [
+            PERMISSIONS.VERIFICATION_REVIEW,
+            PERMISSIONS.VERIFICATION_DECIDE,
+            PERMISSIONS.VERIFICATION_SIGNOFF,
+            PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
+            PERMISSIONS.WORKER_VIEW,
+            PERMISSIONS.WORKER_REJECT,
+          ],
+        },
+        isAuthenticated: true,
+      });
+
+      const ineligibleCases: VerificationDossier[] = [
+        { ...pending, id: 'W-DRAFT', workerId: 'W-DRAFT', applicationStatus: 'DRAFT' },
+        { ...pending, id: 'W-REJ', workerId: 'W-REJ', status: 'REJECTED', applicationStatus: 'REJECTED' },
+        {
+          ...pending,
+          id: 'W-TERM',
+          workerId: 'W-TERM',
+          checks: {
+            IDENTITY: {
+              ...mockDossierApprovedChecks.checks.IDENTITY,
+              status: 'REJECTED',
+              terminal: true,
+              rejectionCode: 'CRIMINAL_RECORD_DISQUALIFIED',
+            },
+          } as unknown as Record<string, VerificationCheck>,
+        },
+        { ...pending, id: 'W-APP', workerId: 'W-APP', status: 'APPROVED', applicationStatus: 'VERIFIED' },
+        {
+          ...pending,
+          id: 'W-ACT',
+          workerId: 'W-ACT',
+          applicationStatus: 'ACTIVE',
+          activatedAt: '2026-12-01T10:00:00Z',
+        },
+      ];
+
+      for (const ineligible of ineligibleCases) {
+        vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(ineligible);
+        const view = renderModal({ dossierId: ineligible.workerId, initialDossier: ineligible });
+        await screen.findByRole('dialog');
+        expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
+        view.unmount();
+      }
+    });
+
+    it('strictly gates application rejection on worker.reject rather than verification.decide/verification.signoff', async () => {
+      const pending: VerificationDossier = {
+        ...mockDossierApprovedChecks,
+        status: 'PENDING_REVIEW',
+        applicationStatus: 'SUBMITTED',
+      };
+      vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(pending);
+
+      // 1. User holding verification.decide + verification.signoff WITHOUT worker.reject must NOT see Reject
+      useAuthStore.setState({
+        user: {
+          id: 've-no-worker-reject',
+          email: 've.stale@sevanest.local',
+          name: 'VE Without Worker Reject',
+          role: 'VERIFICATION_EXECUTIVE',
+          permissions: [
+            PERMISSIONS.VERIFICATION_REVIEW,
+            PERMISSIONS.VERIFICATION_DECIDE,
+            PERMISSIONS.VERIFICATION_SIGNOFF,
+            PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
+            PERMISSIONS.WORKER_VIEW,
+          ],
+        },
+        isAuthenticated: true,
+      });
+      const r1 = renderModal({ dossierId: 'W-TEST-REJECT-01', initialDossier: pending });
+      await screen.findByRole('dialog');
+      expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
+      r1.unmount();
+
+      // 2. Role holding worker.reject (e.g. OPERATIONS_ADMIN without verification.decide/signoff) CAN reject
+      useAuthStore.setState({
+        user: {
+          id: 'ops-with-worker-reject',
+          email: 'ops.reject@sevanest.local',
+          name: 'Ops Reject Allowed',
+          role: 'OPERATIONS_ADMIN',
+          permissions: [PERMISSIONS.WORKER_VIEW, PERMISSIONS.WORKER_REJECT],
+        },
+        isAuthenticated: true,
+      });
+      const r2 = renderModal({ dossierId: 'W-TEST-REJECT-01', initialDossier: pending });
+      await screen.findByRole('dialog');
+      expect(screen.getByTestId('footer-reject-application-btn')).toBeInTheDocument();
+      r2.unmount();
+
+      // 3. SUPER_ADMIN wildcard (*) retains access
+      useAuthStore.setState({
+        user: {
+          id: 'sa-wildcard',
+          email: 'sa@sevanest.local',
+          name: 'Super Admin',
+          role: 'SUPER_ADMIN',
+          permissions: ['*'],
+        },
+        isAuthenticated: true,
+      });
+      const r3 = renderModal({ dossierId: 'W-TEST-REJECT-01', initialDossier: pending });
+      await screen.findByRole('dialog');
+      expect(screen.getByTestId('footer-reject-application-btn')).toBeInTheDocument();
+      r3.unmount();
+    });
+
+    it('requires explicit rejection category selection with placeholder "Select rejection reason", blocks submit until valid, enforces OTHER remarks, and resets on reopen', async () => {
+      const user = userEvent.setup();
+      const rejectSpy = vi.spyOn(verificationRepository, 'rejectWorker').mockResolvedValue({
+        workerId: 'W-TEST-REJECT-01',
+        applicationStatus: 'REJECTED',
+        level: 'REJECTED',
+        requiredChecks: [],
+        checks: [],
+      });
+
+      const pending: VerificationDossier = {
+        ...mockDossierApprovedChecks,
+        status: 'PENDING_REVIEW',
+        applicationStatus: 'SUBMITTED',
+      };
+      vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(pending);
+
+      renderModal({ dossierId: 'W-TEST-REJECT-01', initialDossier: pending });
+      await screen.findByRole('dialog');
+
+      // 1. Open dialog: no category selected by default, placeholder shown, Confirm disabled
+      await user.click(screen.getByTestId('footer-reject-application-btn'));
+      const categorySelect = await screen.findByTestId('reject-app-reason-category-select');
+      expect(categorySelect).toHaveValue('');
+      expect(screen.getAllByText('Select rejection reason').length).toBeGreaterThanOrEqual(1);
+
+      const confirmBtn = screen.getByRole('button', { name: /Confirm Reject Application/i });
+      expect(confirmBtn).toBeDisabled();
+
+      // 2. Fill remarks & check confirmation box without selecting category -> Confirm stays disabled & validation message shows
+      const remarksInput = screen.getByPlaceholderText(/Enter mandatory rejection remarks \/ rationale/i);
+      await user.type(remarksInput, 'Valid operational explanation for rejection.');
+      await user.click(screen.getByRole('checkbox'));
+
+      expect(confirmBtn).toBeDisabled();
+      expect(await screen.findByTestId('reject-app-category-error')).toHaveTextContent(
+        /Please select a rejection reason category/i
+      );
+      expect(rejectSpy).not.toHaveBeenCalled();
+
+      // 3. Select OTHER -> category validation clears; clearing remarks disables Confirm again
+      await user.selectOptions(categorySelect, 'OTHER');
+      expect(screen.queryByTestId('reject-app-category-error')).not.toBeInTheDocument();
+      expect(confirmBtn).toBeEnabled();
+
+      await user.clear(remarksInput);
+      expect(confirmBtn).toBeDisabled();
+
+      // Re-open after cancel -> category must reset back to unselected ('')
+      await user.click(screen.getByRole('button', { name: /^Cancel$/i }));
+      await user.click(screen.getByTestId('footer-reject-application-btn'));
+      const reopenedSelect = await screen.findByTestId('reject-app-reason-category-select');
+      expect(reopenedSelect).toHaveValue('');
+      expect(screen.getAllByText('Select rejection reason').length).toBeGreaterThanOrEqual(1);
+
+      // 4. Select OTHER with valid descriptive remarks + checkbox -> submits cleanly
+      await user.selectOptions(reopenedSelect, 'OTHER');
+      await user.type(
+        screen.getByPlaceholderText(/Enter mandatory rejection remarks \/ rationale/i),
+        'Applicant declined background verification consent.'
+      );
+      await user.click(screen.getByRole('checkbox'));
+      const activeConfirmBtn = screen.getByRole('button', { name: /Confirm Reject Application/i });
+      expect(activeConfirmBtn).toBeEnabled();
+      await user.click(activeConfirmBtn);
+
+      await waitFor(() => {
+        expect(rejectSpy).toHaveBeenCalledWith(
+          'W-TEST-REJECT-01',
+          'OTHER',
+          'Applicant declined background verification consent.'
+        );
+      });
+    });
   });
 });

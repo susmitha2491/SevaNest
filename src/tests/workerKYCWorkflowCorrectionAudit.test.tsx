@@ -343,11 +343,11 @@ describe('Critical KYC Workflow Correction Audit', () => {
       expect(workflow.steps.find((s) => s.type === 'IDENTITY')?.prerequisiteBlockers).toEqual([]);
     });
 
-    it('renders all 5 checks in Step 3 without locked badges or locked notices', async () => {
+    it('renders all checks in Step 3 without locked badges when Step 2 docs are approved', async () => {
       const contradictoryDossier = createBharathiGundlaContradictoryDossier();
-      contradictoryDossier.checks.IDENTITY.status = 'SUBMITTED';
-      contradictoryDossier.checks.ADDRESS.status = 'SUBMITTED';
-      contradictoryDossier.checks.EMERGENCY_CONTACT.status = 'SUBMITTED';
+      contradictoryDossier.checks.IDENTITY.status = 'APPROVED';
+      contradictoryDossier.checks.ADDRESS.status = 'APPROVED';
+      contradictoryDossier.checks.EMERGENCY_CONTACT.status = 'APPROVED';
       contradictoryDossier.checks.REFERENCE.status = 'SUBMITTED';
       contradictoryDossier.checks.POLICE_CLEARANCE.status = 'SUBMITTED';
 
@@ -364,22 +364,24 @@ describe('Critical KYC Workflow Correction Audit', () => {
       await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
       await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
 
-      expect(await screen.findByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
+      expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
 
-      // None of the checks should have a locked badge or locked notice
+      // None of the checks should have legacy locked-badge / locked-notice testids
       ['IDENTITY', 'ADDRESS', 'EMERGENCY_CONTACT', 'REFERENCE', 'POLICE_CLEARANCE'].forEach((type) => {
         expect(screen.queryByTestId(`badge-locked-${type}`)).not.toBeInTheDocument();
         expect(screen.queryByTestId(`locked-notice-${type}`)).not.toBeInTheDocument();
       });
 
-      // All cards have Approve and Reject buttons directly available without Start Review clutter
+      // Actionable cards expose Approve button cleanly without Start Review or Step 3 Reject buttons
       const polCard = screen.getByTestId('check-card-POLICE_CLEARANCE');
       expect(within(polCard).getByRole('button', { name: /Approve Check/i })).toBeInTheDocument();
-      expect(within(polCard).getByRole('button', { name: /Reject Check/i })).toBeInTheDocument();
+      expect(within(polCard).queryByRole('button', { name: /Reject Check/i })).not.toBeInTheDocument();
     });
 
-    it('allows free navigation between Step 1, Step 2, and Step 3', async () => {
+    it('allows free navigation between Step 1, Step 2, and Step 3 once Step 2 docs are approved', async () => {
       const dossier = createBharathiGundlaContradictoryDossier();
+      dossier.checks.IDENTITY.status = 'APPROVED';
+      dossier.checks.ADDRESS.status = 'APPROVED';
       vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(dossier);
 
       const user = userEvent.setup();
@@ -391,7 +393,7 @@ describe('Critical KYC Workflow Correction Audit', () => {
       const step3Bubble = screen.getByTestId('step-bubble-3');
       await user.click(step3Bubble);
 
-      expect(await screen.findByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
+      expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
 
       // Click directly back to Step 2
       const step2Bubble = screen.getByTestId('step-bubble-2');
@@ -538,7 +540,7 @@ describe('Critical KYC Workflow Correction Audit', () => {
       });
     });
 
-    it('claims check before rejecting check in SUBMITTED status with required remarks and category', async () => {
+    it('claims check before rejecting check in SUBMITTED status via document preview with required remarks and category', async () => {
       const dossier = createFullyApprovedDossier();
       dossier.checks.IDENTITY.status = 'SUBMITTED';
       vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(dossier);
@@ -548,11 +550,12 @@ describe('Critical KYC Workflow Correction Audit', () => {
       const user = userEvent.setup();
       renderModal({ dossierId: dossier.workerId, initialDossier: dossier });
 
-      const step3Bubble = screen.getByTestId('step-bubble-3');
-      await user.click(step3Bubble);
-
-      const idCard = screen.getByTestId('check-card-IDENTITY');
-      const rejectBtn = within(idCard).getByRole('button', { name: /Reject Check/i });
+      // Open Step 2 Document Preview directly to verify check-level rejection claim sequence
+      await user.click(screen.getByTestId('step-bubble-2'));
+      expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Reject Check/i })).not.toBeInTheDocument();
+      await user.click(await screen.findByTestId('view-document-btn-doc-identity-uuid'));
+      const rejectBtn = await screen.findByRole('button', { name: /^Reject$/i });
       await user.click(rejectBtn);
 
       // Rejection dialog requires category & remarks
@@ -589,11 +592,11 @@ describe('Critical KYC Workflow Correction Audit', () => {
       // In Step 1, all criteria satisfied banner appears
       expect(await screen.findByText(/All 6 Mandatory KYC Verification Criteria Satisfied/i)).toBeInTheDocument();
 
-      // Advance through Step 2, 3, 4 to Step 5
-      const step5Bubble = screen.getByTestId('step-bubble-5');
-      await user.click(step5Bubble);
+      // Advance to Step 4 Final Review & Approval
+      const step4Bubble = screen.getByTestId('step-bubble-4');
+      await user.click(step4Bubble);
 
-      expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+      expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
       const finalApproveBtn = screen.getByRole('button', { name: /Approve Verification Worker/i });
       expect(finalApproveBtn).toBeEnabled();
     });
@@ -617,10 +620,10 @@ describe('Critical KYC Workflow Correction Audit', () => {
       const user = userEvent.setup();
       renderModal({ dossierId: fullDossier.workerId, initialDossier: fullDossier });
 
-      const step5Bubble = screen.getByTestId('step-bubble-5');
-      await user.click(step5Bubble);
+      const step4Bubble = screen.getByTestId('step-bubble-4');
+      await user.click(step4Bubble);
 
-      expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+      expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
       expect(await screen.findByText(/Permission Restricted: You do not have the required permission/i)).toBeInTheDocument();
       const finalApproveBtn = screen.getByRole('button', { name: /Approve Verification Worker/i });
       expect(finalApproveBtn).toBeDisabled();

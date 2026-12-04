@@ -116,11 +116,11 @@ describe('Worker Verification, Final Approval & Workers Directory Lifecycle', ()
         />
       );
 
-      // Advance directly to Step 5 (Final Approval)
-      const step5Bubble = await screen.findByTestId('step-bubble-5');
-      await user.click(step5Bubble);
+      // Advance directly to Step 4 (Final Review & Approval)
+      const step4Bubble = await screen.findByTestId('step-bubble-4');
+      await user.click(step4Bubble);
 
-      expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+      expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
 
       // Approve Verification Worker button must be enabled for Super Admin
       const approveBtn = screen.getByRole('button', { name: /Approve Verification Worker/i });
@@ -191,10 +191,10 @@ describe('Worker Verification, Final Approval & Workers Directory Lifecycle', ()
         />
       );
 
-      const step5Bubble = await screen.findByTestId('step-bubble-5');
-      await user.click(step5Bubble);
+      const step4Bubble = await screen.findByTestId('step-bubble-4');
+      await user.click(step4Bubble);
 
-      expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+      expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
 
       const approveBtn = await screen.findByRole('button', { name: /Approve Verification Worker/i });
       await user.click(approveBtn);
@@ -263,10 +263,10 @@ describe('Worker Verification, Final Approval & Workers Directory Lifecycle', ()
         />
       );
 
-      const step5Bubble = await screen.findByTestId('step-bubble-5');
-      await user.click(step5Bubble);
+      const step4Bubble = await screen.findByTestId('step-bubble-4');
+      await user.click(step4Bubble);
 
-      expect(await screen.findByText(/Step 5 — Final Approval/i)).toBeInTheDocument();
+      expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
 
       // No permission restriction banner shown
       expect(screen.queryByText(/Permission Restricted: You do not have the required permission/i)).not.toBeInTheDocument();
@@ -339,8 +339,8 @@ describe('Worker Verification, Final Approval & Workers Directory Lifecycle', ()
         />
       );
 
-      const step5Bubble = await screen.findByTestId('step-bubble-5');
-      await user.click(step5Bubble);
+      const step4Bubble = await screen.findByTestId('step-bubble-4');
+      await user.click(step4Bubble);
 
       const approveBtn = await screen.findByRole('button', { name: /Approve Verification Worker/i });
       await user.click(approveBtn);
@@ -391,7 +391,7 @@ describe('Worker Verification, Final Approval & Workers Directory Lifecycle', ()
             type: 'POLICE_CLEARANCE',
             title: 'Police Clearance',
             status: 'PENDING',
-            evaluationMethod: 'DOCUMENT_INSPECTION',
+            evaluationMethod: 'CERTIFICATE_TRACKING',
           } as VerificationCheck,
         },
       };
@@ -406,15 +406,15 @@ describe('Worker Verification, Final Approval & Workers Directory Lifecycle', ()
         />
       );
 
-      // On Step 3, advancing to Step 4/5 is disabled because mandatory checks are incomplete
+      // On Step 3, advancing to Step 4 is disabled because mandatory checks are incomplete
       const step3Bubble = await screen.findByTestId('step-bubble-3');
       await user.click(step3Bubble);
 
-      expect(await screen.findByText(/Step 3 — KYC Verification/i)).toBeInTheDocument();
+      expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
 
       const nextBtn = screen.getByRole('button', { name: /^Next$/i });
       expect(nextBtn).toBeDisabled();
-      expect(nextBtn).toHaveAttribute('title', expect.stringMatching(/All 5 KYC checks and mobile OTP must be approved/i));
+      expect(nextBtn).toHaveAttribute('title', expect.stringMatching(/All mandatory KYC checks and mobile OTP must be approved/i));
     });
 
     it('prevents duplicate submissions while final approval is in flight', async () => {
@@ -452,8 +452,8 @@ describe('Worker Verification, Final Approval & Workers Directory Lifecycle', ()
         />
       );
 
-      const step5Bubble = await screen.findByTestId('step-bubble-5');
-      await user.click(step5Bubble);
+      const step4Bubble = await screen.findByTestId('step-bubble-4');
+      await user.click(step4Bubble);
 
       const approveBtn = await screen.findByRole('button', { name: /Approve Verification Worker/i });
       await user.click(approveBtn);
