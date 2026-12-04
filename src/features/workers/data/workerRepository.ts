@@ -1540,15 +1540,16 @@ export function isPotentialMobileNumber(term: string): boolean {
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isWorkerIdFormat(term: string): boolean {
-  const trimmed = term.trim();
+  const trimmed = term.trim().replace(/^#/, '');
   return /^(W-\d+|APP-\d+)$/i.test(trimmed) || UUID_REGEX.test(trimmed);
 }
 
-/** Identifies partial worker IDs or UUID fragments (min 4 chars with hex letters or ID prefixes) while preserving name/mobile searches. */
+/** Identifies partial worker IDs, application refs (SEVA...), or UUID fragments while preserving name/mobile searches. */
 export function isPartialWorkerIdSearch(term: string): boolean {
-  const trimmed = term.trim();
+  const trimmed = term.trim().replace(/^#/, '');
   if (!trimmed || trimmed.includes(' ') || isWorkerIdFormat(trimmed)) return false;
   if (/^(W-|APP-)[0-9a-z-]*$/i.test(trimmed)) return trimmed.length >= 2;
+  if (/^SEVA[0-9a-z-]*$/i.test(trimmed)) return trimmed.length >= 4;
   if (isPotentialMobileNumber(trimmed)) return false;
   return /^[0-9a-f-]+$/i.test(trimmed) && /[a-f]/i.test(trimmed) && /[0-9]/.test(trimmed) && trimmed.length >= 4;
 }
@@ -1836,12 +1837,13 @@ export class RealWorkerRepository implements IWorkerRepository {
   ): Promise<Worker[]> {
     const { params } = this.buildBaseListParams(filter, verifiedParam);
     const list = await this.fetchAllFilteredRawWorkers(params);
-    const q = fragment.trim().toLowerCase();
+    const q = fragment.trim().replace(/^#/, '').toLowerCase();
     const matched = list.filter((item) => {
       const id = String(item.id || item.workerId || '').toLowerCase();
+      const appId = String(item.applicationId || '').toLowerCase();
       const appRef = String(item.applicationReference || '').toLowerCase();
       const userId = String(item.userId || '').toLowerCase();
-      return id.includes(q) || appRef.includes(q) || userId.includes(q);
+      return id.includes(q) || appId.includes(q) || appRef.includes(q) || userId.includes(q);
     });
 
     let result = matched
@@ -1946,15 +1948,9 @@ export class RealWorkerRepository implements IWorkerRepository {
 
             return matchesCategory && matchesStatus && matchesVerified ? [single] : [];
           }
-          if (/^(W-|APP-)/i.test(trimmedSearch)) {
-            return this.searchWorkersByPartialId(trimmedSearch, filter, verifiedParam);
-          }
-          return [];
+          return this.searchWorkersByPartialId(trimmedSearch, filter, verifiedParam);
         } catch {
-          if (/^(W-|APP-)/i.test(trimmedSearch)) {
-            return this.searchWorkersByPartialId(trimmedSearch, filter, verifiedParam);
-          }
-          return [];
+          return this.searchWorkersByPartialId(trimmedSearch, filter, verifiedParam);
         }
       }
 
@@ -2184,7 +2180,7 @@ export class RealWorkerRepository implements IWorkerRepository {
               };
             }
           }
-          if (/^(W-|APP-)/i.test(trimmedSearch)) {
+          if (/^(W-|APP-|SEVA)/i.test(trimmedSearch) || UUID_REGEX.test(trimmedSearch)) {
             const allMatched = await this.searchWorkersByPartialId(trimmedSearch, filter, verifiedParam);
             const total = allMatched.length;
             const startIndex = (page - 1) * limit;
@@ -2204,8 +2200,12 @@ export class RealWorkerRepository implements IWorkerRepository {
             hasMore: false,
           };
         } catch (err) {
-          if (err instanceof NotFoundError) {
-            if (/^(W-|APP-)/i.test(trimmedSearch)) {
+          const errStatus =
+            (err as { response?: { status?: number } })?.response?.status ||
+            (err as { statusCode?: number; status?: number })?.statusCode ||
+            (err as { status?: number })?.status;
+          if (err instanceof NotFoundError || errStatus === 404) {
+            if (/^(W-|APP-|SEVA)/i.test(trimmedSearch) || UUID_REGEX.test(trimmedSearch)) {
               const allMatched = await this.searchWorkersByPartialId(trimmedSearch, filter, verifiedParam);
               const total = allMatched.length;
               const startIndex = (page - 1) * limit;
@@ -2674,15 +2674,21 @@ export class RealWorkerRepository implements IWorkerRepository {
     }
   }
 
-  async revealEmergencyContact(workerId: string, reason: string): Promise<{ name: string; mobile: string }> {
+  async revealEmergencyContact(
+    workerId: string,
+    reason: string
+  ): Promise<{ name: string; mobile: string; relationship?: string | null }> {
     try {
-      const response = await httpClient.post<{ name: string; mobile: string } | { data?: { name: string; mobile: string } }>(
+      const response = await httpClient.post<
+        | { name: string; mobile: string; relationship?: string | null }
+        | { data?: { name: string; mobile: string; relationship?: string | null } }
+      >(
         `/admin/workers/${encodeURIComponent(workerId)}/emergency-contact/reveal`,
-        { reason: reason || 'Operational verification review' }
+        { reason: reason || 'Worker profile emergency contact inspection' }
       );
-      const resData = (response.data && typeof response.data === 'object' && 'data' in response.data && (response.data as { data: { name: string; mobile: string } }).data
-        ? (response.data as { data: { name: string; mobile: string } }).data
-        : response.data) as { name: string; mobile: string };
+      const resData = (response.data && typeof response.data === 'object' && 'data' in response.data && (response.data as { data: { name: string; mobile: string; relationship?: string | null } }).data
+        ? (response.data as { data: { name: string; mobile: string; relationship?: string | null } }).data
+        : response.data) as { name: string; mobile: string; relationship?: string | null };
       return resData;
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
@@ -3209,12 +3215,19 @@ export class MockWorkerRepository implements IWorkerRepository {
     return { ...worker };
   }
 
-  async revealEmergencyContact(workerId: string, _reason: string): Promise<{ name: string; mobile: string }> {
+  async revealEmergencyContact(
+    workerId: string,
+    _reason: string
+  ): Promise<{ name: string; mobile: string; relationship?: string | null }> {
     const worker = MOCK_WORKERS.find((w) => w.id === workerId);
     if (worker?.emergencyContact) {
-      return { name: worker.emergencyContact.name, mobile: worker.emergencyContact.mobile };
+      return {
+        name: worker.emergencyContact.name,
+        mobile: worker.emergencyContact.mobile,
+        relationship: worker.emergencyContact.relationship ?? null,
+      };
     }
-    return { name: 'Emergency Contact Person', mobile: '+91 98765 43211' };
+    throw new NotFoundError('This worker has no emergency contact on file');
   }
 
   async updateWorkerAvailability(

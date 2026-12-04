@@ -38,7 +38,12 @@ import {
   AdminCheckView,
   isTerminalRejectionCode,
 } from '../../verification/domain/types';
-import { ValidationError, ConcurrencyConflictError } from '../../../core/errors/DomainError';
+import {
+  ValidationError,
+  ConcurrencyConflictError,
+  ForbiddenError,
+  NotFoundError,
+} from '../../../core/errors/DomainError';
 import {
   evaluateVerificationWorkflow,
   evaluateWorkerRejectionAvailability,
@@ -150,6 +155,10 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
     hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_DOCUMENT_VIEW) ||
     hasPermission(user?.permissions, PERMISSIONS.DOCUMENTS_VIEW_RESTRICTED);
   const canRevealPii = canReview || canViewWorker;
+  const canRevealEmergencyContact = hasPermission(
+    user?.permissions,
+    PERMISSIONS.WORKER_REVEAL_EMERGENCY_CONTACT
+  );
 
   // 3-Stage Workflow State: worker-info -> digital-docs -> final-approval
   // Map legacy 'kyc-verification' to 'digital-docs', and 'manual-docs' to 'final-approval' for backward compatibility
@@ -160,11 +169,6 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       ? 'final-approval'
       : initialStep;
   const [activeStep, setActiveStep] = useState<WorkerModalWorkflowStep>(normalizedInitialStep);
-
-  // Sensitive PII reveal
-  const [revealedEmergencyContact, setRevealedEmergencyContact] = useState<{ name: string; mobile: string } | null>(null);
-  const [isRevealingEmergency, setIsRevealingEmergency] = useState(false);
-  const [emergencyRevealError, setEmergencyRevealError] = useState<string | null>(null);
 
   // Document Inspection State
   const [inspectingDoc, setInspectingDoc] = useState<{
@@ -390,6 +394,33 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
   } = useQuery({
     queryKey: ['workers', 'detail', workerId],
     queryFn: () => workerRepository.getWorkerById(workerId),
+  });
+
+  // Automatically retrieve emergency contact details through the audited reveal API for authorized roles
+  const {
+    data: revealedEmergencyContact,
+    isLoading: isEmergencyContactLoading,
+    error: emergencyContactError,
+  } = useQuery({
+    queryKey: ['workers', 'emergency-contact', workerId, user?.id],
+    queryFn: async () => {
+      if (typeof workerRepository.revealEmergencyContact !== 'function') {
+        return null;
+      }
+      return await workerRepository.revealEmergencyContact(
+        workerId,
+        'Worker profile emergency contact inspection'
+      );
+    },
+    enabled: Boolean(
+      workerId &&
+      worker &&
+      canRevealEmergencyContact &&
+      worker.hasEmergencyContact &&
+      !worker.emergencyContact
+    ),
+    staleTime: 30 * 1000,
+    retry: false,
   });
 
 
@@ -2441,8 +2472,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Emergency Contact (DEC-09 Audited Reveal) */}
+                  {/* Emergency Contact */}
                   <div
+                    data-testid="emergency-contact-section"
                     style={{
                       padding: 'var(--space-4)',
                       backgroundColor: 'var(--color-bg-subtle)',
@@ -2450,94 +2482,78 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                       border: '1px solid var(--color-border)',
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 'var(--space-2)' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-                        <Phone size={15} color="var(--color-primary)" />
-                        <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-secondary)' }}>
-                          Emergency Contact (DEC-09)
-                        </span>
-                      </div>
-                      {worker.hasEmergencyContact && !revealedEmergencyContact && !worker.emergencyContact && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            setIsRevealingEmergency(true);
-                            setEmergencyRevealError(null);
-                            try {
-                              if (typeof workerRepository.revealEmergencyContact === 'function') {
-                                const contact = await workerRepository.revealEmergencyContact(workerId, 'Operational verification review');
-                                setRevealedEmergencyContact(contact);
-                              }
-                            } catch (err: unknown) {
-                              setEmergencyRevealError(err instanceof Error ? err.message : 'Unable to reveal contact');
-                            } finally {
-                              setIsRevealingEmergency(false);
-                            }
-                          }}
-                          disabled={isRevealingEmergency}
-                          style={{
-                            padding: '2px 8px',
-                            fontSize: '11px',
-                            borderRadius: 'var(--radius-sm)',
-                            border: '1px solid var(--color-primary)',
-                            backgroundColor: 'var(--color-surface)',
-                            color: 'var(--color-primary)',
-                            cursor: isRevealingEmergency ? 'wait' : 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                            fontWeight: 700,
-                          }}
-                        >
-                          {isRevealingEmergency ? <RefreshCw size={11} className="spin" /> : <Phone size={11} />}
-                          <span>{isRevealingEmergency ? 'Revealing...' : 'Reveal Contact'}</span>
-                        </button>
-                      )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', marginBottom: 'var(--space-2)' }}>
+                      <Phone size={15} color="var(--color-primary)" />
+                      <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-secondary)' }}>
+                        Emergency Contact
+                      </span>
                     </div>
 
-                    {(revealedEmergencyContact || worker.emergencyContact) ? (
-                      <div style={{ fontSize: 'var(--font-size-xs)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                        <div>
-                          <span style={{ color: 'var(--color-text-muted)' }}>Name: </span>
-                          <strong style={{ color: 'var(--color-text-primary)' }}>
-                            {revealedEmergencyContact?.name || worker.emergencyContact?.name || 'Not provided'}
-                          </strong>
-                        </div>
-                        <div>
-                          <span style={{ color: 'var(--color-text-muted)' }}>Mobile: </span>
-                          <strong style={{ fontFamily: 'monospace', color: 'var(--color-text-primary)' }}>
-                            {formatPhoneNumber(revealedEmergencyContact?.mobile || worker.emergencyContact?.mobile || '') || 'Not provided'}
-                          </strong>
-                        </div>
-                        <div>
-                          <span style={{ color: 'var(--color-text-muted)' }}>Relationship: </span>
-                          <span style={{ color: 'var(--color-text-secondary)' }}>
-                            {worker.emergencyContact?.relationship || 'Immediate Family / Emergency Contact'}
-                          </span>
-                        </div>
-                        <div style={{ fontSize: '10px', color: 'var(--color-status-success-text)', marginTop: '2px' }}>
-                          ✓ Audited emergency contact revealed per DEC-09
-                        </div>
-                      </div>
-                    ) : worker.hasEmergencyContact ? (
-                      <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                        <div>Status: <strong style={{ color: 'var(--color-status-success-text)' }}>Registered on file</strong></div>
-                        <div style={{ color: 'var(--color-text-muted)', fontSize: '11px', marginTop: '2px' }}>
-                          Protected by DEC-09 protocol. Click "Reveal Contact" to view name and mobile.
-                        </div>
-                        {emergencyRevealError && (
-                          <div style={{ color: 'var(--color-status-danger-text)', fontSize: '11px', marginTop: '4px' }}>
-                            {emergencyRevealError}
+                    {(() => {
+                      const isForbidden =
+                        !canRevealEmergencyContact || emergencyContactError instanceof ForbiddenError;
+                      if (isForbidden) {
+                        return (
+                          <div
+                            data-testid="emergency-contact-restricted"
+                            style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)' }}
+                          >
+                            Restricted: missing authorized emergency contact permission.
                           </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)', fontStyle: 'italic' }}>
-                        <div>Emergency contact name: Not provided</div>
-                        <div>Emergency contact mobile: Not provided</div>
-                        <div>Relationship: Not provided</div>
-                      </div>
-                    )}
+                        );
+                      }
+
+                      if (isEmergencyContactLoading && worker.hasEmergencyContact && !worker.emergencyContact) {
+                        return (
+                          <div
+                            data-testid="emergency-contact-loading"
+                            style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)' }}
+                          >
+                            Loading emergency contact...
+                          </div>
+                        );
+                      }
+
+                      const contact = revealedEmergencyContact || worker.emergencyContact || null;
+                      const contactName = contact?.name?.trim() ? contact.name.trim() : null;
+                      const formattedMobile = contact?.mobile ? formatPhoneNumber(contact.mobile) : '';
+                      const relationship = contact?.relationship?.trim()
+                        ? contact.relationship.trim()
+                        : null;
+
+                      return (
+                        <div
+                          data-testid="emergency-contact-details"
+                          style={{ fontSize: 'var(--font-size-xs)', display: 'flex', flexDirection: 'column', gap: '4px' }}
+                        >
+                          <div>
+                            <span style={{ color: 'var(--color-text-muted)' }}>Emergency Contact Name: </span>
+                            <strong style={{ color: 'var(--color-text-primary)' }}>
+                              {contactName || 'Not provided'}
+                            </strong>
+                          </div>
+                          <div>
+                            <span style={{ color: 'var(--color-text-muted)' }}>Emergency Contact Mobile Number: </span>
+                            <strong style={{ fontFamily: formattedMobile ? 'monospace' : 'inherit', color: 'var(--color-text-primary)' }}>
+                              {formattedMobile || 'Not provided'}
+                            </strong>
+                          </div>
+                          {relationship && (
+                            <div>
+                              <span style={{ color: 'var(--color-text-muted)' }}>Relationship with Worker: </span>
+                              <span style={{ color: 'var(--color-text-secondary)' }}>{relationship}</span>
+                            </div>
+                          )}
+                          {emergencyContactError && !(emergencyContactError instanceof NotFoundError) && (
+                            <div style={{ color: 'var(--color-status-danger-text)', fontSize: '11px', marginTop: '2px' }}>
+                              {emergencyContactError instanceof Error
+                                ? emergencyContactError.message
+                                : 'Unable to load emergency contact details.'}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
@@ -3362,8 +3378,8 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                 </div>
               </div>
 
-              {/* Authoritative Verification Level Unavailable / Dossier Error Banner */}
-              {(isDossierError || (!dossier?.level && !worker?.verification?.level)) && (
+              {/* Authoritative Verification Level Unavailable / Dossier Error Banner (only for roles authorized to fetch dossiers) */}
+              {canFetchDossier && (isDossierError || (!dossier?.level && !worker?.verification?.level)) && (
                 <div
                   style={{
                     padding: 'var(--space-3) var(--space-4)',
@@ -3411,6 +3427,8 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                 </div>
               )}
 
+              {canReview || canViewDocuments ? (
+                <>
               {/* -------------------------------------------------------- */}
               {/* SECTION A: SUBMITTED DOCUMENTS & SECURE VAULT PREVIEW    */}
               {/* -------------------------------------------------------- */}
@@ -4491,6 +4509,30 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                   </div>
                 )}
               </div>
+                </>
+              ) : (
+                <div
+                  data-testid="digital-docs-restricted-notice"
+                  style={{
+                    backgroundColor: 'var(--color-bg-subtle, #f8fafc)',
+                    border: '1px solid var(--color-border)',
+                    borderRadius: 'var(--radius-lg)',
+                    padding: 'var(--space-6)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'flex-start',
+                    gap: 'var(--space-2)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', color: 'var(--color-navy)', fontWeight: 700, fontSize: 'var(--font-size-sm)' }}>
+                    <Lock size={16} color="var(--color-primary)" />
+                    <span>Document Inspection & Verification Restricted</span>
+                  </div>
+                  <p style={{ margin: 0, fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', lineHeight: 1.6 }}>
+                    Viewing and verifying digitally submitted KYC documents is restricted to authorized Verification Executives. You can inspect worker profile summary details in Step 1 and operational lifecycle controls in Step 3.
+                  </p>
+                </div>
+              )}
 
               {/* Stage 2 Footer Navigation */}
               <div

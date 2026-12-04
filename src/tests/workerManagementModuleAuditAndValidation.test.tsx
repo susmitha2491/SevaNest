@@ -5,7 +5,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { routes } from '../app/router/routes';
 import { useAuthStore } from '../core/auth/authStore';
 import { PERMISSIONS } from '../core/rbac/permissions';
+import { ForbiddenError } from '../core/errors/DomainError';
+import { formatPhoneNumber } from '../core/utils/phoneDirectory';
 import { workerRepository, mapBackendWorkerDetailToWorkerDetail } from '../features/workers/data/workerRepository';
+import type { IWorkerRepository, WorkerDetail } from '../features/workers/domain/types';
 
 function renderApp(initialEntry: string) {
   const queryClient = new QueryClient({
@@ -361,6 +364,175 @@ describe('Worker Management Module Audit & Validation (PRD Section 7 & Section 3
       // Clicking retry triggers a new fetch
       fireEvent.click(retryBtn);
       expect(getWorkersSpy).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('5. Emergency Contact Display, Backend Reveal & RBAC', () => {
+    const baseDetail: WorkerDetail = {
+      id: 'W-DOLL-01',
+      name: 'Doll',
+      mobile: '+91 90000 00001',
+      phoneMasked: '+91 90000 *****',
+      category: 'Cook',
+      locality: 'Hyderabad',
+      experienceYears: 3,
+      experienceMonths: 36,
+      ratingAverage: 4.5,
+      totalReviews: 0,
+      status: 'ACTIVE',
+      verificationStatus: 'VERIFIED',
+      isFullyVerified: true,
+      matchingEligible: true,
+      availability: 'AVAILABLE',
+      createdAt: '2026-12-03T14:54:23.693Z',
+      serviceRadiusKm: 10,
+      languages: ['Hindi'],
+      bio: '',
+      documents: [],
+      verification: {
+        phoneOtpVerified: true,
+        identityProofStatus: 'VERIFIED',
+        addressProofStatus: 'VERIFIED',
+        criminalRecordStatus: 'VERIFIED',
+        skillProofStatus: 'NOT_APPLICABLE',
+        referenceCheckStatus: 'VERIFIED',
+      },
+      activeEngagementsCount: 0,
+      completedBookingsCount: 0,
+      replacementsIncurred: 0,
+      recentEngagements: [],
+      internalNotes: [],
+    };
+
+    it('displays real emergency contact details directly via audited reveal API for authorized users without Reveal Contact or DEC-09 chrome', async () => {
+      vi.spyOn(workerRepository, 'getWorkerById').mockResolvedValue({
+        ...baseDetail,
+        hasEmergencyContact: true,
+        emergencyContact: null,
+      });
+      const revealSpy = vi
+        .spyOn(workerRepository as Required<IWorkerRepository>, 'revealEmergencyContact')
+        .mockResolvedValue({
+          name: 'Dolly',
+          mobile: '+919494884848',
+        });
+
+      useAuthStore.getState().setSession(
+        {
+          id: 'super-01',
+          name: 'Super Admin',
+          email: 'sevanest@admin.in',
+          role: 'SUPER_ADMIN',
+          permissions: [PERMISSIONS.WORKER_VIEW, PERMISSIONS.WORKER_REVEAL_EMERGENCY_CONTACT],
+        },
+        'super-token'
+      );
+
+      renderApp('/workers?workerId=W-DOLL-01');
+
+      expect(await screen.findByText('Dolly')).toBeInTheDocument();
+      expect(screen.getByText(formatPhoneNumber('+919494884848'))).toBeInTheDocument();
+      expect(revealSpy).toHaveBeenCalledWith('W-DOLL-01', expect.any(String));
+
+      // Unnecessary legacy UI elements & fabricated relationship fallback must be absent
+      expect(screen.queryByRole('button', { name: /Reveal Contact/i })).not.toBeInTheDocument();
+      expect(screen.queryByText(/Registered on file/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/DEC-09/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Immediate Family/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Relationship with Worker/i)).not.toBeInTheDocument();
+    });
+
+    it('renders Relationship with Worker when backend provides it', async () => {
+      vi.spyOn(workerRepository, 'getWorkerById').mockResolvedValue({
+        ...baseDetail,
+        hasEmergencyContact: true,
+        emergencyContact: null,
+      });
+      vi.spyOn(workerRepository as Required<IWorkerRepository>, 'revealEmergencyContact').mockResolvedValue({
+        name: 'Dolly',
+        mobile: '+919494884848',
+        relationship: 'Sister',
+      });
+
+      useAuthStore.getState().setSession(
+        {
+          id: 'super-01',
+          name: 'Super Admin',
+          email: 'sevanest@admin.in',
+          role: 'SUPER_ADMIN',
+          permissions: [PERMISSIONS.WORKER_VIEW, PERMISSIONS.WORKER_REVEAL_EMERGENCY_CONTACT],
+        },
+        'super-token'
+      );
+
+      renderApp('/workers?workerId=W-DOLL-01');
+
+      const section = await screen.findByTestId('emergency-contact-details');
+      expect(await screen.findByText('Sister')).toBeInTheDocument();
+      expect(section).toHaveTextContent(/Relationship with Worker:\s*Sister/i);
+    });
+
+    it('shows "Not provided" when emergency contact is missing', async () => {
+      vi.spyOn(workerRepository, 'getWorkerById').mockResolvedValue({
+        ...baseDetail,
+        id: 'W-MISSING-EC',
+        hasEmergencyContact: false,
+        emergencyContact: null,
+      });
+      const revealSpy = vi.spyOn(workerRepository as Required<IWorkerRepository>, 'revealEmergencyContact');
+
+      useAuthStore.getState().setSession(
+        {
+          id: 'super-01',
+          name: 'Super Admin',
+          email: 'sevanest@admin.in',
+          role: 'SUPER_ADMIN',
+          permissions: [PERMISSIONS.WORKER_VIEW, PERMISSIONS.WORKER_REVEAL_EMERGENCY_CONTACT],
+        },
+        'super-token'
+      );
+
+      renderApp('/workers?workerId=W-MISSING-EC');
+
+      const section = await screen.findByTestId('emergency-contact-details');
+      expect(section).toHaveTextContent(/Emergency Contact Name:\s*Not provided/i);
+      expect(section).toHaveTextContent(/Emergency Contact Mobile Number:\s*Not provided/i);
+      expect(section).not.toHaveTextContent(/Relationship with Worker/i);
+      expect(revealSpy).not.toHaveBeenCalled();
+    });
+
+    it('does not expose emergency contact PII or invoke reveal API when user lacks worker.reveal_emergency_contact permission', async () => {
+      vi.spyOn(workerRepository, 'getWorkerById').mockResolvedValue({
+        ...baseDetail,
+        hasEmergencyContact: true,
+        emergencyContact: {
+          name: 'Dolly Secret',
+          mobile: '+919494884848',
+          relationship: 'Sister',
+        },
+      });
+      const revealSpy = vi
+        .spyOn(workerRepository as Required<IWorkerRepository>, 'revealEmergencyContact')
+        .mockRejectedValue(new ForbiddenError('You do not have permission to perform this action'));
+
+      useAuthStore.getState().setSession(
+        {
+          id: 'verif-01',
+          name: 'Verification Executive',
+          email: 'verification.executive@sevanest.example.com',
+          role: 'VERIFICATION_EXECUTIVE',
+          permissions: [PERMISSIONS.WORKER_VIEW, PERMISSIONS.VERIFICATION_REVIEW],
+        },
+        'verif-token'
+      );
+
+      renderApp('/workers?workerId=W-DOLL-01');
+
+      expect(await screen.findByTestId('emergency-contact-restricted')).toBeInTheDocument();
+      expect(screen.queryByText('Dolly Secret')).not.toBeInTheDocument();
+      expect(screen.queryByText('+91 94948 84848')).not.toBeInTheDocument();
+      expect(screen.queryByText('Sister')).not.toBeInTheDocument();
+      expect(revealSpy).not.toHaveBeenCalled();
     });
   });
 });

@@ -233,6 +233,9 @@ export interface IWorkerRepository {
   approveCheck(checkId: string, remarks?: string): Promise<void>;
   rejectCheck(checkId: string, category: string, remarks: string): Promise<void>;
   rejectWorker(workerId: string, category: string, remarks: string): Promise<void>;
-  revealEmergencyContact?(workerId: string, reason: string): Promise<{ name: string; mobile: string }>;
+  revealEmergencyContact?(
+    workerId: string,
+    reason: string
+  ): Promise<{ name: string; mobile: string; relationship?: string | null }>;
 }
 

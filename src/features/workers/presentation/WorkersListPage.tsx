@@ -357,7 +357,7 @@ export const WorkersListPage: React.FC = () => {
       }
 
       const criteria: WorkerFilterCriteria = {
-        searchTerm: debouncedSearchTerm,
+        searchTerm: debouncedSearchTerm.trim().replace(/^#/, ''),
         category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
         verificationStatus: verificationFilter,
         verified: verifiedParam,
@@ -1179,11 +1179,10 @@ export const WorkersListPage: React.FC = () => {
                             backgroundColor: isAccountActive
                               ? 'var(--color-status-success-bg)'
                               : 'var(--color-status-neutral-bg)',
-                            border: `1px solid ${
-                              isAccountActive
-                                ? 'var(--color-status-success-border)'
-                                : 'var(--color-status-neutral-border)'
-                            }`,
+                            border: `1px solid ${isAccountActive
+                              ? 'var(--color-status-success-border)'
+                              : 'var(--color-status-neutral-border)'
+                              }`,
                             color: isAccountActive
                               ? 'var(--color-status-success-text)'
                               : 'var(--color-status-neutral-text)',
