@@ -262,6 +262,14 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ pollInterval
       try {
         const resolution = await resolveNotificationNavigation(item, user);
         if (resolution.url) {
+          if (
+            item.category === 'VERIFICATION' ||
+            item.category === 'WORKER' ||
+            resolution.url.startsWith('/verification')
+          ) {
+            queryClient.invalidateQueries({ queryKey: ['verification'] });
+            queryClient.invalidateQueries({ queryKey: ['workers'] });
+          }
           navigate(resolution.url);
         } else if (resolution.message && typeof window !== 'undefined' && typeof CustomEvent === 'function') {
           window.dispatchEvent(
@@ -274,7 +282,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ pollInterval
         console.warn('Notification navigation failed gracefully:', navError);
       }
     },
-    [markAsReadMutation, navigate, user]
+    [markAsReadMutation, navigate, queryClient, user]
   );
 
   if (!hasActiveAuth) {

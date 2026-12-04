@@ -87,6 +87,8 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
   const [selectedStatus, setSelectedStatus] = useState<string>(initialStatus);
   const lastUrlStatusRef = useRef<string | null>(rawStatus);
   const [selectedCategory, setSelectedCategory] = useState<string>(() => searchParams.get('category') || 'ALL');
+  const [selectedCheckType, setSelectedCheckType] = useState<string>(() => searchParams.get('checkType') || 'ALL');
+  const lastUrlCheckTypeRef = useRef<string | null>(searchParams.get('checkType'));
   const [currentPage, setCurrentPage] = useState<number>(() => {
     const p = searchParams.get('page');
     return p ? parseInt(p, 10) || 1 : 1;
@@ -136,6 +138,7 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
   const hasActiveFilters = Boolean(
     searchTerm.trim() !== '' ||
       selectedCategory !== 'ALL' ||
+      selectedCheckType !== 'ALL' ||
       selectedStatus !== defaultStatusForMode
   );
 
@@ -143,11 +146,13 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
     setSearchTerm('');
     lastSyncedSearchRef.current = '';
     setSelectedCategory('ALL');
+    setSelectedCheckType('ALL');
     setSelectedStatus(defaultStatusForMode);
     setCurrentPage(1);
     updateUrlParams({
       search: null,
       category: null,
+      checkType: null,
       status: defaultStatusForMode === 'ALL' ? null : defaultStatusForMode,
       page: 1,
     });
@@ -214,6 +219,8 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
     const urlWorkerId = searchParams.get('workerId') || searchParams.get('dossierId');
     if (urlWorkerId !== null && urlWorkerId !== selectedDossierId) {
       setSelectedDossierId(urlWorkerId);
+      queryClient.invalidateQueries({ queryKey: ['verification', 'queue'] });
+      queryClient.invalidateQueries({ queryKey: ['verification', 'dossier', urlWorkerId] });
     }
     const urlSortOrder = searchParams.get('sortOrder');
     if (urlSortOrder === 'asc' && sortOrder !== 'asc') {
@@ -231,17 +238,27 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
         setCurrentPage(1);
       }
     }
-  }, [searchParams, selectedDossierId, sortOrder, selectedStatus, defaultStatusForMode, effectiveViewMode]);
+    const urlCheckType = searchParams.get('checkType');
+    if (urlCheckType !== lastUrlCheckTypeRef.current) {
+      lastUrlCheckTypeRef.current = urlCheckType;
+      const nextCheckType = urlCheckType || 'ALL';
+      if (nextCheckType !== selectedCheckType) {
+        setSelectedCheckType(nextCheckType);
+        setCurrentPage(1);
+      }
+    }
+  }, [searchParams, selectedDossierId, sortOrder, selectedStatus, selectedCheckType, defaultStatusForMode, effectiveViewMode, queryClient]);
 
   // Query verification queue with debounced search and keepPreviousData
   const { data: queueData, isLoading, isFetching, isError, error: queueError, refetch } = useQuery({
-    queryKey: ['verification', 'queue', effectiveViewMode, debouncedSearchTerm, selectedStatus, selectedCategory, currentPage, sortOrder],
+    queryKey: ['verification', 'queue', effectiveViewMode, debouncedSearchTerm, selectedStatus, selectedCategory, selectedCheckType, currentPage, sortOrder],
     queryFn: () =>
       verificationRepository.getVerificationQueue({
         assignedTo: (effectiveViewMode === 'my-reviews' && selectedStatus !== 'PENDING_REVIEW') ? 'me' : undefined,
         searchTerm: debouncedSearchTerm,
         status: selectedStatus as VerificationFilterCriteria['status'],
         category: selectedCategory,
+        checkType: selectedCheckType !== 'ALL' ? selectedCheckType : undefined,
         page: currentPage,
         pageSize: 10,
         sortBy: 'submissionTime',
@@ -251,30 +268,39 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
     placeholderData: (previousData, previousQuery) => {
       const prevKey = previousQuery?.queryKey as unknown[] | undefined;
       if (!prevKey) return undefined;
-      // queryKey: ['verification', 'queue', effectiveViewMode, debouncedSearchTerm, selectedStatus, selectedCategory, currentPage, sortOrder]
+      // queryKey: ['verification', 'queue', effectiveViewMode, debouncedSearchTerm, selectedStatus, selectedCategory, selectedCheckType, currentPage, sortOrder]
       const modeSame = prevKey[2] === effectiveViewMode;
       const searchSame = prevKey[3] === debouncedSearchTerm;
       const statusSame = prevKey[4] === selectedStatus;
       const catSame = prevKey[5] === selectedCategory;
+      const checkTypeSame = prevKey[6] === selectedCheckType;
       // Only keep previous data when paging or sorting within the exact same filter criteria
-      if (modeSame && searchSame && statusSame && catSame) {
+      if (modeSame && searchSame && statusSame && catSame && checkTypeSame) {
         return previousData;
       }
       return undefined;
     },
   });
 
-  // Auto-select dossier if search parameter matches workerId or dossierId
+  // Auto-select dossier if search parameter matches workerId or dossierId (at most once per search value)
+  const handledSearchAutoSelectRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!selectedDossierId && queueData?.items.length) {
-      const searchParam = searchParams.get('search');
-      if (searchParam) {
-        const match = queueData.items.find(
-          (item) => item.workerId.toLowerCase() === searchParam.toLowerCase() || item.id === searchParam
-        );
-        if (match) {
-          setSelectedDossierId(match.workerId || match.id);
-        }
+    const searchParam = searchParams.get('search');
+    if (!searchParam) {
+      handledSearchAutoSelectRef.current = null;
+      return;
+    }
+    if (
+      handledSearchAutoSelectRef.current !== searchParam &&
+      !selectedDossierId &&
+      queueData?.items.length
+    ) {
+      const match = queueData.items.find(
+        (item) => item.workerId.toLowerCase() === searchParam.toLowerCase() || item.id === searchParam
+      );
+      if (match) {
+        handledSearchAutoSelectRef.current = searchParam;
+        setSelectedDossierId(match.workerId || match.id);
       }
     }
   }, [queueData, selectedDossierId, searchParams]);
@@ -622,6 +648,51 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
               minWidth="195px"
             />
 
+            {selectedCheckType !== 'ALL' && (
+              <span
+                data-testid="verification-check-type-chip"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '6px 10px',
+                  borderRadius: 'var(--radius-md)',
+                  backgroundColor: 'var(--color-status-warning-bg)',
+                  border: '1px solid var(--color-status-warning-border)',
+                  color: 'var(--color-status-warning-text)',
+                  fontSize: 'var(--font-size-xs)',
+                  fontWeight: 600,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <span>
+                  {selectedCheckType === 'POLICE_CLEARANCE' || selectedCheckType === 'POLICE_VERIFICATION'
+                    ? 'Police Verification Due'
+                    : `Check: ${selectedCheckType.replace(/_/g, ' ')}`}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Clear check filter"
+                  onClick={() => {
+                    setSelectedCheckType('ALL');
+                    setCurrentPage(1);
+                    updateUrlParams({ checkType: null, page: 1 });
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    color: 'inherit',
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                    lineHeight: 1,
+                  }}
+                >
+                  ×
+                </button>
+              </span>
+            )}
+
             {hasActiveFilters && (
               <button
                 type="button"
@@ -781,7 +852,52 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                 <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)' }}>
                   All verification items in this view are completed or no records match your filter criteria.
                 </p>
-                {hasActiveFilters && (
+                {selectedCheckType !== 'ALL' && (
+              <span
+                data-testid="verification-check-type-chip"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '6px 10px',
+                  borderRadius: 'var(--radius-md)',
+                  backgroundColor: 'var(--color-status-warning-bg)',
+                  border: '1px solid var(--color-status-warning-border)',
+                  color: 'var(--color-status-warning-text)',
+                  fontSize: 'var(--font-size-xs)',
+                  fontWeight: 600,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <span>
+                  {selectedCheckType === 'POLICE_CLEARANCE' || selectedCheckType === 'POLICE_VERIFICATION'
+                    ? 'Police Verification Due'
+                    : `Check: ${selectedCheckType.replace(/_/g, ' ')}`}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Clear check filter"
+                  onClick={() => {
+                    setSelectedCheckType('ALL');
+                    setCurrentPage(1);
+                    updateUrlParams({ checkType: null, page: 1 });
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    color: 'inherit',
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                    lineHeight: 1,
+                  }}
+                >
+                  ×
+                </button>
+              </span>
+            )}
+
+            {hasActiveFilters && (
                   <button
                     type="button"
                     onClick={handleResetFilters}

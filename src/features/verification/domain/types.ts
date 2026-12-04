@@ -242,6 +242,13 @@ export interface VerificationDossier {
   pendingChecks?: string[];
   contractInconsistency?: string;
   hasContractInconsistency?: boolean;
+  applicationRejection?: {
+    rejectedAt?: string;
+    rejectedBy?: string;
+    reasonCode?: string;
+    category?: string;
+    reason?: string;
+  } | null;
   rejectionHistory?: {
     rejectedAt: string;
     rejectedBy?: string;
@@ -266,6 +273,7 @@ export interface VerificationFilterCriteria {
   status?: 'ALL' | 'PENDING_REVIEW' | 'IN_REVIEW' | 'RECHECK_DUE' | 'APPROVED' | 'REJECTED' | 'ACTION_REQUIRED' | 'CORRECTIONS';
   category?: string;
   categoryId?: string;
+  checkType?: string;
   assignedTo?: 'me';
   reviewerId?: string;
   sortBy?: 'submissionTime' | 'workerName' | 'category';
@@ -321,6 +329,14 @@ export interface AdminWorkerVerificationResponse {
   activatedAt?: string;
   signedOffAt?: string;
   signedOffBy?: string;
+  applicationRejection?: {
+    rejectedAt?: string;
+    rejectedBy?: string;
+    reasonCode?: string;
+    category?: string;
+    reason?: string;
+  } | null;
+  overallRemarks?: string;
 }
 
 export interface IVerificationRepository {
@@ -368,6 +384,7 @@ export interface IVerificationRepository {
     workerId: string,
     remarks: string
   ): Promise<AdminWorkerVerificationResponse | void>;
+  getApplicationAuditEvents?(workerId: string): Promise<ApplicationAuditEvent[]>;
   activateWorker(
     workerId: string
   ): Promise<AdminWorkerVerificationResponse | FinalOnboardingResult>;
@@ -375,6 +392,20 @@ export interface IVerificationRepository {
     workerId: string,
     notes?: string
   ): Promise<FinalOnboardingResult>;
+}
+
+export interface ApplicationAuditEvent {
+  id: string;
+  action: string;
+  actorId?: string;
+  actorRole?: string;
+  entityType?: string;
+  entityId?: string;
+  fromStatus?: string;
+  toStatus?: string;
+  reason?: string;
+  decisionId?: string;
+  createdAt: string;
 }
 
 export interface FinalOnboardingResult {

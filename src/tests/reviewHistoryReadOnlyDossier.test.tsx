@@ -376,8 +376,7 @@ describe('Verification Executive — Review History Strict Read-Only Dossier Aud
     // Ensure NO approval, rejection, or reconsideration buttons exist
     expect(screen.queryByRole('button', { name: /Approve Verification Worker/i })).not.toBeInTheDocument();
     expect(screen.queryByTestId('reject-application-btn')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('reconsider-application-btn')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('reconsider-application-banner-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('reopen-application-btn')).not.toBeInTheDocument();
 
     // Clicking close button triggers onClose
     await user.click(screen.getByTestId('close-historical-dossier-btn'));
@@ -402,8 +401,7 @@ describe('Verification Executive — Review History Strict Read-Only Dossier Aud
     });
 
     // Neither Reconsider nor Reject should be present
-    expect(screen.queryByTestId('reconsider-application-btn')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('reconsider-application-banner-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('reopen-application-btn')).not.toBeInTheDocument();
     expect(screen.queryByTestId('reject-application-btn')).not.toBeInTheDocument();
   });
 

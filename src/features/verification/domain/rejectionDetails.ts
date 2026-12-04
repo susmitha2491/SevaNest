@@ -312,6 +312,28 @@ export function canUserSeeReopenRejectedCheck(
 }
 
 /**
+ * Determines whether the authenticated user is authorized to execute the
+ * application-level Reopen Application workflow (Super Admin only, holding
+ * server-issued worker.reconsider or wildcard '*' permission).
+ */
+export function canUserReopenRejectedApplication(
+  user?: Pick<AdminUser, 'role' | 'permissions'> | null,
+  isReadOnly?: boolean
+): boolean {
+  if (isReadOnly || !user || user.role !== 'SUPER_ADMIN') {
+    return false;
+  }
+  const perms = user.permissions;
+  if (!Array.isArray(perms) || perms.length === 0) {
+    return false;
+  }
+  return (
+    perms.includes('*') ||
+    hasPermission(perms, PERMISSIONS.WORKER_RECONSIDER)
+  );
+}
+
+/**
  * Evaluates domain eligibility for reopening a rejected check.
  * Checks that are terminal, already approved/submitted/in-review, or missing a checkId
  * are ineligible. Note: live backend support is tracked separately via repository capability.

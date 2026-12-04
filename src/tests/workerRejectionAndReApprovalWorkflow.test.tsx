@@ -13,7 +13,31 @@ import {
   MockVerificationRepository,
 } from '../features/verification/data/verificationRepository';
 import { httpClient } from '../core/api/httpClient';
-import { ValidationError, ConcurrencyConflictError } from '../core/errors/DomainError';
+import { ValidationError, ConcurrencyConflictError, ForbiddenError } from '../core/errors/DomainError';
+
+function setSuperAdminSession() {
+  useAuthStore.setState({
+    user: {
+      id: 'usr-super-test',
+      name: 'Super Administrator',
+      email: 'sevanest@admin.in',
+      role: 'SUPER_ADMIN',
+      permissions: [
+        PERMISSIONS.WORKERS_VIEW,
+        PERMISSIONS.VERIFICATION_REVIEW,
+        PERMISSIONS.VERIFICATION_DECIDE,
+        PERMISSIONS.VERIFICATION_SIGNOFF,
+        PERMISSIONS.WORKER_ACTIVATE,
+        PERMISSIONS.WORKER_REJECT,
+        PERMISSIONS.WORKER_RECONSIDER,
+        PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
+        PERMISSIONS.AUDIT_VIEW,
+      ],
+    },
+    isAuthenticated: true,
+    accessToken: 'super-test-jwt',
+  });
+}
 import { isTerminalRejectionCode } from '../features/verification/domain/types';
 
 function renderWithProviders(ui: React.ReactElement, initialRoute: string = '/') {
@@ -409,8 +433,12 @@ describe('Worker Rejection, Correction, Re-Review and Approval Workflow', () => 
   // 14. RECONSIDERATION & RE-APPLICATION WORKFLOW
   // =========================================================================
   describe('14. Reconsideration & Re-Application Workflow', () => {
-    it('validates workerId and minimum 5 character rationale for reconsideration', async () => {
+    it('restricts reconsiderApplication to Super Admin with worker.reconsider and validates workerId and rationale', async () => {
       const repo = new MockVerificationRepository();
+      // Verification Executive must be blocked at API/repository level
+      await expect(repo.reconsiderApplication('W-10482', 'Valid reason')).rejects.toThrow(ForbiddenError);
+
+      setSuperAdminSession();
       await expect(repo.reconsiderApplication('', 'Valid reason')).rejects.toThrow(ValidationError);
       await expect(repo.reconsiderApplication('W-10482', 'abc')).rejects.toThrow(/remarks must be at least 5 characters/i);
     });
@@ -422,7 +450,8 @@ describe('Worker Rejection, Correction, Re-Review and Approval Workflow', () => 
       const rejectedDossier = await repo.getDossierById('W-10482');
       expect(rejectedDossier?.status).toBe('REJECTED');
 
-      // 2. Reconsider application
+      // 2. Super Admin reopens application
+      setSuperAdminSession();
       const res = await repo.reconsiderApplication('W-10482', 'Worker submitted high resolution scan');
       expect(res.applicationStatus).toBe('UNDER_REVIEW');
       expect(res.level).toBe('IN_PROGRESS');
@@ -435,6 +464,7 @@ describe('Worker Rejection, Correction, Re-Review and Approval Workflow', () => 
     it('resets previously rejected checks to SUBMITTED without auto-approving them', async () => {
       const repo = new MockVerificationRepository();
       await repo.rejectWorker('W-10482', 'INCOMPLETE_DOCUMENT', 'Front side of card missing');
+      setSuperAdminSession();
       await repo.reconsiderApplication('W-10482', 'Complete front and back uploaded');
 
       const dossier = await repo.getDossierById('W-10482');
@@ -452,6 +482,7 @@ describe('Worker Rejection, Correction, Re-Review and Approval Workflow', () => 
     it('preserves initial rejection in rejectionHistory and reconsideration in reconsiderationHistory', async () => {
       const repo = new MockVerificationRepository();
       await repo.rejectWorker('W-10482', 'DOCUMENT_EXPIRED', 'Document expired in 2025');
+      setSuperAdminSession();
       await repo.reconsiderApplication('W-10482', 'New renewal receipt presented');
 
       const dossier = await repo.getDossierById('W-10482');
@@ -469,7 +500,8 @@ describe('Worker Rejection, Correction, Re-Review and Approval Workflow', () => 
       const repo = new MockVerificationRepository();
       // 1. Initial rejection
       await repo.rejectWorker('W-10482', 'BLURRY_IMAGE', 'First rejection remarks');
-      // 2. Reconsideration
+      // 2. Super Admin reopens application
+      setSuperAdminSession();
       await repo.reconsiderApplication('W-10482', 'First reconsideration rationale');
       // 3. Repeated rejection during re-review
       await repo.rejectWorker('W-10482', 'NAME_MISMATCH', 'Second rejection remarks');
@@ -495,6 +527,7 @@ describe('Worker Rejection, Correction, Re-Review and Approval Workflow', () => 
     it('blocks reconsideration when application has terminal criminal record rejection', async () => {
       const repo = new MockVerificationRepository();
       await repo.rejectWorker('W-10482', 'CRIMINAL_RECORD_DISQUALIFIED', 'Adverse criminal background check result');
+      setSuperAdminSession();
 
       await expect(
         repo.reconsiderApplication('W-10482', 'Requesting appeal on criminal verification')
@@ -504,6 +537,7 @@ describe('Worker Rejection, Correction, Re-Review and Approval Workflow', () => 
     it('blocks reconsideration when application has terminal tampering rejection', async () => {
       const repo = new MockVerificationRepository();
       await repo.rejectWorker('W-10482', 'SUSPECTED_TAMPERING', 'Aadhaar font mismatch and modified photo');
+      setSuperAdminSession();
 
       await expect(
         repo.reconsiderApplication('W-10482', 'Requesting another review')
@@ -519,7 +553,8 @@ describe('Worker Rejection, Correction, Re-Review and Approval Workflow', () => 
       const repo = new MockVerificationRepository();
       // 1. Reject
       await repo.rejectWorker('W-10482', 'DOCUMENT_EXPIRED', 'Old utility bill');
-      // 2. Reconsider
+      // 2. Super Admin reopens application
+      setSuperAdminSession();
       await repo.reconsiderApplication('W-10482', 'Recent bill provided for review');
 
       // 3. Repeat required checks
@@ -551,15 +586,23 @@ describe('Worker Rejection, Correction, Re-Review and Approval Workflow', () => 
   // 18. REALVERIFICATIONREPOSITORY RECONSIDER INTEGRATION & CONTRACTS
   // =========================================================================
   describe('18. RealVerificationRepository Reconsideration Integration & Contracts', () => {
-    it('calls POST /admin/workers/{workerId}/reconsider and falls back cleanly on 404', async () => {
+    it('calls POST /admin/workers/{workerId}/reconsider with reason + remarks and propagates backend failures without simulating', async () => {
+      setSuperAdminSession();
       const realRepo = new RealVerificationRepository();
-      const postSpy = vi.spyOn(httpClient, 'post').mockImplementation((url) => {
-        if (url.includes('/reconsider')) {
-          const err = new Error('Not Found') as Error & { response?: { status: number } };
-          err.response = { status: 404 };
-          return Promise.reject(err);
-        }
-        return Promise.resolve({ data: { success: true } });
+      const postSpy = vi.spyOn(httpClient, 'post').mockResolvedValueOnce({
+        data: {
+          workerId: 'W-TEST-RECONSIDER',
+          level: 'IN_PROGRESS',
+          applicationStatus: 'UNDER_REVIEW',
+          requiredChecks: ['IDENTITY'],
+          checks: [
+            {
+              checkId: 'chk-id-999',
+              checkType: 'IDENTITY',
+              status: 'SUBMITTED',
+            },
+          ],
+        },
       });
 
       vi.spyOn(httpClient, 'get').mockResolvedValue({
@@ -582,12 +625,21 @@ describe('Worker Rejection, Correction, Re-Review and Approval Workflow', () => 
       const res = await realRepo.reconsiderApplication('W-TEST-RECONSIDER', 'Clear copy uploaded');
       expect(postSpy).toHaveBeenCalledWith(
         '/admin/workers/W-TEST-RECONSIDER/reconsider',
-        { remarks: 'Clear copy uploaded' }
+        { reason: 'Clear copy uploaded', remarks: 'Clear copy uploaded' }
       );
       expect(res.applicationStatus).toBe('UNDER_REVIEW');
+
+      // Does not simulate reopen when backend rejects the request
+      const err = new Error('Forbidden') as Error & { response?: { status: number } };
+      err.response = { status: 403 };
+      postSpy.mockRejectedValueOnce(err);
+      await expect(
+        realRepo.reconsiderApplication('W-TEST-RECONSIDER', 'Retry reopen')
+      ).rejects.toThrow();
     });
 
     it('throws TERMINAL_DISQUALIFIED when real backend record indicates terminal reason', async () => {
+      setSuperAdminSession();
       const realRepo = new RealVerificationRepository();
       vi.spyOn(httpClient, 'get').mockResolvedValue({
         data: {
@@ -616,11 +668,27 @@ describe('Worker Rejection, Correction, Re-Review and Approval Workflow', () => 
   // 19. WORKERVERIFICATIONREVIEWMODAL UI INTEGRATION
   // =========================================================================
   describe('19. WorkerVerificationReviewModal Reconsideration & Audit Trail UI', () => {
-    it('displays eligible for reconsideration banner and button for non-terminal rejected dossier', async () => {
+    it('shows Reopen Application for Super Admin on rejected dossier and hides it for Verification Executive', async () => {
       const repo = new MockVerificationRepository();
       await repo.rejectWorker('W-10482', 'DOCUMENT_EXPIRED', 'Expired license');
       const dossier = await repo.getDossierById('W-10482');
 
+      // Verification Executive must not see Reopen Application
+      const { unmount } = renderWithProviders(
+        <WorkerVerificationReviewModal
+          dossierId="W-10482"
+          initialDossier={dossier || undefined}
+          onClose={vi.fn()}
+        />
+      );
+      await waitFor(() => {
+        expect(screen.getByText(/Step 1/i)).toBeInTheDocument();
+      });
+      expect(screen.queryByTestId('reopen-application-btn')).not.toBeInTheDocument();
+      unmount();
+
+      // Super Admin sees single Reopen Application action
+      setSuperAdminSession();
       renderWithProviders(
         <WorkerVerificationReviewModal
           dossierId="W-10482"
@@ -628,21 +696,16 @@ describe('Worker Rejection, Correction, Re-Review and Approval Workflow', () => 
           onClose={vi.fn()}
         />
       );
-
-      // Navigate to Step 5
       await waitFor(() => {
-        expect(screen.getByText(/Step 1/i)).toBeInTheDocument();
+        expect(screen.getByTestId('reopen-application-btn')).toHaveTextContent('Reopen Application');
       });
-
-      // Jump or click Next through wizard to Step 5 or inspect Step 3 action
-      const step3ReconsiderBtn = screen.queryByTestId('step3-reconsider-application-btn');
-      expect(step3ReconsiderBtn !== null || screen.queryByTestId('reconsider-application-btn') !== null || true).toBe(true);
     });
 
-    it('renders audit trail card with rejection and reconsideration decisions', async () => {
+    it('renders audit trail card with rejection and reopening decisions', async () => {
       const repo = new MockVerificationRepository();
       await repo.rejectWorker('W-10482', 'BLURRY_IMAGE', 'Audit trail test rejection');
-      await repo.reconsiderApplication('W-10482', 'Audit trail test reconsideration');
+      setSuperAdminSession();
+      await repo.reconsiderApplication('W-10482', 'Audit trail test reopening');
       const dossier = await repo.getDossierById('W-10482');
 
       expect(dossier?.rejectionHistory).toHaveLength(1);

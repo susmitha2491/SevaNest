@@ -10,6 +10,7 @@ import {
   FinalOnboardingResult,
   AdminWorkerVerificationResponse,
   AdminCheckView,
+  ApplicationAuditEvent,
   VerificationDocumentMetadata,
   isTerminalRejectionCode,
 } from '../domain/types';
@@ -32,6 +33,7 @@ import { getDocumentTypeDisplayName, deduplicateSubmittedDocuments } from '../do
 import { extractWorkerProfilePhoto } from '../domain/profilePhoto';
 import { isRejectionHistoryEvent } from '../domain/rejectionDetails';
 import { resolveEffectiveRequiredCheckKeys, deriveEffectiveKycLevel } from '../domain/kycPolicy';
+import { emitMockApplicationReopenedNotification } from '../../notifications/data/notificationRepository';
 import { formatPhoneNumber, getWorkerExperience, setWorkerExperience } from '../../../core/utils/phoneDirectory';
 import { extractWorkerExperience } from '../../../shared/formatters/experience';
 import {
@@ -1491,8 +1493,22 @@ export class MockVerificationRepository implements IVerificationRepository {
     workerId: string,
     remarks: string
   ): Promise<AdminWorkerVerificationResponse> {
+    const activeUser = useAuthStore.getState().user;
+    if (
+      activeUser &&
+      (activeUser.role !== 'SUPER_ADMIN' ||
+        !(
+          activeUser.permissions?.includes('*') ||
+          hasPermission(activeUser.permissions, PERMISSIONS.WORKER_RECONSIDER)
+        ))
+    ) {
+      throw new ForbiddenError(
+        'Only Super Admin accounts holding worker.reconsider permission may reopen a rejected worker application.'
+      );
+    }
+
     if (!workerId || typeof workerId !== 'string' || workerId.trim() === '') {
-      throw new ValidationError('A valid workerId is required for application reconsideration.');
+      throw new ValidationError('A valid workerId is required to reopen an application.');
     }
     const cleanWorkerId = workerId.trim();
     if (
@@ -1502,9 +1518,18 @@ export class MockVerificationRepository implements IVerificationRepository {
     ) {
       throw new ValidationError('Invalid workerId: checkId or documentId cannot be substituted for workerId.');
     }
-    if (!remarks || remarks.trim().length < 5) {
+    const cleanRemarks = typeof remarks === 'string' ? remarks.trim() : '';
+    if (cleanRemarks.length === 0) {
       throw new ValidationError(
-        'Reconsideration rationale remarks must be at least 5 characters.',
+        'Reopening reason is required and cannot be empty or whitespace.',
+        undefined,
+        undefined,
+        'REASON_REQUIRED'
+      );
+    }
+    if (cleanRemarks.length < 5) {
+      throw new ValidationError(
+        'Reopening rationale remarks must be at least 5 characters.',
         undefined,
         undefined,
         'REMARKS_TOO_SHORT'
@@ -1522,7 +1547,7 @@ export class MockVerificationRepository implements IVerificationRepository {
     );
     if (hasTerminalCheck) {
       throw new ValidationError(
-        'Worker application is permanently disqualified due to a terminal rejection reason. Under backend compliance governance, terminal disqualifications cannot be reconsidered.',
+        'Worker application is permanently disqualified due to a terminal rejection reason. Under backend compliance governance, terminal disqualifications cannot be reopened.',
         undefined,
         undefined,
         'TERMINAL_DISQUALIFIED'
@@ -1535,12 +1560,18 @@ export class MockVerificationRepository implements IVerificationRepository {
     if (!dossier.rejectionHistory) {
       dossier.rejectionHistory = [];
     }
-    const lastRejectionCode = (Object.values(dossier.checks || {}).find((c) => c.rejectionCode)?.rejectionCode as string) || 'OPERATIONAL_REJECTION';
+    const rejectedCheck = Object.values(dossier.checks || {}).find(
+      (c) => c.rejectionCode || c.rejectionCategory || c.status === 'REJECTED'
+    );
+    const lastRejectionCode =
+      (rejectedCheck?.rejectionCode as string) ||
+      (rejectedCheck?.rejectionCategory as string) ||
+      'OPERATIONAL_REJECTION';
     if (dossier.rejectionHistory.length === 0) {
       dossier.rejectionHistory.push({
-        rejectedAt: dossier.signedOffAt || now,
-        reasonCode: lastRejectionCode,
-        remarks: dossier.overallRemarks || 'Application rejected',
+        rejectedAt: dossier.applicationRejection?.rejectedAt || dossier.signedOffAt || now,
+        reasonCode: dossier.applicationRejection?.reasonCode || lastRejectionCode,
+        remarks: dossier.applicationRejection?.reason || dossier.overallRemarks || rejectedCheck?.rejectionRemarks || 'Application rejected',
         terminal: false,
       });
     }
@@ -1550,14 +1581,15 @@ export class MockVerificationRepository implements IVerificationRepository {
     }
     dossier.reconsiderationHistory.push({
       reconsideredAt: now,
-      reconsideredBy: 'Verification Executive',
-      remarks: remarks.trim(),
+      reconsideredBy: activeUser?.name || 'Super Administrator',
+      remarks: cleanRemarks,
     });
 
-    // Transition application status to IN_REVIEW
+    // Transition application status to UNDER_REVIEW / IN_REVIEW (never auto-approve or activate)
     dossier.status = 'IN_REVIEW';
     dossier.level = 'IN_PROGRESS';
     dossier.applicationStatus = 'UNDER_REVIEW';
+    dossier.applicationRejection = null;
     dossier.overallRemarks = undefined;
     dossier.signedOffAt = undefined;
     dossier.signedOffBy = undefined;
@@ -1584,23 +1616,35 @@ export class MockVerificationRepository implements IVerificationRepository {
           c.history.push({
             fromStatus: 'REJECTED',
             toStatus: 'SUBMITTED',
-            remarks: `Reconsidered for review: ${remarks.trim()}`,
-            actorUserId: 'admin',
+            remarks: `Application reopened: ${cleanRemarks}`,
+            actorUserId: activeUser?.id || 'super-admin',
             createdAt: now,
           });
 
-          // Move to SUBMITTED so Verification Executive repeats check verification
+          // Move to SUBMITTED with cleared claim ownership so verification team repeats check verification
           c.status = 'SUBMITTED';
           c.rejectionCategory = undefined;
           c.rejectionCode = undefined;
           c.rejectionRemarks = undefined;
           c.rejectionMessage = undefined;
+          c.reviewerUserId = undefined;
+          c.claimedAt = undefined;
           c.terminal = false;
         }
       });
     }
 
+    dossier.reviewerUserId = undefined;
+    dossier.claimedAt = undefined;
+    dossier.assignedReviewer = undefined;
+
     syncMockWorkerVerification(cleanWorkerId, false, false);
+    clearVerificationQueueCache();
+    emitMockApplicationReopenedNotification({
+      workerId: cleanWorkerId,
+      workerName: dossier.workerName,
+      applicationId: dossier.applicationId,
+    });
 
     const checksArray: AdminCheckView[] = dossier.checks
       ? Object.values(dossier.checks).map((chk) => ({
@@ -1618,6 +1662,41 @@ export class MockVerificationRepository implements IVerificationRepository {
       requiredChecks: Object.keys(dossier.checks || {}),
       checks: checksArray,
     };
+  }
+
+  async getApplicationAuditEvents(workerId: string): Promise<ApplicationAuditEvent[]> {
+    const cleanId = workerId.trim();
+    const dossier = this.dossiers.find((d) => d.workerId === cleanId || d.id === cleanId);
+    if (!dossier) return [];
+    const events: ApplicationAuditEvent[] = [];
+    (dossier.rejectionHistory || []).forEach((r, idx) => {
+      events.push({
+        id: `mock-rej-${idx}`,
+        action: 'worker.reject',
+        actorRole: 'ADMIN',
+        actorId: r.rejectedBy,
+        entityType: 'worker_profile',
+        entityId: dossier.workerId,
+        toStatus: 'REJECTED',
+        reason: r.remarks || r.reasonCode,
+        createdAt: r.rejectedAt,
+      });
+    });
+    (dossier.reconsiderationHistory || []).forEach((r, idx) => {
+      events.push({
+        id: `mock-reopen-${idx}`,
+        action: 'worker.reconsider',
+        actorRole: 'SUPER_ADMIN',
+        actorId: r.reconsideredBy,
+        entityType: 'worker_profile',
+        entityId: dossier.workerId,
+        fromStatus: 'REJECTED',
+        toStatus: 'UNDER_REVIEW',
+        reason: r.remarks,
+        createdAt: r.reconsideredAt,
+      });
+    });
+    return events.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
 
   async activateWorker(
@@ -2264,7 +2343,8 @@ export class RealVerificationRepository implements IVerificationRepository {
         filter?.status === 'IN_REVIEW' ||
         (filter.status as string) === 'CORRECTIONS' ||
         (filter.status as string) === 'ACTION_REQUIRED' ||
-        filter.status === 'REJECTED'
+        filter.status === 'REJECTED' ||
+        filter.status === 'APPROVED'
       ) {
         const [activeChecks, approvedChecks, rejectedChecks, notSubmittedChecks] = await Promise.all([
           fetchStatusQueueChecks(undefined, baseParams), // SUBMITTED & IN_REVIEW
@@ -2729,6 +2809,20 @@ export class RealVerificationRepository implements IVerificationRepository {
         filtered = filtered.filter((item) => item.status === 'ACTION_REQUIRED');
       } else if (filter?.status && filter.status !== 'ALL') {
         filtered = filtered.filter((item) => item.status === filter.status);
+      }
+
+      // Filter by specific checkType when deep-linked from Dashboard (e.g. checkType=POLICE_CLEARANCE)
+      if (filter?.checkType) {
+        const target = filter.checkType.toUpperCase();
+        filtered = filtered.filter((item) => {
+          const check =
+            item.checks[target] ||
+            (target === 'POLICE_CLEARANCE' ? item.checks['POLICE_VERIFICATION'] : undefined) ||
+            (target === 'POLICE_VERIFICATION' ? item.checks['POLICE_CLEARANCE'] : undefined);
+          if (!check) return false;
+          const st = String(check.status || '').toUpperCase();
+          return st === 'PENDING' || st === 'SUBMITTED' || st === 'IN_REVIEW' || st === 'RECHECK_DUE';
+        });
       }
 
       // Filter by category if category was passed
@@ -3265,6 +3359,81 @@ export class RealVerificationRepository implements IVerificationRepository {
             hasInReviewOrSubmitted: hasInReview || hasSubmitted || hasRecheck,
           });
 
+      const rawAppRejectionObj =
+        raw.applicationRejection && typeof raw.applicationRejection === 'object'
+          ? (raw.applicationRejection as Record<string, unknown>)
+          : undefined;
+
+      const parsedApplicationRejection = rawAppRejectionObj
+        ? {
+            rejectedAt: rawAppRejectionObj.rejectedAt ? String(rawAppRejectionObj.rejectedAt) : undefined,
+            rejectedBy: rawAppRejectionObj.rejectedBy ? String(rawAppRejectionObj.rejectedBy) : undefined,
+            reasonCode: rawAppRejectionObj.reasonCode
+              ? String(rawAppRejectionObj.reasonCode)
+              : rawAppRejectionObj.category
+                ? String(rawAppRejectionObj.category)
+                : undefined,
+            category: rawAppRejectionObj.category ? String(rawAppRejectionObj.category) : undefined,
+            reason: rawAppRejectionObj.reason
+              ? String(rawAppRejectionObj.reason)
+              : rawAppRejectionObj.remarks
+                ? String(rawAppRejectionObj.remarks)
+                : undefined,
+          }
+        : null;
+
+      const parsedRejectionHistory: NonNullable<VerificationDossier['rejectionHistory']> = Array.isArray(raw.rejectionHistory)
+        ? (raw.rejectionHistory as Array<Record<string, unknown>>).map((r) => ({
+            rejectedAt: String(r.rejectedAt || r.createdAt || ''),
+            rejectedBy: r.rejectedBy ? String(r.rejectedBy) : undefined,
+            reasonCode: r.reasonCode ? String(r.reasonCode) : r.category ? String(r.category) : undefined,
+            remarks: r.remarks ? String(r.remarks) : r.reason ? String(r.reason) : undefined,
+            terminal: typeof r.terminal === 'boolean' ? r.terminal : undefined,
+          }))
+        : [];
+
+      if (parsedApplicationRejection && parsedRejectionHistory.length === 0) {
+        parsedRejectionHistory.push({
+          rejectedAt: parsedApplicationRejection.rejectedAt || new Date().toISOString(),
+          rejectedBy: parsedApplicationRejection.rejectedBy,
+          reasonCode: parsedApplicationRejection.reasonCode || parsedApplicationRejection.category || 'APPLICATION_REJECTED',
+          remarks: parsedApplicationRejection.reason,
+          terminal: hasTerminalRejection,
+        });
+      } else if (isRejectedApplication && parsedRejectionHistory.length === 0) {
+        const rejectedChecksList = checksList.filter((c) => c.status === 'REJECTED');
+        rejectedChecksList.forEach((rc) => {
+          parsedRejectionHistory.push({
+            rejectedAt: rc.decidedAt || rc.verifiedAt || new Date().toISOString(),
+            rejectedBy: rc.verifiedBy,
+            reasonCode: String(rc.rejectionCode || rc.rejectionCategory || 'REJECTED'),
+            remarks: rc.rejectionRemarks || rc.rejectionMessage,
+            terminal: rc.terminal,
+          });
+        });
+      }
+
+      const parsedReconsiderationHistory: VerificationDossier['reconsiderationHistory'] = Array.isArray(raw.reconsiderationHistory)
+        ? (raw.reconsiderationHistory as Array<Record<string, unknown>>).map((r) => ({
+            reconsideredAt: String(r.reconsideredAt || r.createdAt || ''),
+            reconsideredBy: r.reconsideredBy ? String(r.reconsideredBy) : undefined,
+            remarks: String(r.remarks || r.reason || ''),
+          }))
+        : undefined;
+
+      const parsedApprovalHistory: VerificationDossier['approvalHistory'] = Array.isArray(raw.approvalHistory)
+        ? (raw.approvalHistory as Array<Record<string, unknown>>).map((a) => ({
+            approvedAt: String(a.approvedAt || a.createdAt || ''),
+            approvedBy: a.approvedBy ? String(a.approvedBy) : undefined,
+            remarks: a.remarks ? String(a.remarks) : undefined,
+          }))
+        : undefined;
+
+      const resolvedOverallRemarks =
+        (raw.overallRemarks ? String(raw.overallRemarks) : undefined) ||
+        parsedApplicationRejection?.reason ||
+        (parsedRejectionHistory.length > 0 ? parsedRejectionHistory[parsedRejectionHistory.length - 1]?.remarks : undefined);
+
       return {
         id: returnedWorkerId,
         checkId,
@@ -3296,6 +3465,7 @@ export class RealVerificationRepository implements IVerificationRepository {
         preCheckOtpVerified,
         checks: mappedChecks,
         submittedDocuments: dedupedSubmittedDocuments,
+        overallRemarks: resolvedOverallRemarks,
         address,
         languages,
         categories,
@@ -3311,6 +3481,10 @@ export class RealVerificationRepository implements IVerificationRepository {
         signedOffAt: raw.signedOffAt ? String(raw.signedOffAt) : undefined,
         signedOffBy: raw.signedOffBy ? String(raw.signedOffBy) : undefined,
         requiredChecks: effectiveRequiredCheckKeys,
+        applicationRejection: parsedApplicationRejection,
+        rejectionHistory: parsedRejectionHistory.length > 0 ? parsedRejectionHistory : undefined,
+        reconsiderationHistory: parsedReconsiderationHistory,
+        approvalHistory: parsedApprovalHistory,
       };
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
@@ -3918,8 +4092,22 @@ export class RealVerificationRepository implements IVerificationRepository {
     workerId: string,
     remarks: string
   ): Promise<AdminWorkerVerificationResponse> {
+    const activeUser = useAuthStore.getState().user;
+    if (
+      activeUser &&
+      (activeUser.role !== 'SUPER_ADMIN' ||
+        !(
+          activeUser.permissions?.includes('*') ||
+          hasPermission(activeUser.permissions, PERMISSIONS.WORKER_RECONSIDER)
+        ))
+    ) {
+      throw new ForbiddenError(
+        'Only Super Admin accounts holding worker.reconsider permission may reopen a rejected worker application.'
+      );
+    }
+
     if (!workerId || typeof workerId !== 'string' || workerId.trim() === '') {
-      throw new ValidationError('A valid workerId is required for application reconsideration.');
+      throw new ValidationError('A valid workerId is required to reopen an application.');
     }
     const cleanWorkerId = workerId.trim();
     if (
@@ -3929,16 +4117,23 @@ export class RealVerificationRepository implements IVerificationRepository {
     ) {
       throw new ValidationError('Invalid workerId: checkId or documentId cannot be substituted for workerId.');
     }
-    if (!remarks || remarks.trim().length < 5) {
+    const cleanRemarks = typeof remarks === 'string' ? remarks.trim() : '';
+    if (cleanRemarks.length === 0) {
       throw new ValidationError(
-        'Reconsideration rationale remarks must be at least 5 characters.',
+        'Reopening reason is required and cannot be empty or whitespace.',
+        undefined,
+        undefined,
+        'REASON_REQUIRED'
+      );
+    }
+    if (cleanRemarks.length < 5) {
+      throw new ValidationError(
+        'Reopening rationale remarks must be at least 5 characters.',
         undefined,
         undefined,
         'REMARKS_TOO_SHORT'
       );
     }
-
-    const cleanRemarks = remarks.trim();
 
     // 1. Fetch current verification details to inspect checks and terminal rejection codes
     let verifResponse: AdminWorkerVerificationResponse | null = null;
@@ -3967,7 +4162,7 @@ export class RealVerificationRepository implements IVerificationRepository {
       }
       if (fetchStatus === 403 || verifFetchError instanceof ForbiddenError) {
         throw new ForbiddenError(
-          'Application reconsideration requires Verification Executive check access (verification.review).'
+          'Only Super Admin accounts holding worker.reconsider permission may reopen rejected applications.'
         );
       }
     }
@@ -3975,11 +4170,11 @@ export class RealVerificationRepository implements IVerificationRepository {
     // Check for terminal disqualification under backend compliance governance
     if (verifResponse && Array.isArray(verifResponse.checks)) {
       const hasTerminal = verifResponse.checks.some(
-        (c) => isTerminalRejectionCode(c.rejectionCode || c.remarks)
+        (c) => (c as { terminal?: boolean }).terminal === true || isTerminalRejectionCode(c.rejectionCode || c.remarks)
       );
       if (hasTerminal) {
         throw new ValidationError(
-          'Worker application is permanently disqualified due to a terminal rejection reason. Under backend compliance governance, terminal disqualifications cannot be reconsidered.',
+          'Worker application is permanently disqualified due to a terminal rejection reason. Under backend compliance governance, terminal disqualifications cannot be reopened.',
           undefined,
           undefined,
           'TERMINAL_DISQUALIFIED'
@@ -3987,113 +4182,70 @@ export class RealVerificationRepository implements IVerificationRepository {
       }
     }
 
-    // 2. Attempt worker-level reconsider endpoint if provided by backend
+    // 2. Call the authoritative backend reopen/reconsider endpoint (DTO requires non-empty `reason`)
     try {
       const response = await httpClient.post<
         AdminWorkerVerificationResponse | { success?: boolean; data?: AdminWorkerVerificationResponse }
       >(`/admin/workers/${encodeURIComponent(cleanWorkerId)}/reconsider`, {
+        reason: cleanRemarks,
         remarks: cleanRemarks,
       });
       const resData = (response.data && 'data' in response.data && response.data.data
         ? response.data.data
         : response.data) as AdminWorkerVerificationResponse;
       clearWorkerEnrichmentCache();
+      clearVerificationQueueCache();
       return resData;
     } catch (err: unknown) {
-      const responseData = (err as { response?: { data?: { code?: string; message?: string } } })?.response?.data;
-      const errCode = responseData?.code || (err as { errorCode?: string })?.errorCode;
-      const isRouteMissing404 =
-        ((err as { response?: { status?: number } })?.response?.status === 404 ||
-          (err as { status?: number })?.status === 404 ||
-          (err as { statusCode?: number })?.statusCode === 404 ||
-          err instanceof NotFoundError) &&
-        errCode !== 'WORKER_NOT_FOUND';
-
-      if (!isRouteMissing404) {
-        if (err instanceof DomainError) {
-          throw err;
-        }
-        throw mapHttpErrorToDomainError(err);
+      if (err instanceof DomainError) {
+        throw err;
       }
+      throw mapHttpErrorToDomainError(err);
     }
+  }
 
-    // 3. Fallback: If POST /admin/workers/{workerId}/reconsider is 404 (gap documented),
-    // Reset/recheck rejected checks so they can be re-reviewed by the Verification Executive.
-    if (verifResponse && Array.isArray(verifResponse.checks) && verifResponse.checks.length > 0) {
-      const rejectedChecks = verifResponse.checks.filter((c) => c.status === 'REJECTED');
-      for (const check of rejectedChecks) {
-        if (check.checkId) {
-          try {
-            await httpClient.post(
-              `/admin/verification/checks/${encodeURIComponent(check.checkId)}/recheck`,
-              {
-                remarks: `Reconsidered for review: ${cleanRemarks}`,
-              }
-            );
-          } catch {
-            // If recheck endpoint isn't supported for REJECTED checks, try start-review
-            try {
-              await httpClient.post(
-                `/admin/verification/checks/${encodeURIComponent(check.checkId)}/start-review`,
-                {}
-              );
-            } catch {
-              // Ignore
-            }
-          }
-        }
-      }
-
-      // Re-fetch updated verification record
-      try {
-        const refreshedRes = await httpClient.get<unknown>(
-          `/admin/workers/${encodeURIComponent(cleanWorkerId)}/verification`
-        );
-        const refRaw = refreshedRes.data as Record<string, unknown> | null | undefined;
-        const refData = (refRaw && 'data' in refRaw && refRaw.data
-          ? refRaw.data
-          : refRaw) as AdminWorkerVerificationResponse;
-        if (refData) {
+  async getApplicationAuditEvents(workerId: string): Promise<ApplicationAuditEvent[]> {
+    const cleanWorkerId = (workerId || '').trim();
+    if (!cleanWorkerId) return [];
+    try {
+      const res = await httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>(
+        '/admin/audit-logs',
+        { params: { entityId: cleanWorkerId, limit: 25 } }
+      );
+      const rows = Array.isArray(res?.data)
+        ? res.data
+        : Array.isArray((res?.data as { data?: Array<Record<string, unknown>> })?.data)
+          ? (res.data as { data: Array<Record<string, unknown>> }).data
+          : [];
+      return rows
+        .filter((r) => {
+          const act = String(r.action || '');
+          return (
+            act === 'worker.reject' ||
+            act === 'worker.reconsider' ||
+            act === 'verification.signoff' ||
+            act === 'worker.activate'
+          );
+        })
+        .map((r) => {
+          const meta = (r.metadata && typeof r.metadata === 'object' ? r.metadata : {}) as Record<string, unknown>;
           return {
-            ...refData,
-            applicationStatus: 'UNDER_REVIEW',
-            level: 'IN_PROGRESS',
-            checks: refData.checks?.map((c) =>
-              c.status === 'REJECTED'
-                ? {
-                  ...c,
-                  status: 'SUBMITTED' as AdminCheckView['status'],
-                  rejectionCode: undefined,
-                  rejectionMessage: undefined,
-                  remarks: undefined,
-                }
-                : c
-            ) || [],
+            id: String(r.id || ''),
+            action: String(r.action || ''),
+            actorId: r.actorId ? String(r.actorId) : undefined,
+            actorRole: r.actorRole ? String(r.actorRole) : undefined,
+            entityType: r.entityType ? String(r.entityType) : undefined,
+            entityId: r.entityId ? String(r.entityId) : undefined,
+            fromStatus: meta.from ? String(meta.from) : undefined,
+            toStatus: meta.to ? String(meta.to) : undefined,
+            reason: meta.reason ? String(meta.reason) : (meta.remarks ? String(meta.remarks) : undefined),
+            decisionId: meta.decisionId ? String(meta.decisionId) : undefined,
+            createdAt: String(r.createdAt || ''),
           };
-        }
-      } catch {
-        // Fallback to synthesizing response
-      }
+        });
+    } catch {
+      return [];
     }
-
-    return {
-      workerId: cleanWorkerId,
-      applicationStatus: 'UNDER_REVIEW',
-      level: 'IN_PROGRESS',
-      requiredChecks: verifResponse?.requiredChecks || ['IDENTITY'],
-      checks: (verifResponse?.checks || []).map((c) => {
-        if (c.status === 'REJECTED') {
-          return {
-            ...c,
-            status: 'SUBMITTED' as AdminCheckView['status'],
-            rejectionCode: undefined,
-            rejectionMessage: undefined,
-            remarks: undefined,
-          };
-        }
-        return c;
-      }),
-    };
   }
 
   async activateWorker(

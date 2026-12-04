@@ -101,6 +101,16 @@ function isUpdatedOrCorrectionDocNotification(
   return false;
 }
 
+function isApplicationReopenedEvent(eventUpper: string): boolean {
+  return (
+    eventUpper === 'APPLICATION_REOPENED' ||
+    eventUpper === 'WORKER_APPLICATION_REOPENED' ||
+    eventUpper === 'APPLICATION_RECONSIDERED' ||
+    eventUpper === 'WORKER_RECONSIDERED' ||
+    eventUpper === 'WORKER_APPLICATION_RECONSIDERED'
+  );
+}
+
 function isWorkerOrVerificationEvent(eventUpper: string, routeType?: string): boolean {
   return (
     routeType === 'worker' ||
@@ -117,6 +127,7 @@ function isWorkerOrVerificationEvent(eventUpper: string, routeType?: string): bo
     eventUpper === 'APPLICATION_REJECTED' ||
     eventUpper === 'WORKER_REJECTED' ||
     eventUpper === 'WORKER_APPLICATION_REJECTED' ||
+    isApplicationReopenedEvent(eventUpper) ||
     eventUpper === 'RECHECK_DUE'
   );
 }
@@ -238,7 +249,8 @@ function deriveCategory(event: string, route?: NotificationRoute | null): Notifi
     ev === 'WORKER_APPLICATION_SUBMITTED' ||
     ev === 'APPLICATION_REJECTED' ||
     ev === 'WORKER_REJECTED' ||
-    ev === 'WORKER_APPLICATION_REJECTED'
+    ev === 'WORKER_APPLICATION_REJECTED' ||
+    isApplicationReopenedEvent(ev)
   ) {
     return 'VERIFICATION';
   }
@@ -280,6 +292,9 @@ function deriveTitle(event: string, category: NotificationCategory): string {
   if (ev === 'CORRECTIONS_SUBMITTED') return 'Corrections submitted';
   if (ev === 'APPLICATION_REJECTED' || ev === 'WORKER_REJECTED' || ev === 'WORKER_APPLICATION_REJECTED') {
     return 'Worker application rejected';
+  }
+  if (isApplicationReopenedEvent(ev)) {
+    return 'Application Reopened for Verification';
   }
   if (ev === 'BOOKING_CONFIRMED') return 'New booking confirmed';
   if (ev === 'BOOKING_CANCELLED') return 'Booking cancellation alert';
@@ -416,6 +431,20 @@ function formatNormalizedWorkerEventCopy(params: {
     return { title, body: rawBody || 'A worker application has been rejected.' };
   }
 
+  if (isApplicationReopenedEvent(eventUpper)) {
+    const title = 'Application Reopened for Verification';
+    if (workerName) {
+      return {
+        title,
+        body: `${workerName}'s application has been reopened by Super Admin and is ready for verification.`,
+      };
+    }
+    return {
+      title,
+      body: rawBody || 'A worker application has been reopened by Super Admin and is ready for verification.',
+    };
+  }
+
   return {
     title: rawTitle || deriveTitle(eventUpper, category),
     body: rawBody,
@@ -450,6 +479,9 @@ export function getNotificationActionLabel(
   if (ev === 'APPLICATION_REJECTED' || ev === 'WORKER_REJECTED' || ev === 'WORKER_APPLICATION_REJECTED') {
     return 'View rejection details';
   }
+  if (isApplicationReopenedEvent(ev)) {
+    return 'Open verification dossier';
+  }
   return `View ${item.route.type}`;
 }
 
@@ -483,12 +515,12 @@ export function resolveNotificationUrl(
   const eventUpper = (options?.event || '').toUpperCase();
   const isCorrectionEvent = Boolean(
     options?.isCorrection ||
-      eventUpper === 'DOCUMENTS_RESUBMITTED' ||
-      eventUpper === 'DOCUMENT_REUPLOADED' ||
-      eventUpper === 'CORRECTIONS_SUBMITTED' ||
-      (eventUpper === 'DOCUMENTS_SUBMITTED' &&
-        (String(options?.title || '').toLowerCase().includes('updated') ||
-          String(options?.body || '').toLowerCase().startsWith('updated documents')))
+    eventUpper === 'DOCUMENTS_RESUBMITTED' ||
+    eventUpper === 'DOCUMENT_REUPLOADED' ||
+    eventUpper === 'CORRECTIONS_SUBMITTED' ||
+    (eventUpper === 'DOCUMENTS_SUBMITTED' &&
+      (String(options?.title || '').toLowerCase().includes('updated') ||
+        String(options?.body || '').toLowerCase().startsWith('updated documents')))
   );
 
   if (eventUpper === 'WORKER_REGISTERED') {
@@ -540,6 +572,13 @@ export function resolveNotificationUrl(
     return canReviewVerification ? `/verification?workerId=${encodeURIComponent(cleanId)}` : null;
   }
 
+  if (isApplicationReopenedEvent(eventUpper)) {
+    if (canReviewVerification) {
+      return `/verification?workerId=${encodeURIComponent(cleanId)}`;
+    }
+    return canViewWorkers ? `/workers?workerId=${encodeURIComponent(cleanId)}` : null;
+  }
+
   switch (route.type) {
     case 'customer':
       return `/customers?customerId=${encodeURIComponent(cleanId)}`;
@@ -584,7 +623,7 @@ function isUserAuthorizedForNotificationRoute(
       if (isVerificationRole) {
         return hasPermsArray
           ? hasPermission(user.permissions, PERMISSIONS.VERIFICATION_REVIEW) ||
-              hasPermission(user.permissions, PERMISSIONS.WORKER_VIEW)
+          hasPermission(user.permissions, PERMISSIONS.WORKER_VIEW)
           : true;
       }
       return hasPermsArray ? hasPermission(user.permissions, PERMISSIONS.WORKER_VIEW) : true;
@@ -744,12 +783,23 @@ export async function resolveNotificationNavigation(
 function deduplicateNotificationsById(items: NotificationItem[]): NotificationItem[] {
   const seenIds = new Set<string>();
   const seenSignatures = new Set<string>();
+  const seenReopenKeys = new Set<string>();
   return items.filter((item) => {
     if (item.id) {
       if (seenIds.has(item.id)) return false;
       seenIds.add(item.id);
     }
-    const sig = `${(item.event || '').toUpperCase()}|${item.route?.type || ''}|${item.route?.id || ''}|${item.createdAt}|${item.title}|${item.body}`;
+    const evUpper = (item.event || '').toUpperCase();
+    if (isApplicationReopenedEvent(evUpper)) {
+      const targetId = item.workerId || item.route?.id || '';
+      const secondBucket = item.createdAt ? String(item.createdAt).slice(0, 19) : '';
+      if (targetId) {
+        const reopenSig = `${evUpper}|${targetId}|${secondBucket}`;
+        if (seenReopenKeys.has(reopenSig)) return false;
+        seenReopenKeys.add(reopenSig);
+      }
+    }
+    const sig = `${evUpper}|${item.route?.type || ''}|${item.route?.id || ''}|${item.createdAt}|${item.title}|${item.body}`;
     if (seenSignatures.has(sig)) return false;
     seenSignatures.add(sig);
     return true;
@@ -929,10 +979,10 @@ export class RealNotificationRepository implements INotificationRepository {
         !userRole ||
         (hasPermsArray
           ? hasPermission(userPermissions, PERMISSIONS.WORKER_VIEW) ||
-            hasPermission(userPermissions, PERMISSIONS.VERIFICATION_REVIEW)
+          hasPermission(userPermissions, PERMISSIONS.VERIFICATION_REVIEW)
           : userRole === 'VERIFICATION_EXECUTIVE' ||
-            userRole === 'VERIFICATION_SUPERVISOR' ||
-            userRole === 'OPERATIONS_ADMIN');
+          userRole === 'VERIFICATION_SUPERVISOR' ||
+          userRole === 'OPERATIONS_ADMIN');
 
       const idsNeedingWorkerResolution: string[] = [];
       for (const raw of rawList) {
@@ -945,13 +995,13 @@ export class RealNotificationRepository implements INotificationRepository {
         const inlineName = extractInlineWorkerName(raw, metadata);
         const refId = normalizeText(
           routeObj?.id ??
-            raw.workerId ??
-            metadata?.workerId ??
-            raw.applicantId ??
-            metadata?.applicantId ??
-            metadata?.userId ??
-            raw.userId ??
-            raw.entityId
+          raw.workerId ??
+          metadata?.workerId ??
+          raw.applicantId ??
+          metadata?.applicantId ??
+          metadata?.userId ??
+          raw.userId ??
+          raw.entityId
         );
         if (refId && (!inlineName || eventUpper === 'WORKER_REGISTERED')) {
           idsNeedingWorkerResolution.push(refId);
@@ -996,16 +1046,18 @@ export class RealNotificationRepository implements INotificationRepository {
           route = {
             type:
               evUpper === 'WORKER_REGISTERED' ||
-              evUpper === 'APPLICATION_REJECTED' ||
-              evUpper === 'WORKER_REJECTED' ||
-              evUpper === 'WORKER_APPLICATION_REJECTED'
+                evUpper === 'APPLICATION_REJECTED' ||
+                evUpper === 'WORKER_REJECTED' ||
+                evUpper === 'WORKER_APPLICATION_REJECTED'
                 ? 'worker'
                 : 'verification',
             id: String(fallbackWorkerId),
           };
         } else if (
           route &&
-          (evUpper === 'APPLICATION_SUBMITTED' || evUpper === 'WORKER_APPLICATION_SUBMITTED')
+          (evUpper === 'APPLICATION_SUBMITTED' ||
+            evUpper === 'WORKER_APPLICATION_SUBMITTED' ||
+            isApplicationReopenedEvent(evUpper))
         ) {
           route = { type: 'verification', id: route.id };
         }
@@ -1022,18 +1074,18 @@ export class RealNotificationRepository implements INotificationRepository {
         const category = deriveCategory(event, route);
         const formatted = isWorkerOrVerificationEvent(evUpper, route?.type)
           ? formatNormalizedWorkerEventCopy({
-              eventUpper: evUpper,
-              rawTitle,
-              rawBody,
-              workerName: resolvedWorkerName,
-              checkType,
-              isCorrection,
-              category,
-            })
+            eventUpper: evUpper,
+            rawTitle,
+            rawBody,
+            workerName: resolvedWorkerName,
+            checkType,
+            isCorrection,
+            category,
+          })
           : {
-              title: rawTitle || deriveTitle(event, category),
-              body: rawBody,
-            };
+            title: rawTitle || deriveTitle(event, category),
+            body: rawBody,
+          };
 
         const readAt = raw.readAt ? String(raw.readAt) : null;
         const createdAt = raw.createdAt ? String(raw.createdAt) : new Date().toISOString();
@@ -1062,33 +1114,33 @@ export class RealNotificationRepository implements INotificationRepository {
       const filtered = hasWildcard || !userRole
         ? items
         : items.filter((item) => {
-            if (item.category === 'SYSTEM') return true;
-            if (hasPermsArray) {
-              if (item.category === 'WORKER') {
-                return (
-                  hasPermission(userPermissions, PERMISSIONS.WORKER_VIEW) ||
-                  hasPermission(userPermissions, PERMISSIONS.VERIFICATION_REVIEW)
-                );
-              }
-              if (item.category === 'VERIFICATION') {
-                return hasPermission(userPermissions, PERMISSIONS.VERIFICATION_REVIEW);
-              }
-              if (item.category === 'CUSTOMER') return hasPermission(userPermissions, PERMISSIONS.CUSTOMER_VIEW);
-              if (item.category === 'BOOKING') return hasPermission(userPermissions, PERMISSIONS.BOOKINGS_VIEW);
-              if (item.category === 'SUPPORT') return hasPermission(userPermissions, PERMISSIONS.SUPPORT_VIEW);
-              if (item.category === 'PAYMENT') return hasPermission(userPermissions, PERMISSIONS.PAYMENTS_VIEW);
+          if (item.category === 'SYSTEM') return true;
+          if (hasPermsArray) {
+            if (item.category === 'WORKER') {
+              return (
+                hasPermission(userPermissions, PERMISSIONS.WORKER_VIEW) ||
+                hasPermission(userPermissions, PERMISSIONS.VERIFICATION_REVIEW)
+              );
             }
-            if (userRole === 'VERIFICATION_EXECUTIVE' || userRole === 'VERIFICATION_SUPERVISOR') {
-              return item.category === 'VERIFICATION' || item.category === 'WORKER';
+            if (item.category === 'VERIFICATION') {
+              return hasPermission(userPermissions, PERMISSIONS.VERIFICATION_REVIEW);
             }
-            if (userRole === 'SUPPORT_EXECUTIVE') {
-              return item.category === 'SUPPORT';
-            }
-            if (userRole === 'OPERATIONS_ADMIN') {
-              return item.category !== 'VERIFICATION';
-            }
-            return true;
-          });
+            if (item.category === 'CUSTOMER') return hasPermission(userPermissions, PERMISSIONS.CUSTOMER_VIEW);
+            if (item.category === 'BOOKING') return hasPermission(userPermissions, PERMISSIONS.BOOKINGS_VIEW);
+            if (item.category === 'SUPPORT') return hasPermission(userPermissions, PERMISSIONS.SUPPORT_VIEW);
+            if (item.category === 'PAYMENT') return hasPermission(userPermissions, PERMISSIONS.PAYMENTS_VIEW);
+          }
+          if (userRole === 'VERIFICATION_EXECUTIVE' || userRole === 'VERIFICATION_SUPERVISOR') {
+            return item.category === 'VERIFICATION' || item.category === 'WORKER';
+          }
+          if (userRole === 'SUPPORT_EXECUTIVE') {
+            return item.category === 'SUPPORT';
+          }
+          if (userRole === 'OPERATIONS_ADMIN') {
+            return item.category !== 'VERIFICATION';
+          }
+          return true;
+        });
 
       const unreadCount = filtered.filter((i) => !i.readAt).length;
 
@@ -1160,6 +1212,42 @@ export class MockNotificationRepository implements INotificationRepository {
 
   public setMockNotifications(items: NotificationItem[]): void {
     this.notifications = items;
+  }
+
+  public emitReopenNotification(params: {
+    workerId: string;
+    workerName?: string;
+    applicationId?: string;
+  }): void {
+    const cleanWorkerId = params.workerId.trim();
+    if (!cleanWorkerId) return;
+    const nowIso = new Date().toISOString();
+    const recentDup = this.notifications.some(
+      (n) =>
+        isApplicationReopenedEvent((n.event || '').toUpperCase()) &&
+        (n.workerId === cleanWorkerId || n.route?.id === cleanWorkerId) &&
+        Math.abs(new Date(nowIso).getTime() - new Date(n.createdAt).getTime()) < 5000
+    );
+    if (recentDup) return;
+
+    const cleanName = params.workerName?.trim();
+    const body = cleanName
+      ? `${cleanName}'s application has been reopened by Super Admin and is ready for verification.`
+      : 'A worker application has been reopened by Super Admin and is ready for verification.';
+
+    this.notifications.unshift({
+      id: `notif-reopen-${cleanWorkerId}-${Date.now()}`,
+      event: 'APPLICATION_REOPENED',
+      title: 'Application Reopened for Verification',
+      body,
+      category: 'VERIFICATION',
+      route: { type: 'verification', id: cleanWorkerId },
+      createdAt: nowIso,
+      readAt: null,
+      targetRoles: ['VERIFICATION_EXECUTIVE', 'VERIFICATION_SUPERVISOR', 'SUPER_ADMIN'],
+      workerId: cleanWorkerId,
+      workerName: cleanName,
+    });
   }
 
   private filterByRole(items: NotificationItem[]): NotificationItem[] {
@@ -1246,3 +1334,17 @@ export function createNotificationRepository(): INotificationRepository {
 }
 
 export const notificationRepository = createNotificationRepository();
+
+/**
+ * Emits a mock reopen notification ONLY when running against MockNotificationRepository.
+ * Never fabricates notifications when RealNotificationRepository is active.
+ */
+export function emitMockApplicationReopenedNotification(params: {
+  workerId: string;
+  workerName?: string;
+  applicationId?: string;
+}): void {
+  if (notificationRepository instanceof MockNotificationRepository) {
+    notificationRepository.emitReopenNotification(params);
+  }
+}

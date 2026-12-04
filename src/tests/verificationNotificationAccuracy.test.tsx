@@ -496,4 +496,100 @@ describe('Verification Notification Classification, Accuracy & Deduplication', (
       expect(screen.getByTestId('route-display')).toHaveTextContent(`/workers?workerId=${dollWorkerId}`);
     });
   });
+
+  it('7. classifies WORKER_APPLICATION_RECONSIDERED / APPLICATION_REOPENED accurately with dynamic worker name, deduplicates, invalidates verification cache, and navigates to dossier', async () => {
+    const repo = new RealNotificationRepository();
+    const reopenedWorkerId = '01a23f76-ace0-72d2-a0b1-080e90885dde';
+    const reopenedUserId = '01a23f76-a9cc-74df-8d65-7c8c50a4de1d';
+
+    vi.spyOn(httpClient, 'get').mockImplementation(async (url: string) => {
+      if (url === '/notifications') {
+        return {
+          data: {
+            data: [
+              {
+                id: 'reopen-notif-1',
+                event: 'WORKER_APPLICATION_RECONSIDERED',
+                title: 'Application reopened',
+                body: 'Application reopened for verification.',
+                route: { type: 'worker', id: reopenedWorkerId },
+                readAt: null,
+                createdAt: '2026-12-04T06:30:17.594Z',
+              },
+              {
+                // Duplicate payload within same event/worker/second should be deduplicated
+                id: 'reopen-notif-1-dup',
+                event: 'WORKER_APPLICATION_RECONSIDERED',
+                title: 'Application reopened',
+                body: 'Application reopened for verification.',
+                route: { type: 'worker', id: reopenedWorkerId },
+                readAt: null,
+                createdAt: '2026-12-04T06:30:17.900Z',
+              },
+            ],
+            meta: { total: 2 },
+          },
+        } as never;
+      }
+      if (url === '/admin/workers') {
+        return {
+          data: {
+            data: [{ id: reopenedWorkerId, userId: reopenedUserId, name: 'Bhanusree', onboardingStatus: 'UNDER_REVIEW' }],
+            meta: { page: 1, limit: 100, total: 1, totalPages: 1 },
+          },
+        } as never;
+      }
+      if (url === `/admin/workers/${reopenedWorkerId}`) {
+        return { data: { id: reopenedWorkerId, userId: reopenedUserId, name: 'Bhanusree' } } as never;
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    const result = await repo.getNotifications();
+    expect(result.items).toHaveLength(1);
+    const reopenItem: NotificationItem = result.items[0];
+    expect(reopenItem.category).toBe('VERIFICATION');
+    expect(reopenItem.title).toBe('Application Reopened for Verification');
+    expect(reopenItem.body).toBe("Bhanusree's application has been reopened by Super Admin and is ready for verification.");
+    expect(reopenItem.route).toEqual({ type: 'verification', id: reopenedWorkerId });
+
+    const veUser = useAuthStore.getState().user;
+    const nav = await resolveNotificationNavigation(reopenItem, veUser);
+    expect(nav.url).toBe(`/verification?workerId=${reopenedWorkerId}`);
+
+    // Clicking NotificationBell item marks read, invalidates verification/workers cache, and opens dossier route
+    vi.spyOn(notificationRepository, 'getUnreadCount').mockResolvedValue(1);
+    vi.spyOn(notificationRepository, 'getNotifications').mockResolvedValue({
+      items: [reopenItem],
+      total: 1,
+      unreadCount: 1,
+    });
+    const markSpy = vi.spyOn(notificationRepository, 'markAsRead').mockResolvedValue(undefined);
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/dashboard']}>
+          <NotificationBell />
+          <RouteDisplay />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(await screen.findByTestId('notification-bell-button'));
+    expect(await screen.findByText('Application Reopened for Verification')).toBeInTheDocument();
+    expect(screen.getByText('Open verification dossier')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('notification-item-reopen-notif-1'));
+    await waitFor(() => {
+      expect(markSpy).toHaveBeenCalledWith('reopen-notif-1');
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['verification'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['workers'] });
+      expect(screen.getByTestId('route-display')).toHaveTextContent(`/verification?workerId=${reopenedWorkerId}`);
+    });
+  });
 });

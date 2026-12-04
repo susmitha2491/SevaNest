@@ -21,6 +21,7 @@ export const PERMISSIONS = {
   WORKERS_MANAGE_STATUS: 'user.status.manage', // Canonical backend user status manage
   WORKER_ACTIVATE: 'worker.activate',
   WORKER_REJECT: 'worker.reject',
+  WORKER_RECONSIDER: 'worker.reconsider',
   WORKER_REVEAL_EMERGENCY_CONTACT: 'worker.reveal_emergency_contact',
   WORKER_BLACKLIST: 'worker.blacklist',
   WORKER_BLACKLIST_LIFT: 'worker.blacklist.lift',
@@ -69,6 +70,7 @@ export const SUPER_ADMIN_ONLY_PERMISSIONS: ReadonlySet<string> = new Set([
   'audit.view',
   'role.manage',
   'worker.blacklist.lift',
+  'worker.reconsider',
 ]);
 
 export function isSuperAdminOnlyPermission(code: string): boolean {
