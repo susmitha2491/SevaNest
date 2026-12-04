@@ -355,7 +355,7 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
           gap: '16px',
         }}
       >
-        {/* Search, Status, Category, and Locality Filter Bar */}
+        {/* Search, Status, Category and Locality Dropdowns */}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', width: '100%' }}>
           <SearchInput
             value={searchTerm}
@@ -363,11 +363,11 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
             placeholder="Search by customer, worker, booking ID, locality..."
             ariaLabel="Search bookings"
             isLoading={isFetching && debouncedSearchTerm.trim().length > 0}
-            containerStyle={{ flex: '1 1 280px', minWidth: 'min(100%, 240px)' }}
+            containerStyle={{ flex: '1 1 300px', minWidth: 'min(100%, 240px)' }}
           />
 
           <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
-            {/* Status Dropdown */}
+            {/* Booking Status Dropdown */}
             <CustomSelect
               value={selectedStatus}
               onChange={(val) => {
@@ -387,7 +387,6 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
                 { value: 'CANCELLED', label: 'Cancelled' },
               ]}
               ariaLabel="Filter bookings by status"
-              testId="bookings-status-filter"
               minWidth="160px"
             />
             {/* Category Dropdown (populated from backend catalog + loaded rows) */}

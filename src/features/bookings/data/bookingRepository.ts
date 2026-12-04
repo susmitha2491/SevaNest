@@ -34,7 +34,6 @@ import { env } from '../../../core/config/env';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
 import { ConflictError } from '../../../core/errors/DomainError';
 import { extractWorkerExperience } from '../../../shared/formatters/experience';
-import { languagesMatchFilter } from '../../../shared/formatters/languages';
 
 export class MockBookingRepository implements IBookingRepository {
   private bookings: BookingDetail[] = [
@@ -321,7 +320,8 @@ export class MockBookingRepository implements IBookingRepository {
           requirement.category.toLowerCase().includes(c.category.toLowerCase()))
     );
     if (requirement.language && requirement.language.trim()) {
-      list = list.filter((c) => languagesMatchFilter(c.languages, requirement.language!));
+      const lLower = requirement.language.trim().toLowerCase();
+      list = list.filter((c) => c.languages?.some((l) => l.toLowerCase().includes(lLower)));
     }
     if (requirement.minExperienceMonths && requirement.minExperienceMonths > 0) {
       const minM = requirement.minExperienceMonths;
@@ -332,6 +332,26 @@ export class MockBookingRepository implements IBookingRepository {
       );
     }
     return list;
+  }
+
+  async resolveCandidateMatches(
+    bookingId: string,
+    filters?: { language?: string; minExperienceMonths?: number }
+  ): Promise<CandidateMatch[]> {
+    // Mock data has no service areas: filter the suggestion pool in memory and never require an areaId.
+    if (!filters?.language && !filters?.minExperienceMonths) {
+      return this.getCandidateSuggestions(bookingId);
+    }
+    const booking = this.bookings.find((b) => b.id === bookingId);
+    return this.matchCandidates({
+      category: booking?.categoryCode || booking?.serviceCategory.toUpperCase().replace(/\s+/g, '_') || '',
+      areaId: booking?.areaId || '',
+      engagement: 'FULL_TIME',
+      availableFrom: booking?.availableFrom || '09:00',
+      availableTo: booking?.availableTo || '17:00',
+      ...(filters.language ? { language: filters.language } : {}),
+      ...(filters.minExperienceMonths ? { minExperienceMonths: filters.minExperienceMonths } : {}),
+    });
   }
 
   private mockAttendance: BookingAttendanceEntry[] = [];
@@ -965,6 +985,53 @@ export async function getServiceAreaRegistry(): Promise<Map<string, string>> {
   }
 }
 
+/**
+ * Authoritative service-area resolution for candidate matching.
+ * Uses the booking's own areaId when valid; otherwise resolves the customer
+ * locality against /admin/service-areas and refuses to guess when ambiguous.
+ */
+export async function resolveServiceAreaId(
+  locality: string | undefined,
+  areaId?: string
+): Promise<string> {
+  const direct = String(areaId || '').trim();
+  if (direct && direct !== 'area-default') return direct;
+
+  const target = String(locality || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!target) {
+    throw new Error(
+      'This booking has no service area. Assign a service area to the booking before matching candidates.'
+    );
+  }
+
+  const res = await httpClient.get<{ data?: Array<Record<string, unknown>> }>('/admin/service-areas', {
+    params: { limit: 100 },
+  });
+  const areas = Array.isArray(res.data?.data) ? res.data.data : [];
+  const ids = [
+    ...new Set(
+      areas
+        .filter(
+          (a) =>
+            a.isEnabled !== false &&
+            String(a.name || '').trim().toLowerCase().replace(/\s+/g, ' ') === target
+        )
+        .map((a) => String(a.id || '').trim())
+        .filter(Boolean)
+    ),
+  ];
+
+  if (ids.length === 1) return ids[0];
+  if (ids.length === 0) {
+    throw new Error(
+      `No enabled service area matches the booking locality "${locality}". Assign a valid service area before matching candidates.`
+    );
+  }
+  throw new Error(
+    `Customer locality "${locality}" matches ${ids.length} service areas. Resolve the booking's service area before matching candidates.`
+  );
+}
+
 function mapBackendBookingToDomain(
   raw: Record<string, unknown>,
   customerMap?: Map<string, CachedCustomer>,
@@ -1415,41 +1482,23 @@ export class RealBookingRepository implements IBookingRepository {
     }
   }
 
-  private async resolveServiceAreaId(areaId?: string, locality?: string): Promise<string | undefined> {
-    const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (areaId && uuidPattern.test(areaId.trim())) {
-      return areaId.trim();
-    }
-    if (locality && locality.trim()) {
-      try {
-        const areasRes = await httpClient.get<{ data?: Array<Record<string, unknown>> }>('/admin/service-areas', {
-          params: { limit: 100 },
-        });
-        const areas = Array.isArray(areasRes.data?.data) ? areasRes.data.data : [];
-        const norm = locality.trim().toLowerCase();
-        const found = areas.find((a) => String(a.name || '').trim().toLowerCase() === norm);
-        if (found?.id) return String(found.id);
-      } catch {
-        // Leave unresolved if lookup fails
-      }
-    }
-    return areaId && areaId !== 'area-default' && areaId.trim() !== '' ? areaId.trim() : undefined;
-  }
-
   async matchCandidates(requirement: MatchRequirement): Promise<CandidateMatch[]> {
     try {
-      const resolvedAreaId = await this.resolveServiceAreaId(requirement.areaId, requirement.locality);
-      if (!resolvedAreaId) {
-        return [];
-      }
-
       const payload: Record<string, unknown> = {
         category: requirement.category,
-        areaId: resolvedAreaId,
         engagement: requirement.engagement,
         availableFrom: requirement.availableFrom,
         availableTo: requirement.availableTo,
       };
+      if (requirement.areaId && requirement.areaId !== 'area-default') {
+        payload.areaId = requirement.areaId;
+      }
+      if (requirement.language && requirement.language.trim()) {
+        payload.language = requirement.language.trim();
+      }
+      if (typeof requirement.minExperienceMonths === 'number' && requirement.minExperienceMonths >= 1) {
+        payload.minExperienceMonths = requirement.minExperienceMonths;
+      }
       if (requirement.page) payload.page = requirement.page;
       if (requirement.limit) payload.limit = requirement.limit;
 
@@ -1470,7 +1519,7 @@ export class RealBookingRepository implements IBookingRepository {
       }>('/admin/matching/candidates', payload);
 
       const items = Array.isArray(res.data?.data) ? res.data.data : [];
-      let mapped = items.map((raw) => {
+      const mapped = items.map((raw) => {
         const exp = extractWorkerExperience([raw as unknown as Record<string, unknown>]);
         return {
           workerId: String(raw.workerId || ''),
@@ -1490,21 +1539,6 @@ export class RealBookingRepository implements IBookingRepository {
         };
       });
 
-      // Strictly filter by language without fallback loosening (supports ISO codes & full names)
-      if (requirement.language && requirement.language.trim()) {
-        mapped = mapped.filter((c) => languagesMatchFilter(c.languages, requirement.language!));
-      }
-
-      // Strictly filter by minimum experience without fallback loosening
-      if (requirement.minExperienceMonths && requirement.minExperienceMonths > 0) {
-        const minM = requirement.minExperienceMonths;
-        mapped = mapped.filter((c) =>
-          c.experienceMonths !== undefined && c.experienceMonths !== null
-            ? c.experienceMonths >= minM
-            : c.experienceYears !== undefined && c.experienceYears * 12 >= minM
-        );
-      }
-
       return mapped;
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
@@ -1512,6 +1546,13 @@ export class RealBookingRepository implements IBookingRepository {
   }
 
   async getCandidateSuggestions(bookingId: string): Promise<CandidateMatch[]> {
+    return this.resolveCandidateMatches(bookingId);
+  }
+
+  async resolveCandidateMatches(
+    bookingId: string,
+    filters?: { language?: string; minExperienceMonths?: number }
+  ): Promise<CandidateMatch[]> {
     try {
       const booking = await this.getBookingById(bookingId);
       if (!booking) {
@@ -1523,26 +1564,7 @@ export class RealBookingRepository implements IBookingRepository {
         try {
           const reqId = booking.replacement?.id;
           if (reqId) {
-            const candRes = await httpClient.get<{
-              data?: Record<string, unknown>[];
-            }>(`/admin/replacement-requests/${reqId}/candidates`);
-            const items = Array.isArray(candRes.data?.data) ? candRes.data.data : [];
-            return items.map((raw: Record<string, unknown>) => {
-              const exp = extractWorkerExperience([raw]);
-              return {
-                workerId: String(raw.workerId || raw.id || ''),
-                workerName: String(raw.name || raw.workerName || raw.fullName || 'Candidate'),
-                category: String(raw.category || booking.serviceCategory),
-                locality: String(raw.locality || booking.customerLocality),
-                experienceYears: exp.experienceYears,
-                experienceMonths: exp.experienceMonths,
-                matchScore: raw.matchScore !== undefined && raw.matchScore !== null ? Number(raw.matchScore) : undefined,
-                ratingAverage: raw.ratingAverage !== undefined && raw.ratingAverage !== null ? Number(raw.ratingAverage) : (raw.rating !== undefined && raw.rating !== null ? Number(raw.rating) : undefined),
-                totalReviews: raw.totalReviews !== undefined && raw.totalReviews !== null ? Number(raw.totalReviews) : undefined,
-                isFullyVerified: Boolean(raw.isFullyVerified ?? true),
-                languages: Array.isArray(raw.languages) ? (raw.languages as string[]) : [],
-              };
-            });
+            return await this.getReplacementCandidates(reqId);
           }
         } catch {
           // If replacement candidates query fails, do not invent candidates
@@ -1566,11 +1588,7 @@ export class RealBookingRepository implements IBookingRepository {
       else if (booking.engagementType === 'FULL_TIME_LIVE_IN') engagement = 'LIVE_IN';
       else if (booking.engagementType === 'ONE_TIME') engagement = 'ONE_TIME';
 
-      const resolvedAreaId = await this.resolveServiceAreaId(booking.areaId, booking.customerLocality);
-
-      if (!resolvedAreaId) {
-        return [];
-      }
+      const resolvedAreaId = await resolveServiceAreaId(booking.customerLocality, booking.areaId);
 
       return await this.matchCandidates({
         category: booking.categoryCode || booking.serviceCategory.toUpperCase().replace(/\s+/g, '_'),
@@ -1578,6 +1596,10 @@ export class RealBookingRepository implements IBookingRepository {
         engagement,
         availableFrom: booking.availableFrom || '09:00',
         availableTo: booking.availableTo || '17:00',
+        ...(filters?.language && filters.language.trim() ? { language: filters.language.trim() } : {}),
+        ...(typeof filters?.minExperienceMonths === 'number' && filters.minExperienceMonths >= 1
+          ? { minExperienceMonths: filters.minExperienceMonths }
+          : {}),
       });
     } catch (err) {
       throw mapHttpErrorToDomainError(err);

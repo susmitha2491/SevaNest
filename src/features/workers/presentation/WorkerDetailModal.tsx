@@ -57,6 +57,7 @@ import { formatExperienceBadge, formatExperienceFull, hasExperienceValue } from 
 import { formatEngagementPreferenceLabel, formatAvailabilityDaysLabel, formatWorkerDateOfBirth, formatWorkerGender } from '../../../shared/formatters/workerProfile';
 
 import { formatDocumentSize, isSuspiciousMinimalDocument } from '../../verification/domain/documentUtils';
+import { formatWorkerRejectionReason } from '../../verification/domain/rejectionDetails';
 import {
   hasPendingReVerification,
   getPendingReVerificationReason,
@@ -487,6 +488,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
     checkType?: VerificationCheckType,
     forceClaim = false
   ) => {
+    if (!canDecide) {
+      throw new ForbiddenError('You do not have permission to perform document verification.');
+    }
     const cleanId = checkId?.trim();
     const cachedDossier =
       queryClient.getQueryData<typeof dossier>(['verification', 'dossier', workerId]) || dossier;
@@ -520,6 +524,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       notes?: string;
       docDetails?: { documentNumber?: string; expiresOn?: string };
     }) => {
+      if (!canDecide) {
+        throw new ForbiddenError('You do not have permission to perform document verification.');
+      }
       const latestDossier =
         queryClient.getQueryData<typeof dossier>(['verification', 'dossier', workerId]) || dossier;
       const currentCheck = latestDossier?.checks?.[checkType];
@@ -778,6 +785,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       category: RejectionReasonCategory;
       remarks: string;
     }) => {
+      if (!canDecide) {
+        throw new ForbiddenError('You do not have permission to perform document verification.');
+      }
       const latestDossier =
         queryClient.getQueryData<typeof dossier>(['verification', 'dossier', workerId]) || dossier;
       const currentCheck = latestDossier?.checks?.[checkType];
@@ -884,25 +894,48 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       }
       return await workerRepository.rejectWorker(workerId, category, remarks);
     },
-    onSuccess: async () => {
+    onSuccess: async (res) => {
       setIsRejectWorkerDialogOpen(false);
       setRejectWorkerRemarks('');
       setRejectWorkerError(null);
 
-      // Optimistically update caches
+      const resRecord = res && typeof res === 'object' ? (res as unknown as Record<string, unknown>) : undefined;
+      const resAppStatus = resRecord?.applicationStatus ? String(resRecord.applicationStatus).toUpperCase() : 'REJECTED';
+      const resAppRejection = resRecord?.applicationRejection;
+
+      // Update only authoritative application-level fields; never fabricate verification/onboarding statuses.
       queryClient.setQueryData(['workers', 'detail', workerId], (old: unknown) => {
         if (!old || typeof old !== 'object') return old;
         return {
           ...(old as Record<string, unknown>),
-          verificationStatus: 'REJECTED',
-          applicationStatus: 'REJECTED',
-          onboardingStatus: 'REJECTED',
-          isFullyVerified: false,
-          matchingEligible: false,
+          applicationStatus: resAppStatus,
+          ...(resAppRejection !== undefined ? { applicationRejection: resAppRejection } : {}),
         };
       });
 
-      await invalidateAll();
+      let refreshFailed = false;
+      try {
+        await invalidateAll();
+      } catch {
+        refreshFailed = true;
+      }
+
+      if (refreshFailed) {
+        window.dispatchEvent(
+          new CustomEvent('sevanest:toast', {
+            detail: {
+              type: 'error',
+              message: 'Worker application rejected, but refreshing worker details failed. Please reload to view updated status.',
+            },
+          })
+        );
+        setActionFeedback({
+          type: 'error',
+          message: 'Worker application rejected, but refreshing the view failed. Please reload to see updated details.',
+        });
+        return;
+      }
+
       window.dispatchEvent(
         new CustomEvent('sevanest:toast', {
           detail: {
@@ -937,6 +970,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       checkTypes: VerificationCheckType[];
       instructions: string;
     }) => {
+      if (!canDecide) {
+        throw new ForbiddenError('You do not have permission to perform document verification.');
+      }
       return await verificationRepository.requestReVerification(checkId, checkTypes, instructions);
     },
     onSuccess: (result, variables) => {
@@ -3378,8 +3414,30 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                 </div>
               </div>
 
-              {/* Authoritative Verification Level Unavailable / Dossier Error Banner (only for roles authorized to fetch dossiers) */}
-              {canFetchDossier && (isDossierError || (!dossier?.level && !worker?.verification?.level)) && (
+              {/* Authoritative Verification Level / RBAC Dossier Notice */}
+              {!canFetchDossier ? (
+                <div
+                  style={{
+                    padding: 'var(--space-3) var(--space-4)',
+                    backgroundColor: 'var(--color-bg-subtle)',
+                    border: '1px solid var(--color-border)',
+                    borderRadius: 'var(--radius-md)',
+                    fontSize: 'var(--font-size-xs)',
+                    color: 'var(--color-text-secondary)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 'var(--space-1)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', fontWeight: 700, fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
+                    <Lock size={16} />
+                    <span>Verification details restricted</span>
+                  </div>
+                  <p style={{ margin: 0, lineHeight: 1.5 }}>
+                    Your current role does not have access to detailed worker verification records. Please contact an authorized administrator if you need assistance.
+                  </p>
+                </div>
+              ) : (isDossierError || (!dossier?.level && !worker?.verification?.level)) && (
                 <div
                   style={{
                     padding: 'var(--space-3) var(--space-4)',
@@ -5711,13 +5769,18 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
             setRejectWorkerError('Rejection reason must be at least 5 characters');
             return;
           }
+          const outgoingReason = formatWorkerRejectionReason(rejectWorkerCategory, finalRemarks);
+          if (outgoingReason.length > 1000) {
+            setRejectWorkerError('Final rejection reason (including category) must not exceed 1000 characters.');
+            return;
+          }
           const targetId = worker?.id || workerId;
           if (targetId) {
             setRejectWorkerError(null);
             rejectWorkerMutation.mutate({
               workerId: targetId,
               category: rejectWorkerCategory,
-              remarks: finalRemarks,
+              remarks: outgoingReason,
             });
           }
         }}

@@ -1110,7 +1110,13 @@ export class RealConfigurationRepository implements IConfigurationRepository {
 
   async getNotificationTemplates(channel?: string): Promise<NotificationTemplateItem[]> {
     try {
-      const params = channel && channel !== 'ALL' ? { channel } : undefined;
+      const normalizedChannel =
+        channel && channel !== 'ALL'
+          ? channel.toUpperCase() === 'FCM_PUSH'
+            ? 'PUSH'
+            : channel.toUpperCase()
+          : undefined;
+      const params = normalizedChannel ? { channel: normalizedChannel } : undefined;
       const response = await httpClient.get('/admin/notification-templates', { params });
       const data = response.data;
       let items: unknown[] = [];

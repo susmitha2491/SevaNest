@@ -538,6 +538,7 @@ export const ConfigurationMastersPage: React.FC = () => {
   const [categoryDraft, setCategoryDraft] = useState<ServiceCategoryItem | null>(null);
   const [newSkillInput, setNewSkillInput] = useState('');
   const [isCategoryPublishOpen, setIsCategoryPublishOpen] = useState(false);
+  const [pendingCategoryStatus, setPendingCategoryStatus] = useState<'ACTIVE' | 'ARCHIVED' | null>(null);
 
   // Operational Area State
   const [isAreaPublishOpen, setIsAreaPublishOpen] = useState(false);
@@ -755,12 +756,14 @@ export const ConfigurationMastersPage: React.FC = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['config', 'categories'] });
       setIsCategoryPublishOpen(false);
+      setPendingCategoryStatus(null);
       setIsCategoryModalOpen(false);
       setSuccessToast('Service category details and engagements successfully published and verified.');
       setTimeout(() => setSuccessToast(null), 4000);
     },
     onError: (err: unknown) => {
       setIsCategoryPublishOpen(false);
+      setPendingCategoryStatus(null);
       setErrorToast(err instanceof Error ? err.message : 'Failed to publish service category.');
       setTimeout(() => setErrorToast(null), 5000);
     },
@@ -3860,7 +3863,7 @@ export const ConfigurationMastersPage: React.FC = () => {
                   disabled={saveCategoryMutation.isPending}
                   onClick={() => {
                     const nextStatus = categoryDraft.status === 'ARCHIVED' ? 'ACTIVE' : 'ARCHIVED';
-                    setCategoryDraft({ ...categoryDraft, status: nextStatus });
+                    setPendingCategoryStatus(nextStatus);
                     setIsCategoryPublishOpen(true);
                   }}
                   style={{
@@ -3900,6 +3903,7 @@ export const ConfigurationMastersPage: React.FC = () => {
                   disabled={saveCategoryMutation.isPending}
                   onClick={() => {
                     if (categoryDraft) {
+                      setPendingCategoryStatus(null);
                       setIsCategoryPublishOpen(true);
                     }
                   }}
@@ -4361,10 +4365,16 @@ export const ConfigurationMastersPage: React.FC = () => {
         remarksPlaceholder="Enter mandatory operational rationale for category taxonomy update..."
         onConfirm={(remarks) => {
           if (categoryDraft) {
-            saveCategoryMutation.mutate({ category: categoryDraft, rationale: remarks || 'Category taxonomy update.' });
+            const nextCategory = pendingCategoryStatus
+              ? { ...categoryDraft, status: pendingCategoryStatus }
+              : categoryDraft;
+            saveCategoryMutation.mutate({ category: nextCategory, rationale: remarks || 'Category taxonomy update.' });
           }
         }}
-        onCancel={() => setIsCategoryPublishOpen(false)}
+        onCancel={() => {
+          setPendingCategoryStatus(null);
+          setIsCategoryPublishOpen(false);
+        }}
       />
 
       {/* CONFIRM DIALOG: Publish Area */}
@@ -5198,281 +5208,118 @@ export const ConfigurationMastersPage: React.FC = () => {
           }}
           role="dialog"
           aria-modal="true"
-          aria-labelledby="create-template-modal-title"
         >
           <div
             className="modal-content modal-scrollable-body"
             style={{
               backgroundColor: 'var(--color-surface, #ffffff)',
-              borderRadius: 'var(--radius-lg, 12px)',
-              border: '1px solid var(--color-border, #e2e8f0)',
-              maxWidth: '580px',
+              borderRadius: 'var(--radius-lg, 8px)',
+              maxWidth: '560px',
               width: '100%',
+              padding: 'var(--space-6, 24px)',
               display: 'flex',
               flexDirection: 'column',
+              gap: 'var(--space-4, 16px)',
               maxHeight: 'min(90vh, calc(100vh - 32px))',
               overflowY: 'auto',
               overscrollBehavior: 'contain',
               boxShadow: 'var(--shadow-xl)',
             }}
           >
-            {/* Modal Header */}
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'flex-start',
-                gap: 'var(--space-3)',
-                padding: 'var(--space-5, 20px) var(--space-6, 24px)',
-                borderBottom: '1px solid var(--color-border-subtle, #f1f5f9)',
-              }}
-            >
-              <div>
-                <h2
-                  id="create-template-modal-title"
-                  style={{ fontSize: 'var(--font-size-lg, 18px)', fontWeight: 700, color: 'var(--color-text-primary, #0f172a)', margin: 0 }}
-                >
-                  Add Notification Template
-                </h2>
-                <p style={{ margin: '4px 0 0', fontSize: 'var(--font-size-xs, 12px)', color: 'var(--color-text-secondary, #64748b)' }}>
-                  Configure transactional message copy for Push, SMS, or WhatsApp.
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close Add Notification Template"
-                onClick={() => setIsCreateTemplateModalOpen(false)}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: 'var(--color-text-muted, #64748b)',
-                  cursor: 'pointer',
-                  padding: '4px',
-                  borderRadius: 'var(--radius-sm, 6px)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <X size={18} />
-              </button>
-            </div>
+            <h2 style={{ fontSize: 'var(--font-size-lg, 18px)', fontWeight: 700, color: 'var(--color-text-primary, #0f172a)', margin: 0 }}>
+              Add Notification Template
+            </h2>
+            <p style={{ margin: 0, fontSize: 'var(--font-size-xs, 12px)', color: 'var(--color-text-secondary, #64748b)' }}>
+              Configure transactional message copy for Push, SMS, or WhatsApp.
+            </p>
 
-            {/* Modal Form Body */}
-            <div
-              style={{
-                padding: 'var(--space-5, 20px) var(--space-6, 24px)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 'var(--space-4, 16px)',
-              }}
-            >
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 'var(--space-3, 12px)' }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <label htmlFor="create-template-event-code" style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                    Trigger Event Code <RequiredIndicator />
-                  </label>
-                  <input
-                    id="create-template-event-code"
-                    type="text"
-                    list="notification-events-list"
-                    placeholder="BOOKING_CONFIRMED"
-                    value={createTemplateDraft.eventCode}
-                    onChange={(e) => setCreateTemplateDraft({ ...createTemplateDraft, eventCode: e.target.value.toUpperCase() })}
-                    style={{
-                      width: '100%',
-                      boxSizing: 'border-box',
-                      height: '38px',
-                      padding: '8px 12px',
-                      borderRadius: 'var(--radius-md)',
-                      border: '1px solid var(--color-border)',
-                      fontSize: 'var(--font-size-sm)',
-                    }}
-                  />
-                  <datalist id="notification-events-list">
-                    {notificationEvents.map((ev) => (
-                      <option key={ev.eventCode} value={ev.eventCode}>
-                        {ev.eventCode}
-                      </option>
-                    ))}
-                  </datalist>
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <label htmlFor="create-template-channel" style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                    Delivery Channel <RequiredIndicator />
-                  </label>
-                  <select
-                    id="create-template-channel"
-                    aria-label="Delivery Channel"
-                    value={createTemplateDraft.channel}
-                    onChange={(e) => setCreateTemplateDraft({ ...createTemplateDraft, channel: e.target.value })}
-                    style={{
-                      width: '100%',
-                      boxSizing: 'border-box',
-                      height: '38px',
-                      padding: '8px 12px',
-                      borderRadius: 'var(--radius-md)',
-                      border: '1px solid var(--color-border)',
-                      fontSize: 'var(--font-size-sm)',
-                      backgroundColor: 'var(--color-surface, #ffffff)',
-                    }}
-                  >
-                    <option value="PUSH">PUSH (FCM)</option>
-                    <option value="SMS">SMS</option>
-                    <option value="WHATSAPP">WHATSAPP</option>
-                    <option value="EMAIL">EMAIL</option>
-                    <option value="IN_APP">IN_APP</option>
-                  </select>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label htmlFor="create-template-title" style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                  Notification Title
-                </label>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--space-3)' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)', minWidth: 0 }}>
+                <label style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600 }}>Trigger Event Code</label>
                 <input
-                  id="create-template-title"
                   type="text"
-                  placeholder="Booking Confirmed!"
-                  value={createTemplateDraft.title}
-                  onChange={(e) => setCreateTemplateDraft({ ...createTemplateDraft, title: e.target.value })}
-                  style={{
-                    width: '100%',
-                    boxSizing: 'border-box',
-                    height: '38px',
-                    padding: '8px 12px',
-                    borderRadius: 'var(--radius-md)',
-                    border: '1px solid var(--color-border)',
-                    fontSize: 'var(--font-size-sm)',
-                  }}
+                  list="notification-events-list"
+                  placeholder="BOOKING_CONFIRMED"
+                  value={createTemplateDraft.eventCode}
+                  onChange={(e) => setCreateTemplateDraft({ ...createTemplateDraft, eventCode: e.target.value.toUpperCase() })}
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '8px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', fontSize: 'var(--font-size-sm)' }}
                 />
+                <datalist id="notification-events-list">
+                  {notificationEvents.map((ev) => (
+                    <option key={ev.eventCode} value={ev.eventCode}>
+                      {ev.eventCode}
+                    </option>
+                  ))}
+                </datalist>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label htmlFor="create-template-body" style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                  Message Body <RequiredIndicator />
-                </label>
-                <textarea
-                  id="create-template-body"
-                  rows={3}
-                  placeholder="Your booking #{{bookingId}} has been confirmed with {{workerName}}."
-                  value={createTemplateDraft.body}
-                  onChange={(e) => setCreateTemplateDraft({ ...createTemplateDraft, body: e.target.value })}
-                  style={{
-                    width: '100%',
-                    boxSizing: 'border-box',
-                    padding: '10px 12px',
-                    borderRadius: 'var(--radius-md)',
-                    border: '1px solid var(--color-border)',
-                    fontSize: 'var(--font-size-sm)',
-                    fontFamily: 'inherit',
-                    resize: 'vertical',
-                  }}
-                />
-              </div>
-
-              {createTemplateDraft.channel === 'SMS' && (
-                <div
-                  data-testid="sms-dlt-section"
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '6px',
-                    padding: 'var(--space-3, 12px)',
-                    borderRadius: 'var(--radius-md)',
-                    backgroundColor: 'var(--color-bg-subtle, #f8fafc)',
-                    border: '1px solid var(--color-border)',
-                  }}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)', minWidth: 0 }}>
+                <label style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600 }}>Delivery Channel</label>
+                <select
+                  value={createTemplateDraft.channel}
+                  onChange={(e) => setCreateTemplateDraft({ ...createTemplateDraft, channel: e.target.value })}
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '8px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', fontSize: 'var(--font-size-sm)' }}
                 >
-                  <label htmlFor="create-template-dlt-id" style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                    DLT Template ID (Mandatory for SMS in India) <RequiredIndicator />
-                  </label>
-                  <input
-                    id="create-template-dlt-id"
-                    type="text"
-                    placeholder="1107161234567890123"
-                    value={createTemplateDraft.dltTemplateId}
-                    onChange={(e) => setCreateTemplateDraft({ ...createTemplateDraft, dltTemplateId: e.target.value })}
-                    style={{
-                      width: '100%',
-                      boxSizing: 'border-box',
-                      height: '38px',
-                      padding: '8px 12px',
-                      borderRadius: 'var(--radius-md)',
-                      border: '1px solid var(--color-border)',
-                      fontSize: 'var(--font-size-sm)',
-                      fontFamily: 'monospace',
-                      backgroundColor: 'var(--color-surface, #ffffff)',
-                    }}
-                  />
-                  <span style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
-                    Enter your TRAI-registered 19-digit DLT Principal Entity template ID.
-                  </span>
-                </div>
-              )}
+                  <option value="PUSH">PUSH (FCM)</option>
+                  <option value="SMS">SMS</option>
+                  <option value="WHATSAPP">WHATSAPP</option>
+                  <option value="EMAIL">EMAIL</option>
+                  <option value="IN_APP">IN_APP</option>
+                </select>
+              </div>
             </div>
 
-            {/* Modal Footer */}
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'flex-end',
-                alignItems: 'center',
-                gap: 'var(--space-2, 8px)',
-                padding: 'var(--space-4, 16px) var(--space-6, 24px)',
-                borderTop: '1px solid var(--color-border-subtle, #f1f5f9)',
-                backgroundColor: 'var(--color-bg-subtle, #f8fafc)',
-              }}
-            >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
+              <label style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600 }}>Notification Title</label>
+              <input
+                type="text"
+                placeholder="Booking Confirmed!"
+                value={createTemplateDraft.title}
+                onChange={(e) => setCreateTemplateDraft({ ...createTemplateDraft, title: e.target.value })}
+                style={{ padding: '8px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', fontSize: 'var(--font-size-sm)' }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
+              <label style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600 }}>Message Body</label>
+              <textarea
+                rows={3}
+                placeholder="Your booking #{{bookingId}} has been confirmed with {{workerName}}."
+                value={createTemplateDraft.body}
+                onChange={(e) => setCreateTemplateDraft({ ...createTemplateDraft, body: e.target.value })}
+                style={{ padding: '8px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', fontSize: 'var(--font-size-sm)', fontFamily: 'sans-serif' }}
+              />
+            </div>
+
+            {createTemplateDraft.channel === 'SMS' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
+                <label style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600 }}>DLT Template ID</label>
+                <input
+                  type="text"
+                  placeholder="1107161234567890123"
+                  value={createTemplateDraft.dltTemplateId}
+                  onChange={(e) => setCreateTemplateDraft({ ...createTemplateDraft, dltTemplateId: e.target.value })}
+                  style={{ padding: '8px 12px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', fontSize: 'var(--font-size-sm)' }}
+                />
+                <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>
+                  Required where applicable by your SMS provider.
+                </span>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-2)', marginTop: 'var(--space-3)' }}>
               <button
                 type="button"
                 onClick={() => setIsCreateTemplateModalOpen(false)}
-                style={{
-                  padding: '8px 16px',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--color-border)',
-                  backgroundColor: 'var(--color-surface, #ffffff)',
-                  color: 'var(--color-text-primary)',
-                  fontSize: 'var(--font-size-xs)',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
+                style={{ padding: '8px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', backgroundColor: 'transparent', fontSize: 'var(--font-size-xs)', cursor: 'pointer' }}
               >
                 Cancel
               </button>
               <button
                 type="button"
-                disabled={
-                  !createTemplateDraft.eventCode.trim() ||
-                  !createTemplateDraft.body.trim() ||
-                  (createTemplateDraft.channel === 'SMS' && !createTemplateDraft.dltTemplateId.trim()) ||
-                  createTemplateMutation.isPending
-                }
+                disabled={!createTemplateDraft.eventCode.trim() || !createTemplateDraft.body.trim() || createTemplateMutation.isPending}
                 onClick={() => createTemplateMutation.mutate(createTemplateDraft)}
-                style={{
-                  padding: '8px 18px',
-                  borderRadius: 'var(--radius-md)',
-                  backgroundColor: 'var(--color-brand-600, #0d9488)',
-                  color: '#ffffff',
-                  fontSize: 'var(--font-size-xs)',
-                  fontWeight: 600,
-                  border: 'none',
-                  cursor:
-                    !createTemplateDraft.eventCode.trim() ||
-                    !createTemplateDraft.body.trim() ||
-                    (createTemplateDraft.channel === 'SMS' && !createTemplateDraft.dltTemplateId.trim()) ||
-                    createTemplateMutation.isPending
-                      ? 'not-allowed'
-                      : 'pointer',
-                  opacity:
-                    !createTemplateDraft.eventCode.trim() ||
-                    !createTemplateDraft.body.trim() ||
-                    (createTemplateDraft.channel === 'SMS' && !createTemplateDraft.dltTemplateId.trim()) ||
-                    createTemplateMutation.isPending
-                      ? 0.6
-                      : 1,
-                }}
+                style={{ padding: '8px 16px', borderRadius: 'var(--radius-md)', backgroundColor: 'var(--color-brand-600, #0d9488)', color: '#ffffff', fontSize: 'var(--font-size-xs)', fontWeight: 600, border: 'none', cursor: 'pointer' }}
               >
                 {createTemplateMutation.isPending ? 'Provisioning...' : 'Provision Template'}
               </button>

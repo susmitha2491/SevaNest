@@ -58,9 +58,10 @@ export const PaymentsListPage: React.FC = () => {
   const [selectedFeeType, setSelectedFeeType] = useState('ALL');
   const [currentPage, setCurrentPage] = useState(1);
 
-  // Sync tab change to URL
+  // Sync tab change to URL and reset status/page to prevent cross-tab leakage
   const handleTabChange = (tab: 'transactions' | 'refunds' | 'fee-records') => {
     setActiveTab(tab);
+    setSelectedStatus('ALL');
     setCurrentPage(1);
     setSearchParams((prev) => {
       const next = new window.URLSearchParams(prev);
@@ -130,11 +131,6 @@ export const PaymentsListPage: React.FC = () => {
   const canManagePayment = hasPermission(user?.permissions, PERMISSIONS.PAYMENT_MANAGE);
   const canManageConfig = hasPermission(user?.permissions, PERMISSIONS.CONFIGURATION_MANAGE);
   const canViewBookings = hasPermission(user?.permissions, PERMISSIONS.BOOKINGS_VIEW);
-  const canExportRawCsv =
-    hasPermission(user?.permissions, '*') ||
-    hasPermission(user?.permissions, PERMISSIONS.AUDIT_VIEW) ||
-    hasPermission(user?.permissions, PERMISSIONS.CONFIGURATION_MANAGE) ||
-    Boolean(user?.permissions?.includes(PERMISSIONS.EXPORTS_GENERATE));
 
   const handleVerifyPaymentStatus = async (txn: PaymentTransaction) => {
     if (isVerifying) return; // Prevent duplicate concurrent verification calls
@@ -261,7 +257,7 @@ export const PaymentsListPage: React.FC = () => {
       link.click();
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
-      setActionFeedback('Official backend CSV reference export generated successfully.');
+      setActionFeedback('Official operations CSV export generated successfully.');
     } catch (err: unknown) {
       setActionFeedback(`Failed to export CSV: ${err instanceof Error ? err.message : 'Unknown error'}`);
     } finally {
@@ -393,8 +389,7 @@ export const PaymentsListPage: React.FC = () => {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-          {/* Official Backend CSV Export (restricted to exports.generate / governance roles) */}
-          {canExportRawCsv && (
+          {/* Official Backend CSV Export */}
           <button
             type="button"
             onClick={handleExportCsv}
@@ -412,12 +407,11 @@ export const PaymentsListPage: React.FC = () => {
               alignItems: 'center',
               gap: '6px',
             }}
-            title="Export authoritative backend CSV reference report"
+            title="Export authoritative backend operations CSV report"
           >
             <FileText size={14} className={isExporting && exportFormat === 'csv' ? 'animate-spin' : ''} />
             <span>{isExporting && exportFormat === 'csv' ? 'Exporting...' : 'Export CSV (Backend)'}</span>
           </button>
-          )}
 
           {/* Formatted Excel Export */}
           <button
@@ -664,8 +658,7 @@ export const PaymentsListPage: React.FC = () => {
             gap: '16px',
           }}
         >
-          {/* Status Quick-Filter Tabs */}
-          {/* Search, Status Filter Dropdown & Fee Type Dropdown */}
+          {/* Search, Status & Fee Type Dropdowns */}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', width: '100%' }}>
             <SearchInput
               value={searchTerm}
@@ -673,7 +666,7 @@ export const PaymentsListPage: React.FC = () => {
               placeholder="Search by customer, booking ref, transaction ID..."
               ariaLabel="Search transactions"
               isLoading={isFetching && debouncedSearchTerm.trim().length > 0}
-              containerStyle={{ flex: '1 1 280px', minWidth: 'min(100%, 240px)' }}
+              containerStyle={{ flex: '1 1 300px', minWidth: 'min(100%, 240px)' }}
             />
 
             <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -699,9 +692,8 @@ export const PaymentsListPage: React.FC = () => {
                         { value: 'REFUND_FAILED', label: 'Refund Failed' },
                       ]
                 }
-                ariaLabel={activeTab === 'transactions' ? 'Filter by transaction status' : 'Filter by refund status'}
-                testId={activeTab === 'transactions' ? 'payments-status-filter' : 'refunds-status-filter'}
-                minWidth="175px"
+                ariaLabel={activeTab === 'transactions' ? 'Filter transactions by status' : 'Filter refunds by status'}
+                minWidth="170px"
               />
               <CustomSelect
                 value={selectedFeeType}

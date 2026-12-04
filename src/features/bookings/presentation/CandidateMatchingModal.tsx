@@ -12,9 +12,10 @@ import {
 } from 'lucide-react';
 import { BookingDetail, CandidateMatch, MatchRequirement, TrialSchedule } from '../domain/types';
 import { bookingRepository } from '../data/bookingRepository';
+import { referenceDataRepository } from '../../configuration/data/referenceDataRepository';
+import { CustomSelect } from '../../../components/common/CustomSelect';
 import { formatCurrencyINR } from '../../../shared/formatters/currency';
 import { formatExperienceBadge } from '../../../shared/formatters/experience';
-import { formatLanguageName, languagesMatchFilter } from '../../../shared/formatters/languages';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
 
 interface CandidateMatchingModalProps {
@@ -31,6 +32,23 @@ function getDefaultFutureDate(): string {
 
 function getTodayDate(): string {
   return new Date().toISOString().split('T')[0];
+}
+
+function formatLanguageOptionLabel(code: string): string {
+  const clean = code.trim();
+  if (!clean) return '';
+  try {
+    if (typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function') {
+      const displayNames = new Intl.DisplayNames(['en'], { type: 'language' });
+      const resolved = displayNames.of(clean);
+      if (resolved && resolved.toLowerCase() !== clean.toLowerCase()) {
+        return `${resolved} (${clean})`;
+      }
+    }
+  } catch {
+    // Fall back to canonical code if Intl.DisplayNames rejects a non-standard tag
+  }
+  return clean.toUpperCase();
 }
 
 export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
@@ -68,6 +86,31 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
   const canDirectAssignOnly =
     booking?.status === 'REQUESTED' || booking?.status === 'NEW_REQUEST';
 
+  const {
+    data: referenceData,
+    isError: isReferenceDataError,
+  } = useQuery({
+    queryKey: ['reference-data'],
+    queryFn: () => referenceDataRepository.getReferenceData(),
+    enabled: isOpen,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const languageOptions = useMemo(() => {
+    const base = [{ value: '', label: 'All Languages' }];
+    if (!referenceData || !Array.isArray(referenceData.languages)) {
+      return base;
+    }
+    const seen = new Set<string>();
+    for (const rawCode of referenceData.languages) {
+      const code = String(rawCode).trim();
+      if (!code || seen.has(code)) continue;
+      seen.add(code);
+      base.push({ value: code, label: formatLanguageOptionLabel(code) });
+    }
+    return base;
+  }, [referenceData]);
+
   // Query candidate suggestions (or filtered matching when areaId & filters present)
   const {
     data: candidates,
@@ -99,42 +142,56 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
                 : 'FULL_TIME';
 
       const validMinExp = trimmedMinExp !== '' && !minExpValidationError ? Number(trimmedMinExp) : undefined;
-      const hasCustomFilter = Boolean(languageFilter.trim() || validMinExp);
+      const language = languageFilter.trim();
+      const hasCustomFilter = Boolean(language || validMinExp);
+
+      // One authoritative path for every match: the repository resolves the service area
+      // (booking.areaId, else a unique /admin/service-areas locality match) and never
+      // sends area-default or a blank identifier.
+      const useResolvedFlow = Boolean(bookingRepository.resolveCandidateMatches);
+      const fallbackSuggestions = () =>
+        bookingRepository.getCandidateSuggestions
+          ? bookingRepository.getCandidateSuggestions(booking.id)
+          : Promise.resolve([] as CandidateMatch[]);
+
       let list: CandidateMatch[] = [];
-      if (!hasCustomFilter && bookingRepository.getCandidateSuggestions) {
-        list = await bookingRepository.getCandidateSuggestions(booking.id);
-      } else if (bookingRepository.matchCandidates) {
-        try {
-          list = await bookingRepository.matchCandidates({
-            category: booking.categoryCode || booking.serviceCategory.toUpperCase().replace(/\s+/g, '_'),
-            areaId: booking.areaId || '',
-            locality: booking.customerLocality,
-            engagement,
-            availableFrom: booking.availableFrom || '09:00',
-            availableTo: booking.availableTo || '17:00',
-            ...(languageFilter.trim() ? { language: languageFilter.trim() } : {}),
-            ...(validMinExp ? { minExperienceMonths: validMinExp } : {}),
-          });
-        } catch (err) {
-          if (bookingRepository.getCandidateSuggestions) {
-            list = await bookingRepository.getCandidateSuggestions(booking.id);
-          } else {
-            throw err;
-          }
-        }
-        if (list.length === 0 && !booking.areaId && bookingRepository.getCandidateSuggestions) {
-          list = await bookingRepository.getCandidateSuggestions(booking.id);
-        }
-      } else if (bookingRepository.getCandidateSuggestions) {
-        list = await bookingRepository.getCandidateSuggestions(booking.id);
+      let usedAuthoritativeBackendFilters = false;
+      if (useResolvedFlow && bookingRepository.resolveCandidateMatches) {
+        list = await bookingRepository.resolveCandidateMatches(booking.id, {
+          ...(language ? { language } : {}),
+          ...(typeof validMinExp === 'number' && validMinExp >= 1 ? { minExperienceMonths: validMinExp } : {}),
+        });
+        usedAuthoritativeBackendFilters = true;
+      } else if (!hasCustomFilter) {
+        list = await fallbackSuggestions();
+      } else if (bookingRepository.matchCandidates && booking.areaId) {
+        // Legacy repositories without the resolver: only filter-first when the booking
+        // already carries a real area. Otherwise use the suggestion flow rather than
+        // sending an empty/invalid areaId to the matching API.
+        list = await bookingRepository.matchCandidates({
+          category: booking.categoryCode || booking.serviceCategory.toUpperCase().replace(/\s+/g, '_'),
+          areaId: booking.areaId,
+          engagement,
+          availableFrom: booking.availableFrom || '09:00',
+          availableTo: booking.availableTo || '17:00',
+          ...(language ? { language } : {}),
+          ...(typeof validMinExp === 'number' && validMinExp >= 1 ? { minExperienceMonths: validMinExp } : {}),
+        });
+        usedAuthoritativeBackendFilters = true;
+      } else {
+        list = await fallbackSuggestions();
       }
 
-      // Apply strict language and experience filtering without fallback loosening
-      if (list.length > 0) {
+      // Only apply client-side fallback filtering when legacy suggestion flow was used
+      // without authoritative backend matching parameters.
+      if (!usedAuthoritativeBackendFilters && list.length > 0) {
         if (languageFilter.trim()) {
-          list = list.filter((c) => languagesMatchFilter(c.languages, languageFilter));
+          const lLower = languageFilter.trim().toLowerCase();
+          list = list.filter((c) =>
+            c.languages?.some((l) => l.toLowerCase().includes(lLower))
+          );
         }
-        if (validMinExp) {
+        if (validMinExp !== undefined) {
           list = list.filter((c) =>
             c.experienceMonths !== undefined && c.experienceMonths !== null
               ? c.experienceMonths >= validMinExp
@@ -334,19 +391,18 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
               <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary)', marginBottom: '4px' }}>
                 Filter by Language (Optional)
               </label>
-              <input
-                type="text"
+              <CustomSelect
                 value={languageFilter}
-                onChange={(e) => setLanguageFilter(e.target.value)}
-                placeholder="e.g. Hindi, Telugu"
-                style={{
-                  width: '100%',
-                  padding: '6px 10px',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--color-border)',
-                  fontSize: 'var(--font-size-xs)',
-                }}
+                onChange={setLanguageFilter}
+                options={languageOptions}
+                ariaLabel="Filter by language"
+                width="100%"
               />
+              {isReferenceDataError && (
+                <div style={{ fontSize: '11px', color: 'var(--color-status-warning-text)', marginTop: '4px' }}>
+                  Unable to load language options from reference data.
+                </div>
+              )}
             </div>
             <div style={{ width: '200px' }}>
               <label
@@ -557,7 +613,7 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
                           <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                             <MapPin size={12} /> {cand.locality || booking.customerLocality}
                           </div>
-                          <div>Languages: {cand.languages.length > 0 ? cand.languages.map(formatLanguageName).join(', ') : 'Not listed'}</div>
+                          <div>Languages: {cand.languages.length > 0 ? cand.languages.join(', ') : 'Not listed'}</div>
                         </div>
                       </div>
 

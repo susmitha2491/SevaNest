@@ -27,6 +27,7 @@ import { OperationalAlertsDrawer } from './OperationalAlertsDrawer';
 import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
+import { canResolveOperationalAlert, getResolveAlertDeniedMessage } from '../utils/alertPermissions';
 
 const cardSurfaceStyle: React.CSSProperties = {
   backgroundColor: 'var(--color-bg-surface)',
@@ -105,15 +106,10 @@ export const OperationsAdminDashboard: React.FC = () => {
   const canViewPayments = !user || hasPermission(user.permissions, PERMISSIONS.PAYMENTS_VIEW);
   const canViewAlerts = !user || hasPermission(user.permissions, PERMISSIONS.ALERT_VIEW);
   const canManageAlerts = Boolean(user && hasPermission(user.permissions, PERMISSIONS.ALERT_MANAGE));
-  const canManageSupport = Boolean(user && hasPermission(user.permissions, PERMISSIONS.SUPPORT_MANAGE));
-
-  const isSupportAlert = (item: OperationalAlertItem) =>
-    item.type === 'SUPPORT_SLA_BREACH' ||
-    Boolean(item.type?.startsWith('SUPPORT_')) ||
-    Boolean(item.entityType?.toLowerCase().includes('ticket'));
+  const canViewAudit = Boolean(user && hasPermission(user.permissions, PERMISSIONS.AUDIT_VIEW));
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
-    queryKey: ['dashboard', 'operations-admin'],
+    queryKey: ['dashboard', 'operations-admin', user?.id ?? 'anonymous', canViewAudit],
     queryFn: () => dashboardRepository.getOperationsAdminDashboard(),
     enabled: canViewDashboard,
   });
@@ -136,8 +132,8 @@ export const OperationsAdminDashboard: React.FC = () => {
   const resolveMutation = useMutation({
     mutationFn: async ({ alertId, note }: { alertId: string; note: string }) => {
       const target = alertToResolve;
-      if (target && isSupportAlert(target) && !canManageSupport) {
-        throw new Error('Support ticket alert resolution is restricted to authorized Support Admin / Executive roles (support.manage).');
+      if (!canResolveOperationalAlert(user?.permissions, target)) {
+        throw new Error(getResolveAlertDeniedMessage(target));
       }
       if (!dashboardRepository.resolveAlert) return;
       await dashboardRepository.resolveAlert(alertId, note);
@@ -646,32 +642,32 @@ export const OperationsAdminDashboard: React.FC = () => {
                           >
                             Acknowledge
                           </button>
-                          {(!isSupportAlert(alert) || canManageSupport) && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setAlertActionError(null);
-                                setAlertToResolve(alert);
-                              }}
-                              style={{
-                                padding: '4px 10px',
-                                borderRadius: 'var(--radius-sm)',
-                                border: 'none',
-                                backgroundColor: 'var(--color-primary)',
-                                color: '#fff',
-                                fontSize: '11px',
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '4px',
-                              }}
-                            >
-                              <CheckCircle2 size={11} />
-                              <span>Resolve</span>
-                            </button>
-                          )}
                         </>
+                      )}
+                      {canResolveOperationalAlert(user?.permissions, alert) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAlertActionError(null);
+                            setAlertToResolve(alert);
+                          }}
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: 'var(--radius-sm)',
+                            border: 'none',
+                            backgroundColor: 'var(--color-primary)',
+                            color: '#fff',
+                            fontSize: '11px',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                          }}
+                        >
+                          <CheckCircle2 size={11} />
+                          <span>Resolve</span>
+                        </button>
                       )}
                     </div>
                   </div>
@@ -775,10 +771,8 @@ export const OperationsAdminDashboard: React.FC = () => {
         )}
       </div>
 
-      {/* H. Recent Operational Activity (strictly gated on backend availability & role authorization) */}
-      {Boolean(operationsOverview?.activityAvailable) &&
-        Array.isArray(operationsOverview?.recentActivity) &&
-        operationsOverview.recentActivity.length > 0 && (
+      {/* H. Recent Operational Activity (only rendered when role holds audit.view) */}
+      {canViewAudit && (
         <section style={cardSurfaceStyle} aria-label="Recent Operational Activity">
           <div style={cardHeaderStyle}>
             <div>
@@ -789,31 +783,38 @@ export const OperationsAdminDashboard: React.FC = () => {
             </div>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {operationsOverview.recentActivity.map((act) => (
-              <div
-                key={act.id}
-                style={{
-                  padding: '8px 12px',
-                  borderRadius: 'var(--radius-md)',
-                  backgroundColor: 'var(--color-bg-subtle)',
-                  border: '1px solid var(--color-border)',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  fontSize: 'var(--font-size-xs)',
-                }}
-              >
-                <div>
-                  <strong>{act.action}</strong>
-                  {act.entityType && ` · ${act.entityType}`}
-                  {act.entityId && ` (${act.entityId})`}
-                  {act.actorName && ` · ${act.actorName}`}
+          {operationsOverview?.activityAvailable && operationsOverview.recentActivity && operationsOverview.recentActivity.length > 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {operationsOverview.recentActivity.map((act) => (
+                <div
+                  key={act.id}
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: 'var(--radius-md)',
+                    backgroundColor: 'var(--color-bg-subtle)',
+                    border: '1px solid var(--color-border)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    fontSize: 'var(--font-size-xs)',
+                  }}
+                >
+                  <div>
+                    <strong>{act.action}</strong>
+                    {act.entityType && ` · ${act.entityType}`}
+                    {act.entityId && ` (${act.entityId})`}
+                    {act.actorName && ` · ${act.actorName}`}
+                  </div>
+                  <span style={{ color: 'var(--color-text-muted)' }}>{formatDateTimeIST(act.createdAt)}</span>
                 </div>
-                <span style={{ color: 'var(--color-text-muted)' }}>{formatDateTimeIST(act.createdAt)}</span>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          ) : (
+            <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
+              {operationsOverview?.activityUnavailableReason ||
+                'No dedicated recent operational activity feed is exposed by the backend for this role.'}
+            </div>
+          )}
         </section>
       )}
 

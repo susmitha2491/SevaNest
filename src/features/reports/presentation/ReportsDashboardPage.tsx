@@ -1260,7 +1260,7 @@ export const ReportsDashboardPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Compact Filter Toolbar: Category Dropdown + Search Bar */}
+          {/* Compact Filter Toolbar: Category Pills + Search Bar */}
           <div
             style={{
               display: 'flex',
@@ -1275,31 +1275,28 @@ export const ReportsDashboardPage: React.FC = () => {
               boxShadow: 'var(--shadow-sm)',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-              <CustomSelect
-                value={selectedCategory}
-                onChange={(val) => setSelectedCategory(val as ReportCategory)}
-                options={categories.map((cat) => {
-                  const baseLabel = cat === 'ALL' ? 'All Reports' : cat;
-                  const dynamicCount = catalogCounts ? catalogCounts[cat] : undefined;
-                  return {
-                    value: cat,
-                    label: dynamicCount !== undefined ? `${baseLabel} (${dynamicCount})` : baseLabel,
-                  };
-                })}
-                ariaLabel="Filter reports by category"
-                testId="reports-category-filter"
-                minWidth="190px"
-              />
-            </div>
-
             <SearchInput
               value={searchTerm}
               onChange={(val) => setSearchTerm(val)}
               placeholder="Search reports by title, requirement code, or description..."
               ariaLabel="Search reports catalog"
               isLoading={isCatalogFetching && debouncedSearchTerm.trim().length > 0}
-              containerStyle={{ flex: '1 1 280px', maxWidth: '420px', minWidth: 'min(100%, 240px)' }}
+              containerStyle={{ flex: '1 1 280px', minWidth: 'min(100%, 240px)' }}
+            />
+
+            <CustomSelect
+              value={selectedCategory}
+              onChange={(val) => setSelectedCategory(val as ReportCategory)}
+              options={categories.map((cat) => {
+                const baseLabel = cat === 'ALL' ? 'All Reports' : cat;
+                const dynamicCount = catalogCounts ? catalogCounts[cat] : undefined;
+                return {
+                  value: cat,
+                  label: dynamicCount !== undefined ? `${baseLabel} (${dynamicCount})` : baseLabel,
+                };
+              })}
+              ariaLabel="Filter reports by category"
+              minWidth="180px"
             />
           </div>
 

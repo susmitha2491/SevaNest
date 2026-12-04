@@ -459,11 +459,11 @@ export class MockPaymentRepository implements IPaymentRepository {
         params: { from: fromDate, to: toDate },
         responseType: 'text',
       });
-      if (res.data && typeof res.data === 'string' && res.data.includes('payment_id')) {
+      if (typeof res.data === 'string' && res.data.trim().length > 0 && !res.data.trimStart().startsWith('<')) {
         return res.data;
       }
     } catch {
-      // Fallback to client-side formatted CSV if date range export fails
+      // Mock mode offline fallback
     }
     const transactions = await this.getAllFilteredTransactions(filter);
     return generatePaymentsCsvString(transactions);
@@ -1086,22 +1086,23 @@ export class RealPaymentRepository implements IPaymentRepository {
     return filtered;
   }
 
-  async exportPaymentsCsv(from?: string, to?: string, filter?: PaymentFilterCriteria): Promise<string> {
+  async exportPaymentsCsv(from?: string, to?: string, _filter?: PaymentFilterCriteria): Promise<string> {
     const fromDate = from || '2026-01-01';
     const toDate = to || new Date().toISOString().split('T')[0];
+    let csvData: unknown;
     try {
       const res = await httpClient.get<string>('/admin/payments-export', {
-        params: { from: fromDate, to: toDate },
+        params: { from: fromDate, to: toDate, format: 'operations' },
         responseType: 'text',
       });
-      if (res.data && typeof res.data === 'string' && res.data.includes('payment_id')) {
-        return res.data;
-      }
-    } catch {
-      // Fallback to client-side formatted CSV if date range export fails
+      csvData = res.data;
+    } catch (err) {
+      throw mapHttpErrorToDomainError(err);
     }
-    const transactions = await this.getAllFilteredTransactions(filter);
-    return generatePaymentsCsvString(transactions);
+    if (!isValidOperationsCsv(csvData)) {
+      throw new Error('Backend returned an invalid or incompatible operations CSV response.');
+    }
+    return csvData;
   }
 
   async exportPaymentsExcel(filter?: PaymentFilterCriteria): Promise<Blob> {
@@ -1117,6 +1118,57 @@ export class RealPaymentRepository implements IPaymentRepository {
 }
 
 export { RealPaymentRepository as PaymentRepositoryImpl };
+
+const OPERATIONS_CSV_HEADERS = [
+  'Payment Reference',
+  'Booking Reference',
+  'Payment Status',
+  'Amount',
+  'Currency',
+  'Receipt Number',
+  'Gateway Order Reference',
+  'Gateway Payment Reference',
+  'Paid At (IST)',
+  'Refund Status',
+  'Refunded At (IST)',
+  'Created At (IST)',
+] as const;
+
+function parseCsvHeaderCells(line: string): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function isValidOperationsCsv(data: unknown): data is string {
+  if (typeof data !== 'string') return false;
+  const withoutBom = data.charCodeAt(0) === 0xfeff ? data.slice(1) : data;
+  const firstLine = withoutBom.split(/\r\n|\n|\r/, 1)[0]?.trim();
+  if (!firstLine) return false;
+  const headers = parseCsvHeaderCells(firstLine);
+  return (
+    headers.length === OPERATIONS_CSV_HEADERS.length &&
+    OPERATIONS_CSV_HEADERS.every((expected, idx) => headers[idx] === expected)
+  );
+}
 
 export const createPaymentRepository = (
   useMock: boolean = env.VITE_USE_MOCK_AUTH

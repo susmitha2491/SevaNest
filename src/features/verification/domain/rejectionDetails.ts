@@ -33,6 +33,33 @@ function cleanText(val?: string | null): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
+/**
+ * Formats a worker-level rejection reason for the confirmed `{ reason }` backend contract
+ * while preserving the selected category label without duplicating text.
+ */
+export function formatWorkerRejectionReason(
+  category: string | undefined,
+  remarks: string
+): string {
+  const cleanRemarks = (remarks || '').trim();
+  if (!cleanRemarks) return '';
+  if (!category || category === 'OTHER') return cleanRemarks;
+
+  const matched = REJECTION_CATEGORIES.find(
+    (c) => c.key === category || c.label === category
+  );
+  const label = matched?.label;
+  if (!label) return cleanRemarks;
+
+  const lowerRemarks = cleanRemarks.toLowerCase();
+  const lowerLabel = label.toLowerCase();
+  if (lowerRemarks === lowerLabel || lowerRemarks.startsWith(`${lowerLabel}:`)) {
+    return cleanRemarks;
+  }
+
+  return `${label}: ${cleanRemarks}`;
+}
+
 export function isRejectionHistoryEvent(ev?: VerificationCheckEvent | null): boolean {
   if (!ev || typeof ev !== 'object') return false;
   const toStatus = String(ev.toStatus || '').toUpperCase();

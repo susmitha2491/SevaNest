@@ -208,11 +208,21 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
     switch (e.key) {
       case 'Enter':
       case ' ':
+        e.preventDefault();
+        if (!isOpen) {
+          handleOpen();
+        } else if (highlightedIndex >= 0 && highlightedIndex < options.length) {
+          const opt = options[highlightedIndex];
+          if (!opt.disabled) {
+            handleSelect(opt.value, opt.disabled);
+          }
+        }
+        break;
       case 'ArrowDown':
         e.preventDefault();
         if (!isOpen) {
           handleOpen();
-        } else if (e.key === 'ArrowDown') {
+        } else {
           setHighlightedIndex((prev) => (prev < options.length - 1 ? prev + 1 : 0));
         }
         break;
@@ -310,7 +320,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
         id={selectId}
         name={name}
         data-testid={effectiveTestId}
-        aria-label={ariaLabel}
+        aria-hidden="true"
         disabled={disabled}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -352,6 +362,8 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
         ref={triggerRef}
         type="button"
         role="combobox"
+        aria-label={ariaLabel}
+        aria-valuetext={displayLabel}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         aria-controls={listboxId}

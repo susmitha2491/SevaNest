@@ -1,4 +1,4 @@
-/* global HTMLDivElement */
+﻿/* global HTMLDivElement */
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
@@ -1078,7 +1078,7 @@ export const CustomersListPage: React.FC = () => {
                             e.stopPropagation();
                             handleOpenDetailModal(customer.id);
                           }}
-                          aria-label={`View profile for ${customer.name}`}
+                          aria-label={`Open profile dossier for ${customer.name}`}
                           style={{
                             padding: '4px 8px',
                             borderRadius: 'var(--radius-sm)',
