@@ -41,6 +41,7 @@ import { httpClient } from '../../../core/api/httpClient';
 import { getWorkerName, getCustomerName } from '../../../core/utils/phoneDirectory';
 import { deriveCanonicalApplicationStatus, isRecheckCheck } from '../../verification/domain/statusDerivation';
 import { enrichInReviewChecksWithDossierHistory } from '../../verification/data/verificationQueueClient';
+import { fetchVerifiedActiveWorkerCount } from '../../workers/data/workerRepository';
 import { env } from '../../../core/config/env';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
@@ -154,6 +155,16 @@ async function fetchAllPaginatedEndpoint(
   }
 
   return { items, metaTotal };
+}
+
+export function resolveReconciledVerifiedWorkforceCount(
+  backendVerifiedAndActive: number | null | undefined,
+  reconciledCanonicalCount: number | null | undefined
+): number | null {
+  if (typeof reconciledCanonicalCount === 'number' && Number.isFinite(reconciledCanonicalCount)) {
+    return reconciledCanonicalCount;
+  }
+  return backendVerifiedAndActive ?? null;
 }
 
 /**
@@ -1071,6 +1082,9 @@ export class RealDashboardRepository implements IDashboardRepository {
         }
 
         const submittedWorkerCount = workers ? await fetchSubmittedWorkerCountSafe() : null;
+        // Active Workforce must use the same authoritative rule as Worker Management → Active:
+        // unique workers, canonical backend verification status, active account, backend total.
+        const canonicalVerifiedActiveCount = workers ? await fetchVerifiedActiveWorkerCount() : null;
 
         const sectionBreakdowns: SuperAdminDashboardSections = {
           bookings: bookings ? {
@@ -1087,7 +1101,10 @@ export class RealDashboardRepository implements IDashboardRepository {
           } : undefined,
           workers: workers ? {
             registered: submittedWorkerCount !== null ? submittedWorkerCount : Number(workers.registered || 0),
-            verifiedAndActive: Number(workers.verifiedAndActive || 0),
+            verifiedAndActive: resolveReconciledVerifiedWorkforceCount(
+              Number(workers.verifiedAndActive || 0),
+              canonicalVerifiedActiveCount
+            ) ?? 0,
           } : undefined,
           customers: customers ? {
             registered: Number(customers.registered ?? customers.total ?? 0),
@@ -1133,7 +1150,10 @@ export class RealDashboardRepository implements IDashboardRepository {
           generatedAt: raw.generatedAt ? String(raw.generatedAt) : undefined,
           kpis: {
             grossBookings,
-            activeWorkforce,
+            activeWorkforce: resolveReconciledVerifiedWorkforceCount(
+              activeWorkforce,
+              canonicalVerifiedActiveCount
+            ),
             verificationQueue,
             activeGrievances,
             replacementVolume,

@@ -165,6 +165,86 @@ export function filterWorkersByVerificationStatus<T extends Worker>(
   return workers;
 }
 
+/**
+ * Authoritative identity key for a worker. Backend list endpoints can surface the same
+ * worker more than once (e.g. repeated application rows), so every aggregate must collapse
+ * records by worker ID before counting.
+ */
+export function dedupeWorkersById<T extends Worker>(workers: T[]): T[] {
+  const seen = new Set<string>();
+  const unique: T[] = [];
+  for (const worker of workers) {
+    const key = String(worker.id || '').trim();
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    unique.push(worker);
+  }
+  return unique;
+}
+
+/**
+ * The single canonical filter for "Active Workforce": fully verified workers whose
+ * account is active. This is exactly what Worker Management shows under the Active tab
+ * (Verification = Verified), so dashboard KPIs and the directory cannot diverge.
+ */
+export const VERIFIED_ACTIVE_WORKER_FILTER: WorkerFilterCriteria = {
+  verificationStatus: 'VERIFIED',
+  verified: true,
+};
+
+/** Counts unique, canonically verified, active workers from a complete dataset. */
+export function countVerifiedActiveWorkers(workers: Worker[]): number {
+  return filterWorkersByVerificationStatus(dedupeWorkersById(workers), 'VERIFIED').length;
+}
+
+/**
+ * Backend-authoritative Active Workforce total (never a page slice). Uses the same
+ * repository path as Worker Management → Active so pagination, canonical status and
+ * account-status rules stay identical. Returns null when the endpoint is unavailable,
+ * letting callers fall back to the backend summary instead of reporting a false zero.
+ */
+async function hasWorkerListShape(): Promise<boolean> {
+  try {
+    const res = await httpClient.get<unknown>('/admin/workers', { params: { page: 1, limit: 1 } });
+    const payload = (res as { data?: unknown })?.data;
+    if (Array.isArray(payload)) return true;
+    if (!payload || typeof payload !== 'object') return false;
+    const rec = payload as Record<string, unknown>;
+    if (Array.isArray(rec.data) || Array.isArray(rec.items) || Array.isArray(rec.workers)) {
+      return true;
+    }
+    const inner = rec.data;
+    return Boolean(
+      inner &&
+      typeof inner === 'object' &&
+      !Array.isArray(inner) &&
+      (Array.isArray((inner as Record<string, unknown>).data) ||
+        Array.isArray((inner as Record<string, unknown>).items) ||
+        Array.isArray((inner as Record<string, unknown>).workers))
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchVerifiedActiveWorkerCount(): Promise<number | null> {
+  try {
+    // Always read the backend-authoritative list; the dashboard summary may disagree and
+    // must never be trusted over canonical per-worker status.
+    const repository = new RealWorkerRepository();
+    const res = await repository.getWorkersPage(VERIFIED_ACTIVE_WORKER_FILTER, 1, 1);
+    if (!res || typeof res.total !== 'number' || !Number.isFinite(res.total) || res.total < 0) {
+      return null;
+    }
+    // A zero is only authoritative when the endpoint really returned a worker list;
+    // malformed or unavailable payloads must fall back to the backend summary.
+    if (res.total === 0 && !(await hasWorkerListShape())) return null;
+    return res.total;
+  } catch {
+    return null;
+  }
+}
+
 const MOCK_WORKERS: WorkerDetail[] = [
   {
     id: 'W-10482',
@@ -1551,6 +1631,10 @@ export function isPartialWorkerIdSearch(term: string): boolean {
   if (/^(W-|APP-)[0-9a-z-]*$/i.test(trimmed)) return trimmed.length >= 2;
   if (/^SEVA[0-9a-z-]*$/i.test(trimmed)) return trimmed.length >= 4;
   if (isPotentialMobileNumber(trimmed)) return false;
+  // Support partial UUID segments containing hyphens (including digit-only UUID groups like 7254-8890)
+  if (trimmed.includes('-') && /^[0-9a-f-]+$/i.test(trimmed) && trimmed.replace(/-/g, '').length >= 4) {
+    return true;
+  }
   return /^[0-9a-f-]+$/i.test(trimmed) && /[a-f]/i.test(trimmed) && /[0-9]/.test(trimmed) && trimmed.length >= 4;
 }
 
@@ -2512,6 +2596,9 @@ export class RealWorkerRepository implements IWorkerRepository {
           pageItems = filterWorkersByVerificationStatus(pageItems, filter.verificationStatus);
         }
       }
+
+      // Duplicate worker rows must never inflate totals or appear twice in the directory.
+      pageItems = dedupeWorkersById(pageItems);
 
       if (fetchFullList) {
         const eligibleTotal = pageItems.length;

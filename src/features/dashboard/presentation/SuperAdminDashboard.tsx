@@ -253,6 +253,10 @@ export const SuperAdminDashboard: React.FC = () => {
           ? customersCount
           : null));
 
+  // Dashboard repository already resolves this to the canonical verified & active worker total
+  // (same rule as Worker Management → Active); the backend summary is only the fallback.
+  const derivedActiveWorkforce = sections?.workers?.verifiedAndActive ?? kpis.activeWorkforce;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
       {/* Header */}
@@ -333,16 +337,16 @@ export const SuperAdminDashboard: React.FC = () => {
         />
         <KPICard
           title="Active Workforce"
-          value={kpis.activeWorkforce !== null && kpis.activeWorkforce !== undefined ? kpis.activeWorkforce : '—'}
+          value={derivedActiveWorkforce !== null && derivedActiveWorkforce !== undefined ? derivedActiveWorkforce : '—'}
           subtitle={
             sections?.workers
-              ? `${sections.workers.verifiedAndActive} verified of ${sections.workers.registered} registered`
-              : (kpis.activeWorkforce !== null && kpis.activeWorkforce !== undefined
+              ? `${derivedActiveWorkforce ?? sections.workers.verifiedAndActive} verified of ${sections.workers.registered} registered`
+              : (derivedActiveWorkforce !== null && derivedActiveWorkforce !== undefined
                 ? 'Fully verified & active staff'
                 : 'Metric unavailable in backend response')
           }
           icon={UserCheck}
-          onClick={() => navigate('/workers')}
+          onClick={() => navigate('/workers?verificationStatus=VERIFIED')}
         />
         <KPICard
           title="Registered Customers"
@@ -392,7 +396,7 @@ export const SuperAdminDashboard: React.FC = () => {
                 : 'Metric unavailable in backend response')
           }
           icon={RefreshCw}
-          onClick={() => navigate('/bookings')}
+          onClick={() => navigate('/bookings?status=REPLACEMENT_REQUESTED')}
         />
         <KPICard
           title="Gross Collections"
@@ -431,7 +435,7 @@ export const SuperAdminDashboard: React.FC = () => {
               : 'Metric unavailable in backend response'
           }
           icon={AlertTriangle}
-          onClick={() => navigate('/verification')}
+          onClick={() => navigate('/verification?checkType=POLICE_CLEARANCE')}
         />
       </div>
 
@@ -678,7 +682,7 @@ export const SuperAdminDashboard: React.FC = () => {
                   {sections.workers && (
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--font-size-sm)', padding: '4px 0', borderBottom: '1px dashed var(--color-border)' }}>
                       <span style={{ color: 'var(--color-text-secondary)' }}>Verified & Active Roster</span>
-                      <strong style={{ color: 'var(--color-primary)' }}>{sections.workers.verifiedAndActive}</strong>
+                      <strong style={{ color: 'var(--color-primary)' }}>{derivedActiveWorkforce ?? sections.workers.verifiedAndActive}</strong>
                     </div>
                   )}
                   {sections.pendingKyc && (
