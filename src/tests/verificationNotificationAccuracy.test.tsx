@@ -7,9 +7,11 @@ import { useAuthStore } from '../core/auth/authStore';
 import { PERMISSIONS } from '../core/rbac/permissions';
 import { httpClient } from '../core/api/httpClient';
 import {
+  clearNotificationWorkerLookupCache,
   MockNotificationRepository,
   RealNotificationRepository,
   notificationRepository,
+  resolveNotificationNavigation,
 } from '../features/notifications/data/notificationRepository';
 import { NotificationBell } from '../features/notifications/presentation/NotificationBell';
 import { NotificationItem } from '../features/notifications/domain/types';
@@ -57,6 +59,7 @@ function renderBell() {
 describe('Verification Notification Classification, Accuracy & Deduplication', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    clearNotificationWorkerLookupCache();
     useAuthStore.getState().clearSession();
     setVerificationExecutiveSession();
   });
@@ -349,6 +352,148 @@ describe('Verification Notification Classification, Accuracy & Deduplication', (
     await waitFor(() => {
       expect(markReadSpy).toHaveBeenCalledWith('notif-nav-1');
       expect(screen.getByTestId('route-display')).toHaveTextContent(`/verification?workerId=${workerId}`);
+    });
+  });
+
+  it('12. renders Doll WORKER_REGISTERED and distinct lifecycle events with dynamic worker name, action CTA, and exact routes', async () => {
+    const repo = new RealNotificationRepository();
+    const dollUserId = '01a23c66-3b09-739c-bdba-d2a1e39a78ca';
+    const dollWorkerId = '01a23c66-3fcd-7254-8890-17ae45c8b416';
+
+    vi.spyOn(httpClient, 'get').mockImplementation(async (url: string) => {
+      if (url === '/notifications') {
+        return {
+          data: {
+            data: [
+              {
+                id: '4e749911-17c2-4492-84ce-2ccf3662dbd5',
+                event: 'WORKER_REGISTERED',
+                title: 'New worker registration',
+                body: 'A new worker has registered.',
+                route: { type: 'worker', id: dollUserId },
+                readAt: null,
+                createdAt: '2026-12-03T14:54:22.721Z',
+              },
+              {
+                id: '37566b44-3e85-44df-8b9b-bb8069ca4a8e',
+                event: 'WORKER_APPLICATION_SUBMITTED',
+                title: 'Worker application submitted',
+                body: 'A worker profile was submitted for verification.',
+                route: { type: 'worker', id: dollWorkerId },
+                readAt: null,
+                createdAt: '2026-12-03T14:58:11.423Z',
+              },
+              {
+                id: 'b2ea8313-0adc-4fe0-9997-6bdef86fd798',
+                event: 'DOCUMENTS_SUBMITTED',
+                title: 'Verification documents submitted',
+                body: 'New documents were submitted for IDENTITY verification.',
+                route: { type: 'verification', id: dollWorkerId },
+                readAt: null,
+                createdAt: '2026-12-03T14:58:11.476Z',
+              },
+              {
+                id: 'da644e95-9e85-47e5-92e5-d4ab6d24c1ec',
+                event: 'CHECK_SUBMITTED',
+                title: 'Verification check submitted',
+                body: 'A EMERGENCY_CONTACT verification check was submitted for review.',
+                route: { type: 'verification', id: dollWorkerId },
+                readAt: null,
+                createdAt: '2026-12-03T15:00:31.449Z',
+              },
+              {
+                id: 'corr-doll-01',
+                event: 'DOCUMENTS_SUBMITTED',
+                title: 'Updated verification documents submitted',
+                body: 'Updated documents were submitted for IDENTITY verification.',
+                route: { type: 'verification', id: dollWorkerId },
+                readAt: null,
+                createdAt: '2026-12-03T15:05:00.000Z',
+              },
+              {
+                id: 'rej-doll-01',
+                event: 'APPLICATION_REJECTED',
+                title: 'Application rejected',
+                body: 'Worker application rejected.',
+                route: { type: 'worker', id: dollWorkerId },
+                readAt: null,
+                createdAt: '2026-12-03T15:10:00.000Z',
+              },
+            ],
+            meta: { total: 6 },
+          },
+        } as never;
+      }
+      if (url === '/admin/workers') {
+        return {
+          data: {
+            data: [{ id: dollWorkerId, userId: dollUserId, name: 'Doll', onboardingStatus: 'SUBMITTED' }],
+            meta: { page: 1, limit: 100, total: 1, totalPages: 1 },
+          },
+        } as never;
+      }
+      if (url === `/admin/workers/${dollWorkerId}`) {
+        return { data: { id: dollWorkerId, userId: dollUserId, name: 'Doll' } } as never;
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    const result = await repo.getNotifications();
+    expect(result.items).toHaveLength(6);
+
+    const reg = result.items.find((i) => i.id === '4e749911-17c2-4492-84ce-2ccf3662dbd5')!;
+    expect(reg.title).toBe('New worker registered');
+    expect(reg.body).toBe('A new worker "Doll" has registered!');
+    expect(reg.route).toEqual({ type: 'worker', id: dollWorkerId });
+
+    const appSub = result.items.find((i) => i.id === '37566b44-3e85-44df-8b9b-bb8069ca4a8e')!;
+    expect(appSub.title).toBe('Worker application submitted');
+    expect(appSub.body).toBe('Worker "Doll" submitted an application for verification.');
+
+    const docs = result.items.find((i) => i.id === 'b2ea8313-0adc-4fe0-9997-6bdef86fd798')!;
+    expect(docs.body).toBe('New documents submitted by "Doll" (Identity Proof).');
+
+    const checkSub = result.items.find((i) => i.id === 'da644e95-9e85-47e5-92e5-d4ab6d24c1ec')!;
+    expect(checkSub.title).toBe('Verification check submitted');
+    expect(checkSub.body).toBe('"Doll"\'s Emergency Contact verification check was submitted.');
+
+    const corr = result.items.find((i) => i.id === 'corr-doll-01')!;
+    expect(corr.body).toBe('Worker "Doll" has resubmitted the requested corrections (Identity Proof).');
+
+    const rej = result.items.find((i) => i.id === 'rej-doll-01')!;
+    expect(rej.body).toBe('Worker "Doll"\'s application has been rejected.');
+
+    const user = useAuthStore.getState().user;
+    expect((await resolveNotificationNavigation(reg, user)).url).toBe(`/workers?workerId=${dollWorkerId}`);
+    expect((await resolveNotificationNavigation(appSub, user)).url).toBe(`/verification?workerId=${dollWorkerId}`);
+    expect((await resolveNotificationNavigation(docs, user)).url).toBe(`/verification?workerId=${dollWorkerId}`);
+    expect((await resolveNotificationNavigation(checkSub, user)).url).toBe(
+      `/verification?workerId=${dollWorkerId}&checkType=EMERGENCY_CONTACT`
+    );
+    expect((await resolveNotificationNavigation(corr, user)).url).toBe(
+      `/verification/corrections?workerId=${dollWorkerId}`
+    );
+    expect((await resolveNotificationNavigation(rej, user)).url).toBe(`/workers?workerId=${dollWorkerId}`);
+
+    // Verify NotificationBell renders "View worker profile" and opens /workers?workerId=<Doll>
+    vi.spyOn(notificationRepository, 'getUnreadCount').mockResolvedValue(1);
+    vi.spyOn(notificationRepository, 'getNotifications').mockResolvedValue({
+      items: [reg],
+      total: 1,
+      unreadCount: 1,
+    });
+    const markSpy = vi.spyOn(notificationRepository, 'markAsRead').mockResolvedValue(undefined);
+
+    renderBell();
+    fireEvent.click(await screen.findByTestId('notification-bell-button'));
+    expect(await screen.findByText('New worker registered')).toBeInTheDocument();
+    expect(screen.getByText('A new worker "Doll" has registered!')).toBeInTheDocument();
+    expect(screen.getByText('View worker profile')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('notification-item-4e749911-17c2-4492-84ce-2ccf3662dbd5'));
+    await waitFor(() => {
+      expect(markSpy).toHaveBeenCalledWith('4e749911-17c2-4492-84ce-2ccf3662dbd5');
+      expect(screen.getByTestId('route-display')).toHaveTextContent(`/workers?workerId=${dollWorkerId}`);
     });
   });
 });

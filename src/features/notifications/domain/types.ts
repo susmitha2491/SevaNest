@@ -28,6 +28,10 @@ export interface NotificationItem {
   category: NotificationCategory;
   targetRoles: string[];
   targetPermissions?: string[];
+  workerId?: string;
+  workerName?: string;
+  checkType?: string;
+  isCorrection?: boolean;
 }
 
 export interface NotificationFilter {

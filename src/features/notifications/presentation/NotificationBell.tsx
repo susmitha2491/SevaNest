@@ -20,6 +20,7 @@ import {
 import {
   notificationRepository,
   resolveNotificationNavigation,
+  getNotificationActionLabel,
 } from '../data/notificationRepository';
 import {
   NotificationCategory,
@@ -733,7 +734,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ pollInterval
                             color: 'var(--color-primary, #0d9488)',
                           }}
                         >
-                          <span>View {item.route.type}</span>
+                          <span>{getNotificationActionLabel(item)}</span>
                           <ExternalLink size={10} />
                         </div>
                       )}

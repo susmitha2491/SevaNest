@@ -91,10 +91,23 @@ describe('Notification Click-Through, userId->workerId Resolution & 404 Preventi
       }
     );
 
-    expect(result.url).toBe(`/verification?workerId=${workerId}`);
+    expect(result.url).toBe(`/workers?workerId=${workerId}`);
     // Must not call /admin/workers/{userId} first and get a 404
     expect(getSpy).toHaveBeenCalledTimes(1);
     expect(getSpy).toHaveBeenCalledWith('/admin/workers', { params: { limit: 100, page: 1 } });
+
+    // RBAC fallback: Verification Executive without WORKER_VIEW falls back to /verification
+    const fallbackResult = await resolveNotificationNavigation(
+      { event: 'WORKER_REGISTERED', route: { type: 'worker', id: userId } },
+      {
+        id: 've-no-worker-view',
+        name: 'Verification Executive Restricted',
+        email: 'verif.restricted@sevanest.example.com',
+        role: 'VERIFICATION_EXECUTIVE',
+        permissions: [PERMISSIONS.VERIFICATION_REVIEW],
+      }
+    );
+    expect(fallbackResult.url).toBe(`/verification?workerId=${workerId}`);
   });
 
   it('resolves WORKER_REGISTERED userId -> /workers?workerId=<workerId> for Operations Admin and scans page 2 when needed', async () => {
@@ -330,7 +343,7 @@ describe('Notification Click-Through, userId->workerId Resolution & 404 Preventi
 
     await waitFor(() => {
       expect(markReadSpy).toHaveBeenCalledWith('notif-valid');
-      expect(mockNavigate).toHaveBeenCalledWith(`/verification?workerId=${workerId}`);
+      expect(mockNavigate).toHaveBeenCalledWith(`/workers?workerId=${workerId}`);
     });
 
     // Open again and click notification pointing to non-existent worker -> no silent redirect, emits error toast

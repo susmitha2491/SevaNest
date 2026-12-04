@@ -6,6 +6,7 @@ import { AdminUser } from '../../../core/auth/authTypes';
 import { hasPermission, PERMISSIONS } from '../../../core/rbac/permissions';
 import { NotFoundError, ForbiddenError, UnauthorizedError } from '../../../core/errors/DomainError';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
+import { formatCheckTypeLabel } from '../../verification/domain/verificationHistory';
 import {
   INotificationRepository,
   NotificationCategory,
@@ -15,6 +16,200 @@ import {
   NotificationRoute,
 } from '../domain/types';
 
+interface WorkerLookupEntry {
+  workerId: string;
+  userId?: string;
+  name: string;
+}
+
+const WORKER_LOOKUP_CACHE_TTL_MS = 30_000;
+let workerLookupCache: {
+  expiresAt: number;
+  byId: Map<string, WorkerLookupEntry>;
+} | null = null;
+
+export function clearNotificationWorkerLookupCache(): void {
+  workerLookupCache = null;
+}
+
+function normalizeText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function extractInlineWorkerName(raw: Record<string, unknown>, metadata?: Record<string, unknown>): string | undefined {
+  const nestedWorker = raw.worker && typeof raw.worker === 'object' ? (raw.worker as Record<string, unknown>) : undefined;
+  const nestedApplicant =
+    raw.applicant && typeof raw.applicant === 'object' ? (raw.applicant as Record<string, unknown>) : undefined;
+  return (
+    normalizeText(raw.workerName) ||
+    normalizeText(raw.applicantName) ||
+    normalizeText(raw.fullName) ||
+    normalizeText(nestedWorker?.name) ||
+    normalizeText(nestedWorker?.fullName) ||
+    normalizeText(nestedApplicant?.name) ||
+    normalizeText(metadata?.workerName) ||
+    normalizeText(metadata?.applicantName) ||
+    normalizeText(metadata?.fullName) ||
+    normalizeText(metadata?.name)
+  );
+}
+
+function extractCheckType(
+  raw: Record<string, unknown>,
+  rawBody: string,
+  metadata?: Record<string, unknown>
+): string | undefined {
+  const direct = normalizeText(raw.checkType) || normalizeText(metadata?.checkType);
+  if (direct) return direct.toUpperCase();
+
+  const patterns = [
+    /\bA\s+([A-Z_]+)\s+verification\s+check\s+was\s+submitted/i,
+    /\bsubmitted\s+for\s+([A-Z_]+)\s+verification/i,
+    /\b([A-Z_]{3,})\s+verification\s+(?:check|documents?)/i,
+  ];
+  for (const re of patterns) {
+    const match = rawBody.match(re);
+    if (match?.[1]) {
+      return match[1].toUpperCase();
+    }
+  }
+  return undefined;
+}
+
+function isUpdatedOrCorrectionDocNotification(
+  eventUpper: string,
+  rawTitle: string,
+  rawBody: string,
+  metadata?: Record<string, unknown>
+): boolean {
+  if (
+    eventUpper === 'DOCUMENTS_RESUBMITTED' ||
+    eventUpper === 'DOCUMENT_REUPLOADED' ||
+    eventUpper === 'CORRECTIONS_SUBMITTED' ||
+    metadata?.isCorrection === true ||
+    metadata?.isResubmission === true
+  ) {
+    return true;
+  }
+  if (eventUpper === 'DOCUMENTS_SUBMITTED') {
+    const lowerTitle = rawTitle.toLowerCase();
+    const lowerBody = rawBody.toLowerCase();
+    return lowerTitle.includes('updated') || lowerBody.startsWith('updated documents');
+  }
+  return false;
+}
+
+function isWorkerOrVerificationEvent(eventUpper: string, routeType?: string): boolean {
+  return (
+    routeType === 'worker' ||
+    routeType === 'verification' ||
+    eventUpper === 'WORKER_REGISTERED' ||
+    eventUpper === 'APPLICATION_SUBMITTED' ||
+    eventUpper === 'WORKER_APPLICATION_SUBMITTED' ||
+    eventUpper === 'DOCUMENTS_SUBMITTED' ||
+    eventUpper === 'DOCUMENTS_RESUBMITTED' ||
+    eventUpper === 'DOCUMENT_REUPLOADED' ||
+    eventUpper === 'CORRECTIONS_SUBMITTED' ||
+    eventUpper === 'CHECK_SUBMITTED' ||
+    eventUpper === 'VERIFICATION_CHECK_SUBMITTED' ||
+    eventUpper === 'APPLICATION_REJECTED' ||
+    eventUpper === 'WORKER_REJECTED' ||
+    eventUpper === 'WORKER_APPLICATION_REJECTED' ||
+    eventUpper === 'RECHECK_DUE'
+  );
+}
+
+function extractWorkerRowsFromPayload(payload: unknown): Array<Record<string, unknown>> {
+  const list = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === 'object'
+      ? Array.isArray((payload as Record<string, unknown>).data)
+        ? ((payload as Record<string, unknown>).data as unknown[])
+        : Array.isArray((payload as Record<string, unknown>).items)
+          ? ((payload as Record<string, unknown>).items as unknown[])
+          : []
+      : [];
+  // Filter strictly to worker record shapes so mocked /notifications payloads in unit tests are ignored cleanly.
+  return list.filter(
+    (item): item is Record<string, unknown> =>
+      Boolean(item) &&
+      typeof item === 'object' &&
+      typeof (item as Record<string, unknown>).id === 'string' &&
+      typeof (item as Record<string, unknown>).name === 'string' &&
+      !('event' in (item as Record<string, unknown>))
+  );
+}
+
+async function resolveWorkerLookupMap(targetIds: string[]): Promise<Map<string, WorkerLookupEntry>> {
+  const uniqueIds = [...new Set(targetIds.map((id) => id.trim()).filter(Boolean))];
+  if (uniqueIds.length === 0) return new Map();
+
+  const now = Date.now();
+  if (workerLookupCache && workerLookupCache.expiresAt > now) {
+    const allHit = uniqueIds.every((id) => workerLookupCache!.byId.has(id));
+    if (allHit) {
+      return workerLookupCache.byId;
+    }
+  }
+
+  const byId = new Map<string, WorkerLookupEntry>(workerLookupCache?.byId);
+  const hasAll = () => uniqueIds.every((id) => byId.has(id));
+
+  try {
+    const limit = 100;
+    const firstRes = await httpClient.get<unknown>('/admin/workers', { params: { limit, page: 1 } });
+    const firstRows = extractWorkerRowsFromPayload(firstRes?.data);
+    for (const row of firstRows) {
+      const workerId = String(row.id);
+      const userId = typeof row.userId === 'string' ? row.userId : undefined;
+      const name = String(row.name).trim();
+      if (!name) continue;
+      const entry: WorkerLookupEntry = { workerId, userId, name };
+      byId.set(workerId, entry);
+      if (userId) byId.set(userId, entry);
+    }
+
+    if (!hasAll() && firstRows.length > 0 && firstRes?.data && typeof firstRes.data === 'object') {
+      const root = firstRes.data as Record<string, unknown>;
+      const meta = (root.meta && typeof root.meta === 'object' ? root.meta : {}) as Record<string, unknown>;
+      const totalPagesRaw = Number(meta.totalPages ?? root.totalPages);
+      const totalRaw = Number(meta.total ?? meta.totalItems ?? root.total);
+      const totalPages = Number.isFinite(totalPagesRaw) && totalPagesRaw >= 1
+        ? Math.min(totalPagesRaw, 10)
+        : Number.isFinite(totalRaw) && totalRaw > 0
+          ? Math.min(Math.ceil(totalRaw / limit), 10)
+          : 1;
+
+      for (let page = 2; page <= totalPages && !hasAll(); page++) {
+        const pageRes = await httpClient
+          .get<unknown>('/admin/workers', { params: { limit, page } })
+          .catch(() => null);
+        const rows = extractWorkerRowsFromPayload(pageRes?.data);
+        if (rows.length === 0) break;
+        for (const row of rows) {
+          const workerId = String(row.id);
+          const userId = typeof row.userId === 'string' ? row.userId : undefined;
+          const name = String(row.name).trim();
+          if (!name) continue;
+          const entry: WorkerLookupEntry = { workerId, userId, name };
+          byId.set(workerId, entry);
+          if (userId) byId.set(userId, entry);
+        }
+      }
+    }
+
+    if (byId.size > 0) {
+      workerLookupCache = { expiresAt: now + WORKER_LOOKUP_CACHE_TTL_MS, byId };
+    }
+  } catch {
+    // Preserve raw/anonymous copy if /admin/workers is unavailable or unauthorized for this caller
+  }
+
+  return byId;
+}
+
 /**
  * Derives a functional notification category from event code or route type.
  */
@@ -22,12 +217,28 @@ function deriveCategory(event: string, route?: NotificationRoute | null): Notifi
   const ev = (event || '').toUpperCase();
   if (route?.type === 'customer' || ev.includes('CUSTOMER')) return 'CUSTOMER';
   if (
+    ev === 'WORKER_REGISTERED' ||
+    ev === 'WORKER_ACTIVATED' ||
+    ev === 'WORKER_VERIFIED' ||
+    ev === 'WORKER_ACCEPTED' ||
+    ev === 'WORKER_DECLINED' ||
+    ((ev === 'APPLICATION_REJECTED' || ev === 'WORKER_REJECTED' || ev === 'WORKER_APPLICATION_REJECTED') &&
+      route?.type !== 'verification')
+  ) {
+    return 'WORKER';
+  }
+  if (
     route?.type === 'verification' ||
     ev.includes('VERIF') ||
     ev.includes('RECHECK') ||
     ev.includes('DOC') ||
     ev.includes('CHECK_SUBMIT') ||
-    ev.includes('CORRECTION')
+    ev.includes('CORRECTION') ||
+    ev === 'APPLICATION_SUBMITTED' ||
+    ev === 'WORKER_APPLICATION_SUBMITTED' ||
+    ev === 'APPLICATION_REJECTED' ||
+    ev === 'WORKER_REJECTED' ||
+    ev === 'WORKER_APPLICATION_REJECTED'
   ) {
     return 'VERIFICATION';
   }
@@ -55,7 +266,9 @@ function deriveTitle(event: string, category: NotificationCategory): string {
   const ev = (event || '').toUpperCase();
   if (ev === 'CUSTOMER_REGISTERED') return 'New customer registered';
   if (ev === 'WORKER_REGISTERED') return 'New worker registered';
-  if (ev === 'WORKER_APPLICATION_SUBMITTED') return 'Worker application awaiting verification';
+  if (ev === 'APPLICATION_SUBMITTED' || ev === 'WORKER_APPLICATION_SUBMITTED') {
+    return 'Worker application awaiting verification';
+  }
   if (ev === 'DOCUMENTS_SUBMITTED') return 'Documents submitted for verification';
   if (ev === 'DOCUMENTS_RESUBMITTED' || ev === 'DOCUMENT_REUPLOADED') {
     return 'Updated documents submitted for verification';
@@ -65,6 +278,9 @@ function deriveTitle(event: string, category: NotificationCategory): string {
   }
   if (ev === 'RECHECK_DUE') return 'Periodic re-check due';
   if (ev === 'CORRECTIONS_SUBMITTED') return 'Corrections submitted';
+  if (ev === 'APPLICATION_REJECTED' || ev === 'WORKER_REJECTED' || ev === 'WORKER_APPLICATION_REJECTED') {
+    return 'Worker application rejected';
+  }
   if (ev === 'BOOKING_CONFIRMED') return 'New booking confirmed';
   if (ev === 'BOOKING_CANCELLED') return 'Booking cancellation alert';
   if (ev === 'BOOKING_STARTED') return 'Booking service started';
@@ -104,13 +320,226 @@ function deriveTitle(event: string, category: NotificationCategory): string {
   return `${category.charAt(0) + category.slice(1).toLowerCase()} Notification`;
 }
 
+function formatNormalizedWorkerEventCopy(params: {
+  eventUpper: string;
+  rawTitle: string;
+  rawBody: string;
+  workerName?: string;
+  checkType?: string;
+  isCorrection: boolean;
+  category: NotificationCategory;
+}): { title: string; body: string } {
+  const { eventUpper, rawTitle, rawBody, workerName, checkType, isCorrection, category } = params;
+  const quotedName = workerName ? `"${workerName}"` : null;
+  const checkLabel = checkType ? formatCheckTypeLabel(checkType) : undefined;
+
+  if (eventUpper === 'WORKER_REGISTERED') {
+    const title = 'New worker registered';
+    if (quotedName) {
+      return { title, body: `A new worker ${quotedName} has registered!` };
+    }
+    const cleanRaw = rawBody.trim();
+    const isGenericBody = !cleanRaw || /^a new worker has registered\.?$/i.test(cleanRaw);
+    return { title, body: isGenericBody ? 'A new worker has registered.' : cleanRaw };
+  }
+
+  if (eventUpper === 'APPLICATION_SUBMITTED' || eventUpper === 'WORKER_APPLICATION_SUBMITTED') {
+    const title = 'Worker application submitted';
+    if (quotedName) {
+      return {
+        title,
+        body: `Worker ${quotedName} submitted an application for verification.`,
+      };
+    }
+    return {
+      title: rawTitle || deriveTitle(eventUpper, category),
+      body: rawBody || 'A worker profile was submitted for verification.',
+    };
+  }
+
+  if (
+    isCorrection ||
+    eventUpper === 'DOCUMENTS_RESUBMITTED' ||
+    eventUpper === 'DOCUMENT_REUPLOADED' ||
+    eventUpper === 'CORRECTIONS_SUBMITTED'
+  ) {
+    const title =
+      eventUpper === 'CORRECTIONS_SUBMITTED'
+        ? 'Corrections submitted'
+        : 'Updated documents submitted for verification';
+    if (quotedName) {
+      return {
+        title,
+        body: checkLabel
+          ? `Worker ${quotedName} has resubmitted the requested corrections (${checkLabel}).`
+          : `Worker ${quotedName} has resubmitted the requested corrections.`,
+      };
+    }
+    return { title, body: rawBody };
+  }
+
+  if (eventUpper === 'DOCUMENTS_SUBMITTED') {
+    const title = rawTitle || 'Verification documents submitted';
+    if (quotedName) {
+      return {
+        title,
+        body: checkLabel
+          ? `New documents submitted by ${quotedName} (${checkLabel}).`
+          : `New documents submitted by ${quotedName}.`,
+      };
+    }
+    return { title, body: rawBody };
+  }
+
+  if (eventUpper === 'CHECK_SUBMITTED' || eventUpper === 'VERIFICATION_CHECK_SUBMITTED') {
+    const title = rawTitle || 'Verification check submitted';
+    if (quotedName) {
+      return {
+        title,
+        body: checkLabel
+          ? `${quotedName}'s ${checkLabel} verification check was submitted.`
+          : `${quotedName}'s verification check was submitted.`,
+      };
+    }
+    return { title, body: rawBody };
+  }
+
+  if (
+    eventUpper === 'APPLICATION_REJECTED' ||
+    eventUpper === 'WORKER_REJECTED' ||
+    eventUpper === 'WORKER_APPLICATION_REJECTED'
+  ) {
+    const title = rawTitle || 'Worker application rejected';
+    if (quotedName) {
+      return { title, body: `Worker ${quotedName}'s application has been rejected.` };
+    }
+    return { title, body: rawBody || 'A worker application has been rejected.' };
+  }
+
+  return {
+    title: rawTitle || deriveTitle(eventUpper, category),
+    body: rawBody,
+  };
+}
+
 /**
- * Resolves destination deep link route path based on notification route and user role.
+ * Returns a human-friendly action CTA label tailored to the notification event and route.
  */
-export function resolveNotificationUrl(route?: NotificationRoute | null, userRole?: string): string | null {
+export function getNotificationActionLabel(
+  item: Pick<NotificationItem, 'event' | 'route'> &
+    Partial<Pick<NotificationItem, 'isCorrection' | 'title' | 'body'>>
+): string {
+  if (!item.route) return '';
+  const ev = (item.event || '').toUpperCase();
+  if (ev === 'WORKER_REGISTERED') return 'View worker profile';
+  if (ev === 'APPLICATION_SUBMITTED' || ev === 'WORKER_APPLICATION_SUBMITTED') {
+    return 'Review application';
+  }
+  if (
+    item.isCorrection ||
+    ev === 'DOCUMENTS_RESUBMITTED' ||
+    ev === 'DOCUMENT_REUPLOADED' ||
+    ev === 'CORRECTIONS_SUBMITTED'
+  ) {
+    return 'Review corrections';
+  }
+  if (ev === 'DOCUMENTS_SUBMITTED') return 'View verification dossier';
+  if (ev === 'CHECK_SUBMITTED' || ev === 'VERIFICATION_CHECK_SUBMITTED') {
+    return 'Review verification check';
+  }
+  if (ev === 'APPLICATION_REJECTED' || ev === 'WORKER_REJECTED' || ev === 'WORKER_APPLICATION_REJECTED') {
+    return 'View rejection details';
+  }
+  return `View ${item.route.type}`;
+}
+
+/**
+ * Resolves destination deep link route path based on notification route, event context, and user role/RBAC.
+ */
+export function resolveNotificationUrl(
+  route?: NotificationRoute | null,
+  userRole?: string,
+  options?: {
+    event?: string;
+    checkType?: string;
+    isCorrection?: boolean;
+    title?: string;
+    body?: string;
+    userPermissions?: string[];
+  }
+): string | null {
   if (!route || !route.id || !route.id.trim()) return null;
   const cleanId = route.id.trim();
-  const isVerificationRole = userRole === 'VERIFICATION_EXECUTIVE' || userRole === 'VERIFICATION_SUPERVISOR';
+  const upperRole = (userRole || '').toUpperCase();
+  const isSuperAdmin = upperRole === 'SUPER_ADMIN' || Boolean(options?.userPermissions?.includes('*'));
+  const isVerificationRole = upperRole === 'VERIFICATION_EXECUTIVE' || upperRole === 'VERIFICATION_SUPERVISOR';
+  const perms = options?.userPermissions;
+  const hasPermsArray = Array.isArray(perms) && perms.length > 0;
+
+  const canViewWorkers = isSuperAdmin || (hasPermsArray ? hasPermission(perms, PERMISSIONS.WORKER_VIEW) : true);
+  const canReviewVerification =
+    isSuperAdmin || (hasPermsArray ? hasPermission(perms, PERMISSIONS.VERIFICATION_REVIEW) : isVerificationRole);
+
+  const eventUpper = (options?.event || '').toUpperCase();
+  const isCorrectionEvent = Boolean(
+    options?.isCorrection ||
+      eventUpper === 'DOCUMENTS_RESUBMITTED' ||
+      eventUpper === 'DOCUMENT_REUPLOADED' ||
+      eventUpper === 'CORRECTIONS_SUBMITTED' ||
+      (eventUpper === 'DOCUMENTS_SUBMITTED' &&
+        (String(options?.title || '').toLowerCase().includes('updated') ||
+          String(options?.body || '').toLowerCase().startsWith('updated documents')))
+  );
+
+  if (eventUpper === 'WORKER_REGISTERED') {
+    if (canViewWorkers) {
+      return `/workers?workerId=${encodeURIComponent(cleanId)}`;
+    }
+    return canReviewVerification ? `/verification?workerId=${encodeURIComponent(cleanId)}` : null;
+  }
+
+  if (isCorrectionEvent) {
+    if (canReviewVerification) {
+      return `/verification/corrections?workerId=${encodeURIComponent(cleanId)}`;
+    }
+    return canViewWorkers ? `/workers?workerId=${encodeURIComponent(cleanId)}` : null;
+  }
+
+  if (
+    eventUpper === 'APPLICATION_SUBMITTED' ||
+    eventUpper === 'WORKER_APPLICATION_SUBMITTED' ||
+    eventUpper === 'DOCUMENTS_SUBMITTED'
+  ) {
+    if (canReviewVerification) {
+      return `/verification?workerId=${encodeURIComponent(cleanId)}`;
+    }
+    return canViewWorkers ? `/workers?workerId=${encodeURIComponent(cleanId)}` : null;
+  }
+
+  if (eventUpper === 'CHECK_SUBMITTED' || eventUpper === 'VERIFICATION_CHECK_SUBMITTED') {
+    if (canReviewVerification) {
+      const checkSuffix = options?.checkType
+        ? `&checkType=${encodeURIComponent(options.checkType)}`
+        : '';
+      return `/verification?workerId=${encodeURIComponent(cleanId)}${checkSuffix}`;
+    }
+    return canViewWorkers ? `/workers?workerId=${encodeURIComponent(cleanId)}` : null;
+  }
+
+  if (
+    eventUpper === 'APPLICATION_REJECTED' ||
+    eventUpper === 'WORKER_REJECTED' ||
+    eventUpper === 'WORKER_APPLICATION_REJECTED'
+  ) {
+    if (route.type === 'verification' && canReviewVerification) {
+      return `/verification?workerId=${encodeURIComponent(cleanId)}`;
+    }
+    if (canViewWorkers) {
+      return `/workers?workerId=${encodeURIComponent(cleanId)}`;
+    }
+    return canReviewVerification ? `/verification?workerId=${encodeURIComponent(cleanId)}` : null;
+  }
+
   switch (route.type) {
     case 'customer':
       return `/customers?customerId=${encodeURIComponent(cleanId)}`;
@@ -225,7 +654,8 @@ async function resolveAdminEntityId(
  * canonical workerId / customerId without issuing repeated 404 requests.
  */
 export async function resolveNotificationNavigation(
-  item: Pick<NotificationItem, 'event' | 'route'>,
+  item: Pick<NotificationItem, 'event' | 'route'> &
+    Partial<Pick<NotificationItem, 'checkType' | 'isCorrection' | 'title' | 'body'>>,
   user: AdminUser | null | undefined
 ): Promise<NotificationNavigationResolution> {
   if (!item.route) {
@@ -297,19 +727,31 @@ export async function resolveNotificationNavigation(
     }
   }
 
-  const url = resolveNotificationUrl({ type: item.route.type, id: effectiveId }, user?.role);
+  const url = resolveNotificationUrl({ type: item.route.type, id: effectiveId }, user?.role, {
+    event: item.event,
+    checkType: item.checkType,
+    isCorrection: item.isCorrection,
+    title: item.title,
+    body: item.body,
+    userPermissions: user?.permissions,
+  });
   return url ? { url } : { url: null, reason: 'INVALID_ID', message: 'Unable to open referenced record.' };
 }
 
 /**
- * Removes duplicate notification records with matching IDs while preserving order.
+ * Removes duplicate notification records with matching IDs (or identical event payloads) while preserving order.
  */
 function deduplicateNotificationsById(items: NotificationItem[]): NotificationItem[] {
   const seenIds = new Set<string>();
+  const seenSignatures = new Set<string>();
   return items.filter((item) => {
-    if (!item.id) return true;
-    if (seenIds.has(item.id)) return false;
-    seenIds.add(item.id);
+    if (item.id) {
+      if (seenIds.has(item.id)) return false;
+      seenIds.add(item.id);
+    }
+    const sig = `${(item.event || '').toUpperCase()}|${item.route?.type || ''}|${item.route?.id || ''}|${item.createdAt}|${item.title}|${item.body}`;
+    if (seenSignatures.has(sig)) return false;
+    seenSignatures.add(sig);
     return true;
   });
 }
@@ -482,10 +924,49 @@ export class RealNotificationRepository implements INotificationRepository {
       const userPermissions = user?.permissions;
       const hasPermsArray = Array.isArray(userPermissions) && userPermissions.length > 0;
       const hasWildcard = Boolean(userPermissions?.includes('*')) || userRole === 'SUPER_ADMIN';
+      const canLookupWorkers =
+        hasWildcard ||
+        !userRole ||
+        (hasPermsArray
+          ? hasPermission(userPermissions, PERMISSIONS.WORKER_VIEW) ||
+            hasPermission(userPermissions, PERMISSIONS.VERIFICATION_REVIEW)
+          : userRole === 'VERIFICATION_EXECUTIVE' ||
+            userRole === 'VERIFICATION_SUPERVISOR' ||
+            userRole === 'OPERATIONS_ADMIN');
+
+      const idsNeedingWorkerResolution: string[] = [];
+      for (const raw of rawList) {
+        const eventUpper = String(raw.event || '').toUpperCase();
+        const routeObj =
+          raw.route && typeof raw.route === 'object' ? (raw.route as { type?: string; id?: string }) : null;
+        const metadata =
+          raw.metadata && typeof raw.metadata === 'object' ? (raw.metadata as Record<string, unknown>) : undefined;
+        if (!isWorkerOrVerificationEvent(eventUpper, routeObj?.type)) continue;
+        const inlineName = extractInlineWorkerName(raw, metadata);
+        const refId = normalizeText(
+          routeObj?.id ??
+            raw.workerId ??
+            metadata?.workerId ??
+            raw.applicantId ??
+            metadata?.applicantId ??
+            metadata?.userId ??
+            raw.userId ??
+            raw.entityId
+        );
+        if (refId && (!inlineName || eventUpper === 'WORKER_REGISTERED')) {
+          idsNeedingWorkerResolution.push(refId);
+        }
+      }
+
+      const workerLookup =
+        canLookupWorkers && idsNeedingWorkerResolution.length > 0
+          ? await resolveWorkerLookupMap(idsNeedingWorkerResolution)
+          : new Map<string, WorkerLookupEntry>();
 
       const mappedItems: NotificationItem[] = rawList.map((raw) => {
         const id = String(raw.id || '');
         const event = String(raw.event || '');
+        const evUpper = event.toUpperCase();
         const routeObj = raw.route && typeof raw.route === 'object'
           ? (raw.route as { type?: string; id?: string })
           : null;
@@ -493,55 +974,84 @@ export class RealNotificationRepository implements INotificationRepository {
           ? (raw.metadata as Record<string, unknown>)
           : undefined;
 
+        const rawTitle = raw.title ? String(raw.title) : '';
+        const rawBody = String(raw.body || '');
+        const checkType = extractCheckType(raw, rawBody, metadata);
+        const isCorrection = isUpdatedOrCorrectionDocNotification(evUpper, rawTitle, rawBody, metadata);
+
         let route: NotificationRoute | null = routeObj && routeObj.type && routeObj.id
           ? { type: routeObj.type as NotificationRoute['type'], id: String(routeObj.id) }
           : null;
 
-        if (!route) {
-          const evUpper = event.toUpperCase();
-          const fallbackWorkerId =
-            raw.workerId ||
-            metadata?.workerId ||
-            raw.applicantId ||
-            metadata?.applicantId ||
-            metadata?.userId ||
-            raw.userId ||
-            raw.entityId;
-          if (
-            fallbackWorkerId &&
-            (evUpper === 'WORKER_REGISTERED' ||
-              evUpper === 'WORKER_APPLICATION_SUBMITTED' ||
-              evUpper === 'DOCUMENTS_SUBMITTED' ||
-              evUpper === 'DOCUMENTS_RESUBMITTED' ||
-              evUpper === 'DOCUMENT_REUPLOADED' ||
-              evUpper === 'CHECK_SUBMITTED' ||
-              evUpper === 'VERIFICATION_CHECK_SUBMITTED' ||
-              evUpper === 'RECHECK_DUE' ||
-              evUpper === 'CORRECTIONS_SUBMITTED')
-          ) {
-            route = {
-              type: evUpper === 'WORKER_REGISTERED' ? 'worker' : 'verification',
-              id: String(fallbackWorkerId),
-            };
-          }
+        const fallbackWorkerId =
+          raw.workerId ||
+          metadata?.workerId ||
+          raw.applicantId ||
+          metadata?.applicantId ||
+          metadata?.userId ||
+          raw.userId ||
+          raw.entityId;
+
+        if (!route && fallbackWorkerId && isWorkerOrVerificationEvent(evUpper)) {
+          route = {
+            type:
+              evUpper === 'WORKER_REGISTERED' ||
+              evUpper === 'APPLICATION_REJECTED' ||
+              evUpper === 'WORKER_REJECTED' ||
+              evUpper === 'WORKER_APPLICATION_REJECTED'
+                ? 'worker'
+                : 'verification',
+            id: String(fallbackWorkerId),
+          };
+        } else if (
+          route &&
+          (evUpper === 'APPLICATION_SUBMITTED' || evUpper === 'WORKER_APPLICATION_SUBMITTED')
+        ) {
+          route = { type: 'verification', id: route.id };
+        }
+
+        const lookupKey = route?.id || (fallbackWorkerId ? String(fallbackWorkerId) : undefined);
+        const matchedWorker = lookupKey ? workerLookup.get(lookupKey) : undefined;
+        const resolvedWorkerId = matchedWorker?.workerId || lookupKey;
+        const resolvedWorkerName = extractInlineWorkerName(raw, metadata) || matchedWorker?.name;
+
+        if (route && (route.type === 'worker' || route.type === 'verification') && matchedWorker?.workerId) {
+          route = { ...route, id: matchedWorker.workerId };
         }
 
         const category = deriveCategory(event, route);
-        const title = raw.title ? String(raw.title) : deriveTitle(event, category);
-        const body = String(raw.body || '');
+        const formatted = isWorkerOrVerificationEvent(evUpper, route?.type)
+          ? formatNormalizedWorkerEventCopy({
+              eventUpper: evUpper,
+              rawTitle,
+              rawBody,
+              workerName: resolvedWorkerName,
+              checkType,
+              isCorrection,
+              category,
+            })
+          : {
+              title: rawTitle || deriveTitle(event, category),
+              body: rawBody,
+            };
+
         const readAt = raw.readAt ? String(raw.readAt) : null;
         const createdAt = raw.createdAt ? String(raw.createdAt) : new Date().toISOString();
 
         return {
           id,
           event,
-          title,
-          body,
+          title: formatted.title,
+          body: formatted.body,
           route,
           readAt,
           createdAt,
           category,
           targetRoles: [],
+          workerId: resolvedWorkerId,
+          workerName: resolvedWorkerName,
+          checkType,
+          isCorrection,
         };
       });
 
