@@ -241,6 +241,7 @@ export interface PaginatedBookings {
 export interface MatchRequirement {
   category: string;
   areaId: string;
+  locality?: string;
   engagement: 'FULL_TIME' | 'PART_TIME' | 'LIVE_IN' | 'DAILY' | 'HOURLY' | 'SHIFT' | 'ONE_TIME';
   availableFrom: string;
   availableTo: string;

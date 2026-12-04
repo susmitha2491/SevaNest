@@ -1179,8 +1179,11 @@ describe('Operations Admin Sheet Bugs (BUG-10 to BUG-19)', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
 
-    it('maps RealBookingRepository.matchCandidates payload cleanly without area-default and propagates API errors', async () => {
+    it('resolves areaId UUID from locality before calling RealBookingRepository.matchCandidates and propagates API errors', async () => {
       const realRepo = new RealBookingRepository();
+      vi.spyOn(httpClient, 'get').mockResolvedValueOnce({
+        data: { data: [{ id: '01a11ef1-332a-772b-abde-71e625e89c0f', name: 'Madhapur' }] },
+      } as never);
       const postSpy = vi
         .spyOn(httpClient, 'post')
         .mockResolvedValueOnce({
@@ -1202,13 +1205,14 @@ describe('Operations Admin Sheet Bugs (BUG-10 to BUG-19)', () => {
       const matches = await realRepo.matchCandidates({
         category: 'HOUSE_MAID',
         areaId: 'area-default',
+        locality: 'Madhapur',
         engagement: 'FULL_TIME',
         availableFrom: '09:00',
         availableTo: '17:00',
       });
 
       const [, sentPayload] = postSpy.mock.calls[0];
-      expect(sentPayload).not.toHaveProperty('areaId');
+      expect(sentPayload).toHaveProperty('areaId', '01a11ef1-332a-772b-abde-71e625e89c0f');
       expect(matches).toHaveLength(1);
       expect(matches[0]).toMatchObject({
         workerId: 'W-101',

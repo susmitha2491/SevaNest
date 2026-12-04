@@ -14,6 +14,7 @@ import { BookingDetail, CandidateMatch, MatchRequirement, TrialSchedule } from '
 import { bookingRepository } from '../data/bookingRepository';
 import { formatCurrencyINR } from '../../../shared/formatters/currency';
 import { formatExperienceBadge } from '../../../shared/formatters/experience';
+import { formatLanguageName, languagesMatchFilter } from '../../../shared/formatters/languages';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
 
 interface CandidateMatchingModalProps {
@@ -103,15 +104,24 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
       if (!hasCustomFilter && bookingRepository.getCandidateSuggestions) {
         list = await bookingRepository.getCandidateSuggestions(booking.id);
       } else if (bookingRepository.matchCandidates) {
-        list = await bookingRepository.matchCandidates({
-          category: booking.categoryCode || booking.serviceCategory.toUpperCase().replace(/\s+/g, '_'),
-          areaId: booking.areaId || '',
-          engagement,
-          availableFrom: booking.availableFrom || '09:00',
-          availableTo: booking.availableTo || '17:00',
-          ...(languageFilter.trim() ? { language: languageFilter.trim() } : {}),
-          ...(validMinExp ? { minExperienceMonths: validMinExp } : {}),
-        });
+        try {
+          list = await bookingRepository.matchCandidates({
+            category: booking.categoryCode || booking.serviceCategory.toUpperCase().replace(/\s+/g, '_'),
+            areaId: booking.areaId || '',
+            locality: booking.customerLocality,
+            engagement,
+            availableFrom: booking.availableFrom || '09:00',
+            availableTo: booking.availableTo || '17:00',
+            ...(languageFilter.trim() ? { language: languageFilter.trim() } : {}),
+            ...(validMinExp ? { minExperienceMonths: validMinExp } : {}),
+          });
+        } catch (err) {
+          if (bookingRepository.getCandidateSuggestions) {
+            list = await bookingRepository.getCandidateSuggestions(booking.id);
+          } else {
+            throw err;
+          }
+        }
         if (list.length === 0 && !booking.areaId && bookingRepository.getCandidateSuggestions) {
           list = await bookingRepository.getCandidateSuggestions(booking.id);
         }
@@ -122,10 +132,7 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
       // Apply strict language and experience filtering without fallback loosening
       if (list.length > 0) {
         if (languageFilter.trim()) {
-          const lLower = languageFilter.trim().toLowerCase();
-          list = list.filter((c) =>
-            c.languages?.some((l) => l.toLowerCase().includes(lLower))
-          );
+          list = list.filter((c) => languagesMatchFilter(c.languages, languageFilter));
         }
         if (validMinExp) {
           list = list.filter((c) =>
@@ -550,7 +557,7 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
                           <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                             <MapPin size={12} /> {cand.locality || booking.customerLocality}
                           </div>
-                          <div>Languages: {cand.languages.length > 0 ? cand.languages.join(', ') : 'Not listed'}</div>
+                          <div>Languages: {cand.languages.length > 0 ? cand.languages.map(formatLanguageName).join(', ') : 'Not listed'}</div>
                         </div>
                       </div>
 

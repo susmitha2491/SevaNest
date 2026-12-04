@@ -60,7 +60,8 @@ describe('Operational Reports & Analytics Workflows', () => {
       await screen.findByRole('heading', { name: /Reports & Analytics/i })
     ).toBeInTheDocument();
 
-    expect(screen.getByText('All Reports')).toBeInTheDocument();
+    expect(await screen.findByTestId('reports-category-filter')).toBeInTheDocument();
+    expect(screen.getAllByText(/All Reports/i).length).toBeGreaterThan(0);
     expect(screen.getByPlaceholderText(/Search reports by title, requirement code, or description/i)).toBeInTheDocument();
 
     // Verify presence of standard PRD reports
@@ -100,12 +101,12 @@ describe('Operational Reports & Analytics Workflows', () => {
     expect(await screen.findByText(/Excel \(\.xlsx\) exported successfully/i)).toBeInTheDocument();
   });
 
-  it('filters reports catalogue by category pill and search query', async () => {
+  it('filters reports catalogue by category dropdown and search query', async () => {
     const user = userEvent.setup();
     renderWithProviders(<ReportsDashboardPage />);
 
-    const financePill = await screen.findByRole('button', { name: /^Finance$/i });
-    await user.click(financePill);
+    const categorySelect = await screen.findByTestId('reports-category-filter');
+    await user.selectOptions(categorySelect, 'Finance');
 
     expect(await screen.findByText('FR-RPT-010')).toBeInTheDocument();
     expect(screen.queryByText('FR-RPT-001')).not.toBeInTheDocument();

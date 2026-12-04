@@ -50,9 +50,12 @@ describe('Booking & Service Management Workflows', () => {
     ).toBeInTheDocument();
 
     expect(screen.getByPlaceholderText(/Search by customer, worker, booking ID/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /All Bookings/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /New Requests/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Trials Scheduled/i })).toBeInTheDocument();
+    const statusSelect = screen.getByTestId('bookings-status-filter');
+    expect(statusSelect).toBeInTheDocument();
+    const statusOptionLabels = Array.from(statusSelect.querySelectorAll('option')).map((o) => o.textContent);
+    expect(statusOptionLabels).toEqual(
+      expect.arrayContaining(['All Bookings', 'New Requests', 'Trials Scheduled'])
+    );
 
     // Verify bookings rows
     expect(await screen.findByText('Anand Sharma')).toBeInTheDocument();

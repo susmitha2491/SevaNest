@@ -34,6 +34,7 @@ import { env } from '../../../core/config/env';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
 import { ConflictError } from '../../../core/errors/DomainError';
 import { extractWorkerExperience } from '../../../shared/formatters/experience';
+import { languagesMatchFilter } from '../../../shared/formatters/languages';
 
 export class MockBookingRepository implements IBookingRepository {
   private bookings: BookingDetail[] = [
@@ -320,8 +321,7 @@ export class MockBookingRepository implements IBookingRepository {
           requirement.category.toLowerCase().includes(c.category.toLowerCase()))
     );
     if (requirement.language && requirement.language.trim()) {
-      const lLower = requirement.language.trim().toLowerCase();
-      list = list.filter((c) => c.languages?.some((l) => l.toLowerCase().includes(lLower)));
+      list = list.filter((c) => languagesMatchFilter(c.languages, requirement.language!));
     }
     if (requirement.minExperienceMonths && requirement.minExperienceMonths > 0) {
       const minM = requirement.minExperienceMonths;
@@ -1415,17 +1415,41 @@ export class RealBookingRepository implements IBookingRepository {
     }
   }
 
+  private async resolveServiceAreaId(areaId?: string, locality?: string): Promise<string | undefined> {
+    const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (areaId && uuidPattern.test(areaId.trim())) {
+      return areaId.trim();
+    }
+    if (locality && locality.trim()) {
+      try {
+        const areasRes = await httpClient.get<{ data?: Array<Record<string, unknown>> }>('/admin/service-areas', {
+          params: { limit: 100 },
+        });
+        const areas = Array.isArray(areasRes.data?.data) ? areasRes.data.data : [];
+        const norm = locality.trim().toLowerCase();
+        const found = areas.find((a) => String(a.name || '').trim().toLowerCase() === norm);
+        if (found?.id) return String(found.id);
+      } catch {
+        // Leave unresolved if lookup fails
+      }
+    }
+    return areaId && areaId !== 'area-default' && areaId.trim() !== '' ? areaId.trim() : undefined;
+  }
+
   async matchCandidates(requirement: MatchRequirement): Promise<CandidateMatch[]> {
     try {
+      const resolvedAreaId = await this.resolveServiceAreaId(requirement.areaId, requirement.locality);
+      if (!resolvedAreaId) {
+        return [];
+      }
+
       const payload: Record<string, unknown> = {
         category: requirement.category,
+        areaId: resolvedAreaId,
         engagement: requirement.engagement,
         availableFrom: requirement.availableFrom,
         availableTo: requirement.availableTo,
       };
-      if (requirement.areaId && requirement.areaId !== 'area-default') {
-        payload.areaId = requirement.areaId;
-      }
       if (requirement.page) payload.page = requirement.page;
       if (requirement.limit) payload.limit = requirement.limit;
 
@@ -1466,12 +1490,9 @@ export class RealBookingRepository implements IBookingRepository {
         };
       });
 
-      // Strictly filter by language without fallback loosening
+      // Strictly filter by language without fallback loosening (supports ISO codes & full names)
       if (requirement.language && requirement.language.trim()) {
-        const langLower = requirement.language.trim().toLowerCase();
-        mapped = mapped.filter((c) =>
-          c.languages.some((l) => l.toLowerCase().includes(langLower))
-        );
+        mapped = mapped.filter((c) => languagesMatchFilter(c.languages, requirement.language!));
       }
 
       // Strictly filter by minimum experience without fallback loosening
@@ -1545,21 +1566,7 @@ export class RealBookingRepository implements IBookingRepository {
       else if (booking.engagementType === 'FULL_TIME_LIVE_IN') engagement = 'LIVE_IN';
       else if (booking.engagementType === 'ONE_TIME') engagement = 'ONE_TIME';
 
-      let resolvedAreaId = booking.areaId;
-      if (!resolvedAreaId && booking.customerLocality) {
-        try {
-          const areasRes = await httpClient.get<{ data?: Array<Record<string, unknown>> }>('/admin/service-areas', {
-            params: { limit: 100 },
-          });
-          const areas = Array.isArray(areasRes.data?.data) ? areasRes.data.data : [];
-          const found = areas.find(
-            (a) => String(a.name || '').trim().toLowerCase() === booking.customerLocality.trim().toLowerCase()
-          );
-          if (found?.id) resolvedAreaId = String(found.id);
-        } catch {
-          // Leave unresolved if lookup fails
-        }
-      }
+      const resolvedAreaId = await this.resolveServiceAreaId(booking.areaId, booking.customerLocality);
 
       if (!resolvedAreaId) {
         return [];

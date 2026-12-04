@@ -23,6 +23,9 @@ const signInSchema = z.object({
 
 type SignInFormValues = z.infer<typeof signInSchema>;
 
+let lastAppConfigPrewarmAt = 0;
+let appConfigCooldownUntil = 0;
+
 export const SignInPage: React.FC = () => {
   const [authError, setAuthError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -58,15 +61,26 @@ export const SignInPage: React.FC = () => {
     return () => clearInterval(timer);
   }, [hasActiveCooldown]);
 
-  // Pre-warm the backend on Render when user visits the sign-in page (online only)
+  // Pre-warm the backend on Render when user visits the sign-in page (online only, throttled to prevent 429 bursts)
   useEffect(() => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const isTestEnv = import.meta.env?.MODE === 'test';
+    const now = Date.now();
+    if (!isTestEnv && (now < appConfigCooldownUntil || now - lastAppConfigPrewarmAt < 60_000)) {
+      return;
+    }
+    lastAppConfigPrewarmAt = now;
     const controller = typeof window !== 'undefined' && window.AbortController
       ? new window.AbortController()
       : null;
     const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
     const probeUrl = `${(env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '')}/app-config`;
     fetch(probeUrl, { method: 'GET', cache: 'no-store', signal: controller?.signal })
+      .then((res) => {
+        if (res && res.status === 429) {
+          appConfigCooldownUntil = Date.now() + 120_000;
+        }
+      })
       .catch(() => {});
     return () => {
       if (timeoutId) clearTimeout(timeoutId);

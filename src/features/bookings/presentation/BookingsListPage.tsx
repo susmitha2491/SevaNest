@@ -355,62 +355,7 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
           gap: '16px',
         }}
       >
-        {/* Status Quick-Filter Tabs */}
-        <div
-          aria-label="Filter bookings by status"
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: '6px 8px',
-            alignItems: 'center',
-            paddingBottom: '14px',
-            borderBottom: '1px solid var(--color-border-subtle, #f1f5f9)',
-          }}
-        >
-          {[
-            { key: 'ALL', label: 'All Bookings' },
-            { key: 'REQUESTED', label: 'New Requests' },
-            { key: 'MATCHED', label: 'Matched' },
-            { key: 'INTERVIEW_SCHEDULED', label: 'Trials Scheduled' },
-            { key: 'INTERVIEW_TRIAL_COMPLETED', label: 'Trial Completed' },
-            { key: 'CONFIRMED', label: 'Confirmed' },
-            { key: 'SERVICE_ACTIVE', label: 'Active Services' },
-            { key: 'COMPLETED', label: 'Completed' },
-            { key: 'REPLACEMENT_REQUESTED', label: 'Replacements' },
-            { key: 'CANCELLED', label: 'Cancelled' },
-          ].map((tab) => {
-            const isSelected = selectedStatus === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => {
-                  setSelectedStatus(tab.key);
-                  setCurrentPage(1);
-                }}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  padding: '5px 12px',
-                  borderRadius: 'var(--radius-full, 9999px)',
-                  border: isSelected ? '1px solid var(--color-brand-600, #2563eb)' : '1px solid var(--color-border, #cbd5e1)',
-                  backgroundColor: isSelected ? 'var(--color-brand-600, #2563eb)' : 'var(--color-surface, #ffffff)',
-                  color: isSelected ? '#ffffff' : 'var(--color-text-secondary, #475569)',
-                  fontSize: 'var(--font-size-xs, 12px)',
-                  fontWeight: isSelected ? 700 : 500,
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                  transition: 'all 150ms ease',
-                  boxShadow: isSelected ? '0 1px 2px rgba(37, 99, 235, 0.2)' : 'none',
-                }}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Search and Secondary Dropdowns */}
+        {/* Search, Status, Category, and Locality Filter Bar */}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', width: '100%' }}>
           <SearchInput
             value={searchTerm}
@@ -418,10 +363,33 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
             placeholder="Search by customer, worker, booking ID, locality..."
             ariaLabel="Search bookings"
             isLoading={isFetching && debouncedSearchTerm.trim().length > 0}
-            containerStyle={{ flex: '1 1 300px', minWidth: 'min(100%, 240px)' }}
+            containerStyle={{ flex: '1 1 280px', minWidth: 'min(100%, 240px)' }}
           />
 
           <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
+            {/* Status Dropdown */}
+            <CustomSelect
+              value={selectedStatus}
+              onChange={(val) => {
+                setSelectedStatus(val);
+                setCurrentPage(1);
+              }}
+              options={[
+                { value: 'ALL', label: 'All Bookings' },
+                { value: 'REQUESTED', label: 'New Requests' },
+                { value: 'MATCHED', label: 'Matched' },
+                { value: 'INTERVIEW_SCHEDULED', label: 'Trials Scheduled' },
+                { value: 'INTERVIEW_TRIAL_COMPLETED', label: 'Trial Completed' },
+                { value: 'CONFIRMED', label: 'Confirmed' },
+                { value: 'SERVICE_ACTIVE', label: 'Active Services' },
+                { value: 'COMPLETED', label: 'Completed' },
+                { value: 'REPLACEMENT_REQUESTED', label: 'Replacements' },
+                { value: 'CANCELLED', label: 'Cancelled' },
+              ]}
+              ariaLabel="Filter bookings by status"
+              testId="bookings-status-filter"
+              minWidth="160px"
+            />
             {/* Category Dropdown (populated from backend catalog + loaded rows) */}
             <CustomSelect
               value={selectedCategory}

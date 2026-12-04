@@ -16,6 +16,11 @@ import { ServerFailureError } from '../../../core/errors/DomainError';
  * - GET /api/v1/app-config
  * - GET /api/v1/admin/verification/requirements
  */
+let cachedAppConfig: BackendAppConfig | null = null;
+let cachedAppConfigExpiresAt = 0;
+let inFlightAppConfigPromise: Promise<BackendAppConfig> | null = null;
+const APP_CONFIG_CACHE_TTL_MS = 60_000;
+
 export class RealReferenceDataRepository implements IReferenceDataRepository {
   async getReferenceData(): Promise<BackendReferenceData> {
     try {
@@ -49,36 +54,62 @@ export class RealReferenceDataRepository implements IReferenceDataRepository {
   }
 
   async getAppConfig(): Promise<BackendAppConfig> {
-    try {
-      const response = await httpClient.get<BackendAppConfig>('/app-config');
-      const data = response.data;
-
-      if (!data || typeof data !== 'object') {
-        throw new ServerFailureError('Invalid response shape from app-config endpoint.');
-      }
-
-      return {
-        customer: {
-          minVersion: data.customer?.minVersion ? String(data.customer.minVersion) : null,
-        },
-        worker: {
-          minVersion: data.worker?.minVersion ? String(data.worker.minVersion) : null,
-        },
-        maintenance: Boolean(data.maintenance),
-        support: {
-          phone: data.support?.phone ? String(data.support.phone) : null,
-          email: data.support?.email ? String(data.support.email) : null,
-        },
-        legal: {
-          acceptanceRequired: Boolean(data.legal?.acceptanceRequired),
-          terms: data.legal?.terms ? String(data.legal.terms) : null,
-          privacy: data.legal?.privacy ? String(data.legal.privacy) : null,
-        },
-        languages: Array.isArray(data.languages) ? data.languages.map(String) : ['en'],
-      };
-    } catch (err: unknown) {
-      throw mapHttpErrorToDomainError(err);
+    const isTestEnv = import.meta.env?.MODE === 'test';
+    const now = Date.now();
+    if (!isTestEnv && cachedAppConfig && now < cachedAppConfigExpiresAt) {
+      return cachedAppConfig;
     }
+    if (!isTestEnv && inFlightAppConfigPromise) {
+      return inFlightAppConfigPromise;
+    }
+
+    const requestPromise = (async (): Promise<BackendAppConfig> => {
+      try {
+        const response = await httpClient.get<BackendAppConfig>('/app-config');
+        const data = response.data;
+
+        if (!data || typeof data !== 'object') {
+          throw new ServerFailureError('Invalid response shape from app-config endpoint.');
+        }
+
+        const parsed: BackendAppConfig = {
+          customer: {
+            minVersion: data.customer?.minVersion ? String(data.customer.minVersion) : null,
+          },
+          worker: {
+            minVersion: data.worker?.minVersion ? String(data.worker.minVersion) : null,
+          },
+          maintenance: Boolean(data.maintenance),
+          support: {
+            phone: data.support?.phone ? String(data.support.phone) : null,
+            email: data.support?.email ? String(data.support.email) : null,
+          },
+          legal: {
+            acceptanceRequired: Boolean(data.legal?.acceptanceRequired),
+            terms: data.legal?.terms ? String(data.legal.terms) : null,
+            privacy: data.legal?.privacy ? String(data.legal.privacy) : null,
+          },
+          languages: Array.isArray(data.languages) ? data.languages.map(String) : ['en'],
+        };
+
+        if (!isTestEnv) {
+          cachedAppConfig = parsed;
+          cachedAppConfigExpiresAt = Date.now() + APP_CONFIG_CACHE_TTL_MS;
+        }
+        return parsed;
+      } catch (err: unknown) {
+        throw mapHttpErrorToDomainError(err);
+      } finally {
+        if (!isTestEnv) {
+          inFlightAppConfigPromise = null;
+        }
+      }
+    })();
+
+    if (!isTestEnv) {
+      inFlightAppConfigPromise = requestPromise;
+    }
+    return requestPromise;
   }
 
   async getVerificationRequirements(): Promise<BackendVerificationRequirements> {

@@ -130,6 +130,11 @@ export const PaymentsListPage: React.FC = () => {
   const canManagePayment = hasPermission(user?.permissions, PERMISSIONS.PAYMENT_MANAGE);
   const canManageConfig = hasPermission(user?.permissions, PERMISSIONS.CONFIGURATION_MANAGE);
   const canViewBookings = hasPermission(user?.permissions, PERMISSIONS.BOOKINGS_VIEW);
+  const canExportRawCsv =
+    hasPermission(user?.permissions, '*') ||
+    hasPermission(user?.permissions, PERMISSIONS.AUDIT_VIEW) ||
+    hasPermission(user?.permissions, PERMISSIONS.CONFIGURATION_MANAGE) ||
+    Boolean(user?.permissions?.includes(PERMISSIONS.EXPORTS_GENERATE));
 
   const handleVerifyPaymentStatus = async (txn: PaymentTransaction) => {
     if (isVerifying) return; // Prevent duplicate concurrent verification calls
@@ -388,7 +393,8 @@ export const PaymentsListPage: React.FC = () => {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-          {/* Official Backend CSV Export */}
+          {/* Official Backend CSV Export (restricted to exports.generate / governance roles) */}
+          {canExportRawCsv && (
           <button
             type="button"
             onClick={handleExportCsv}
@@ -411,6 +417,7 @@ export const PaymentsListPage: React.FC = () => {
             <FileText size={14} className={isExporting && exportFormat === 'csv' ? 'animate-spin' : ''} />
             <span>{isExporting && exportFormat === 'csv' ? 'Exporting...' : 'Export CSV (Backend)'}</span>
           </button>
+          )}
 
           {/* Formatted Excel Export */}
           <button
@@ -658,70 +665,7 @@ export const PaymentsListPage: React.FC = () => {
           }}
         >
           {/* Status Quick-Filter Tabs */}
-          <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '16px', borderBottom: '1px solid var(--color-border-subtle, #f1f5f9)', scrollbarWidth: 'thin' }}>
-            {activeTab === 'transactions' ? (
-              [
-                { key: 'ALL', label: 'All Transactions' },
-                { key: 'PAID', label: 'Paid' },
-                { key: 'PAYMENT_FAILED', label: 'Failed' },
-                { key: 'REFUNDED', label: 'Refunded' },
-                { key: 'REFUND_PENDING', label: 'Refund Pending' },
-              ].map((tab) => (
-                <button
-                  key={tab.key}
-                  onClick={() => {
-                    setSelectedStatus(tab.key);
-                    setCurrentPage(1);
-                  }}
-                  style={{
-                    padding: '6px 14px',
-                    borderRadius: 'var(--radius-full, 9999px)',
-                    border: selectedStatus === tab.key ? '1px solid var(--color-brand-600)' : '1px solid var(--color-border, #cbd5e1)',
-                    backgroundColor: selectedStatus === tab.key ? 'var(--color-brand-600)' : 'var(--color-surface, #ffffff)',
-                    color: selectedStatus === tab.key ? '#ffffff' : 'var(--color-text-secondary, #475569)',
-                    fontSize: 'var(--font-size-xs, 12px)',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                    transition: 'all 150ms ease',
-                  }}
-                >
-                  {tab.label}
-                </button>
-              ))
-            ) : (
-              [
-                { key: 'ALL', label: 'All Audited Refunds' },
-                { key: 'REFUNDED', label: 'Settled Refunds' },
-                { key: 'REFUND_PENDING', label: 'Pending Settlement' },
-                { key: 'REFUND_FAILED', label: 'Refund Failed' },
-              ].map((tab) => (
-                <button
-                  key={tab.key}
-                  onClick={() => {
-                    setSelectedStatus(tab.key);
-                    setCurrentPage(1);
-                  }}
-                  style={{
-                    padding: '6px 14px',
-                    borderRadius: 'var(--radius-full, 9999px)',
-                    border: selectedStatus === tab.key ? '1px solid #e11d48' : '1px solid var(--color-border, #cbd5e1)',
-                    backgroundColor: selectedStatus === tab.key ? '#e11d48' : 'var(--color-surface, #ffffff)',
-                    color: selectedStatus === tab.key ? '#ffffff' : 'var(--color-text-secondary, #475569)',
-                    fontSize: 'var(--font-size-xs, 12px)',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                    transition: 'all 150ms ease',
-                  }}
-                >
-                  {tab.label}
-                </button>
-              ))
-            )}
-          </div>
-
-          {/* Search & Fee Type Dropdown */}
+          {/* Search, Status Filter Dropdown & Fee Type Dropdown */}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', width: '100%' }}>
             <SearchInput
               value={searchTerm}
@@ -729,10 +673,36 @@ export const PaymentsListPage: React.FC = () => {
               placeholder="Search by customer, booking ref, transaction ID..."
               ariaLabel="Search transactions"
               isLoading={isFetching && debouncedSearchTerm.trim().length > 0}
-              containerStyle={{ flex: '1 1 300px', minWidth: 'min(100%, 240px)' }}
+              containerStyle={{ flex: '1 1 280px', minWidth: 'min(100%, 240px)' }}
             />
 
             <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <CustomSelect
+                value={selectedStatus}
+                onChange={(val) => {
+                  setSelectedStatus(val);
+                  setCurrentPage(1);
+                }}
+                options={
+                  activeTab === 'transactions'
+                    ? [
+                        { value: 'ALL', label: 'All Transactions' },
+                        { value: 'PAID', label: 'Paid' },
+                        { value: 'PAYMENT_FAILED', label: 'Failed' },
+                        { value: 'REFUNDED', label: 'Refunded' },
+                        { value: 'REFUND_PENDING', label: 'Refund Pending' },
+                      ]
+                    : [
+                        { value: 'ALL', label: 'All Audited Refunds' },
+                        { value: 'REFUNDED', label: 'Settled Refunds' },
+                        { value: 'REFUND_PENDING', label: 'Pending Settlement' },
+                        { value: 'REFUND_FAILED', label: 'Refund Failed' },
+                      ]
+                }
+                ariaLabel={activeTab === 'transactions' ? 'Filter by transaction status' : 'Filter by refund status'}
+                testId={activeTab === 'transactions' ? 'payments-status-filter' : 'refunds-status-filter'}
+                minWidth="175px"
+              />
               <CustomSelect
                 value={selectedFeeType}
                 onChange={(val) => {

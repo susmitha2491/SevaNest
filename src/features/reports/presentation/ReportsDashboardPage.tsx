@@ -1260,7 +1260,7 @@ export const ReportsDashboardPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Compact Filter Toolbar: Category Pills + Search Bar */}
+          {/* Compact Filter Toolbar: Category Dropdown + Search Bar */}
           <div
             style={{
               display: 'flex',
@@ -1275,50 +1275,22 @@ export const ReportsDashboardPage: React.FC = () => {
               boxShadow: 'var(--shadow-sm)',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', flex: '1 1 520px' }}>
-              {categories.map((cat) => {
-                const isSelected = selectedCategory === cat;
-                const dynamicCount = catalogCounts ? catalogCounts[cat] : undefined;
-
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setSelectedCategory(cat)}
-                    aria-label={cat === 'ALL' ? 'All Reports' : cat}
-                    style={{
-                      padding: '5px 10px',
-                      borderRadius: 'var(--radius-full)',
-                      border: isSelected ? '1px solid var(--color-brand-600)' : '1px solid var(--color-border)',
-                      backgroundColor: isSelected ? 'var(--color-brand-600)' : 'var(--color-surface)',
-                      color: isSelected ? '#ffffff' : 'var(--color-text-secondary)',
-                      fontSize: 'var(--font-size-xs)',
-                      fontWeight: isSelected ? 700 : 500,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    <span>{cat === 'ALL' ? 'All Reports' : cat}</span>
-                    {dynamicCount !== undefined && (
-                      <span
-                        style={{
-                          fontSize: '10px',
-                          padding: '1px 5px',
-                          borderRadius: '10px',
-                          backgroundColor: isSelected ? 'rgba(255, 255, 255, 0.25)' : 'var(--color-bg-subtle)',
-                          color: isSelected ? '#ffffff' : 'var(--color-text-muted)',
-                          fontWeight: 700,
-                        }}
-                      >
-                        {dynamicCount}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+              <CustomSelect
+                value={selectedCategory}
+                onChange={(val) => setSelectedCategory(val as ReportCategory)}
+                options={categories.map((cat) => {
+                  const baseLabel = cat === 'ALL' ? 'All Reports' : cat;
+                  const dynamicCount = catalogCounts ? catalogCounts[cat] : undefined;
+                  return {
+                    value: cat,
+                    label: dynamicCount !== undefined ? `${baseLabel} (${dynamicCount})` : baseLabel,
+                  };
+                })}
+                ariaLabel="Filter reports by category"
+                testId="reports-category-filter"
+                minWidth="190px"
+              />
             </div>
 
             <SearchInput

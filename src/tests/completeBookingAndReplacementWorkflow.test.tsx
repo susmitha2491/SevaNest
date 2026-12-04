@@ -132,14 +132,14 @@ describe('Complete Booking & Replacement Management Workflow Suite', () => {
         'Cancelled',
       ];
 
+      const statusSelect = await screen.findByTestId('bookings-status-filter');
+      const optionLabels = Array.from(statusSelect.querySelectorAll('option')).map((o) => o.textContent);
       for (const tabLabel of tabs) {
-        const tabButton = await screen.findByRole('button', { name: tabLabel });
-        expect(tabButton).toBeInTheDocument();
+        expect(optionLabels).toContain(tabLabel);
       }
 
-      // Switch to Replacements tab
-      const replacementsTab = screen.getByRole('button', { name: 'Replacements' });
-      await user.click(replacementsTab);
+      // Switch to Replacements filter
+      await user.selectOptions(statusSelect, 'REPLACEMENT_REQUESTED');
 
       // Verify that the table adapts to Replacement columns
       await waitFor(() => {

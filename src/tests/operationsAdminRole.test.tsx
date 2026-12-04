@@ -154,9 +154,12 @@ describe('Operations Admin Role — End-to-End Workflow & Boundary Suite', () =>
 
       expect(await screen.findByText('Booking & Service Management')).toBeInTheDocument();
 
-      // Quick filter tabs are present
-      expect(screen.getByRole('button', { name: /All Bookings/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /New Requests/i })).toBeInTheDocument();
+      // Status filter dropdown is present with canonical options
+      const statusSelect = screen.getByTestId('bookings-status-filter');
+      expect(statusSelect).toBeInTheDocument();
+      expect(Array.from(statusSelect.querySelectorAll('option')).map((o) => o.textContent)).toEqual(
+        expect.arrayContaining(['All Bookings', 'New Requests'])
+      );
 
       // Verify booking rows
       expect(await screen.findByText('B-84920')).toBeInTheDocument();
