@@ -63,18 +63,21 @@ export const FunnelChart: React.FC<FunnelChartProps> = ({
                 border: '1px solid var(--color-border)',
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', minWidth: 0 }}>
                   <span
                     style={{
                       padding: '0 6px',
-                      height: '18px',
+                      minHeight: '18px',
+                      lineHeight: 1,
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
                       borderRadius: 'var(--radius-sm)',
                       backgroundColor: stageColor,
                       color: '#fff',
                       fontSize: '10px',
                       fontWeight: 700,
-                      display: 'flex',
+                      display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                     }}

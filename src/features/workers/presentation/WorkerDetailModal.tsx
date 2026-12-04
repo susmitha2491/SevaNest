@@ -3105,35 +3105,36 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                       border: '1px solid var(--color-border)',
                     }}
                   >
-                    <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-secondary)', marginBottom: '4px' }}>
+                    <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em', color: 'var(--color-text-secondary)', marginBottom: '8px' }}>
                       Application Submission
                     </div>
-                    <div style={{ fontSize: 'var(--font-size-xs)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                      <div>
-                        <span style={{ color: 'var(--color-text-muted)' }}>Submission Status: </span>
+                    <div style={{ fontSize: 'var(--font-size-xs)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px' }}>
+                        <span style={{ color: 'var(--color-text-muted)' }}>Submission Status</span>
                         <strong
                           style={{
+                            textAlign: 'right',
                             color: worker.onboardingStatus === 'SUBMITTED' ? 'var(--color-status-success-text)' : 'var(--color-text-primary)',
                           }}
                         >
                           {worker.onboardingStatus || 'SUBMITTED'}
                         </strong>
                       </div>
-                      <div>
-                        <span style={{ color: 'var(--color-text-muted)' }}>Submitted At: </span>
-                        <strong style={{ color: 'var(--color-text-primary)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px' }}>
+                        <span style={{ color: 'var(--color-text-muted)' }}>Submitted At</span>
+                        <strong style={{ color: 'var(--color-text-primary)', textAlign: 'right', whiteSpace: 'nowrap' }}>
                           {worker.submittedAt ? formatDateTimeIST(worker.submittedAt) : 'Not provided (Draft)'}
                         </strong>
                       </div>
-                      <div>
-                        <span style={{ color: 'var(--color-text-muted)' }}>Registration Date: </span>
-                        <span style={{ color: 'var(--color-text-secondary)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px' }}>
+                        <span style={{ color: 'var(--color-text-muted)' }}>Registration Date</span>
+                        <span style={{ color: 'var(--color-text-secondary)', textAlign: 'right', whiteSpace: 'nowrap' }}>
                           {worker.registeredAt ? formatDateTimeIST(worker.registeredAt) : (worker.createdAt ? formatDateTimeIST(worker.createdAt) : 'Not provided')}
                         </span>
                       </div>
-                      <div>
-                        <span style={{ color: 'var(--color-text-muted)' }}>Last Profile Update: </span>
-                        <span style={{ color: 'var(--color-text-secondary)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px' }}>
+                        <span style={{ color: 'var(--color-text-muted)' }}>Last Profile Update</span>
+                        <span style={{ color: 'var(--color-text-secondary)', textAlign: 'right', whiteSpace: 'nowrap' }}>
                           {worker.updatedAt ? formatDateTimeIST(worker.updatedAt) : 'Not provided'}
                         </span>
                       </div>
@@ -3149,31 +3150,31 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                       border: '1px solid var(--color-border)',
                     }}
                   >
-                    <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-secondary)', marginBottom: '4px' }}>
+                    <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em', color: 'var(--color-text-secondary)', marginBottom: '8px' }}>
                       Verification & Matching
                     </div>
-                    <div style={{ fontSize: 'var(--font-size-xs)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                      <div>
-                        <span style={{ color: 'var(--color-text-muted)' }}>Application Status: </span>
-                        <strong style={{ color: 'var(--color-text-primary)' }}>
+                    <div style={{ fontSize: 'var(--font-size-xs)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px' }}>
+                        <span style={{ color: 'var(--color-text-muted)' }}>Application Status</span>
+                        <strong style={{ color: 'var(--color-text-primary)', textAlign: 'right' }}>
                           {currentAppStatus}
                         </strong>
                       </div>
-                      <div>
-                        <span style={{ color: 'var(--color-text-muted)' }}>Verification Level: </span>
-                        <strong style={{ color: 'var(--color-primary)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px' }}>
+                        <span style={{ color: 'var(--color-text-muted)' }}>Verification Level</span>
+                        <strong style={{ color: 'var(--color-primary)', textAlign: 'right' }}>
                           {worker.verificationLevel || worker.level || 'NOT_STARTED'}
                         </strong>
                       </div>
-                      <div>
-                        <span style={{ color: 'var(--color-text-muted)' }}>Matching Eligibility: </span>
-                        <strong style={{ color: isMatchingEligible ? 'var(--color-status-success-text)' : 'var(--color-status-warning-text)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px' }}>
+                        <span style={{ color: 'var(--color-text-muted)' }}>Matching Eligibility</span>
+                        <strong style={{ textAlign: 'right', color: isMatchingEligible ? 'var(--color-status-success-text)' : 'var(--color-status-warning-text)' }}>
                           {isMatchingEligible ? 'ELIGIBLE' : 'INELIGIBLE'}
                         </strong>
                       </div>
-                      <div>
-                        <span style={{ color: 'var(--color-text-muted)' }}>Account Status: </span>
-                        <strong style={{ color: worker.accountStatus === 'ACTIVE' ? 'var(--color-status-success-text)' : 'var(--color-status-danger-text)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px' }}>
+                        <span style={{ color: 'var(--color-text-muted)' }}>Account Status</span>
+                        <strong style={{ textAlign: 'right', color: worker.accountStatus === 'ACTIVE' ? 'var(--color-status-success-text)' : 'var(--color-status-danger-text)' }}>
                           {worker.accountStatus || worker.status}
                         </strong>
                       </div>
@@ -3187,48 +3188,69 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                       backgroundColor: 'var(--color-bg-subtle)',
                       borderRadius: 'var(--radius-md)',
                       border: '1px solid var(--color-border)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      gap: '8px',
                     }}
                   >
-                    <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--color-text-secondary)', marginBottom: '4px' }}>
-                      Application Completeness
+                    <div>
+                      <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em', color: 'var(--color-text-secondary)', marginBottom: '8px' }}>
+                        Application Completeness
+                      </div>
+                      {worker.missingForSubmission && worker.missingForSubmission.length > 0 ? (
+                        <div style={{ fontSize: 'var(--font-size-xs)' }}>
+                          <div style={{ color: 'var(--color-status-warning-text)', fontWeight: 700, marginBottom: '6px' }}>
+                            Missing {worker.missingForSubmission.length} requirement(s) for submission:
+                          </div>
+                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                            {worker.missingForSubmission.map((m) => (
+                              <span
+                                key={m}
+                                style={{
+                                  fontSize: '10px',
+                                  fontWeight: 700,
+                                  padding: '2px 7px',
+                                  borderRadius: 'var(--radius-sm)',
+                                  backgroundColor: 'var(--color-status-warning-bg)',
+                                  color: 'var(--color-status-warning-text)',
+                                  border: '1px solid var(--color-status-warning-border)',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {m
+                                  .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+                                  .replace(/[_-]+/g, ' ')
+                                  .replace(/\b\w/g, (ch) => ch.toUpperCase())}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-status-success-text)', fontWeight: 700 }}>
+                          ✓ All profile submission requirements complete (100%)
+                        </div>
+                      )}
                     </div>
-                    {worker.missingForSubmission && worker.missingForSubmission.length > 0 ? (
-                      <div style={{ fontSize: 'var(--font-size-xs)' }}>
-                        <div style={{ color: 'var(--color-status-warning-text)', fontWeight: 700, marginBottom: '4px' }}>
-                          Missing {worker.missingForSubmission.length} requirement(s) for submission:
-                        </div>
-                        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                          {worker.missingForSubmission.map((m) => (
-                            <span
-                              key={m}
-                              style={{
-                                fontSize: '10px',
-                                fontWeight: 700,
-                                padding: '1px 6px',
-                                borderRadius: 'var(--radius-sm)',
-                                backgroundColor: 'var(--color-status-warning-bg)',
-                                color: 'var(--color-status-warning-text)',
-                                border: '1px solid var(--color-status-warning-border)',
-                              }}
-                            >
-                              {m}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    ) : (
-                      <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-status-success-text)', fontWeight: 700 }}>
-                        ✓ All profile submission requirements complete (100%)
-                      </div>
-                    )}
-                    <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginTop: '4px' }}>
-                      Blacklist Status:{' '}
+                    <div
+                      style={{
+                        fontSize: '11px',
+                        color: 'var(--color-text-muted)',
+                        paddingTop: '8px',
+                        borderTop: '1px dashed var(--color-border)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'baseline',
+                        gap: '12px',
+                      }}
+                    >
+                      <span>Blacklist Status</span>
                       {worker.blacklistInfo ? (
-                        <span style={{ color: 'var(--color-status-danger-text)', fontWeight: 700 }}>
+                        <span style={{ color: 'var(--color-status-danger-text)', fontWeight: 700, textAlign: 'right' }}>
                           Blacklisted ({worker.blacklistInfo.reason})
                         </span>
                       ) : (
-                        <span style={{ color: 'var(--color-status-success-text)', fontWeight: 600 }}>
+                        <span style={{ color: 'var(--color-status-success-text)', fontWeight: 600, textAlign: 'right', whiteSpace: 'nowrap' }}>
                           Clear (Not Blacklisted)
                         </span>
                       )}

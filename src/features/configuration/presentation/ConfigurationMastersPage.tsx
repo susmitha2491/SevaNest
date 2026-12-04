@@ -416,6 +416,9 @@ export const ConfigurationMastersPage: React.FC = () => {
     setSecuritySaveSuccess(null);
   };
 
+  const [sessionsPage, setSessionsPage] = useState(1);
+  const SESSIONS_PAGE_SIZE = 10;
+
   const {
     data: activeSessions = [],
     isLoading: isSessionsLoading,
@@ -425,6 +428,13 @@ export const ConfigurationMastersPage: React.FC = () => {
     queryFn: () => authRepository.listSessions(),
     enabled: canManageSecurity && activeTab === 'security',
   });
+
+  const totalSessionPages = Math.max(1, Math.ceil(activeSessions.length / SESSIONS_PAGE_SIZE));
+  const safeSessionsPage = Math.min(sessionsPage, totalSessionPages);
+  const paginatedSessions = activeSessions.slice(
+    (safeSessionsPage - 1) * SESSIONS_PAGE_SIZE,
+    safeSessionsPage * SESSIONS_PAGE_SIZE
+  );
 
   const revokeSessionMutation = useMutation({
     mutationFn: (sessionId: string) => authRepository.revokeSession(sessionId),
@@ -3332,87 +3342,147 @@ export const ConfigurationMastersPage: React.FC = () => {
                 No active device sessions returned by administrative server.
               </div>
             ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
-                  <thead style={{ backgroundColor: 'var(--color-bg-subtle, #f8fafc)', borderBottom: '1px solid var(--color-border, #e2e8f0)' }}>
-                    <tr>
-                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)' }}>DEVICE / CLIENT</th>
-                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)' }}>SESSION REF</th>
-                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)' }}>CREATED AT</th>
-                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)' }}>LAST ACTIVE</th>
-                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)' }}>STATUS</th>
-                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)', textAlign: 'right' }}>ACTION</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {activeSessions.map((session) => (
-                      <tr key={session.id} style={{ borderBottom: '1px solid var(--color-border, #e2e8f0)' }}>
-                        <td style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs, 12px)', fontWeight: 600, color: 'var(--color-text-primary, #0f172a)' }}>
-                          {session.deviceName || 'Administrative Web Browser'}
-                        </td>
-                        <td style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontFamily: 'monospace', color: 'var(--color-text-secondary, #64748b)' }}>
-                          {session.id}
-                        </td>
-                        <td style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs, 12px)', color: 'var(--color-text-secondary, #64748b)' }}>
-                          {formatDateTimeIST(session.createdAt || '')}
-                        </td>
-                        <td style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs, 12px)', color: 'var(--color-text-secondary, #64748b)' }}>
-                          {formatDateTimeIST(session.lastActiveAt || session.createdAt || '')}
-                        </td>
-                        <td style={{ padding: 'var(--space-3) var(--space-4)' }}>
-                          {session.isCurrent ? (
-                            <span
-                              style={{
-                                padding: '2px 8px',
-                                borderRadius: 'var(--radius-sm, 4px)',
-                                fontSize: '10px',
-                                fontWeight: 700,
-                                backgroundColor: 'var(--color-brand-100, #dbeafe)',
-                                color: 'var(--color-brand-800, #1e40af)',
-                              }}
-                            >
-                              Current Session
-                            </span>
-                          ) : (
-                            <span
-                              style={{
-                                padding: '2px 8px',
-                                borderRadius: 'var(--radius-sm, 4px)',
-                                fontSize: '10px',
-                                fontWeight: 600,
-                                backgroundColor: 'var(--color-bg-subtle, #f1f5f9)',
-                                color: 'var(--color-text-secondary, #64748b)',
-                              }}
-                            >
-                              Active Device
-                            </span>
-                          )}
-                        </td>
-                        <td style={{ padding: 'var(--space-3) var(--space-4)', textAlign: 'right' }}>
-                          {!session.isCurrent && (
-                            <button
-                              type="button"
-                              onClick={() => revokeSessionMutation.mutate(session.id)}
-                              disabled={revokeSessionMutation.isPending}
-                              style={{
-                                padding: '3px 8px',
-                                borderRadius: 'var(--radius-sm, 4px)',
-                                border: '1px solid var(--color-status-danger-border, #fecaca)',
-                                backgroundColor: 'transparent',
-                                color: 'var(--color-status-danger-text, #991b1b)',
-                                fontSize: '11px',
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                              }}
-                            >
-                              Revoke
-                            </button>
-                          )}
-                        </td>
+              <div>
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+                    <thead style={{ backgroundColor: 'var(--color-bg-subtle, #f8fafc)', borderBottom: '1px solid var(--color-border, #e2e8f0)' }}>
+                      <tr>
+                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)' }}>DEVICE / CLIENT</th>
+                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)' }}>SESSION REF</th>
+                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)' }}>CREATED AT</th>
+                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)' }}>LAST ACTIVE</th>
+                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)' }}>STATUS</th>
+                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)', textAlign: 'right' }}>ACTION</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {paginatedSessions.map((session) => (
+                        <tr key={session.id} style={{ borderBottom: '1px solid var(--color-border, #e2e8f0)' }}>
+                          <td style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs, 12px)', fontWeight: 600, color: 'var(--color-text-primary, #0f172a)' }}>
+                            {session.deviceName || 'Administrative Web Browser'}
+                          </td>
+                          <td style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontFamily: 'monospace', color: 'var(--color-text-secondary, #64748b)' }}>
+                            {session.id}
+                          </td>
+                          <td style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs, 12px)', color: 'var(--color-text-secondary, #64748b)' }}>
+                            {formatDateTimeIST(session.createdAt || '')}
+                          </td>
+                          <td style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs, 12px)', color: 'var(--color-text-secondary, #64748b)' }}>
+                            {formatDateTimeIST(session.lastActiveAt || session.createdAt || '')}
+                          </td>
+                          <td style={{ padding: 'var(--space-3) var(--space-4)' }}>
+                            {session.isCurrent ? (
+                              <span
+                                style={{
+                                  padding: '2px 8px',
+                                  borderRadius: 'var(--radius-sm, 4px)',
+                                  fontSize: '10px',
+                                  fontWeight: 700,
+                                  backgroundColor: 'var(--color-brand-100, #dbeafe)',
+                                  color: 'var(--color-brand-800, #1e40af)',
+                                }}
+                              >
+                                Current Session
+                              </span>
+                            ) : (
+                              <span
+                                style={{
+                                  padding: '2px 8px',
+                                  borderRadius: 'var(--radius-sm, 4px)',
+                                  fontSize: '10px',
+                                  fontWeight: 600,
+                                  backgroundColor: 'var(--color-bg-subtle, #f1f5f9)',
+                                  color: 'var(--color-text-secondary, #64748b)',
+                                }}
+                              >
+                                Active Device
+                              </span>
+                            )}
+                          </td>
+                          <td style={{ padding: 'var(--space-3) var(--space-4)', textAlign: 'right' }}>
+                            {!session.isCurrent && (
+                              <button
+                                type="button"
+                                onClick={() => revokeSessionMutation.mutate(session.id)}
+                                disabled={revokeSessionMutation.isPending}
+                                style={{
+                                  padding: '3px 8px',
+                                  borderRadius: 'var(--radius-sm, 4px)',
+                                  border: '1px solid var(--color-status-danger-border, #fecaca)',
+                                  backgroundColor: 'transparent',
+                                  color: 'var(--color-status-danger-text, #991b1b)',
+                                  fontSize: '11px',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                Revoke
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {totalSessionPages > 1 && (
+                  <div
+                    data-testid="active-sessions-pagination"
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: 'var(--space-3) var(--space-4)',
+                      borderTop: '1px solid var(--color-border, #e2e8f0)',
+                      fontSize: 'var(--font-size-xs, 12px)',
+                      color: 'var(--color-text-secondary, #64748b)',
+                    }}
+                  >
+                    <span>
+                      Showing {(safeSessionsPage - 1) * SESSIONS_PAGE_SIZE + 1}–
+                      {Math.min(safeSessionsPage * SESSIONS_PAGE_SIZE, activeSessions.length)} of {activeSessions.length} sessions
+                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                      <button
+                        type="button"
+                        onClick={() => setSessionsPage(Math.max(1, safeSessionsPage - 1))}
+                        disabled={safeSessionsPage <= 1}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: 'var(--radius-sm, 4px)',
+                          border: '1px solid var(--color-border, #cbd5e1)',
+                          backgroundColor: 'var(--color-bg-surface, #ffffff)',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          cursor: safeSessionsPage <= 1 ? 'not-allowed' : 'pointer',
+                          opacity: safeSessionsPage <= 1 ? 0.5 : 1,
+                        }}
+                      >
+                        Previous
+                      </button>
+                      <span style={{ fontWeight: 600, color: 'var(--color-text-primary, #0f172a)' }}>
+                        Page {safeSessionsPage} of {totalSessionPages}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSessionsPage(Math.min(totalSessionPages, safeSessionsPage + 1))}
+                        disabled={safeSessionsPage >= totalSessionPages}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: 'var(--radius-sm, 4px)',
+                          border: '1px solid var(--color-border, #cbd5e1)',
+                          backgroundColor: 'var(--color-bg-surface, #ffffff)',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          cursor: safeSessionsPage >= totalSessionPages ? 'not-allowed' : 'pointer',
+                          opacity: safeSessionsPage >= totalSessionPages ? 0.5 : 1,
+                        }}
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

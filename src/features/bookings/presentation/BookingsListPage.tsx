@@ -111,9 +111,15 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
   const [isDetailOpen, setIsDetailOpen] = useState(false);
 
   // Deep-link auto-open for bookingId parameter from notifications or search
+  const handledBookingIdRef = useRef<string | null>(null);
   useEffect(() => {
     const bookingIdParam = searchParams.get('bookingId');
-    if (bookingIdParam && !selectedBooking && !isDetailOpen) {
+    if (!bookingIdParam) {
+      handledBookingIdRef.current = null;
+      return;
+    }
+    if (bookingIdParam !== handledBookingIdRef.current && !selectedBooking && !isDetailOpen) {
+      handledBookingIdRef.current = bookingIdParam;
       bookingRepository.getBookingById(bookingIdParam).then((b) => {
         if (b) {
           setSelectedBooking(b);
@@ -970,6 +976,12 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
         onClose={() => {
           setIsDetailOpen(false);
           setSelectedBooking(null);
+          setSearchParams((prev) => {
+            if (!prev.has('bookingId')) return prev;
+            const next = new window.URLSearchParams(prev);
+            next.delete('bookingId');
+            return next;
+          }, { replace: true });
         }}
         onOpenMatchWizard={canManage ? (b) => {
           setIsDetailOpen(false);

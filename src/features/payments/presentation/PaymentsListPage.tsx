@@ -537,7 +537,7 @@ export const PaymentsListPage: React.FC = () => {
           }}
         >
           <div style={{ padding: 'var(--space-3)', backgroundColor: 'var(--color-status-success-bg)', borderRadius: 'var(--radius-md)', color: 'var(--color-status-success-text)' }}>
-            <Receipt size={24} />
+            <FileText size={24} />
           </div>
           <div>
             <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', fontWeight: 600 }}>
@@ -597,7 +597,7 @@ export const PaymentsListPage: React.FC = () => {
             gap: '8px',
           }}
         >
-          <Receipt size={16} />
+          <FileText size={16} />
           <span>Transactions Ledger</span>
         </button>
 

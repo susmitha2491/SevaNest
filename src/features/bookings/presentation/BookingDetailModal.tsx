@@ -1384,9 +1384,11 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                       <StatusBadge status={booking.status} />
                     </div>
                     {booking.cancelReason && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', color: '#dc2626' }}>
-                        <span>Cancellation Reason:</span>
-                        <strong>{booking.cancelReason}</strong>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', color: '#dc2626' }}>
+                        <span style={{ whiteSpace: 'nowrap' }}>Cancellation Reason: </span>
+                        <strong style={{ textAlign: 'right' }}>
+                          {booking.cancelReason.replace(/^(Other|Reason):\s*/i, '$1: ')}
+                        </strong>
                       </div>
                     )}
                   </div>

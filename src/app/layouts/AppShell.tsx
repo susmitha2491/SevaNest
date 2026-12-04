@@ -1,7 +1,6 @@
 /* global Event, CustomEvent */
 import React, { useState, useEffect, useRef } from 'react';
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
 import {
   LogOut,
   Menu,
@@ -14,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../../core/auth/authStore';
 import { authRepository } from '../../features/auth/data/authRepository';
-import { getRoleLabel, getDefaultLandingRoute } from '../../core/rbac/permissions';
+import { getRoleLabel } from '../../core/rbac/permissions';
 import { getAccessibleNavigation } from '../../core/rbac/navigationRegistry';
 import { SessionInactivityGuard } from '../../core/auth/SessionInactivityGuard';
 import { NotificationBell } from '../../features/notifications/presentation/NotificationBell';
@@ -30,21 +29,6 @@ export const AppShell: React.FC = () => {
   const clearSession = useAuthStore((state) => state.clearSession);
   const navigate = useNavigate();
   const location = useLocation();
-  const queryClient = useQueryClient();
-
-  const handleBrandClick = () => {
-    const landingRoute = getDefaultLandingRoute(user);
-    setMobileMenuOpen(false);
-    setProfileMenuOpen(false);
-    if (mainViewportRef.current) {
-      mainViewportRef.current.scrollTop = 0;
-    }
-    if (location.pathname === landingRoute) {
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-    } else {
-      navigate(landingRoute);
-    }
-  };
 
   const accessibleModules = getAccessibleNavigation(user);
 
@@ -176,20 +160,13 @@ export const AppShell: React.FC = () => {
           }}
         >
           {sidebarOpen ? (
-            <button
-              type="button"
-              onClick={handleBrandClick}
-              aria-label="Go to Dashboard"
+            <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 minWidth: 0,
                 flex: '0 1 auto',
                 overflow: 'hidden',
-                background: 'none',
-                border: 'none',
-                padding: 0,
-                cursor: 'pointer',
               }}
             >
               <img
@@ -203,13 +180,9 @@ export const AppShell: React.FC = () => {
                   display: 'block',
                 }}
               />
-            </button>
+            </div>
           ) : (
-            <button
-              type="button"
-              onClick={handleBrandClick}
-              aria-label="Go to Dashboard"
-              title="Go to Dashboard"
+            <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -218,10 +191,6 @@ export const AppShell: React.FC = () => {
                 width: '28px',
                 flexShrink: 0,
                 overflow: 'hidden',
-                background: 'none',
-                border: 'none',
-                padding: 0,
-                cursor: 'pointer',
               }}
             >
               <img
@@ -235,7 +204,7 @@ export const AppShell: React.FC = () => {
                   display: 'block',
                 }}
               />
-            </button>
+            </div>
           )}
 
           <button

@@ -45,9 +45,10 @@ export const BarChart: React.FC<BarChartProps> = ({
   }
 
   const maxValue = Math.max(...data.map((d) => d.value), 1);
+  const shouldRotateLabels = data.length > 5;
   const chartWidth = 500;
   const chartHeight = height;
-  const paddingBottom = 38;
+  const paddingBottom = shouldRotateLabels ? 68 : 38;
   const paddingTop = 24;
   const plotHeight = chartHeight - paddingBottom - paddingTop;
   const barSpacing = chartWidth / data.length;
@@ -129,17 +130,28 @@ export const BarChart: React.FC<BarChartProps> = ({
               </text>
 
               {/* X-axis label */}
-              <text
-                x={x + barWidth / 2}
-                y={chartHeight - 12}
-                textAnchor="middle"
-                fill={isHovered ? 'var(--color-navy)' : 'var(--color-text-secondary)'}
-                fontSize="11"
-                fontWeight={isHovered ? 600 : 400}
-                fontFamily="inherit"
-              >
-                {item.label.length > 12 ? `${item.label.substring(0, 10)}…` : item.label}
-              </text>
+              {(() => {
+                const labelX = x + barWidth / 2;
+                const labelY = shouldRotateLabels ? paddingTop + plotHeight + 14 : chartHeight - 12;
+                const maxChars = shouldRotateLabels ? 14 : 12;
+                const truncatedLabel =
+                  item.label.length > maxChars ? `${item.label.substring(0, maxChars - 2)}…` : item.label;
+                return (
+                  <text
+                    x={labelX}
+                    y={labelY}
+                    textAnchor={shouldRotateLabels ? 'end' : 'middle'}
+                    transform={shouldRotateLabels ? `rotate(-35 ${labelX} ${labelY})` : undefined}
+                    fill={isHovered ? 'var(--color-navy)' : 'var(--color-text-secondary)'}
+                    fontSize={shouldRotateLabels ? '10' : '11'}
+                    fontWeight={isHovered ? 600 : 400}
+                    fontFamily="inherit"
+                    aria-label={item.label}
+                  >
+                    {truncatedLabel}
+                  </text>
+                );
+              })()}
             </g>
           );
         })}

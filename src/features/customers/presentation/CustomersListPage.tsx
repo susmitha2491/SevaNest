@@ -102,9 +102,12 @@ export const CustomersListPage: React.FC = () => {
     }
   }, [debouncedSearchTerm, setSearchParams]);
 
+  const lastSyncedCustomerIdRef = useRef<string | null>(searchParams.get('customerId'));
+
   useEffect(() => {
     const cid = searchParams.get('customerId');
-    if (cid !== detailModalId) {
+    if (cid !== lastSyncedCustomerIdRef.current) {
+      lastSyncedCustomerIdRef.current = cid;
       setDetailModalId(cid);
     }
     const q = searchParams.get('search') || '';
@@ -120,10 +123,11 @@ export const CustomersListPage: React.FC = () => {
     if (loc && loc !== localityFilter) {
       setLocalityFilter(loc);
     }
-  }, [searchParams, detailModalId, statusFilter, localityFilter]);
+  }, [searchParams, statusFilter, localityFilter]);
 
   const handleOpenDetailModal = (id: string) => {
     if (!canView) return;
+    lastSyncedCustomerIdRef.current = id;
     setDetailModalId(id);
     setSearchParams((prev) => {
       const next = new window.URLSearchParams(prev);
@@ -133,6 +137,7 @@ export const CustomersListPage: React.FC = () => {
   };
 
   const handleCloseDetailModal = () => {
+    lastSyncedCustomerIdRef.current = null;
     setDetailModalId(null);
     setSearchParams((prev) => {
       const next = new window.URLSearchParams(prev);

@@ -561,58 +561,58 @@ function mapBackendSupportTicketToDomain(raw: Record<string, unknown>, etag?: st
     (raw.etag as string | undefined) ||
     (raw.version !== undefined ? `"${raw.version}"` : updatedAtEtag);
 
-    const compUserId = String(raw.creatorUserId || raw.complainantId || raw.customerUserId || raw.workerId || raw.creatorId || 'U-00');
-    const compType: 'CUSTOMER' | 'WORKER' =
-      (raw.creatorKind as SupportTicketDetail['complainantType']) ||
-      (raw.complainantType as SupportTicketDetail['complainantType']) ||
-      (raw.customerUserId ? 'CUSTOMER' : raw.workerId ? 'WORKER' : 'CUSTOMER');
+  const compUserId = String(raw.creatorUserId || raw.complainantId || raw.customerUserId || raw.workerId || raw.creatorId || 'U-00');
+  const compType: 'CUSTOMER' | 'WORKER' =
+    (raw.creatorKind as SupportTicketDetail['complainantType']) ||
+    (raw.complainantType as SupportTicketDetail['complainantType']) ||
+    (raw.customerUserId ? 'CUSTOMER' : raw.workerId ? 'WORKER' : 'CUSTOMER');
 
-    const creatorProfile = creator?.profile as Record<string, unknown> | undefined;
-    const workerObj = raw.worker as Record<string, unknown> | undefined;
-    const customerObj = raw.customer as Record<string, unknown> | undefined;
+  const creatorProfile = creator?.profile as Record<string, unknown> | undefined;
+  const workerObj = raw.worker as Record<string, unknown> | undefined;
+  const customerObj = raw.customer as Record<string, unknown> | undefined;
 
-    const rawNameCandidate =
-      (typeof raw.complainantName === 'string' && raw.complainantName.trim() && raw.complainantName !== 'Worker' && raw.complainantName !== 'Customer' ? raw.complainantName.trim() : undefined) ||
-      (typeof raw.creatorName === 'string' && raw.creatorName.trim() ? raw.creatorName.trim() : undefined) ||
-      (typeof creator?.fullName === 'string' && creator.fullName.trim() ? creator.fullName.trim() : undefined) ||
-      (typeof creator?.name === 'string' && creator.name.trim() ? creator.name.trim() : undefined) ||
-      (typeof creatorProfile?.fullName === 'string' ? (creatorProfile.fullName as string).trim() : undefined) ||
-      (typeof creatorProfile?.name === 'string' ? (creatorProfile.name as string).trim() : undefined) ||
-      (creator?.firstName ? `${creator.firstName} ${creator.lastName || ''}`.trim() : undefined) ||
-      (compType === 'WORKER' && typeof workerObj?.fullName === 'string' ? (workerObj.fullName as string).trim() : undefined) ||
-      (compType === 'WORKER' && typeof workerObj?.name === 'string' ? (workerObj.name as string).trim() : undefined) ||
-      (compType === 'WORKER' && typeof raw.workerName === 'string' && raw.workerName.trim() ? raw.workerName.trim() : undefined) ||
-      (compType === 'CUSTOMER' && typeof customerObj?.fullName === 'string' ? (customerObj.fullName as string).trim() : undefined) ||
-      (compType === 'CUSTOMER' && typeof customerObj?.name === 'string' ? (customerObj.name as string).trim() : undefined) ||
-      (compType === 'CUSTOMER' && typeof raw.customerName === 'string' && raw.customerName.trim() ? raw.customerName.trim() : undefined) ||
-      (compType === 'WORKER' && typeof raw.subjectWorkerName === 'string' && raw.subjectWorkerName.trim() ? raw.subjectWorkerName.trim() : undefined);
+  const rawNameCandidate =
+    (typeof raw.complainantName === 'string' && raw.complainantName.trim() && raw.complainantName !== 'Worker' && raw.complainantName !== 'Customer' ? raw.complainantName.trim() : undefined) ||
+    (typeof raw.creatorName === 'string' && raw.creatorName.trim() ? raw.creatorName.trim() : undefined) ||
+    (typeof creator?.fullName === 'string' && creator.fullName.trim() ? creator.fullName.trim() : undefined) ||
+    (typeof creator?.name === 'string' && creator.name.trim() ? creator.name.trim() : undefined) ||
+    (typeof creatorProfile?.fullName === 'string' ? (creatorProfile.fullName as string).trim() : undefined) ||
+    (typeof creatorProfile?.name === 'string' ? (creatorProfile.name as string).trim() : undefined) ||
+    (creator?.firstName ? `${creator.firstName} ${creator.lastName || ''}`.trim() : undefined) ||
+    (compType === 'WORKER' && typeof workerObj?.fullName === 'string' ? (workerObj.fullName as string).trim() : undefined) ||
+    (compType === 'WORKER' && typeof workerObj?.name === 'string' ? (workerObj.name as string).trim() : undefined) ||
+    (compType === 'WORKER' && typeof raw.workerName === 'string' && raw.workerName.trim() ? raw.workerName.trim() : undefined) ||
+    (compType === 'CUSTOMER' && typeof customerObj?.fullName === 'string' ? (customerObj.fullName as string).trim() : undefined) ||
+    (compType === 'CUSTOMER' && typeof customerObj?.name === 'string' ? (customerObj.name as string).trim() : undefined) ||
+    (compType === 'CUSTOMER' && typeof raw.customerName === 'string' && raw.customerName.trim() ? raw.customerName.trim() : undefined) ||
+    (compType === 'WORKER' && typeof raw.subjectWorkerName === 'string' && raw.subjectWorkerName.trim() ? raw.subjectWorkerName.trim() : undefined);
 
-    const dirName = compType === 'WORKER'
-      ? (getWorkerName(compUserId) || (raw.workerId ? getWorkerName(String(raw.workerId)) : undefined) || (raw.creatorUserId ? getWorkerName(String(raw.creatorUserId)) : undefined))
-      : (getCustomerName(compUserId) || (raw.customerId ? getCustomerName(String(raw.customerId)) : undefined) || (raw.customerUserId ? getCustomerName(String(raw.customerUserId)) : undefined));
+  const dirName = compType === 'WORKER'
+    ? (getWorkerName(compUserId) || (raw.workerId ? getWorkerName(String(raw.workerId)) : undefined) || (raw.creatorUserId ? getWorkerName(String(raw.creatorUserId)) : undefined))
+    : (getCustomerName(compUserId) || (raw.customerId ? getCustomerName(String(raw.customerId)) : undefined) || (raw.customerUserId ? getCustomerName(String(raw.customerUserId)) : undefined));
 
-    const resolvedComplainantName = rawNameCandidate || dirName || (compType === 'WORKER' ? 'Worker' : 'Customer');
+  const resolvedComplainantName = rawNameCandidate || dirName || (compType === 'WORKER' ? 'Worker' : 'Customer');
 
-    if (rawNameCandidate) {
-      if (compType === 'WORKER') {
-        setWorkerName(compUserId, rawNameCandidate);
-        if (raw.workerId) setWorkerName(String(raw.workerId), rawNameCandidate);
-      } else {
-        setCustomerName(compUserId, rawNameCandidate);
-        if (raw.customerId) setCustomerName(String(raw.customerId), rawNameCandidate);
-      }
+  if (rawNameCandidate) {
+    if (compType === 'WORKER') {
+      setWorkerName(compUserId, rawNameCandidate);
+      if (raw.workerId) setWorkerName(String(raw.workerId), rawNameCandidate);
+    } else {
+      setCustomerName(compUserId, rawNameCandidate);
+      if (raw.customerId) setCustomerName(String(raw.customerId), rawNameCandidate);
     }
+  }
 
-    const compPhone = getCustomerPhone(compUserId) || getWorkerPhone(compUserId) || raw.complainantPhone || raw.phone || (raw.complainantPhoneMasked && !String(raw.complainantPhoneMasked).includes('*') ? raw.complainantPhoneMasked : undefined);
-    const cleanCompPhone = compPhone ? formatPhoneNumber(String(compPhone)) : undefined;
+  const compPhone = getCustomerPhone(compUserId) || getWorkerPhone(compUserId) || raw.complainantPhone || raw.phone || (raw.complainantPhoneMasked && !String(raw.complainantPhoneMasked).includes('*') ? raw.complainantPhoneMasked : undefined);
+  const cleanCompPhone = compPhone ? formatPhoneNumber(String(compPhone)) : undefined;
 
-    return {
-      id: String(raw.id || raw.ticketId || ''),
-      etag: resolvedEtag,
-      complainantId: compUserId,
-      complainantName: resolvedComplainantName,
-      complainantType: compType,
-      complainantPhoneMasked: String(cleanCompPhone || raw.complainantPhoneMasked || '+91 98765 43210'),
+  return {
+    id: String(raw.id || raw.ticketId || ''),
+    etag: resolvedEtag,
+    complainantId: compUserId,
+    complainantName: resolvedComplainantName,
+    complainantType: compType,
+    complainantPhoneMasked: String(cleanCompPhone || raw.complainantPhoneMasked || '+91 98765 43210'),
     subjectWorkerId: raw.subjectWorkerId ? String(raw.subjectWorkerId) : undefined,
     subjectWorkerName: raw.subjectWorkerName ? String(raw.subjectWorkerName) : undefined,
     serviceCategory: categoryLabel,
@@ -634,8 +634,8 @@ function mapBackendSupportTicketToDomain(raw: Record<string, unknown>, etag?: st
 export class RealSupportRepository implements ISupportRepository {
   async getTickets(filter?: SupportFilterCriteria): Promise<PaginatedSupportTickets> {
     try {
-      preloadCustomerPhones().catch(() => {});
-      preloadWorkerPhones().catch(() => {});
+      preloadCustomerPhones().catch(() => { });
+      preloadWorkerPhones().catch(() => { });
       const params: Record<string, unknown> = {
         page: filter?.page || 1,
         limit: filter?.pageSize || 10,
@@ -678,7 +678,9 @@ export class RealSupportRepository implements ISupportRepository {
             !t.assignedToStaffId &&
             !t.assignedToStaffName &&
             t.status !== 'CLOSED' &&
-            t.status !== 'RESOLVED'
+            t.status !== 'RESOLVED' &&
+            t.status !== 'ESCALATED' &&
+            t.status !== 'REPLACEMENT_INITIATED'
         );
       }
 
@@ -734,7 +736,16 @@ export class RealSupportRepository implements ISupportRepository {
       }).length;
 
       const unassignedCount = allRawTickets.filter(
-        (t) => !t.assignedToUserId && !t.assignedToStaffId && !t.assigneeUserId && t.status !== 'CLOSED' && t.status !== 'RESOLVED'
+        (t) =>
+          !t.assignedToUserId &&
+          !t.assignedToStaffId &&
+          !t.assigneeUserId &&
+          t.status !== 'CLOSED' &&
+          t.status !== 'RESOLVED' &&
+          t.status !== 'ESCALATED' &&
+          t.status !== 'REPLACEMENT_INITIATED' &&
+          !t.escalatedAt &&
+          !t.closedAt
       ).length;
 
       const escalatedCount = allRawTickets.filter(
@@ -748,10 +759,22 @@ export class RealSupportRepository implements ISupportRepository {
         (t) => t.status === 'CLOSED' || t.status === 'RESOLVED' || Boolean(t.closedAt)
       ).length;
 
-      const totalCount = payload.meta?.total ?? payload.meta?.totalItems ?? items.length;
+      const rawTotalCount = payload.meta?.total ?? payload.meta?.totalItems ?? items.length;
+      const isUnassignedFilter = filter?.status === 'CREATED' || filter?.status === 'UNASSIGNED';
+      const hasUnassignedSubFilters =
+        Boolean(filter?.priority && filter.priority !== 'ALL') ||
+        Boolean(filter?.complainantType && filter.complainantType !== 'ALL') ||
+        Boolean(filter?.assignedToUserId) ||
+        Boolean(filter?.searchTerm);
+      const totalCount =
+        isUnassignedFilter && !hasUnassignedSubFilters
+          ? unassignedCount
+          : isUnassignedFilter && mapped.length < items.length
+            ? mapped.length
+            : rawTotalCount;
       const page = payload.meta?.page ?? payload.meta?.currentPage ?? filter?.page ?? 1;
       const pageSize = payload.meta?.limit ?? payload.meta?.itemsPerPage ?? filter?.pageSize ?? 10;
-      const totalPages = payload.meta?.totalPages ?? (Math.ceil(totalCount / pageSize) || 1);
+      const totalPages = Math.ceil(totalCount / pageSize) || 1;
 
       return {
         items: mapped,
@@ -775,11 +798,11 @@ export class RealSupportRepository implements ISupportRepository {
       const payload = res.data;
       const raw =
         payload &&
-        typeof payload === 'object' &&
-        'data' in payload &&
-        payload.data &&
-        typeof payload.data === 'object' &&
-        !Array.isArray(payload.data)
+          typeof payload === 'object' &&
+          'data' in payload &&
+          payload.data &&
+          typeof payload.data === 'object' &&
+          !Array.isArray(payload.data)
           ? (payload.data as Record<string, unknown>)
           : payload;
       if (!raw || typeof raw !== 'object' || (!raw.id && !raw.ticketId)) return null;
@@ -869,10 +892,10 @@ export class RealSupportRepository implements ISupportRepository {
       const items: Record<string, unknown>[] = Array.isArray(rawData)
         ? rawData
         : Array.isArray(rawData?.data)
-        ? rawData.data
-        : Array.isArray((rawData?.data as { data?: Record<string, unknown>[] })?.data)
-        ? (rawData?.data as { data?: Record<string, unknown>[] }).data!
-        : [];
+          ? rawData.data
+          : Array.isArray((rawData?.data as { data?: Record<string, unknown>[] })?.data)
+            ? (rawData?.data as { data?: Record<string, unknown>[] }).data!
+            : [];
 
       return items.map((m) => ({
         id: String(m.id || `msg-${Math.random()}`),

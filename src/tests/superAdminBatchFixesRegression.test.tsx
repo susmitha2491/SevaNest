@@ -236,13 +236,12 @@ describe('Super Admin Manual Testing Report — Batch Fixes Regression Suite', (
     expect(res.items.map((i) => i.id)).toEqual(['T-OPEN']);
   });
 
-  it('BUG-35 & BUG-40: clicks SevaNest brand logo to navigate home and Scheduled Trials card to INTERVIEW_SCHEDULED', async () => {
+  it('keeps SevaNest brand logo non-clickable and navigates Scheduled Trials card to INTERVIEW_SCHEDULED', async () => {
     const user = userEvent.setup();
     const { unmount } = renderWithProviders(<AppShell />, '/workers');
-    await user.click(screen.getAllByRole('button', { name: /Go to Dashboard/i })[0]);
-    await waitFor(() => {
-      expect(screen.getByTestId('current-route')).toHaveTextContent('/dashboard');
-    });
+    const logo = screen.getByAltText('SevaNest logo');
+    expect(logo.closest('button, a')).toBeNull();
+    expect(screen.getByTestId('current-route')).toHaveTextContent('/workers');
     unmount();
 
     vi.spyOn(dashboardRepository, 'getSuperAdminDashboard').mockResolvedValue({

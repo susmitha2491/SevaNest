@@ -525,7 +525,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
 
           {/* Quick Actions Row below: Status, Priority, SLA & Modal Action Controls */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', width: '100%' }}>
-            <StatusBadge status={ticket.status} />
+            <StatusBadge status={ticket.status === 'CLOSED' ? 'RESOLVED' : ticket.status} />
 
             {/* Editable Priority if Open/In-Progress */}
             {!isClosed && canManage ? (
@@ -1052,7 +1052,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
             >
               <CheckCircle2 size={16} color="#16a34a" />
               <span>
-                This grievance case has been <strong>{ticket.status}</strong>. The conversation is archived and read-only.
+                This grievance case has been <strong>{ticket.status === 'CLOSED' ? 'RESOLVED' : ticket.status}</strong>. The conversation is archived and read-only.
               </span>
               <button
                 type="button"
