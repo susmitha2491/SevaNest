@@ -666,6 +666,42 @@ describe('Operations Admin Sheet Bugs (BUG-10 to BUG-19)', () => {
       expect(res?.applicationStatus).toBe('REJECTED');
     });
 
+    it('surfaces a structured 404 backend error instead of collapsing it into the misleading NO_ACTIONABLE_CHECKS message', async () => {
+      const workerId = 'missing-or-scoped-worker';
+      const realRepo = new VerificationRepositoryImpl();
+
+      const getSpy = vi.spyOn(httpClient, 'get').mockResolvedValue({ data: { checks: [] } });
+      vi.spyOn(httpClient, 'post').mockImplementation(async () => {
+        const err = Object.assign(new Error('Worker not found'), {
+          isAxiosError: true,
+          response: { status: 404, data: { code: 'NOT_FOUND', message: 'Worker not found' } },
+        });
+        throw err;
+      });
+
+      await expect(
+        realRepo.rejectWorker(workerId, 'OTHER', 'Worker record could not be located')
+      ).rejects.toThrow(/Worker not found/i);
+
+      // A structured 404 is authoritative and must NOT be swallowed by the check-level fallback.
+      expect(getSpy).not.toHaveBeenCalled();
+    });
+
+    it('maps backend rejection decision codes to clear, actionable guidance', () => {
+      expect(formatWorkerRejectionError({ errorCode: 'APPLICATION_NOT_PENDING' })).toMatch(
+        /already been signed off or activated/i
+      );
+      expect(formatWorkerRejectionError({ errorCode: 'APPLICATION_ALREADY_REJECTED' })).toMatch(
+        /already been rejected/i
+      );
+      expect(formatWorkerRejectionError({ errorCode: 'PROFILE_NOT_SUBMITTED' })).toMatch(
+        /has not submitted/i
+      );
+      expect(formatWorkerRejectionError({ errorCode: 'WORKER_NOT_FOUND' })).toMatch(
+        /could not be found/i
+      );
+    });
+
     it('distinguishes loading, retrieval failure, missing record, empty checks, and non-actionable checks in availability precheck', () => {
       expect(evaluateWorkerRejectionAvailability({ isLoading: true }).status).toBe('LOADING');
       expect(evaluateWorkerRejectionAvailability({ isError: true }).status).toBe('LOAD_ERROR');

@@ -188,10 +188,11 @@ describe('Worker Management (/workers) — Simplified Table, Filters, Sorting & 
     renderWithProviders(<WorkersListPage />);
     expect(await screen.findByText('Asha Devi')).toBeInTheDocument();
 
-    // Core filters present
+    // Core filters present (single status filter tablist per BUG-043 — duplicate Verification dropdown removed)
     expect(screen.getByLabelText('Search workers')).toBeInTheDocument();
     expect(screen.getByLabelText('Filter by skill category')).toBeInTheDocument();
-    expect(screen.getByLabelText('Filter by verification state')).toBeInTheDocument();
+    expect(screen.getByRole('tablist', { name: 'Worker verification filters' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Filter by verification state')).not.toBeInTheDocument();
 
     // Removed dropdowns are gone
     expect(screen.queryByLabelText('Filter by account status')).not.toBeInTheDocument();

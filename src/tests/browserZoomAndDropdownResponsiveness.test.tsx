@@ -307,7 +307,7 @@ describe('Browser Zoom & Dropdown Responsiveness Audit', () => {
 
       fireEvent.click(profileBtn);
       expect(profileBtn).toHaveAttribute('aria-expanded', 'true');
-      expect(screen.getByText('View Profile')).toBeInTheDocument();
+      expect(screen.queryByTestId('profile-menu-view')).not.toBeInTheDocument();
       expect(screen.getByTestId('profile-menu-logout')).toBeInTheDocument();
     });
   });

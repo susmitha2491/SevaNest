@@ -33,6 +33,7 @@ import { getDocumentTypeDisplayName, deduplicateSubmittedDocuments } from '../do
 import { extractWorkerProfilePhoto } from '../domain/profilePhoto';
 import { isRejectionHistoryEvent } from '../domain/rejectionDetails';
 import { resolveEffectiveRequiredCheckKeys, deriveEffectiveKycLevel } from '../domain/kycPolicy';
+import { hasPriorReVerification } from '../domain/recheckHelper';
 import { emitMockApplicationReopenedNotification } from '../../notifications/data/notificationRepository';
 import { formatPhoneNumber, getWorkerExperience, setWorkerExperience } from '../../../core/utils/phoneDirectory';
 import { extractWorkerExperience } from '../../../shared/formatters/experience';
@@ -694,8 +695,10 @@ export class MockVerificationRepository implements IVerificationRepository {
     let result = [...this.dossiers];
 
     if (filter?.status && filter.status !== 'ALL') {
-      if (filter.status === 'REJECTED' || (filter.status as string) === 'CORRECTIONS') {
-        result = result.filter((item) => item.status === 'ACTION_REQUIRED' || item.status === 'REJECTED');
+      if (filter.status === 'REJECTED') {
+        result = result.filter((item) => item.status === 'REJECTED');
+      } else if ((filter.status as string) === 'CORRECTIONS' || (filter.status as string) === 'ACTION_REQUIRED') {
+        result = result.filter((item) => item.status === 'ACTION_REQUIRED');
       } else {
         const targetStatus = ((filter.status as string) === 'SUBMITTED' || filter.status === 'PENDING_REVIEW') ? 'PENDING_REVIEW' : filter.status;
         result = result.filter((item) => item.status === targetStatus);
@@ -2065,6 +2068,10 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
     if (rawDocId || docNumberMasked || nameOnDoc || issueDate || expiryDate || documentTypeName !== 'Document') {
       const activeDoc = checkDocs.find((d) => d.documentId === rawDocId);
       const isReviewable = activeDoc ? activeDoc.reviewable === true : (item.documentMetadata as Record<string, unknown>)?.reviewable === true;
+      const rawMeta =
+        item.documentMetadata && typeof item.documentMetadata === 'object'
+          ? (item.documentMetadata as Record<string, unknown>)
+          : undefined;
       docMeta = {
         id: rawDocId,
         documentId: rawDocId,
@@ -2075,6 +2082,15 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
         documentTypeName: getDocumentTypeDisplayName(documentTypeName),
         reviewable: isReviewable,
         available: activeDoc ? activeDoc.available : true,
+        submittedAt:
+          activeDoc?.submittedAt ||
+          (typeof rawMeta?.submittedAt === 'string' ? rawMeta.submittedAt : undefined) ||
+          (typeof item.submittedAt === 'string' ? item.submittedAt : undefined) ||
+          activeDoc?.createdAt,
+        createdAt:
+          activeDoc?.createdAt ||
+          (typeof rawMeta?.createdAt === 'string' ? rawMeta.createdAt : undefined) ||
+          (typeof item.createdAt === 'string' ? item.createdAt : undefined),
         checkType: typeKey,
         checkId,
       };
@@ -2800,12 +2816,12 @@ export class RealVerificationRepository implements IVerificationRepository {
 
       let filtered = deduped;
 
-      // Authoritative status filter (matches Dashboard Corrections/Rejected bucket & Workers Management Rejected filter)
+      // Authoritative status filter: Corrections Required (ACTION_REQUIRED) vs Rejected (REJECTED)
       if (filter?.status === 'PENDING_REVIEW' || (filter?.status as string) === 'SUBMITTED') {
         filtered = filtered.filter((item) => item.status === 'PENDING_REVIEW');
-      } else if (filter?.status === 'REJECTED' || (filter?.status as string) === 'CORRECTIONS') {
-        filtered = filtered.filter((item) => item.status === 'REJECTED' || item.status === 'ACTION_REQUIRED');
-      } else if ((filter?.status as string) === 'ACTION_REQUIRED') {
+      } else if (filter?.status === 'REJECTED') {
+        filtered = filtered.filter((item) => item.status === 'REJECTED');
+      } else if ((filter?.status as string) === 'CORRECTIONS' || (filter?.status as string) === 'ACTION_REQUIRED') {
         filtered = filtered.filter((item) => item.status === 'ACTION_REQUIRED');
       } else if (filter?.status && filter.status !== 'ALL') {
         filtered = filtered.filter((item) => item.status === filter.status);
@@ -3032,7 +3048,7 @@ export class RealVerificationRepository implements IVerificationRepository {
         LICENSE: 'Driving License',
       };
 
-      const isCheckTypeApproved = (key: string): boolean => {
+      const resolveMappedCheck = (key: string) => {
         const normKey = (
           key === 'PREVIOUS_EMPLOYMENT'
             ? 'REFERENCE'
@@ -3040,8 +3056,16 @@ export class RealVerificationRepository implements IVerificationRepository {
               ? 'POLICE_CLEARANCE'
               : key
         ) as VerificationCheckType;
-        const chk = mappedChecks[normKey] || mappedChecks[key as VerificationCheckType];
-        return chk?.status === 'APPROVED';
+        return mappedChecks[normKey] || mappedChecks[key as VerificationCheckType];
+      };
+
+      const isCheckTypeApproved = (key: string): boolean => {
+        return resolveMappedCheck(key)?.status === 'APPROVED';
+      };
+
+      const isCheckInPostApprovalRecheck = (key: string): boolean => {
+        const chk = resolveMappedCheck(key);
+        return Boolean(chk && (chk.status === 'RECHECK_DUE' || hasPriorReVerification(chk)));
       };
 
       const rawAppStatus = raw.applicationStatus ? String(raw.applicationStatus).toUpperCase() : undefined;
@@ -3063,6 +3087,12 @@ export class RealVerificationRepository implements IVerificationRepository {
 
       const incompleteRequiredChecks = checksToValidate
         .filter((k) => !isCheckTypeApproved(k))
+        .map((k) => checkLabelMap[k] || k);
+
+      // Checks that already reached APPROVED prior to post-approval document re-verification
+      // must not be reported as an unapproved initial-application contract inconsistency.
+      const trulyIncompleteRequiredChecks = checksToValidate
+        .filter((k) => !isCheckTypeApproved(k) && !(hasFinalSignOff && isCheckInPostApprovalRecheck(k)))
         .map((k) => checkLabelMap[k] || k);
 
       const allRequiredChecksApproved = incompleteRequiredChecks.length === 0;
@@ -3096,13 +3126,28 @@ export class RealVerificationRepository implements IVerificationRepository {
         (Array.isArray(raw.checks) ? raw.checks.length > 0 : Object.keys(raw.checks).length > 0);
 
       const isWorkerOnboardingDraft = workerData?.onboardingStatus === 'DRAFT';
+      const hasConfirmedActiveLifecycle =
+        !isWorkerOnboardingDraft &&
+        !hasTerminalRejection &&
+        !isInProgressAppStatus &&
+        upperStatus !== 'REJECTED' &&
+        upperLevel !== 'REJECTED' &&
+        rawAppStatus !== 'REJECTED' &&
+        rawAppStatus !== 'RECHECK_DUE' &&
+        upperLevel !== 'RECHECK_DUE' &&
+        Boolean(raw.activatedAt) &&
+        (Boolean(raw.signedOffAt) || rawAppStatus === 'ACTIVE' || rawAppStatus === 'VERIFIED' || upperLevel === 'VERIFIED');
 
       if (rawChecksGiven) {
         if (hasTerminalRejection || upperStatus === 'REJECTED' || upperLevel === 'REJECTED' || rawAppStatus === 'REJECTED') {
           status = 'REJECTED';
-        } else if (backendClaimsApproved && incompleteRequiredChecks.length > 0) {
+        } else if (hasConfirmedActiveLifecycle) {
+          // Already approved & commercially active worker: document-level re-verification
+          // (or post-approval re-review of an individual check) never resets overall approval.
+          status = 'APPROVED';
+        } else if (backendClaimsApproved && trulyIncompleteRequiredChecks.length > 0) {
           hasContractInconsistency = true;
-          contractInconsistency = `Contract Inconsistency: Backend reports application as ${level || raw.applicationStatus || 'VERIFIED'} / signed-off, but required KYC checks (${incompleteRequiredChecks.join(', ')}) remain incomplete. In compliance with SevaNest verification rules, full approval is withheld until all required checks are verified.`;
+          contractInconsistency = `Contract Inconsistency: Backend reports application as ${level || raw.applicationStatus || 'VERIFIED'} / signed-off, but required KYC checks (${trulyIncompleteRequiredChecks.join(', ')}) remain incomplete. In compliance with SevaNest verification rules, full approval is withheld until all required checks are verified.`;
           status = hasNonTerminalRejection ? 'PENDING_REVIEW' : hasInReview ? 'IN_REVIEW' : hasRecheck ? 'RECHECK_DUE' : 'PENDING_REVIEW';
         } else if (hasInReview || upperStatus === 'IN_REVIEW' || upperLevel === 'IN_REVIEW' || rawAppStatus === 'UNDER_REVIEW') {
           status = 'IN_REVIEW';
@@ -3357,6 +3402,7 @@ export class RealVerificationRepository implements IVerificationRepository {
               approvedOpsCount === 0,
             approvedChecksCount: approvedOpsCount + (preCheckOtpVerified ? 1 : 0),
             hasInReviewOrSubmitted: hasInReview || hasSubmitted || hasRecheck,
+            isPostApprovalActiveLifecycle: hasConfirmedActiveLifecycle,
           });
 
       const rawAppRejectionObj =
@@ -3366,30 +3412,30 @@ export class RealVerificationRepository implements IVerificationRepository {
 
       const parsedApplicationRejection = rawAppRejectionObj
         ? {
-            rejectedAt: rawAppRejectionObj.rejectedAt ? String(rawAppRejectionObj.rejectedAt) : undefined,
-            rejectedBy: rawAppRejectionObj.rejectedBy ? String(rawAppRejectionObj.rejectedBy) : undefined,
-            reasonCode: rawAppRejectionObj.reasonCode
-              ? String(rawAppRejectionObj.reasonCode)
-              : rawAppRejectionObj.category
-                ? String(rawAppRejectionObj.category)
-                : undefined,
-            category: rawAppRejectionObj.category ? String(rawAppRejectionObj.category) : undefined,
-            reason: rawAppRejectionObj.reason
-              ? String(rawAppRejectionObj.reason)
-              : rawAppRejectionObj.remarks
-                ? String(rawAppRejectionObj.remarks)
-                : undefined,
-          }
+          rejectedAt: rawAppRejectionObj.rejectedAt ? String(rawAppRejectionObj.rejectedAt) : undefined,
+          rejectedBy: rawAppRejectionObj.rejectedBy ? String(rawAppRejectionObj.rejectedBy) : undefined,
+          reasonCode: rawAppRejectionObj.reasonCode
+            ? String(rawAppRejectionObj.reasonCode)
+            : rawAppRejectionObj.category
+              ? String(rawAppRejectionObj.category)
+              : undefined,
+          category: rawAppRejectionObj.category ? String(rawAppRejectionObj.category) : undefined,
+          reason: rawAppRejectionObj.reason
+            ? String(rawAppRejectionObj.reason)
+            : rawAppRejectionObj.remarks
+              ? String(rawAppRejectionObj.remarks)
+              : undefined,
+        }
         : null;
 
       const parsedRejectionHistory: NonNullable<VerificationDossier['rejectionHistory']> = Array.isArray(raw.rejectionHistory)
         ? (raw.rejectionHistory as Array<Record<string, unknown>>).map((r) => ({
-            rejectedAt: String(r.rejectedAt || r.createdAt || ''),
-            rejectedBy: r.rejectedBy ? String(r.rejectedBy) : undefined,
-            reasonCode: r.reasonCode ? String(r.reasonCode) : r.category ? String(r.category) : undefined,
-            remarks: r.remarks ? String(r.remarks) : r.reason ? String(r.reason) : undefined,
-            terminal: typeof r.terminal === 'boolean' ? r.terminal : undefined,
-          }))
+          rejectedAt: String(r.rejectedAt || r.createdAt || ''),
+          rejectedBy: r.rejectedBy ? String(r.rejectedBy) : undefined,
+          reasonCode: r.reasonCode ? String(r.reasonCode) : r.category ? String(r.category) : undefined,
+          remarks: r.remarks ? String(r.remarks) : r.reason ? String(r.reason) : undefined,
+          terminal: typeof r.terminal === 'boolean' ? r.terminal : undefined,
+        }))
         : [];
 
       if (parsedApplicationRejection && parsedRejectionHistory.length === 0) {
@@ -3415,18 +3461,18 @@ export class RealVerificationRepository implements IVerificationRepository {
 
       const parsedReconsiderationHistory: VerificationDossier['reconsiderationHistory'] = Array.isArray(raw.reconsiderationHistory)
         ? (raw.reconsiderationHistory as Array<Record<string, unknown>>).map((r) => ({
-            reconsideredAt: String(r.reconsideredAt || r.createdAt || ''),
-            reconsideredBy: r.reconsideredBy ? String(r.reconsideredBy) : undefined,
-            remarks: String(r.remarks || r.reason || ''),
-          }))
+          reconsideredAt: String(r.reconsideredAt || r.createdAt || ''),
+          reconsideredBy: r.reconsideredBy ? String(r.reconsideredBy) : undefined,
+          remarks: String(r.remarks || r.reason || ''),
+        }))
         : undefined;
 
       const parsedApprovalHistory: VerificationDossier['approvalHistory'] = Array.isArray(raw.approvalHistory)
         ? (raw.approvalHistory as Array<Record<string, unknown>>).map((a) => ({
-            approvedAt: String(a.approvedAt || a.createdAt || ''),
-            approvedBy: a.approvedBy ? String(a.approvedBy) : undefined,
-            remarks: a.remarks ? String(a.remarks) : undefined,
-          }))
+          approvedAt: String(a.approvedAt || a.createdAt || ''),
+          approvedBy: a.approvedBy ? String(a.approvedBy) : undefined,
+          remarks: a.remarks ? String(a.remarks) : undefined,
+        }))
         : undefined;
 
       const resolvedOverallRemarks =
@@ -3480,7 +3526,7 @@ export class RealVerificationRepository implements IVerificationRepository {
         activatedAt: raw.activatedAt ? String(raw.activatedAt) : undefined,
         signedOffAt: raw.signedOffAt ? String(raw.signedOffAt) : undefined,
         signedOffBy: raw.signedOffBy ? String(raw.signedOffBy) : undefined,
-        requiredChecks: effectiveRequiredCheckKeys,
+        requiredChecks: checksToValidate,
         applicationRejection: parsedApplicationRejection,
         rejectionHistory: parsedRejectionHistory.length > 0 ? parsedRejectionHistory : undefined,
         reconsiderationHistory: parsedReconsiderationHistory,
@@ -3947,12 +3993,16 @@ export class RealVerificationRepository implements IVerificationRepository {
     } catch (err: unknown) {
       const responseData = (err as { response?: { data?: { code?: string; message?: string } } })?.response?.data;
       const errCode = responseData?.code || (err as { errorCode?: string })?.errorCode;
-      const isRouteMissing404 =
-        ((err as { response?: { status?: number } })?.response?.status === 404 ||
-          (err as { status?: number })?.status === 404 ||
-          (err as { statusCode?: number })?.statusCode === 404 ||
-          err instanceof NotFoundError) &&
-        errCode !== 'WORKER_NOT_FOUND';
+      const is404 =
+        (err as { response?: { status?: number } })?.response?.status === 404 ||
+        (err as { status?: number })?.status === 404 ||
+        (err as { statusCode?: number })?.statusCode === 404 ||
+        err instanceof NotFoundError;
+      // Only a bare route-not-found (HTTP 404 WITHOUT a structured application error code)
+      // means the backend lacks the worker-level rejection endpoint. A structured 404
+      // (e.g. NOT_FOUND / WORKER_NOT_FOUND) is an authoritative response and must be
+      // surfaced to the caller instead of being swallowed by the check-level fallback.
+      const isRouteMissing404 = is404 && !errCode;
 
       if (!isRouteMissing404) {
         if (err instanceof DomainError) {

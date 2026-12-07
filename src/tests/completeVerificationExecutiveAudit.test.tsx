@@ -244,8 +244,8 @@ describe('SevaNest Complete Verification Executive Module Data Integrity & Recon
       expect(dash.overview?.inReview).toBe(3);
       // Pending: exactly 1 application (w-01)
       expect(dash.overview?.pendingApplications).toBe(1);
-      // Corrections Required / Rejected: exactly 2 applications (w-05 correction + w-06 terminal rejection)
-      expect(dash.overview?.correctionsRequired).toBe(2);
+      // Corrections Required (ACTION_REQUIRED) is distinct from terminal Rejected (REJECTED) per BUG-039
+      expect(dash.overview?.correctionsRequired).toBe(1);
       // Re-Check Due: exactly 0
       expect(dash.overview?.recheckDue).toBe(0);
 
@@ -254,8 +254,10 @@ describe('SevaNest Complete Verification Executive Module Data Integrity & Recon
       expect(inReviewDist?.count).toBe(3);
       const pendingDist = dash.statusDistribution?.find((d) => d.status === 'PENDING_REVIEW');
       expect(pendingDist?.count).toBe(1);
-      const correctionsDist = dash.statusDistribution?.find((d) => d.status === 'REJECTED');
-      expect(correctionsDist?.count).toBe(2);
+      const correctionsDist = dash.statusDistribution?.find((d) => d.status === 'ACTION_REQUIRED');
+      expect(correctionsDist?.count).toBe(1);
+      const rejectedDist = dash.statusDistribution?.find((d) => d.status === 'REJECTED');
+      expect(rejectedDist?.count).toBe(1);
 
       // Queue list count
       expect(dash.queues.IN_REVIEW).toHaveLength(3);
@@ -278,10 +280,13 @@ describe('SevaNest Complete Verification Executive Module Data Integrity & Recon
       expect(pendingQueue.totalCount).toBe(1);
       expect(pendingQueue.items[0].workerId).toBe('w-01');
 
+      const correctionsQueue = await verifRepo.getVerificationQueue({ status: 'CORRECTIONS', pageSize: 50 });
+      expect(correctionsQueue.totalCount).toBe(1);
+      expect(correctionsQueue.items.map((i) => i.workerId)).toEqual(['w-05']);
+
       const rejectedQueue = await verifRepo.getVerificationQueue({ status: 'REJECTED', pageSize: 50 });
-      // Reconciles with Dashboard Corrections Required / Rejected (ACTION_REQUIRED + terminal REJECTED)
-      expect(rejectedQueue.totalCount).toBe(2);
-      expect(rejectedQueue.items.map((i) => i.workerId).sort()).toEqual(['w-05', 'w-06']);
+      expect(rejectedQueue.totalCount).toBe(1);
+      expect(rejectedQueue.items.map((i) => i.workerId)).toEqual(['w-06']);
 
       const approvedQueue = await verifRepo.getVerificationQueue({ status: 'APPROVED', pageSize: 50 });
       expect(approvedQueue.totalCount).toBe(1);
@@ -291,7 +296,8 @@ describe('SevaNest Complete Verification Executive Module Data Integrity & Recon
       expect(dash.overview?.inReview).toBe(inReviewQueue.totalCount);
       expect(dash.overview?.inReview).toBe(inReviewQueue.items.length);
       expect(dash.overview?.pendingApplications).toBe(pendingQueue.totalCount);
-      expect(dash.overview?.correctionsRequired).toBe(rejectedQueue.totalCount);
+      expect(dash.overview?.correctionsRequired).toBe(correctionsQueue.totalCount);
+      expect(rejectedDist?.count).toBe(rejectedQueue.totalCount);
       expect(dash.overview?.recheckDue).toBe(0);
     });
   });

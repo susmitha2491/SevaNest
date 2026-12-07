@@ -91,6 +91,9 @@ async function enrichWorkersWithCanonicalStatus(workers: Worker[]): Promise<Work
     return {
       ...w,
       canonicalStatus,
+      documentReverificationStatus: display.documentReverificationStatus,
+      hasPendingDocumentRecheck: display.hasActiveDocumentReverification,
+      documentReverificationCheckTypes: display.documentReverificationCheckTypes,
       verificationStatus: mappedVerifStatus,
       status: syncedStatus,
       matchingEligible: display.isMatchingEligible,
@@ -156,10 +159,11 @@ export function filterWorkersByVerificationStatus<T extends Worker>(
   if (vStatus === 'RECHECK_DUE') {
     return workers.filter((w) =>
       w.canonicalStatus
-        ? w.canonicalStatus === 'RECHECK_DUE'
+        ? w.canonicalStatus === 'RECHECK_DUE' || w.hasPendingDocumentRecheck === true
         : w.verificationStatus === 'RECHECK_DUE' ||
           w.verificationLevel === 'RECHECK_DUE' ||
-          w.applicationStatus === 'RECHECK_DUE'
+          w.applicationStatus === 'RECHECK_DUE' ||
+          w.hasPendingDocumentRecheck === true
     );
   }
   return workers;
@@ -2903,13 +2907,19 @@ export class RealWorkerRepository implements IWorkerRepository {
       });
       return;
     } catch (err: unknown) {
+      const responseData = (err as { response?: { data?: { code?: string } } })?.response?.data;
+      const errCode = responseData?.code || (err as { errorCode?: string })?.errorCode;
       const is404 =
         (err as { response?: { status?: number } })?.response?.status === 404 ||
         (err as { status?: number })?.status === 404 ||
         (err as { statusCode?: number })?.statusCode === 404 ||
         err instanceof NotFoundError;
+      // Only fall back to check-level rejection when the worker-level endpoint is genuinely
+      // route-missing (bare 404 without a structured application error code). A structured
+      // 404 (NOT_FOUND / WORKER_NOT_FOUND) is authoritative and must be surfaced.
+      const isRouteMissing404 = is404 && !errCode;
 
-      if (!is404) {
+      if (!isRouteMissing404) {
         if (err instanceof DomainError) throw err;
         throw mapHttpErrorToDomainError(err);
       }

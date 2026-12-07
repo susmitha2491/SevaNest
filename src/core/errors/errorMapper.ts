@@ -170,15 +170,21 @@ export function mapHttpErrorToDomainError(error: unknown): DomainError {
       }
       case 401:
         return new UnauthorizedError(serverMessage || 'Session expired or unauthenticated.', correlationId);
-      case 403:
+      case 403: {
+        const retrySec = parseRetryAfterSeconds(headers, payload);
         if (isCfChallenge) {
+          const cfBase =
+            'Blocked by Cloudflare security challenge at the backend gateway. Please wait a moment and try again.';
+          const cfMsg = retrySec && retrySec > 0 ? `${cfBase} Retry after ${retrySec}s.` : cfBase;
           return new RateLimitExceededError(
-            'Blocked by Cloudflare security challenge at the backend gateway. Please wait a moment and try again.',
+            cfMsg,
             correlationId,
-            'CLOUDFLARE_CHALLENGE'
+            'CLOUDFLARE_CHALLENGE',
+            retrySec ?? undefined
           );
         }
         return new ForbiddenError(serverMessage || 'Action forbidden by server authorization policy.', undefined, correlationId);
+      }
       case 404:
         if (payload?.code === 'DOCUMENT_OBJECT_MISSING') {
           return new NotFoundError(
@@ -330,11 +336,16 @@ export function mapHttpErrorToDomainError(error: unknown): DomainError {
         {
           const isHibernateError = readHeaderValue(headers, 'x-render-routing')?.toLowerCase() === 'hibernate-wake-error';
           if (status === 502 || status === 503 || status === 504) {
+            const retrySec = parseRetryAfterSeconds(headers, payload);
             if (isCfChallenge) {
+              const cfBase =
+                'Blocked by Cloudflare security challenge at the backend gateway. Please wait a moment and try again.';
+              const cfMsg = retrySec && retrySec > 0 ? `${cfBase} Retry after ${retrySec}s.` : cfBase;
               return new RateLimitExceededError(
-                'Blocked by Cloudflare security challenge at the backend gateway. Please wait a moment and try again.',
+                cfMsg,
                 correlationId,
-                'CLOUDFLARE_CHALLENGE'
+                'CLOUDFLARE_CHALLENGE',
+                retrySec ?? undefined
               );
             }
             if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -344,9 +355,19 @@ export function mapHttpErrorToDomainError(error: unknown): DomainError {
               );
             }
 
-            const defaultMsg = isHibernateError
+            const baseUnavailableMsg = isHibernateError
               ? 'Authentication backend is waking up on Render (HTTP 503). Please retry in a few seconds.'
               : `Authentication service is temporarily unavailable (HTTP ${status}). Please try again in a few moments.`;
+            const defaultMsg =
+              retrySec && retrySec > 0 ? `${baseUnavailableMsg} Retry after ${retrySec}s.` : baseUnavailableMsg;
+            if (retrySec && retrySec > 0) {
+              return new RateLimitExceededError(
+                serverMessage || defaultMsg,
+                correlationId,
+                isHibernateError ? 'BACKEND_WAKING_UP' : (payload?.code || `HTTP_${status}`),
+                retrySec
+              );
+            }
             return new ServerFailureError(
               serverMessage || defaultMsg,
               correlationId,

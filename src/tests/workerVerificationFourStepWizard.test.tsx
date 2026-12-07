@@ -418,7 +418,9 @@ describe('4-Step Worker Verification Review Wizard', () => {
     await user.click(within(dialog).getByTestId('step-bubble-4'));
     const step4 = await screen.findByTestId('step4-final-review-page');
     expect(within(step4).getByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
-    expect(within(step4).getByText(/Ref: PCC-HYD-902/i)).toBeInTheDocument();
+    expect(within(step4).getByTestId('step4-verification-result-card')).toHaveTextContent(/All mandatory checks passed/i);
+    expect(within(step4).getByTestId('step4-application-eligibility-card')).toHaveTextContent(/Eligible for approval/i);
+    expect(within(step4).queryByText(/Ref: PCC-HYD-902/i)).not.toBeInTheDocument();
 
     await user.click(screen.getByTestId('approve-verification-worker-btn'));
     await user.click(await screen.findByRole('button', { name: /Confirm Final Approval/i }));

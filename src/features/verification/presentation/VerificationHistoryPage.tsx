@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import {
   History,
   RefreshCw,
   AlertTriangle,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Lock,
@@ -34,6 +35,8 @@ export const VerificationHistoryPage: React.FC<VerificationHistoryPageProps> = (
   const [toDate, setToDate] = useState('');
   const [dateInfoMessage, setDateInfoMessage] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
+  const [refreshFeedback, setRefreshFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const refreshInFlightRef = useRef(false);
   const pageSize = 10;
 
   const isDateRangeInvalid = Boolean(fromDate && toDate && toDate < fromDate);
@@ -108,7 +111,30 @@ export const VerificationHistoryPage: React.FC<VerificationHistoryPageProps> = (
           </div>
           <button
             type="button"
-            onClick={() => refetch()}
+            onClick={async () => {
+              if (isFetching || isDateRangeInvalid || refreshInFlightRef.current) return;
+              refreshInFlightRef.current = true;
+              setRefreshFeedback(null);
+              try {
+                const res = await refetch();
+                if (res && res.isError) {
+                  const msg = res.error instanceof Error ? res.error.message : 'Unable to load verification history.';
+                  setRefreshFeedback({ type: 'error', message: msg });
+                  return;
+                }
+                setRefreshFeedback({
+                  type: 'success',
+                  message: 'Verification history refreshed with latest server events.',
+                });
+              } catch (err) {
+                setRefreshFeedback({
+                  type: 'error',
+                  message: err instanceof Error ? err.message : 'Unable to load verification history.',
+                });
+              } finally {
+                refreshInFlightRef.current = false;
+              }
+            }}
             disabled={isFetching || isDateRangeInvalid}
             aria-label="Refresh"
             style={{
@@ -158,7 +184,7 @@ export const VerificationHistoryPage: React.FC<VerificationHistoryPageProps> = (
         />
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
-          <div style={{ display: 'inline-flex', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', overflow: 'hidden' }}>
+          <div style={{ display: 'inline-flex', flexWrap: 'wrap', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', overflow: 'hidden', maxWidth: '100%' }}>
             {([
               { key: 'ALL', label: 'All Activities' },
               { key: 'APPROVED', label: 'Approved' },
@@ -246,7 +272,30 @@ export const VerificationHistoryPage: React.FC<VerificationHistoryPageProps> = (
           {hideHeader && (
             <button
               type="button"
-              onClick={() => refetch()}
+              onClick={async () => {
+                if (isFetching || isDateRangeInvalid || refreshInFlightRef.current) return;
+                refreshInFlightRef.current = true;
+                setRefreshFeedback(null);
+                try {
+                  const res = await refetch();
+                  if (res && res.isError) {
+                    const msg = res.error instanceof Error ? res.error.message : 'Unable to load verification history.';
+                    setRefreshFeedback({ type: 'error', message: msg });
+                    return;
+                  }
+                  setRefreshFeedback({
+                    type: 'success',
+                    message: 'Verification history refreshed with latest server events.',
+                  });
+                } catch (err) {
+                  setRefreshFeedback({
+                    type: 'error',
+                    message: err instanceof Error ? err.message : 'Unable to load verification history.',
+                  });
+                } finally {
+                  refreshInFlightRef.current = false;
+                }
+              }}
               disabled={isFetching || isDateRangeInvalid}
               aria-label="Refresh history"
               style={{
@@ -269,6 +318,70 @@ export const VerificationHistoryPage: React.FC<VerificationHistoryPageProps> = (
           )}
         </div>
       </div>
+
+      {refreshFeedback?.type === 'success' && !isError && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            padding: '8px 14px',
+            borderRadius: 'var(--radius-md)',
+            backgroundColor: 'var(--color-status-success-bg, #ecfdf5)',
+            border: '1px solid var(--color-status-success-border, #a7f3d0)',
+            color: 'var(--color-status-success-text, #065f46)',
+            fontSize: 'var(--font-size-xs)',
+            fontWeight: 600,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          <CheckCircle2 size={14} style={{ flexShrink: 0 }} />
+          <span>{refreshFeedback.message}</span>
+        </div>
+      )}
+
+      {(isError || refreshFeedback?.type === 'error') && data && (
+        <div
+          role="alert"
+          style={{
+            padding: '10px 14px',
+            borderRadius: 'var(--radius-md)',
+            backgroundColor: 'var(--color-status-danger-bg)',
+            border: '1px solid var(--color-status-danger-border)',
+            color: 'var(--color-status-danger-text)',
+            fontSize: 'var(--font-size-xs)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '8px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+            <span>
+              <strong>Refresh failed:</strong>{' '}
+              {refreshFeedback?.type === 'error' ? refreshFeedback.message : errorMessage}. Displaying cached history events.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => refetch()}
+            style={{
+              padding: '4px 10px',
+              backgroundColor: 'var(--color-status-danger-text)',
+              color: '#fff',
+              border: 'none',
+              borderRadius: 'var(--radius-sm)',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {dateInfoMessage && !isDateRangeInvalid && (
         <div
@@ -331,7 +444,7 @@ export const VerificationHistoryPage: React.FC<VerificationHistoryPageProps> = (
           <div style={{ padding: 'var(--space-12)' }}>
             <LoadingSpinner message="Loading chronological verification history..." />
           </div>
-        ) : isError ? (
+        ) : isError && !data ? (
           <div style={{ padding: 'var(--space-8)', textAlign: 'center' }}>
             <AlertTriangle size={36} color="var(--color-error-dark)" style={{ marginBottom: 'var(--space-2)' }} />
             <p style={{ color: 'var(--color-status-danger-text)', marginBottom: 'var(--space-3)' }}>
@@ -423,7 +536,7 @@ export const VerificationHistoryPage: React.FC<VerificationHistoryPageProps> = (
                         Worker ID: <span style={{ fontFamily: 'monospace' }}>{entry.workerId}</span>
                       </div>
                       {entry.applicationReference && (
-                        <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: '1px', lineHeight: 1.35 }}>
+                        <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: '1px', lineHeight: 1.35, wordBreak: 'break-all', overflowWrap: 'anywhere' }}>
                           Application Reference: <span style={{ fontFamily: 'monospace' }}>{entry.applicationReference}</span>
                         </div>
                       )}
@@ -465,6 +578,8 @@ export const VerificationHistoryPage: React.FC<VerificationHistoryPageProps> = (
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 'var(--space-2)',
               backgroundColor: 'var(--color-bg-subtle)',
             }}
           >

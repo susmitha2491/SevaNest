@@ -1329,8 +1329,15 @@ html:has(body.modal-scroll-locked) {
   }
 }
 
-/* Responsive Table Enhancements */
+/* Responsive Table & Mobile Viewport Enhancements (BUG-046) */
 @media (max-width: 768px) {
+  .app-main-viewport {
+    padding: var(--space-3) !important;
+  }
+  .worker-table-scroll-container {
+    max-height: none !important;
+    overflow-y: visible !important;
+  }
   .table-responsive-container table th,
   .table-responsive-container table td,
   div[style*="overflowX: 'auto'"] table th,
@@ -1339,6 +1346,20 @@ html:has(body.modal-scroll-locked) {
   div[style*="overflow-x: auto"] table td {
     padding: 8px 8px !important;
     font-size: 11px !important;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+}
+
+@media (max-width: 480px) {
+  .app-main-viewport {
+    padding: var(--space-2) var(--space-3) !important;
+  }
+  .table-responsive-container,
+  div[style*="overflowX: 'auto'"],
+  div[style*="overflow-x: auto"] {
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
   }
 }
 

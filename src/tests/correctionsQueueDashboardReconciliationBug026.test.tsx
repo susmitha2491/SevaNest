@@ -230,19 +230,22 @@ describe('BUG-026: Corrections Required Dashboard KPI vs Workstation Queue Recon
       verifRepo.getVerificationQueue({ status: 'REJECTED', page: 1, pageSize: 20 }),
     ]);
 
-    expect(dashboard.overview?.correctionsRequired).toBe(10);
-    const distItem = dashboard.statusDistribution?.find((d) => d.status === 'REJECTED');
-    expect(distItem?.count).toBe(10);
+    expect(dashboard.overview?.correctionsRequired).toBe(9);
+    const correctionsDistItem = dashboard.statusDistribution?.find((d) => d.status === 'ACTION_REQUIRED');
+    const rejectedDistItem = dashboard.statusDistribution?.find((d) => d.status === 'REJECTED');
+    expect(correctionsDistItem?.count).toBe(9);
+    expect(rejectedDistItem?.count).toBe(1);
 
-    expect(correctionsQueue.totalCount).toBe(10);
-    expect(correctionsQueue.items).toHaveLength(10);
-    // All 9 ACTION_REQUIRED + 1 REJECTED are unique worker dossiers with zero duplicates
+    // Corrections Required queue (ACTION_REQUIRED only) excludes terminal REJECTED cases (BUG-039)
+    expect(correctionsQueue.totalCount).toBe(9);
+    expect(correctionsQueue.items).toHaveLength(9);
     const uniqueWorkers = new Set(correctionsQueue.items.map((item) => item.workerId));
-    expect(uniqueWorkers.size).toBe(10);
+    expect(uniqueWorkers.size).toBe(9);
+    expect(correctionsQueue.items.some((i) => i.workerId === 'w-term-01')).toBe(false);
 
-    // REJECTED reconciles 1:1 with Dashboard Corrections Required / Rejected bucket (9 ACTION_REQUIRED + 1 REJECTED)
-    expect(rejectedOnlyQueue.totalCount).toBe(10);
-    expect(rejectedOnlyQueue.items.some((i) => i.workerId === 'w-term-01')).toBe(true);
+    // Rejected queue shows only terminal REJECTED cases cleanly separated from Corrections Required
+    expect(rejectedOnlyQueue.totalCount).toBe(1);
+    expect(rejectedOnlyQueue.items.map((i) => i.workerId)).toEqual(['w-term-01']);
   });
 
   it('paginates 11 correction-required dossiers across page 1 (10) and page 2 (1) without duplicates or omissions', async () => {
@@ -295,12 +298,11 @@ describe('BUG-026: Corrections Required Dashboard KPI vs Workstation Queue Recon
     const statusSelect = screen.getByTestId('verification-status-filter');
     expect(statusSelect).toHaveValue('CORRECTIONS');
 
-    // Switching to Rejected shows the same 10 dossiers as Dashboard's Rejected/Corrections metric
+    // Switching to Rejected separates terminal REJECTED (0 in this all-ACTION_REQUIRED dataset) from Corrections Required
     await user.selectOptions(statusSelect, 'REJECTED');
     await waitFor(() => {
-      expect(screen.getByText('Correction Cases Queue (10)')).toBeInTheDocument();
+      expect(screen.getByText('Correction Cases Queue (0)')).toBeInTheDocument();
     });
-    expect(screen.queryByText('No worker dossiers found')).not.toBeInTheDocument();
 
     // Switching to All shows all 13 dossiers (10 corrections + 1 pending + 1 in-review + 1 approved) and stays on All
     await user.selectOptions(statusSelect, 'ALL');

@@ -62,7 +62,7 @@ describe('BUG 001 — Login Button Text Microcopy Audit', () => {
     expect(submitBtn.style.justifyContent).toBe('center');
   });
 
-  it('keeps rotating spinner and "Authenticating..." loading state unchanged during authentication', async () => {
+  it('keeps rotating spinner and "Signing In..." loading state unchanged during authentication', async () => {
     let resolveLogin: (val: unknown) => void;
     const pendingPromise = new Promise((resolve) => {
       resolveLogin = resolve;
@@ -93,8 +93,8 @@ describe('BUG 001 — Login Button Text Microcopy Audit', () => {
       fireEvent.click(submitBtn);
     });
 
-    // Verify while authenticating, text changes to "Authenticating..." and shows rotating spinner
-    expect(await screen.findByText('Authenticating...')).toBeInTheDocument();
+    // Verify while authenticating, text changes to "Signing In..." and shows rotating spinner
+    expect(await screen.findByText('Signing In...')).toBeInTheDocument();
     const spinner = submitBtn.querySelector('svg.animate-spin');
     expect(spinner).toBeInTheDocument();
     expect(submitBtn).toBeDisabled();

@@ -41,7 +41,7 @@ describe('SevaNest Admin Portal — Auth Loading & Performance Audit', () => {
   });
 
   describe('1. Rotating Spinner & Loading State Presentation', () => {
-    it('renders a smooth circular rotating spinner centered with "Authenticating..." while in-flight', async () => {
+    it('renders a smooth circular rotating spinner centered with "Signing In..." while in-flight', async () => {
       let resolveLogin: (val: unknown) => void;
       const slowLoginPromise = new Promise((resolve) => {
         resolveLogin = resolve;
@@ -71,7 +71,7 @@ describe('SevaNest Admin Portal — Auth Loading & Performance Audit', () => {
 
       await waitFor(() => {
         expect(submitBtn).toBeDisabled();
-        expect(screen.getByText('Authenticating...')).toBeInTheDocument();
+        expect(screen.getByText('Signing In...')).toBeInTheDocument();
       });
 
       // The spinner should be present inside the button with animate-spin class
@@ -123,7 +123,7 @@ describe('SevaNest Admin Portal — Auth Loading & Performance Audit', () => {
       });
 
       // Loading state must be completely cleared
-      expect(screen.queryByText('Authenticating...')).not.toBeInTheDocument();
+      expect(screen.queryByText('Signing In...')).not.toBeInTheDocument();
       expect(submitBtn).not.toBeDisabled();
       expect(screen.getByRole('alert')).toHaveTextContent('Invalid email id or password');
     });
@@ -155,7 +155,7 @@ describe('SevaNest Admin Portal — Auth Loading & Performance Audit', () => {
         fireEvent.click(submitBtn);
       });
 
-      expect(screen.queryByText('Authenticating...')).not.toBeInTheDocument();
+      expect(screen.queryByText('Signing In...')).not.toBeInTheDocument();
       expect(submitBtn).not.toBeDisabled();
       expect(screen.getByRole('alert')).toHaveTextContent(
         'Authentication service is temporarily unavailable. Please try again later.'
@@ -191,7 +191,7 @@ describe('SevaNest Admin Portal — Auth Loading & Performance Audit', () => {
         fireEvent.click(submitBtn);
       });
 
-      expect(screen.queryByText('Authenticating...')).not.toBeInTheDocument();
+      expect(screen.queryByText('Signing In...')).not.toBeInTheDocument();
       expect(screen.getByRole('alert')).toHaveTextContent('No internet connection');
     });
   });

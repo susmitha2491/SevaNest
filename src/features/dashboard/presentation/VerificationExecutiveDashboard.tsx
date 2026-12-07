@@ -34,6 +34,8 @@ export const VerificationExecutiveDashboard: React.FC = () => {
   const { user } = useAuthStore();
 
   const canViewDashboard = !user || hasPermission(user?.permissions, PERMISSIONS.DASHBOARD_VIEW);
+  const [refreshFeedback, setRefreshFeedback] = React.useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const refreshInFlightRef = React.useRef(false);
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ['dashboard', 'verification-exec'],
@@ -44,12 +46,33 @@ export const VerificationExecutiveDashboard: React.FC = () => {
   });
 
   const handleRefresh = async () => {
+    if (isFetching || refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
+    setRefreshFeedback(null);
     clearWorkerEnrichmentCache();
-    await Promise.all([
-      refetch(),
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
-      queryClient.invalidateQueries({ queryKey: ['verification'] }),
-    ]);
+    try {
+      const [result] = await Promise.all([
+        refetch(),
+        queryClient.invalidateQueries({ queryKey: ['dashboard'], refetchType: 'none' }),
+        queryClient.invalidateQueries({ queryKey: ['verification'], refetchType: 'none' }),
+      ]);
+      if (result && result.isError) {
+        const msg = result.error instanceof Error ? result.error.message : 'Unable to refresh Verification Console.';
+        setRefreshFeedback({ type: 'error', message: msg });
+        return;
+      }
+      setRefreshFeedback({
+        type: 'success',
+        message: 'Verification dashboard metrics and queues refreshed with latest backend data.',
+      });
+    } catch (err) {
+      setRefreshFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Unable to refresh Verification Console.',
+      });
+    } finally {
+      refreshInFlightRef.current = false;
+    }
   };
 
   const handleOpenDossier = (workerId: string) => {
@@ -133,7 +156,8 @@ export const VerificationExecutiveDashboard: React.FC = () => {
   const statusDistribution = data.statusDistribution || [
     { status: 'PENDING_REVIEW', label: 'Pending Review', count: overview.pendingApplications ?? 0, color: '#F59E0B' },
     { status: 'IN_REVIEW', label: 'In Review', count: overview.inReview ?? 0, color: '#3B82F6' },
-    { status: 'REJECTED', label: 'Corrections Required / Rejected', count: overview.correctionsRequired ?? 0, color: '#EF4444' },
+    { status: 'ACTION_REQUIRED', label: 'Corrections Required', count: overview.correctionsRequired ?? 0, color: '#F97316' },
+    { status: 'REJECTED', label: 'Rejected', count: 0, color: '#EF4444' },
     { status: 'RECHECK_DUE', label: 'Re-check Due', count: overview.recheckDue ?? 0, color: '#8B5CF6' },
     { status: 'APPROVED', label: 'Approved', count: data.kpis.verifiedAndActiveWorkers ?? 0, color: '#10B981' },
   ];
@@ -156,14 +180,37 @@ export const VerificationExecutiveDashboard: React.FC = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
-      {/* Background Refresh Failure Stale Data Warning Banner */}
-      {isError && (
+      {/* Refresh Success / Failure Banner (BUG-036) */}
+      {refreshFeedback?.type === 'success' && !isError && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            padding: '8px 14px',
+            borderRadius: 'var(--radius-md)',
+            backgroundColor: 'var(--color-status-success-bg, #ecfdf5)',
+            border: '1px solid var(--color-status-success-border, #a7f3d0)',
+            color: 'var(--color-status-success-text, #065f46)',
+            fontSize: 'var(--font-size-xs)',
+            fontWeight: 600,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          <CheckCircle2 size={14} style={{ flexShrink: 0 }} />
+          <span>{refreshFeedback.message}</span>
+        </div>
+      )}
+
+      {(isError || refreshFeedback?.type === 'error') && (
         <div
           role="alert"
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
+            flexWrap: 'wrap',
             gap: 'var(--space-3)',
             padding: 'var(--space-3) var(--space-4)',
             backgroundColor: 'var(--color-status-danger-bg)',
@@ -173,15 +220,20 @@ export const VerificationExecutiveDashboard: React.FC = () => {
             fontSize: 'var(--font-size-xs)',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-            <AlertCircle size={16} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', minWidth: 0 }}>
+            <AlertCircle size={16} style={{ flexShrink: 0 }} />
             <span>
-              <strong>Refresh failed:</strong> {error instanceof Error ? error.message : 'Unable to connect to backend.'} Displaying previously cached metrics.
+              <strong>Refresh failed:</strong>{' '}
+              {refreshFeedback?.type === 'error'
+                ? refreshFeedback.message
+                : (error instanceof Error ? error.message : 'Unable to connect to backend.')}{' '}
+              Displaying previously cached metrics.
             </span>
           </div>
           <button
             type="button"
             onClick={handleRefresh}
+            disabled={isFetching}
             style={{
               padding: '4px 10px',
               backgroundColor: 'var(--color-status-danger-text)',
@@ -190,7 +242,7 @@ export const VerificationExecutiveDashboard: React.FC = () => {
               borderRadius: 'var(--radius-sm)',
               fontWeight: 600,
               fontSize: '11px',
-              cursor: 'pointer',
+              cursor: isFetching ? 'not-allowed' : 'pointer',
             }}
           >
             Retry
@@ -200,9 +252,9 @@ export const VerificationExecutiveDashboard: React.FC = () => {
 
       {/* Header: Title & Description on left, Refresh button positioned at top-right */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 'var(--space-4)' }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)', minWidth: 'min(100%, 320px)', flex: '1 1 auto' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)', minWidth: 0, flex: '1 1 260px' }}>
           <div>
-            <h1 style={{ fontSize: 'var(--font-size-3xl)', fontWeight: 700, color: 'var(--color-navy)', margin: 0 }}>
+            <h1 style={{ fontSize: 'var(--font-size-2xl)', fontWeight: 700, color: 'var(--color-navy)', margin: 0, lineHeight: 1.25 }}>
               Trust & Verification Console
             </h1>
             <p style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', marginTop: 'var(--space-1)', marginBottom: 0 }}>
@@ -215,6 +267,7 @@ export const VerificationExecutiveDashboard: React.FC = () => {
             style={{
               display: 'inline-flex',
               alignItems: 'center',
+              flexWrap: 'wrap',
               gap: 'var(--space-2)',
               padding: '6px 12px',
               backgroundColor: 'var(--color-bg-surface)',
@@ -222,7 +275,7 @@ export const VerificationExecutiveDashboard: React.FC = () => {
               borderRadius: 'var(--radius-md)',
               fontSize: 'var(--font-size-xs)',
               color: 'var(--color-text-secondary)',
-              width: 'fit-content',
+              maxWidth: '100%',
             }}
           >
             <Users size={14} color="var(--color-text-secondary)" />
@@ -329,7 +382,7 @@ export const VerificationExecutiveDashboard: React.FC = () => {
         <KPICard
           title="Corrections Required"
           value={overview.correctionsRequired}
-          subtitle="Rejected or rectifying cases"
+          subtitle="Pending worker corrections"
           icon={AlertCircle}
           onClick={() => navigate('/verification/corrections')}
         />
@@ -410,6 +463,8 @@ export const VerificationExecutiveDashboard: React.FC = () => {
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 'var(--space-2)',
           }}
         >
           <div>
@@ -475,7 +530,7 @@ export const VerificationExecutiveDashboard: React.FC = () => {
                     <td style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600, color: 'var(--color-text-primary)' }}>
                       {app.applicantName}
                     </td>
-                    <td style={{ padding: 'var(--space-3) var(--space-4)', fontFamily: 'var(--font-mono, monospace)', color: 'var(--color-text-secondary)' }}>
+                    <td style={{ padding: 'var(--space-3) var(--space-4)', fontFamily: 'var(--font-mono, monospace)', color: 'var(--color-text-secondary)', wordBreak: 'break-all', overflowWrap: 'anywhere', minWidth: '140px' }}>
                       {app.applicationId || app.workerId}
                     </td>
                     <td style={{ padding: 'var(--space-3) var(--space-4)', color: 'var(--color-text-primary)' }}>

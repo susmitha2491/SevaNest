@@ -28,6 +28,7 @@ export const STATUS_MAPPINGS: Record<string, StatusDescriptor> = {
   REJECTED: { label: 'Rejected', variant: 'danger' },
   DISQUALIFIED: { label: 'Disqualified', variant: 'danger' },
   RECHECK_DUE: { label: 'Re-check due', variant: 'warning' },
+  NOT_APPLICABLE: { label: 'Not Applicable', variant: 'neutral' },
 
   // Worker Domain
   ACTIVE: { label: 'Active', variant: 'success' },

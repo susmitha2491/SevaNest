@@ -206,7 +206,7 @@ describe('Admin Portal — Full Backend Modules Integration Tests', () => {
       const result = await repo.getWorkers({ searchTerm: 'Sunita', status: 'ACTIVE' });
 
       expect(getSpy).toHaveBeenCalledWith('/admin/workers', {
-        params: { name: 'Sunita', verified: undefined, accountStatus: 'ACTIVE' },
+        params: { name: 'Sunita', verified: undefined, accountStatus: 'ACTIVE', onboardingStatus: 'SUBMITTED' },
       });
       expect(result[0].name).toBe('Sunita Devi');
       expect(result[0].isFullyVerified).toBe(false);

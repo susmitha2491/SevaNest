@@ -49,6 +49,8 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
   const user = useAuthStore((s) => s.user);
   const canDecide = hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_DECIDE);
   const canReview = hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_REVIEW);
+  const [refreshFeedback, setRefreshFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const refreshInFlightRef = useRef(false);
 
   const isDocumentReviewSection = location.pathname.includes('/document-review') || searchParams.get('section') === 'document-review';
   const isCheckStatusSection = location.pathname.includes('/check-status') || searchParams.get('section') === 'check-status';
@@ -423,8 +425,8 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
       {/* Header Banner (hidden in history mode since VerificationHistoryPage owns its header and Refresh) */}
       {effectiveViewMode !== 'history' && (
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-3)' }}>
-          <div style={{ minWidth: 0, flex: 1, maxWidth: '780px' }}>
-            <h1 style={{ fontSize: 'var(--font-size-3xl)', fontWeight: 700, color: 'var(--color-navy)', margin: 0, lineHeight: 1.25 }}>
+          <div style={{ minWidth: 0, flex: '1 1 240px', maxWidth: '780px' }}>
+            <h1 style={{ fontSize: 'var(--font-size-2xl)', fontWeight: 700, color: 'var(--color-navy)', margin: 0, lineHeight: 1.25 }}>
               {effectiveViewMode === 'my-reviews'
                 ? 'My Reviews Workstation'
                 : effectiveViewMode === 'rechecks'
@@ -443,7 +445,7 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                     : 'Mandatory 6-point verification (1 pre-check phone OTP + 5 operations checks: Identity, Address, Emergency Contact, Employer Reference, Police Clearance).'}
             </p>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap', flexShrink: 0, marginLeft: 'auto' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
             <div
               style={{
                 display: 'inline-flex',
@@ -463,9 +465,30 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
+                if (isFetching || refreshInFlightRef.current) return;
+                refreshInFlightRef.current = true;
+                setRefreshFeedback(null);
                 clearWorkerEnrichmentCache();
-                refetch();
+                try {
+                  const res = await refetch();
+                  if (res && res.isError) {
+                    const msg = res.error instanceof Error ? res.error.message : 'Unable to refresh verification queue.';
+                    setRefreshFeedback({ type: 'error', message: msg });
+                    return;
+                  }
+                  setRefreshFeedback({
+                    type: 'success',
+                    message: 'Verification queue refreshed with latest backend data.',
+                  });
+                } catch (err) {
+                  setRefreshFeedback({
+                    type: 'error',
+                    message: err instanceof Error ? err.message : 'Unable to refresh verification queue.',
+                  });
+                } finally {
+                  refreshInFlightRef.current = false;
+                }
               }}
               disabled={isFetching}
               aria-label="Refresh"
@@ -493,6 +516,28 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
               <span>{isFetching ? 'Refreshing...' : 'Refresh'}</span>
             </button>
           </div>
+        </div>
+      )}
+
+      {effectiveViewMode !== 'history' && refreshFeedback?.type === 'success' && !isError && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            padding: '8px 14px',
+            borderRadius: 'var(--radius-md)',
+            backgroundColor: 'var(--color-status-success-bg, #ecfdf5)',
+            border: '1px solid var(--color-status-success-border, #a7f3d0)',
+            color: 'var(--color-status-success-text, #065f46)',
+            fontSize: 'var(--font-size-xs)',
+            fontWeight: 600,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          <CheckCircle2 size={14} style={{ flexShrink: 0 }} />
+          <span>{refreshFeedback.message}</span>
         </div>
       )}
 
@@ -602,7 +647,7 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
               value={
                 selectedStatus === 'SUBMITTED'
                   ? 'PENDING_REVIEW'
-                  : selectedStatus === 'ACTION_REQUIRED' && effectiveViewMode === 'corrections'
+                  : selectedStatus === 'ACTION_REQUIRED'
                     ? 'CORRECTIONS'
                     : selectedStatus
               }
@@ -616,9 +661,7 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                 { value: 'PENDING_REVIEW', label: 'Verification: Pending' },
                 { value: 'IN_REVIEW', label: 'Verification: In Review' },
                 { value: 'RECHECK_DUE', label: 'Verification: Re-Check Due' },
-                ...(effectiveViewMode === 'corrections'
-                  ? [{ value: 'CORRECTIONS', label: 'Verification: Corrections Required' }]
-                  : []),
+                { value: 'CORRECTIONS', label: 'Verification: Corrections Required' },
                 { value: 'REJECTED', label: 'Verification: Rejected' },
                 { value: 'APPROVED', label: 'Verification: Approved' },
               ]}
@@ -1016,11 +1059,11 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                               <div style={{ minWidth: 0 }}>
                                 <div style={{ fontWeight: 700, color: 'var(--color-text-primary)' }}>{item.workerName || '—'}</div>
                                 <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', display: 'flex', gap: 'var(--space-1)', alignItems: 'center', marginTop: '2px', flexWrap: 'wrap' }}>
-                                  <span style={{ fontFamily: 'monospace', color: 'var(--color-brand-600)', fontWeight: 600 }}>{item.workerId || '—'}</span>
+                                  <span style={{ fontFamily: 'monospace', color: 'var(--color-brand-600)', fontWeight: 600, wordBreak: 'break-all', overflowWrap: 'anywhere' }}>{item.workerId || '—'}</span>
                                   {item.applicationId && item.applicationId !== item.workerId && (
                                     <>
                                       <span>•</span>
-                                      <span style={{ fontFamily: 'monospace', color: 'var(--color-text-secondary)' }} title="Application ID / Reference Number">
+                                      <span style={{ fontFamily: 'monospace', color: 'var(--color-text-secondary)', wordBreak: 'break-all', overflowWrap: 'anywhere' }} title="Application ID / Reference Number">
                                         App: {item.applicationId}
                                       </span>
                                     </>

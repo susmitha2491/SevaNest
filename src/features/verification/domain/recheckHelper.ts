@@ -61,7 +61,11 @@ function getLatestReviewableDocTimestampMs(
     if (!doc || doc.reviewable === false || isNonActiveDocumentStatus(doc.status)) {
       continue;
     }
-    const ts = toTimestampMs(doc.submittedAt) ?? toTimestampMs(doc.createdAt);
+    const ts =
+      toTimestampMs(doc.submittedAt) ??
+      toTimestampMs(doc.createdAt) ??
+      toTimestampMs((doc as { uploadedAt?: string }).uploadedAt) ??
+      toTimestampMs((doc as { updatedAt?: string }).updatedAt);
     if (ts !== null && (latest === null || ts > latest)) {
       latest = ts;
     }
@@ -88,9 +92,21 @@ export function hasPostRecheckSubmission(
   extraDocs?: Array<VerificationDocumentMetadata | null | undefined>
 ): boolean {
   const recheckEvent = getLatestReVerificationEvent(check);
-  if (!recheckEvent) return false;
-  const recheckMs = toTimestampMs(recheckEvent.createdAt);
   const latestDocMs = getLatestReviewableDocTimestampMs(check, extraDocs);
+  if (!recheckEvent) {
+    // Handle backend payloads that mark status RECHECK_DUE after a worker re-uploads without returning full check history.
+    if (check?.status === 'RECHECK_DUE' && latestDocMs !== null) {
+      const priorReviewBoundaryMs =
+        toTimestampMs(check.claimedAt) ??
+        toTimestampMs(check.decidedAt) ??
+        toTimestampMs(check.verifiedAt);
+      if (priorReviewBoundaryMs !== null && latestDocMs > priorReviewBoundaryMs) {
+        return true;
+      }
+    }
+    return false;
+  }
+  const recheckMs = toTimestampMs(recheckEvent.createdAt);
   if (recheckMs !== null && latestDocMs !== null && latestDocMs > recheckMs) {
     return true;
   }
@@ -155,13 +171,16 @@ export function hasPriorReVerification(check?: VerificationCheck | null): boolea
  * Determines from backend check status, document timestamps, active claim, and event history
  * whether re-verification is still awaiting worker upload / executive claim.
  */
-export function hasPendingReVerification(check?: VerificationCheck | null): boolean {
+export function hasPendingReVerification(
+  check?: VerificationCheck | null,
+  extraDocs?: Array<VerificationDocumentMetadata | null | undefined>
+): boolean {
   if (!check) return false;
   if (check.status !== 'RECHECK_DUE' && check.status !== 'IN_REVIEW') {
     return false;
   }
 
-  if (hasPostRecheckSubmission(check)) {
+  if (hasPostRecheckSubmission(check, extraDocs)) {
     return false;
   }
 
@@ -213,7 +232,8 @@ export function doesCheckRequireStartReview(
   check?: Pick<
     VerificationCheck,
     'status' | 'claimedAt' | 'reviewerUserId' | 'history' | 'documents' | 'documentMetadata'
-  > | null
+  > | null,
+  currentUserId?: string
 ): boolean {
   const status = check?.status;
   if (!status || status === 'PENDING' || status === 'SUBMITTED' || status === 'RECHECK_DUE') {
@@ -221,6 +241,9 @@ export function doesCheckRequireStartReview(
   }
   if (status === 'IN_REVIEW') {
     if (!check?.claimedAt) {
+      return true;
+    }
+    if (check.reviewerUserId && currentUserId && check.reviewerUserId !== currentUserId) {
       return true;
     }
     const claimMs = toTimestampMs(check.claimedAt);
@@ -311,7 +334,23 @@ export function applyCheckResponseToDossier(
   if (!dossier || !response || typeof response !== 'object') return dossier ?? undefined;
 
   const updatedChecks = { ...dossier.checks };
-  const backendChecks = Array.isArray(response.checks) ? response.checks : [];
+  const rawRecord = response as unknown as Record<string, unknown>;
+  const backendChecks = Array.isArray(response.checks) && response.checks.length > 0
+    ? response.checks
+    : typeof rawRecord.checkId === 'string' || typeof rawRecord.status === 'string'
+      ? [
+        {
+          checkId: (rawRecord.checkId as string | undefined) || targetCheckId || '',
+          checkType: (rawRecord.checkType as string | undefined) || (targetCheckType || ''),
+          status: (rawRecord.status as AdminCheckView['status'] | undefined) || 'IN_REVIEW',
+          claimedAt: rawRecord.claimedAt as string | undefined,
+          reviewerUserId: rawRecord.reviewerUserId as string | null | undefined,
+          remarks: rawRecord.remarks as string | undefined,
+          history: rawRecord.history as AdminCheckView['history'] | undefined,
+          required: rawRecord.required as boolean | undefined,
+        } as AdminCheckView,
+      ]
+      : [];
 
   backendChecks.forEach((bc: AdminCheckView) => {
     const rawType = bc.checkType as VerificationCheckType;
@@ -361,14 +400,14 @@ export function applyCheckResponseToDossier(
         isUnclaimedReset || justRecheckedUnclaimed
           ? (bc.reviewerUserId ? String(bc.reviewerUserId) : undefined)
           : bc.reviewerUserId !== undefined
-          ? (bc.reviewerUserId || undefined)
-          : existing.reviewerUserId,
+            ? (bc.reviewerUserId || undefined)
+            : existing.reviewerUserId,
       claimedAt:
         isUnclaimedReset || justRecheckedUnclaimed
           ? (bc.claimedAt ? String(bc.claimedAt) : undefined)
           : bc.claimedAt !== undefined
-          ? (bc.claimedAt || undefined)
-          : existing.claimedAt,
+            ? (bc.claimedAt || undefined)
+            : existing.claimedAt,
       verifiedAt: bc.reviewedAt ? String(bc.reviewedAt) : existing.verifiedAt,
       decidedAt: bc.reviewedAt ? String(bc.reviewedAt) : existing.decidedAt,
       recheckDueDate: bc.recheckAt !== undefined ? (bc.recheckAt || undefined) : existing.recheckDueDate,
@@ -396,8 +435,21 @@ export function applyCheckResponseToDossier(
     : dossier.applicationStatus;
 
   const checkValues = Object.values(updatedChecks).filter(Boolean) as VerificationCheck[];
+  const upperNextApp = String(nextAppStatus || '').toUpperCase();
+  const hasTerminalRejected = checkValues.some((c) => c.status === 'REJECTED' && c.terminal === true);
+  const isAlreadyActiveApproved =
+    !hasTerminalRejected &&
+    upperNextApp !== 'REJECTED' &&
+    upperNextApp !== 'UNDER_REVIEW' &&
+    upperNextApp !== 'SUBMITTED' &&
+    upperNextApp !== 'DRAFT' &&
+    Boolean(dossier.activatedAt) &&
+    (Boolean(dossier.signedOffAt) || upperNextApp === 'ACTIVE' || upperNextApp === 'VERIFIED' || dossier.status === 'APPROVED');
+
   let nextStatus: VerificationDossier['status'] = dossier.status;
-  if (checkValues.some((c) => c.status === 'IN_REVIEW')) {
+  if (isAlreadyActiveApproved) {
+    nextStatus = 'APPROVED';
+  } else if (checkValues.some((c) => c.status === 'IN_REVIEW')) {
     nextStatus = 'IN_REVIEW';
   } else if (checkValues.some((c) => c.status === 'RECHECK_DUE')) {
     nextStatus = 'RECHECK_DUE';
@@ -405,7 +457,7 @@ export function applyCheckResponseToDossier(
     nextStatus = 'ACTION_REQUIRED';
   } else if (checkValues.some((c) => c.status === 'SUBMITTED' || c.status === 'PENDING')) {
     nextStatus = 'PENDING_REVIEW';
-  } else if (String(nextAppStatus).toUpperCase() === 'APPROVED') {
+  } else if (upperNextApp === 'APPROVED' || upperNextApp === 'ACTIVE' || upperNextApp === 'VERIFIED') {
     nextStatus = 'APPROVED';
   }
 
@@ -427,6 +479,7 @@ export async function ensureCheckClaimedForDecision({
   checkId,
   checkType,
   currentCheck,
+  currentUserId,
   forceClaim = false,
   claimCheck,
   onClaimResponse,
@@ -434,6 +487,7 @@ export async function ensureCheckClaimedForDecision({
   checkId: string;
   checkType?: VerificationCheckType;
   currentCheck?: VerificationCheck | null;
+  currentUserId?: string;
   forceClaim?: boolean;
   claimCheck: (id: string) => Promise<AdminWorkerVerificationResponse | void>;
   onClaimResponse?: (response: AdminWorkerVerificationResponse | undefined) => void;
@@ -443,7 +497,7 @@ export async function ensureCheckClaimedForDecision({
     throw new ValidationError('A valid verification checkId is required before acting on this check.');
   }
 
-  if (!forceClaim && !doesCheckRequireStartReview(currentCheck)) {
+  if (!forceClaim && !doesCheckRequireStartReview(currentCheck, currentUserId)) {
     return undefined;
   }
 
@@ -551,5 +605,85 @@ export function validateDescriptiveRemarks(rawReason: string, fieldLabel = 'Oper
  */
 export function validateReVerificationReason(rawReason: string): string | null {
   return validateDescriptiveRemarks(rawReason, 'Re-verification reason');
+}
+
+/**
+ * Normalizes Employer Reference Call Notes by trimming leading/trailing whitespace
+ * and collapsing excessive internal horizontal whitespace while preserving line breaks.
+ */
+export function normalizeEmployerReferenceCallNotes(rawNotes: string): string {
+  return rawNotes
+    .trim()
+    .replace(/[^\S\r\n]{2,}/g, ' ')
+    .replace(/\r?\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]+\n|\n[ \t]+/g, '\n')
+    .trim();
+}
+
+/**
+ * Validates Employer Reference Call Outcome / Call Notes:
+ * rejects empty, whitespace-only, numeric-only, punctuation-only, short (<5 meaningful chars),
+ * repetitive meaningless input (`aaaaaaaaaa`, `testtesttest`, `ok ok ok`), or >1000 chars,
+ * while accepting genuine telephone verification notes containing dates, names, and numbers.
+ */
+export function validateEmployerReferenceCallNotes(rawNotes: string): string | null {
+  const normalized = normalizeEmployerReferenceCallNotes(rawNotes);
+  if (!normalized) {
+    return 'Call notes are required — Employer Reference approval requires actual call notes (check: callNote) documenting the reference check outcome.';
+  }
+
+  if (normalized.length > 1000) {
+    return 'Call notes cannot exceed 1000 characters.';
+  }
+
+  const singleLine = normalized.replace(/\s+/g, ' ');
+  const letters = singleLine.match(/\p{L}/gu) ?? [];
+
+  if (letters.length === 0) {
+    if (/\d/.test(singleLine)) {
+      return 'Please enter meaningful call verification notes, not only numbers (numeric-only input is not allowed).';
+    }
+    return 'Please enter meaningful call verification notes.';
+  }
+
+  const collapsedNoSpace = singleLine.replace(/\s+/g, '');
+  const uniqueChars = new Set(collapsedNoSpace.toLowerCase());
+  const alphaWords = singleLine.toLowerCase().match(/\p{L}+/gu) ?? [];
+  const uniqueAlphaWords = new Set(alphaWords);
+
+  const hasRepeatedCharSpam =
+    /(\p{L})\1{3,}/u.test(singleLine) ||
+    /([^\p{L}\p{N}\s])\1{3,}/u.test(singleLine) ||
+    /(\d)\1{4,}/.test(singleLine);
+
+  const hasSingleWordRepeat =
+    alphaWords.length === 1 && /^(\p{L}{2,12})\1{1,}$/u.test(alphaWords[0]);
+
+  const hasRepeatedSubsequenceSpam =
+    /(\p{L}{2,12})\1{2,}/iu.test(singleLine) ||
+    (alphaWords.length >= 2 && uniqueAlphaWords.size === 1) ||
+    (alphaWords.length >= 4 && uniqueAlphaWords.size <= 2);
+
+  if (
+    hasRepeatedCharSpam ||
+    hasSingleWordRepeat ||
+    hasRepeatedSubsequenceSpam ||
+    (collapsedNoSpace.length >= 5 && uniqueChars.size <= 2)
+  ) {
+    return 'Please enter actual verification details instead of repetitive text or repeated characters.';
+  }
+
+  const meaningfulAlnum = singleLine.replace(/[^\p{L}\p{N}]/gu, '');
+  if (singleLine.length < 5 || meaningfulAlnum.length < 5 || letters.length < 4) {
+    return 'Please enter meaningful call notes with at least 5 characters.';
+  }
+
+  const digitCount = (singleLine.match(/\d/g) ?? []).length;
+  if (digitCount >= 8 && digitCount >= letters.length * 2) {
+    return 'Please enter meaningful call verification notes, not excessive numbers.';
+  }
+
+  return null;
 }
 

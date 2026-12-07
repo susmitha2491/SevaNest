@@ -619,6 +619,7 @@ export function evaluateDocumentStepReadiness(params: {
   category?: string | null;
   categories?: string[] | null;
   trustExplicitRequiredChecksOnly?: boolean;
+  isPostApprovalActiveLifecycle?: boolean;
 }): DocumentStepReadiness {
   const checks = params.checks || {};
   const submittedDocs = params.submittedDocs || [];
@@ -661,7 +662,7 @@ export function evaluateDocumentStepReadiness(params: {
       DOC_BACKED_REQUIRED_DEFAULTS.has(normType) ||
       (isConditionalDocType
         ? hasUploadedDocForCheck ||
-          (chk?.evaluationMethod !== 'CERTIFICATE_TRACKING' && chk?.evaluationMethod !== 'TELEPHONIC_VETTING')
+        (chk?.evaluationMethod !== 'CERTIFICATE_TRACKING' && chk?.evaluationMethod !== 'TELEPHONIC_VETTING')
         : chk?.evaluationMethod === 'DOCUMENT_INSPECTION');
     if (isDocInspection) {
       requiredSet.add(normType);
@@ -690,6 +691,9 @@ export function evaluateDocumentStepReadiness(params: {
       docStatuses.includes('RECHECK_DUE') ||
       docStatuses.includes('RECHECK_REQUESTED') ||
       docStatuses.includes('NEEDS_RECHECK');
+    const hasNonApprovedDocStatus = docStatuses.some(
+      (s) => s === 'PENDING_UPLOAD'
+    );
 
     if (chk?.status === 'REJECTED' || hasRejectedDocStatus) {
       rejectedDocumentTypes.push(normType);
@@ -709,17 +713,25 @@ export function evaluateDocumentStepReadiness(params: {
       return;
     }
 
-    if (chk.status !== 'APPROVED') {
+    if (chk.status !== 'APPROVED' || hasNonApprovedDocStatus) {
       pendingDocumentTypes.push(normType);
     }
   });
 
-  // Also block if any uploaded document (including optional/certificate-tracked checks like Police Clearance
-  // or optional Skill Certificate) is currently REJECTED or awaiting re-verification.
+  // Also block if any uploaded applicable document (including optional/certificate-tracked checks like Police Clearance
+  // or optional Skill Certificate) is currently REJECTED or awaiting re-verification. Never block for NOT_APPLICABLE uploads (BUG-042).
   submittedDocs.forEach((doc) => {
     const chk = resolveDocAssociatedCheck(doc, checks);
     const normType = normalizePolicyCheckType(chk?.type || doc.checkType || '');
     if (!normType || requiredSet.has(normType)) return;
+    const docReq = classifyCheckRequirement(normType, {
+      check: chk,
+      backendRequiredChecks: params.backendRequiredChecks,
+      category: params.category,
+      categories: params.categories,
+      trustExplicitRequiredChecksOnly: params.trustExplicitRequiredChecksOnly,
+    });
+    if (docReq === 'NOT_APPLICABLE') return;
     const upperDocStatus = String(doc.status || '').toUpperCase();
     if ((chk?.status === 'REJECTED' || upperDocStatus === 'REJECTED') && !rejectedDocumentTypes.includes(normType)) {
       rejectedDocumentTypes.push(normType);
@@ -734,26 +746,31 @@ export function evaluateDocumentStepReadiness(params: {
     }
   });
 
+  // Already approved & active workers keep onboarding Steps 1–4 unlocked & completed
+  // while individual document re-verification progresses at the document level.
   const isComplete =
-    pendingDocumentTypes.length === 0 &&
-    rejectedDocumentTypes.length === 0 &&
-    recheckPendingDocumentTypes.length === 0;
+    Boolean(params.isPostApprovalActiveLifecycle) ||
+    (pendingDocumentTypes.length === 0 &&
+      rejectedDocumentTypes.length === 0 &&
+      recheckPendingDocumentTypes.length === 0);
 
   const blockerParts: string[] = [];
-  if (rejectedDocumentTypes.length > 0) {
-    blockerParts.push(
-      `${rejectedDocumentTypes.map(formatDocTypeName).join(', ')} rejected — candidate correction & re-verification required`
-    );
-  }
-  if (recheckPendingDocumentTypes.length > 0) {
-    blockerParts.push(
-      `${recheckPendingDocumentTypes.map(formatDocTypeName).join(', ')} pending re-verification`
-    );
-  }
-  if (pendingDocumentTypes.length > 0) {
-    blockerParts.push(
-      `required documents must be approved in Step 2: ${pendingDocumentTypes.map(formatDocTypeName).join(', ')}`
-    );
+  if (!params.isPostApprovalActiveLifecycle) {
+    if (rejectedDocumentTypes.length > 0) {
+      blockerParts.push(
+        `${rejectedDocumentTypes.map(formatDocTypeName).join(', ')} rejected — candidate correction & re-verification required`
+      );
+    }
+    if (recheckPendingDocumentTypes.length > 0) {
+      blockerParts.push(
+        `${recheckPendingDocumentTypes.map(formatDocTypeName).join(', ')} pending re-verification`
+      );
+    }
+    if (pendingDocumentTypes.length > 0) {
+      blockerParts.push(
+        `required documents must be approved in Step 2: ${pendingDocumentTypes.map(formatDocTypeName).join(', ')}`
+      );
+    }
   }
   const blockerReason = blockerParts.length > 0 ? `Step 3 is locked: ${blockerParts.join('; ')}.` : null;
 

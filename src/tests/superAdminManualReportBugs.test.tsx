@@ -58,17 +58,18 @@ describe('Super Admin Manual Testing Report Bug Fixes Verification', () => {
     expect(screen.queryByTestId('account-permissions-scope-card')).not.toBeInTheDocument();
   });
 
-  // BUG-002: Redundant or duplicate navigation paths ('View Profile' and 'Edit Profile')
-  it('BUG-002: AppShell header account dropdown provides single My Account navigation item', async () => {
+  // BUG-002 & BUG-045: Single My Account sidebar navigation path without duplicate View Profile / Edit Profile in header menu
+  it('BUG-002: AppShell header account dropdown omits duplicate View Profile / Edit Profile items', async () => {
     const user = userEvent.setup();
     renderWithProviders(<AppShell />);
 
     const accountTrigger = screen.getByTestId('header-profile-button');
     await user.click(accountTrigger);
 
-    expect(screen.getByTestId('profile-menu-view')).toBeInTheDocument();
+    expect(screen.queryByTestId('profile-menu-view')).not.toBeInTheDocument();
     expect(screen.queryByTestId('profile-menu-edit')).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /Edit Profile/i })).not.toBeInTheDocument();
+    expect(screen.getByTestId('profile-menu-logout')).toBeInTheDocument();
   });
 
   // BUG-003: Worker modal locks background scrolling

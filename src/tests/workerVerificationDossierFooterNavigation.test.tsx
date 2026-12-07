@@ -323,7 +323,7 @@ describe('Worker Verification Dossier Modal Footer Navigation', () => {
     expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
   });
 
-  it('8. Steps 1-3 display red Reject button with text "Reject" only beside Next without icons and preserve Next', async () => {
+  it('8. Steps 1-2 hide premature Reject button while Step 3 displays red Reject beside Next and Step 4 keeps Reject Application', async () => {
     const user = userEvent.setup();
     renderModal({
       dossierId: 'DOSSIER-PEND-002',
@@ -342,16 +342,16 @@ describe('Worker Verification Dossier Modal Footer Navigation', () => {
       expect(footerRejectBtn.parentElement).toBe(primaryBtn.parentElement);
     };
 
-    // Step 1
-    assertFooterRejectAndPrimary(/^Next$/i);
+    // Step 1 & Step 2 hide premature full-application Reject (BUG-047)
+    expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /^Next$/i }));
 
     // Step 2
     expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
-    assertFooterRejectAndPrimary(/^Next$/i);
+    expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /^Next$/i }));
 
-    // Step 3
+    // Step 3 (post document review)
     expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
     assertFooterRejectAndPrimary(/^Next$/i);
     await user.click(screen.getByRole('button', { name: /^Next$/i }));
@@ -381,6 +381,11 @@ describe('Worker Verification Dossier Modal Footer Navigation', () => {
     });
 
     await screen.findByRole('dialog');
+
+    // Step 1 hides premature Reject; advance to Step 3 after completed document review
+    expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('step-bubble-3'));
+    expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
 
     await user.click(screen.getByTestId('footer-reject-application-btn'));
 
@@ -537,7 +542,8 @@ describe('Worker Verification Dossier Modal Footer Navigation', () => {
     expect(screen.getByRole('button', { name: /^Close Dossier$/i })).toBeInTheDocument();
   });
 
-  it('11. Eligible Pending Review applications (SUBMITTED, NOT_SUBMITTED with checkId, and missing checks) show footer Reject button beside Next', async () => {
+  it('11. Pending Review applications before document review completes keep full application Reject hidden on Step 1 & Step 2 (BUG-047)', async () => {
+    const user = userEvent.setup();
     // 11a. SUBMITTED check with checkId only
     const submittedCheckIdOnly: VerificationDossier = {
       ...mockPendingDossier,
@@ -565,13 +571,13 @@ describe('Worker Verification Dossier Modal Footer Navigation', () => {
       readOnly: false,
     });
     await screen.findByRole('dialog');
-    expect(screen.getByTestId('footer-reject-application-btn')).toHaveTextContent(/^Reject$/);
-    expect(screen.getByTestId('footer-reject-application-btn').parentElement).toBe(
-      screen.getByRole('button', { name: /^Next$/i }).parentElement
-    );
+    expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Next$/i }));
+    expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
     subView.unmount();
 
-    // 11b. Live Pending Review worker with NOT_SUBMITTED checks carrying backend checkIds (vaish / Nissy shape)
+    // 11b. Live Pending Review worker with NOT_SUBMITTED checks (vaish shape) hides Reject on Step 1 & Step 2
     const pendingNotSubmittedWithCheckId: VerificationDossier = {
       ...mockPendingDossier,
       id: 'W-PEND-NS-007',
@@ -607,28 +613,25 @@ describe('Worker Verification Dossier Modal Footer Navigation', () => {
       readOnly: false,
     });
     await screen.findByRole('dialog');
-    expect(screen.getByTestId('footer-reject-application-btn')).toHaveTextContent(/^Reject$/);
+    expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Next$/i }));
+    expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
     nsView.unmount();
 
-    // 11c. Eligible Pending Review worker with missing/empty checks map still shows Reject (worker-level endpoint fallback)
-    const pendingMissingChecks: VerificationDossier = {
-      ...mockPendingDossier,
-      id: 'W-PEND-EMPTY-008',
-      workerId: 'W-PEND-EMPTY-008',
-      workerName: 'Pending Without Checks',
-      status: 'PENDING_REVIEW',
-      applicationStatus: 'SUBMITTED',
-      level: 'NOT_STARTED',
-      activatedAt: undefined,
-      signedOffAt: undefined,
-      checks: {},
-    };
+    // 11c. Step 3 shows footer Reject once document checks are reviewed (approved or rejected)
     renderModal({
-      dossierId: 'W-PEND-EMPTY-008',
-      initialDossier: pendingMissingChecks,
+      dossierId: 'DOSSIER-PEND-002',
+      initialDossier: mockPendingDossier,
       readOnly: false,
     });
     await screen.findByRole('dialog');
+    expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('step-bubble-3'));
+    expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
     expect(screen.getByTestId('footer-reject-application-btn')).toHaveTextContent(/^Reject$/);
+    expect(screen.getByTestId('footer-reject-application-btn').parentElement).toBe(
+      screen.getByRole('button', { name: /^Next$/i }).parentElement
+    );
   });
 });

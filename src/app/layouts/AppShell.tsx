@@ -492,6 +492,7 @@ export const AppShell: React.FC = () => {
           )}
           <NavLink
             to="/account"
+            data-testid="nav-item-account"
             onClick={() => setMobileMenuOpen(false)}
             style={({ isActive }) => ({
               width: '100%',
@@ -685,24 +686,8 @@ export const AppShell: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Menu Actions */}
+                    {/* Menu Actions (My Account lives in sidebar navigation per BUG-045) */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', padding: 'var(--space-1) 0' }}>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        data-testid="profile-menu-view"
-                        onClick={() => {
-                          setProfileMenuOpen(false);
-                          navigate('/account');
-                        }}
-                        className="header-profile-dropdown-item"
-                      >
-                        <User size={16} />
-                        <span>View Profile</span>
-                      </button>
-
-                      <div style={{ height: '1px', backgroundColor: 'var(--color-border-subtle)', margin: 'var(--space-1) 0' }} />
-
                       <button
                         type="button"
                         role="menuitem"
@@ -764,7 +749,7 @@ export const AppShell: React.FC = () => {
             flex: 1,
             minHeight: 0,
             overflowY: 'auto',
-            overflowX: 'auto',
+            overflowX: 'hidden',
             overscrollBehavior: 'contain',
             padding: 'var(--space-3) var(--space-4)',
             backgroundColor: 'var(--color-bg-app)',

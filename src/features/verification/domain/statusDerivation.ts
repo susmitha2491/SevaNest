@@ -1,5 +1,9 @@
 import { isTerminalRejectionCode, VerificationCheck } from './types';
-import { hasPendingReVerification, hasPostRecheckSubmission } from './recheckHelper';
+import {
+  hasPendingReVerification,
+  hasPostRecheckSubmission,
+  hasPriorReVerification,
+} from './recheckHelper';
 
 export type CanonicalVerificationStatus =
   | 'PENDING_REVIEW'
@@ -10,6 +14,130 @@ export type CanonicalVerificationStatus =
   | 'ACTION_REQUIRED';
 
 export type WorkerApplicationLifecycleStatus = CanonicalVerificationStatus | 'UNSUBMITTED';
+
+export type DocumentReverificationLifecycleStatus =
+  | 'NONE'
+  | 'REQUESTED'
+  | 'UPLOADED'
+  | 'UNDER_REVIEW'
+  | 'APPROVED'
+  | 'REJECTED';
+
+export interface DocumentReverificationSummary {
+  status: DocumentReverificationLifecycleStatus;
+  checkTypes: string[];
+  hasActiveReverification: boolean;
+}
+
+/**
+ * True only when the worker has already completed verification sign-off AND commercial activation,
+ * without any application-level rejection, suspension, blacklist, or explicit worker-level recheck override.
+ */
+export function hasConfirmedActiveApprovalLifecycle(params: {
+  activatedAt?: string | null;
+  signedOffAt?: string | null;
+  applicationStatus?: string | null;
+  workerStatus?: string | null;
+  onboardingStatus?: string | null;
+  level?: string | null;
+  workerVerificationStatus?: string | null;
+  hasTerminalRejection?: boolean;
+  isSuspendedOrBlacklisted?: boolean;
+}): boolean {
+  if (params.hasTerminalRejection || params.isSuspendedOrBlacklisted) return false;
+  const appStatus = String(params.applicationStatus || '').trim().toUpperCase();
+  const workerStatus = String(params.workerStatus || '').trim().toUpperCase();
+  const onboardingStatus = String(params.onboardingStatus || '').trim().toUpperCase();
+  const level = String(params.level || '').trim().toUpperCase();
+  const verifStatus = String(params.workerVerificationStatus || '').trim().toUpperCase();
+
+  if (
+    appStatus === 'REJECTED' ||
+    workerStatus === 'REJECTED' ||
+    onboardingStatus === 'REJECTED' ||
+    level === 'REJECTED' ||
+    verifStatus === 'REJECTED' ||
+    onboardingStatus === 'DRAFT' ||
+    appStatus === 'DRAFT' ||
+    appStatus === 'UNDER_REVIEW' ||
+    appStatus === 'SUBMITTED' ||
+    appStatus === 'ACTION_REQUIRED' ||
+    appStatus === 'CORRECTIONS_REQUIRED' ||
+    appStatus === 'RECHECK_DUE' ||
+    level === 'RECHECK_DUE' ||
+    verifStatus === 'RECHECK_DUE'
+  ) {
+    return false;
+  }
+
+  return Boolean(
+    params.activatedAt &&
+    (appStatus === 'ACTIVE' || workerStatus === 'ACTIVE') &&
+    (Boolean(params.signedOffAt) ||
+      appStatus === 'ACTIVE' ||
+      workerStatus === 'ACTIVE')
+  );
+}
+
+/** Derives individual check/document re-verification status separately from worker lifecycle. */
+export function deriveDocumentReverificationSummary(
+  checks: ReadonlyArray<VerificationCheck | Record<string, unknown>>
+): DocumentReverificationSummary {
+  const affectedTypes = new Set<string>();
+  let resolved: DocumentReverificationLifecycleStatus = 'NONE';
+  const priority: Record<DocumentReverificationLifecycleStatus, number> = {
+    NONE: 0,
+    APPROVED: 1,
+    REQUESTED: 2,
+    UPLOADED: 3,
+    UNDER_REVIEW: 4,
+    REJECTED: 5,
+  };
+
+  for (const item of checks) {
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as Record<string, unknown>;
+    const status = String(raw.status || '').toUpperCase();
+    const typed = item as VerificationCheck;
+    const rawType = raw.checkType || raw.type;
+    const priorRecheck = hasPriorReVerification(typed);
+    const pendingRecheck = isRecheckCheck(raw) || hasPendingReVerification(typed);
+    const postRecheckSub = priorRecheck && hasPostRecheckSubmission(typed);
+
+    let next: DocumentReverificationLifecycleStatus = 'NONE';
+    if (status === 'REJECTED' && !isTerminalRejectedCheck(raw) && priorRecheck) {
+      next = 'REJECTED';
+    } else if (status === 'IN_REVIEW' && postRecheckSub) {
+      next = 'UNDER_REVIEW';
+    } else if (status === 'SUBMITTED' && priorRecheck) {
+      next = 'UPLOADED';
+    } else if (pendingRecheck) {
+      next = 'REQUESTED';
+    } else if (status === 'APPROVED' && priorRecheck) {
+      next = 'APPROVED';
+    }
+
+    if (next !== 'NONE') {
+      const isOpen = next !== 'APPROVED';
+      if (isOpen && rawType) {
+        affectedTypes.add(String(rawType).trim().toUpperCase());
+      }
+      if (priority[next] > priority[resolved]) {
+        resolved = next;
+      }
+    }
+  }
+
+  return {
+    status: resolved,
+    checkTypes: Array.from(affectedTypes),
+    hasActiveReverification:
+      resolved === 'REQUESTED' ||
+      resolved === 'UPLOADED' ||
+      resolved === 'UNDER_REVIEW' ||
+      resolved === 'REJECTED',
+  };
+}
 
 export function dedupeChecksById<T extends Record<string, unknown>>(items: T[]): T[] {
   const seenIds = new Set<string>();
@@ -177,13 +305,23 @@ export function deriveCanonicalApplicationStatus(ctx: ApplicationStatusContext):
     return 'REJECTED';
   }
 
+  // Already-approved & commercially activated workers keep their ACTIVE / APPROVED lifecycle
+  // while individual document re-verification requests advance independently.
+  const isPostApprovalActive = hasConfirmedActiveApprovalLifecycle({
+    activatedAt: derivedActivatedAt,
+    signedOffAt: derivedSignedOffAt,
+    applicationStatus: derivedAppStatus,
+    level: upperLevel,
+    hasTerminalRejection,
+  });
+
   // 2. Non-Terminal Rejection / Corrections Required (takes precedence over stale sign-off and pending rechecks)
   const hasNonTerminalRejection =
     allChecks.some(isNonTerminalActionCheck) ||
     derivedAppStatus === 'ACTION_REQUIRED' ||
     derivedAppStatus === 'CORRECTIONS_REQUIRED';
 
-  if (hasNonTerminalRejection) {
+  if (hasNonTerminalRejection && !isPostApprovalActive) {
     return 'ACTION_REQUIRED';
   }
 
@@ -193,7 +331,7 @@ export function deriveCanonicalApplicationStatus(ctx: ApplicationStatusContext):
     upperLevel === 'RECHECK_DUE' ||
     derivedAppStatus === 'RECHECK_DUE';
 
-  if (hasRecheck) {
+  if (hasRecheck && !isPostApprovalActive) {
     return 'RECHECK_DUE';
   }
 
@@ -208,6 +346,7 @@ export function deriveCanonicalApplicationStatus(ctx: ApplicationStatusContext):
     derivedAppStatus === 'DRAFT';
 
   const hasExplicitFinalSignOff =
+    isPostApprovalActive ||
     Boolean(derivedSignedOffAt) ||
     Boolean(derivedActivatedAt) ||
     derivedAppStatus === 'ACTIVE' ||
@@ -357,6 +496,9 @@ export interface WorkerDisplayState {
   isVerificationVerified: boolean;
   effectiveSignedOffAt: string | null;
   effectiveActivatedAt: string | null;
+  documentReverificationStatus: DocumentReverificationLifecycleStatus;
+  documentReverificationCheckTypes: string[];
+  hasActiveDocumentReverification: boolean;
 }
 
 /**
@@ -455,8 +597,15 @@ export function deriveWorkerDisplayState(input: {
       ? workerVerifStatus
       : undefined);
 
+  const hasPreEnrichedNonApprovedStatus =
+    !dossier &&
+    allChecks.length === 0 &&
+    (worker.canonicalStatus === 'RECHECK_DUE' ||
+      worker.canonicalStatus === 'REJECTED' ||
+      worker.canonicalStatus === 'ACTION_REQUIRED');
+
   const derivedCanonical =
-    worker.canonicalStatus && !hasVerifiedOrActiveTimestamp && !dossier && allChecks.length === 0
+    worker.canonicalStatus && (hasPreEnrichedNonApprovedStatus || (!hasVerifiedOrActiveTimestamp && !dossier && allChecks.length === 0))
       ? worker.canonicalStatus
       : deriveWorkerLifecycleStatus({
         rawChecks,
@@ -488,9 +637,24 @@ export function deriveWorkerDisplayState(input: {
         ? 'APPROVED'
         : derivedCanonical;
 
+  const hasConfirmedActiveLifecycle = hasConfirmedActiveApprovalLifecycle({
+    activatedAt: effectiveActivatedAt,
+    signedOffAt: effectiveSignedOffAt,
+    applicationStatus: effectiveAppStatus,
+    workerStatus,
+    onboardingStatus: workerOnboardingStatus,
+    level: dossierLevelUpper || workerLevelUpper,
+    workerVerificationStatus: workerVerifStatus,
+    hasTerminalRejection: isTerminalRejected,
+    isSuspendedOrBlacklisted,
+  });
+
+  const docReverification = deriveDocumentReverificationSummary(allChecks);
+
   const isRejected = canonicalStatus === 'REJECTED';
   const hasActionRequired =
     !isRejected &&
+    !hasConfirmedActiveLifecycle &&
     (canonicalStatus === 'ACTION_REQUIRED' ||
       effectiveAppStatus === 'ACTION_REQUIRED' ||
       effectiveAppStatus === 'CORRECTIONS_REQUIRED' ||
@@ -498,6 +662,7 @@ export function deriveWorkerDisplayState(input: {
   const isRecheckDue =
     !isRejected &&
     !hasActionRequired &&
+    !hasConfirmedActiveLifecycle &&
     (canonicalStatus === 'RECHECK_DUE' ||
       effectiveAppStatus === 'RECHECK_DUE' ||
       dossierLevelUpper === 'RECHECK_DUE' ||
@@ -506,6 +671,7 @@ export function deriveWorkerDisplayState(input: {
       recheckCheck);
 
   const hasSignedOffEvidence =
+    hasConfirmedActiveLifecycle ||
     Boolean(effectiveSignedOffAt) ||
     Boolean(effectiveActivatedAt) ||
     effectiveAppStatus === 'VERIFIED' ||
@@ -529,6 +695,7 @@ export function deriveWorkerDisplayState(input: {
     !isSuspendedOrBlacklisted &&
     isSignedOff &&
     (
+      hasConfirmedActiveLifecycle ||
       ((effectiveAppStatus === 'ACTIVE' || workerStatus === 'ACTIVE') && Boolean(effectiveActivatedAt)) ||
       isLegacyActiveVerified
     );
@@ -616,5 +783,8 @@ export function deriveWorkerDisplayState(input: {
     isVerificationVerified,
     effectiveSignedOffAt,
     effectiveActivatedAt,
+    documentReverificationStatus: docReverification.status,
+    documentReverificationCheckTypes: docReverification.checkTypes,
+    hasActiveDocumentReverification: docReverification.hasActiveReverification,
   };
 }

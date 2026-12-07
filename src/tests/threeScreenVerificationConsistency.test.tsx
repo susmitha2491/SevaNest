@@ -279,11 +279,11 @@ describe('SevaNest Three-Screen Verification Data Consistency (Dashboard, Verifi
     expect(qInReview.items.map((i) => i.workerId).sort()).toEqual(['w-charan-rev', 'w-kabir']);
     expect(wmInReview.items.map((w) => w.id).sort()).toEqual(['w-charan-rev', 'w-kabir']);
 
-    // 3. Three-screen consistency for Corrections / Rejected (all 3 screens show w-pigeon + w-term-rej)
-    expect(dashboard.overview?.correctionsRequired).toBe(2);
+    // 3. Separation between Corrections Required (w-pigeon) and Rejected (w-term-rej) on Dashboard & Verification Queue (BUG-039)
+    expect(dashboard.overview?.correctionsRequired).toBe(1);
     expect(qCorrections.items.map((i) => i.workerId)).toEqual(['w-pigeon']);
-    expect(qRejected.totalCount).toBe(2);
-    expect(qRejected.items.map((i) => i.workerId).sort()).toEqual(['w-pigeon', 'w-term-rej']);
+    expect(qRejected.totalCount).toBe(1);
+    expect(qRejected.items.map((i) => i.workerId)).toEqual(['w-term-rej']);
     expect(wmRejected.total).toBe(2);
     expect(wmRejected.items.map((w) => w.id).sort()).toEqual(['w-pigeon', 'w-term-rej']);
 

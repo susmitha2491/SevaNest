@@ -138,6 +138,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
   const modalContentRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const canActivateLifecycleRef = useRef<boolean>(false);
+  const rejectWorkerSubmitLockRef = useRef<boolean>(false);
 
   // Role permissions
   const canViewWorker =
@@ -885,6 +886,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       return await workerRepository.rejectWorker(workerId, category, remarks);
     },
     onSuccess: async () => {
+      rejectWorkerSubmitLockRef.current = false;
       setIsRejectWorkerDialogOpen(false);
       setRejectWorkerRemarks('');
       setRejectWorkerError(null);
@@ -918,6 +920,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       setTimeout(() => setActionFeedback(null), 6000);
     },
     onError: (err: unknown) => {
+      rejectWorkerSubmitLockRef.current = false;
       const msg = formatWorkerRejectionError(err);
       setRejectWorkerError(msg);
       setActionFeedback({
@@ -5728,6 +5731,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
         isLoading={rejectWorkerMutation.isPending}
         errorMessage={rejectWorkerError}
         onConfirm={(remarks) => {
+          if (rejectWorkerSubmitLockRef.current || rejectWorkerMutation.isPending) {
+            return;
+          }
           const finalRemarks = (remarks || rejectWorkerRemarks || '').trim();
           if (finalRemarks.length < 5) {
             setRejectWorkerError('Rejection reason must be at least 5 characters');
@@ -5735,6 +5741,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
           }
           const targetId = worker?.id || workerId;
           if (targetId) {
+            rejectWorkerSubmitLockRef.current = true;
             setRejectWorkerError(null);
             rejectWorkerMutation.mutate({
               workerId: targetId,

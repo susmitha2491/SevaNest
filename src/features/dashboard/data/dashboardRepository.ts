@@ -718,7 +718,8 @@ export class MockDashboardRepository implements IDashboardRepository {
       statusDistribution: [
         { status: 'PENDING_REVIEW', label: 'Pending Review', count: 3, color: '#F59E0B' },
         { status: 'IN_REVIEW', label: 'In Review', count: 1, color: '#3B82F6' },
-        { status: 'REJECTED', label: 'Corrections Required / Rejected', count: 1, color: '#EF4444' },
+        { status: 'ACTION_REQUIRED', label: 'Corrections Required', count: 1, color: '#F97316' },
+        { status: 'REJECTED', label: 'Rejected', count: 0, color: '#EF4444' },
         { status: 'RECHECK_DUE', label: 'Re-check Due', count: 1, color: '#8B5CF6' },
         { status: 'APPROVED', label: 'Approved', count: 22, color: '#10B981' },
       ],
@@ -1939,7 +1940,7 @@ export class RealDashboardRepository implements IDashboardRepository {
         }
       };
 
-      const [dashboardRes, pendingRes, inReviewRes, rejectedRes, approvedRes, notSubmittedRes, workersRes] = await Promise.all([
+      const [dashboardRes, pendingRes, inReviewRes, rejectedRes, approvedRes, notSubmittedRes, workersRes, canonicalVerifiedActiveCount] = await Promise.all([
         httpClient
           .get<Record<string, unknown>>('/admin/dashboard')
           .then((value) => ({ ok: true as const, value }))
@@ -1950,6 +1951,7 @@ export class RealDashboardRepository implements IDashboardRepository {
         fetchQueueSafe('APPROVED'),
         fetchQueueSafe('NOT_SUBMITTED'),
         fetchWorkersSafe(),
+        fetchVerifiedActiveWorkerCount(),
       ]);
 
       let dashboardPendingKyc: { submitted?: number; inReview?: number } | undefined;
@@ -2276,9 +2278,11 @@ export class RealDashboardRepository implements IDashboardRepository {
           ? Number(dashboardWorkers.registered)
           : (rawWorkersList.length > 0 ? nonDraftWorkersCount : null);
 
-      const verifiedAndActiveWorkers = dashboardWorkers?.verifiedAndActive !== undefined
-        ? Number(dashboardWorkers.verifiedAndActive)
-        : null;
+      // Reconcile Verified & Active Workers with the canonical active workforce metric used by Workers Management (BUG-021).
+      const verifiedAndActiveWorkers = resolveReconciledVerifiedWorkforceCount(
+        dashboardWorkers?.verifiedAndActive !== undefined ? Number(dashboardWorkers.verifiedAndActive) : null,
+        canonicalVerifiedActiveCount
+      );
 
       // Resolve application-level status using centralized canonical status derivation
       const getAppLevelStatus = (app: WorkerAppAggregate): 'PENDING_REVIEW' | 'IN_REVIEW' | 'RECHECK_DUE' | 'REJECTED' | 'APPROVED' | 'ACTION_REQUIRED' => {
@@ -2297,6 +2301,7 @@ export class RealDashboardRepository implements IDashboardRepository {
       let pendingAppCount = 0;
       let inReviewAppCount = 0;
       let recheckAppCount = 0;
+      let correctionsAppCount = 0;
       let rejectedAppCount = 0;
       let approvedAppCount = 0;
 
@@ -2305,7 +2310,8 @@ export class RealDashboardRepository implements IDashboardRepository {
         if (appStatus === 'PENDING_REVIEW') pendingAppCount++;
         else if (appStatus === 'IN_REVIEW') inReviewAppCount++;
         else if (appStatus === 'RECHECK_DUE') recheckAppCount++;
-        else if (appStatus === 'REJECTED' || appStatus === 'ACTION_REQUIRED') rejectedAppCount++;
+        else if (appStatus === 'ACTION_REQUIRED') correctionsAppCount++;
+        else if (appStatus === 'REJECTED') rejectedAppCount++;
         else if (appStatus === 'APPROVED') approvedAppCount++;
       }
 
@@ -2319,7 +2325,10 @@ export class RealDashboardRepository implements IDashboardRepository {
         : (dashboardPendingKyc?.inReview !== undefined ? Number(dashboardPendingKyc.inReview) : (inReviewRes?.data?.meta?.totalItems ?? inReviewRes?.data?.meta?.total ?? (inReviewRes?.data ? activeInReviewItems.length : null)));
 
       const recheckDue: number | null = workerMap.size > 0 ? recheckAppCount : (inReviewRes?.data ? recheckItems.length : null);
-      const correctionsRequired: number | null = workerMap.size > 0 ? rejectedAppCount : (rejectedRes?.data?.meta?.totalItems ?? rejectedRes?.data?.meta?.total ?? (rejectedRes?.data ? rejectedItems.length : null));
+      const correctionsRequired: number | null = workerMap.size > 0 ? correctionsAppCount : (rejectedRes?.data ? 0 : null);
+      const rejectedTotal: number | null = workerMap.size > 0
+        ? rejectedAppCount
+        : (rejectedRes?.data?.meta?.totalItems ?? rejectedRes?.data?.meta?.total ?? (rejectedRes?.data ? rejectedItems.length : null));
       const approvedTotal: number | null = workerMap.size > 0 ? approvedAppCount : (approvedRes?.data?.meta?.totalItems ?? approvedRes?.data?.meta?.total ?? (approvedRes?.data ? approvedItems.length : null));
 
       const allActionableAttentionApplications: VerificationAttentionApplication[] = sortRecentAttentionBySubmissionDesc(
@@ -2374,7 +2383,8 @@ export class RealDashboardRepository implements IDashboardRepository {
       const statusDistribution: VerificationStatusDistributionItem[] = [
         { status: 'PENDING_REVIEW', label: 'Pending Review', count: pendingApplications ?? 0, color: '#F59E0B' },
         { status: 'IN_REVIEW', label: 'In Review', count: inReview ?? 0, color: '#3B82F6' },
-        { status: 'REJECTED', label: 'Corrections Required / Rejected', count: correctionsRequired ?? 0, color: '#EF4444' },
+        { status: 'ACTION_REQUIRED', label: 'Corrections Required', count: correctionsRequired ?? 0, color: '#F97316' },
+        { status: 'REJECTED', label: 'Rejected', count: rejectedTotal ?? 0, color: '#EF4444' },
         { status: 'RECHECK_DUE', label: 'Re-check Due', count: recheckDue ?? 0, color: '#8B5CF6' },
         { status: 'APPROVED', label: 'Approved', count: approvedTotal ?? (verifiedAndActiveWorkers ?? 0), color: '#10B981' },
         ...(notSubmittedAppCount > 0
@@ -2444,7 +2454,9 @@ export class RealDashboardRepository implements IDashboardRepository {
 
       const rawRecheckQueue = parseQueueItems(recheckItems, 'RECHECK_DUE', 'Inspect Expiry').filter((item) => {
         const app = workerMap.get(item.workerId);
-        return !app || getAppLevelStatus(app) === 'RECHECK_DUE';
+        if (!app) return true;
+        const appStatus = getAppLevelStatus(app);
+        return appStatus === 'RECHECK_DUE' || (appStatus === 'APPROVED' && app.rawChecks.some(isRecheckCheck));
       });
       const seenRecheckWorkers = new Set<string>();
       const recheckQueueList = rawRecheckQueue.filter((item) => {

@@ -82,8 +82,8 @@ describe('Admin Profile Menu & Account Details Workflow', () => {
       expect(screen.getByTestId('profile-menu-email')).toHaveTextContent('sushmitha@sevanest.internal');
       expect(screen.getByTestId('profile-menu-role')).toHaveTextContent('Operations Admin');
 
-      // Action options
-      expect(screen.getByTestId('profile-menu-view')).toHaveTextContent(/View Profile|My Account/);
+      // Action options: My Account lives in sidebar navigation (BUG-045); dropdown holds identity & Sign Out
+      expect(screen.queryByTestId('profile-menu-view')).not.toBeInTheDocument();
       expect(screen.getByTestId('profile-menu-logout')).toHaveTextContent('Sign Out');
     });
 
@@ -117,18 +117,18 @@ describe('Admin Profile Menu & Account Details Workflow', () => {
       });
     });
 
-    it('navigates to /account and closes menu when View Profile is clicked', async () => {
+    it('navigates to /account when sidebar My Account link is clicked (no duplicate View Profile in header menu)', async () => {
       const { router } = renderApp('/dashboard');
 
       const triggerBtn = await screen.findByTestId('header-profile-button');
       fireEvent.click(triggerBtn);
+      expect(screen.queryByTestId('profile-menu-view')).not.toBeInTheDocument();
 
-      const viewProfileBtn = await screen.findByTestId('profile-menu-view');
-      fireEvent.click(viewProfileBtn);
+      const myAccountLink = await screen.findByTestId('nav-item-account');
+      fireEvent.click(myAccountLink);
 
       await waitFor(() => {
         expect(router.state.location.pathname).toBe('/account');
-        expect(screen.queryByTestId('header-profile-menu')).not.toBeInTheDocument();
       });
     });
 
@@ -230,12 +230,8 @@ describe('Admin Profile Menu & Account Details Workflow', () => {
     it('navigates to My Account and allows entering and cancelling edit mode', async () => {
       renderApp('/dashboard');
 
-      const triggerBtn = await screen.findByTestId('header-profile-button');
-      fireEvent.click(triggerBtn);
-
-      const viewMenuItem = await screen.findByTestId('profile-menu-view');
-      expect(viewMenuItem).toBeInTheDocument();
-      fireEvent.click(viewMenuItem);
+      const myAccountLink = await screen.findByTestId('nav-item-account');
+      fireEvent.click(myAccountLink);
 
       // Now on /account, enter edit mode
       const editBtn = await screen.findByTestId('edit-profile-button');

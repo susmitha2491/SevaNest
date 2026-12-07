@@ -768,21 +768,6 @@ export const WorkersListPage: React.FC = () => {
           minWidth="165px"
         />
 
-        <CustomSelect
-          value={verificationFilter}
-          onChange={(val) => handleVerificationFilterChange(val as VerificationFilterValue)}
-          options={[
-            { value: 'ALL', label: 'Verification: All' },
-            { value: 'VERIFIED', label: 'Verification: Verified' },
-            { value: 'PENDING', label: 'Verification: Pending' },
-            { value: 'IN_REVIEW', label: 'Verification: In Review' },
-            { value: 'REJECTED', label: 'Verification: Rejected' },
-            { value: 'RECHECK_DUE', label: 'Verification: Re-check Due' },
-          ]}
-          ariaLabel="Filter by verification state"
-          minWidth="170px"
-        />
-
         {hasActiveFilters && (
           <button
             type="button"
@@ -940,6 +925,7 @@ export const WorkersListPage: React.FC = () => {
         <div
           data-testid="worker-table-scroll-container"
           ref={tableContainerRef}
+          className="worker-table-scroll-container"
           style={{
             overflowX: 'auto',
             overflowY: 'auto',
@@ -1142,25 +1128,48 @@ export const WorkersListPage: React.FC = () => {
                         </div>
                       </td>
                       <td style={{ padding: '10px 14px', whiteSpace: 'nowrap' }}>
-                        <span
-                          data-testid={badge.testId}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                            padding: '2px 8px',
-                            fontSize: '11px',
-                            fontWeight: 600,
-                            borderRadius: 'var(--radius-full)',
-                            backgroundColor: badge.bg,
-                            border: `1px solid ${badge.border}`,
-                            color: badge.color,
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          <BadgeIcon size={11} />
-                          <span>{badge.label}</span>
-                        </span>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <span
+                            data-testid={badge.testId}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              padding: '2px 8px',
+                              fontSize: '11px',
+                              fontWeight: 600,
+                              borderRadius: 'var(--radius-full)',
+                              backgroundColor: badge.bg,
+                              border: `1px solid ${badge.border}`,
+                              color: badge.color,
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            <BadgeIcon size={11} />
+                            <span>{badge.label}</span>
+                          </span>
+                          {worker.hasPendingDocumentRecheck && badge.key === 'VERIFIED' && (
+                            <span
+                              data-testid="worker-doc-recheck-pill"
+                              title="Individual document re-verification in progress while worker remains Active & Verified"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '3px',
+                                padding: '2px 7px',
+                                fontSize: '10px',
+                                fontWeight: 600,
+                                borderRadius: 'var(--radius-full)',
+                                backgroundColor: 'var(--color-status-warning-bg, #fffbeb)',
+                                border: '1px solid var(--color-status-warning-border, #fde68a)',
+                                color: 'var(--color-status-warning-text, #92400e)',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              Doc Re-check
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td style={{ padding: '10px 14px', color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                         {formatExperienceShort(worker)}

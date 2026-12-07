@@ -479,7 +479,7 @@ export const SignInPage: React.FC = () => {
                   flexShrink: 0,
                 }}
               />
-              <span>Authenticating...</span>
+              <span>Signing In...</span>
             </>
           ) : retryCooldown > 0 ? (
             <span>Wait {retryCooldown}s to Sign In</span>

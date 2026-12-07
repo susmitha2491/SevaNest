@@ -103,7 +103,7 @@ describe('Super Admin Sheet — Open Bugs Regression Suite', () => {
     renderWithProviders(
       <TicketDetailModal
         isOpen={true}
-        onClose={() => {}}
+        onClose={() => { }}
         ticket={{
           id: 'TKT-CLOSED-42',
           complainantId: 'C-1',
@@ -306,7 +306,7 @@ describe('Super Admin Sheet — Open Bugs Regression Suite', () => {
     renderWithProviders(
       <BookingDetailModal
         isOpen={true}
-        onClose={() => {}}
+        onClose={() => { }}
         booking={{
           id: 'BK-901',
           customerId: 'C-1',

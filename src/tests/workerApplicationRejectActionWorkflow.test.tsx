@@ -378,7 +378,7 @@ describe('Worker Application Reject Action Workflow', () => {
       } as never);
       const rejectCheckSpy = vi.spyOn(verificationRepository, 'rejectCheck');
 
-      const notSubmittedDossier: VerificationDossier = {
+      const pendingNotSubmitted: VerificationDossier = {
         ...mockDossierApprovedChecks,
         id: 'W-NISSY-NOTSUB',
         workerId: 'W-NISSY-NOTSUB',
@@ -407,13 +407,31 @@ describe('Worker Application Reject Action Workflow', () => {
       };
 
       const realRepo = new RealVerificationRepository();
-      vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(notSubmittedDossier);
+      vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValueOnce(pendingNotSubmitted);
+      const pendingView = renderModal({ dossierId: 'W-NISSY-NOTSUB', initialDossier: pendingNotSubmitted });
+      await screen.findByRole('dialog');
+      // Premature Step 1 & Step 2 on NOT_SUBMITTED pending dossiers keep Reject hidden (BUG-047)
+      expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
+      pendingView.unmount();
+
+      // Once document review is completed and modal advances to Step 3, worker-level reject works directly without check-level warnings
+      const reviewedDossier: VerificationDossier = {
+        ...mockDossierApprovedChecks,
+        id: 'W-NISSY-NOTSUB',
+        workerId: 'W-NISSY-NOTSUB',
+        workerName: 'Nissy',
+        status: 'IN_REVIEW',
+        applicationStatus: 'UNDER_REVIEW',
+        level: 'IN_PROGRESS',
+      };
+      vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(reviewedDossier);
       vi.spyOn(verificationRepository, 'rejectWorker').mockImplementation((wId, cat, rem) =>
         realRepo.rejectWorker(wId, cat, rem)
       );
 
-      renderModal({ dossierId: 'W-NISSY-NOTSUB', initialDossier: notSubmittedDossier });
+      renderModal({ dossierId: 'W-NISSY-NOTSUB', initialDossier: reviewedDossier });
       await screen.findByRole('dialog');
+      await user.click(screen.getByTestId('step-bubble-3'));
 
       await user.click(screen.getByTestId('footer-reject-application-btn'));
       expect(await screen.findByText(/Reject Application: Nissy/i)).toBeInTheDocument();
@@ -465,10 +483,18 @@ describe('Worker Application Reject Action Workflow', () => {
         id: 'W-EMPTY-CHKS',
         workerId: 'W-EMPTY-CHKS',
         workerName: 'Empty Checks Applicant',
-        status: 'PENDING_REVIEW',
-        applicationStatus: 'SUBMITTED',
-        level: 'NOT_STARTED',
-        checks: {} as unknown as Record<string, VerificationCheck>,
+        status: 'IN_REVIEW',
+        applicationStatus: 'UNDER_REVIEW',
+        level: 'IN_PROGRESS',
+        checks: {
+          ...mockDossierApprovedChecks.checks,
+          POLICE_CLEARANCE: {
+            ...mockDossierApprovedChecks.checks.POLICE_CLEARANCE,
+            id: 'chk-empty-pol',
+            checkId: 'chk-empty-pol',
+            status: 'IN_REVIEW',
+          },
+        },
       };
 
       const realRepo = new RealVerificationRepository();
@@ -479,6 +505,7 @@ describe('Worker Application Reject Action Workflow', () => {
 
       renderModal({ dossierId: 'W-EMPTY-CHKS', initialDossier: emptyChecksDossier });
       await screen.findByRole('dialog');
+      await user.click(screen.getByTestId('step-bubble-3'));
 
       await user.click(screen.getByTestId('footer-reject-application-btn'));
       expect(await screen.findByText(/Reject Application: Empty Checks Applicant/i)).toBeInTheDocument();
@@ -522,17 +549,18 @@ describe('Worker Application Reject Action Workflow', () => {
         id: 'W-MISSING-IDS',
         workerId: 'W-MISSING-IDS',
         workerName: 'Missing Check IDs Worker',
-        status: 'PENDING_REVIEW',
-        applicationStatus: 'SUBMITTED',
-        level: 'NOT_STARTED',
+        status: 'IN_REVIEW',
+        applicationStatus: 'UNDER_REVIEW',
+        level: 'IN_PROGRESS',
         checks: {
-          IDENTITY: {
+          ...mockDossierApprovedChecks.checks,
+          POLICE_CLEARANCE: {
             id: '',
             checkId: '',
-            type: 'IDENTITY',
-            title: 'Identity Proof',
-            status: 'NOT_SUBMITTED',
-            evaluationMethod: 'DOCUMENT_INSPECTION',
+            type: 'POLICE_CLEARANCE',
+            title: 'Police Certificate',
+            status: 'SUBMITTED',
+            evaluationMethod: 'CERTIFICATE_TRACKING',
           },
         } as unknown as Record<string, VerificationCheck>,
       };
@@ -545,6 +573,7 @@ describe('Worker Application Reject Action Workflow', () => {
 
       renderModal({ dossierId: 'W-MISSING-IDS', initialDossier: missingIdsDossier });
       await screen.findByRole('dialog');
+      await user.click(screen.getByTestId('step-bubble-3'));
 
       await user.click(screen.getByTestId('footer-reject-application-btn'));
       expect(await screen.findByText(/Reject Application: Missing Check IDs Worker/i)).toBeInTheDocument();
@@ -588,15 +617,15 @@ describe('Worker Application Reject Action Workflow', () => {
         id: 'W-FORBIDDEN-01',
         workerId: 'W-FORBIDDEN-01',
         workerName: 'Nissy',
-        status: 'PENDING_REVIEW',
-        applicationStatus: 'SUBMITTED',
-        level: 'NOT_STARTED',
-        checks: {} as unknown as Record<string, VerificationCheck>,
+        status: 'IN_REVIEW',
+        applicationStatus: 'UNDER_REVIEW',
+        level: 'IN_PROGRESS',
       };
       vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(pendingDossier);
 
       renderModal({ dossierId: 'W-FORBIDDEN-01', initialDossier: pendingDossier });
       await screen.findByRole('dialog');
+      await user.click(screen.getByTestId('step-bubble-3'));
 
       await user.click(screen.getByTestId('footer-reject-application-btn'));
       await user.selectOptions(screen.getByTestId('reject-app-reason-category-select'), 'OTHER');
@@ -691,6 +720,7 @@ describe('Worker Application Reject Action Workflow', () => {
     });
 
     it('strictly gates application rejection on worker.reject rather than verification.decide/verification.signoff', async () => {
+      const user = userEvent.setup();
       const pending: VerificationDossier = {
         ...mockDossierApprovedChecks,
         status: 'PENDING_REVIEW',
@@ -717,10 +747,11 @@ describe('Worker Application Reject Action Workflow', () => {
       });
       const r1 = renderModal({ dossierId: 'W-TEST-REJECT-01', initialDossier: pending });
       await screen.findByRole('dialog');
+      await user.click(screen.getByTestId('step-bubble-3'));
       expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
       r1.unmount();
 
-      // 2. Role holding worker.reject (e.g. OPERATIONS_ADMIN without verification.decide/signoff) CAN reject
+      // 2. Role holding worker.reject (e.g. OPERATIONS_ADMIN without verification.decide/signoff) CAN reject at Step 3+
       useAuthStore.setState({
         user: {
           id: 'ops-with-worker-reject',
@@ -733,10 +764,11 @@ describe('Worker Application Reject Action Workflow', () => {
       });
       const r2 = renderModal({ dossierId: 'W-TEST-REJECT-01', initialDossier: pending });
       await screen.findByRole('dialog');
+      await user.click(screen.getByTestId('step-bubble-3'));
       expect(screen.getByTestId('footer-reject-application-btn')).toBeInTheDocument();
       r2.unmount();
 
-      // 3. SUPER_ADMIN wildcard (*) retains access
+      // 3. SUPER_ADMIN wildcard (*) retains access at Step 3+
       useAuthStore.setState({
         user: {
           id: 'sa-wildcard',
@@ -749,6 +781,7 @@ describe('Worker Application Reject Action Workflow', () => {
       });
       const r3 = renderModal({ dossierId: 'W-TEST-REJECT-01', initialDossier: pending });
       await screen.findByRole('dialog');
+      await user.click(screen.getByTestId('step-bubble-3'));
       expect(screen.getByTestId('footer-reject-application-btn')).toBeInTheDocument();
       r3.unmount();
     });
@@ -772,6 +805,7 @@ describe('Worker Application Reject Action Workflow', () => {
 
       renderModal({ dossierId: 'W-TEST-REJECT-01', initialDossier: pending });
       await screen.findByRole('dialog');
+      await user.click(screen.getByTestId('step-bubble-3'));
 
       // 1. Open dialog: no category selected by default, placeholder shown, Confirm disabled
       await user.click(screen.getByTestId('footer-reject-application-btn'));

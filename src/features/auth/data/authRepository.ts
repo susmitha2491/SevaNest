@@ -411,7 +411,38 @@ export function mapBackendUserToAdminUser(data: unknown, emailFallback?: string)
  * - GET  /api/v1/users/me
  */
 export class RealAuthRepository implements IAuthRepository {
+  private inFlightLogin: {
+    key: string;
+    promise: Promise<{ user: AdminUser; accessToken: string; refreshToken?: string }>;
+  } | null = null;
+
+  /**
+   * Single-flight login guarantee.
+   * Concurrent, identical login submissions (double-clicks, Enter + click, remounts, or multiple
+   * callers) share one in-flight POST /auth/admin/login instead of each firing its own request,
+   * which is what trips the backend admin-auth rate limiter (HTTP 429). Distinct credentials are
+   * never coalesced, and the in-flight entry is cleared as soon as the request settles.
+   */
   async login(credentials: LoginCredentials): Promise<{ user: AdminUser; accessToken: string; refreshToken?: string }> {
+    const loginKey = `${credentials.email?.trim() ?? ''}\u0000${credentials.password ?? ''}\u0000${credentials.deviceId ?? ''}\u0000${credentials.deviceName ?? ''}`;
+
+    if (this.inFlightLogin && this.inFlightLogin.key === loginKey) {
+      return this.inFlightLogin.promise;
+    }
+
+    const promise = this.performLogin(credentials);
+    this.inFlightLogin = { key: loginKey, promise };
+
+    try {
+      return await promise;
+    } finally {
+      if (this.inFlightLogin && this.inFlightLogin.promise === promise) {
+        this.inFlightLogin = null;
+      }
+    }
+  }
+
+  private async performLogin(credentials: LoginCredentials): Promise<{ user: AdminUser; accessToken: string; refreshToken?: string }> {
     const email = credentials.email?.trim();
     const password = credentials.password;
 

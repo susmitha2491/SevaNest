@@ -170,11 +170,15 @@ export function deriveEffectiveKycLevel(params: {
   allSubmittedChecksRejected?: boolean;
   approvedChecksCount: number;
   hasInReviewOrSubmitted: boolean;
+  isPostApprovalActiveLifecycle?: boolean;
 }): 'VERIFIED' | 'IN_PROGRESS' | 'NOT_STARTED' | 'REJECTED' {
   const upperBackend = String(params.backendLevel || '').trim().toUpperCase();
 
   if (params.isApplicationRejected || upperBackend === 'REJECTED') {
     return 'REJECTED';
+  }
+  if (params.isPostApprovalActiveLifecycle) {
+    return 'VERIFIED';
   }
 
   if (params.hasRejectedCheck) {
