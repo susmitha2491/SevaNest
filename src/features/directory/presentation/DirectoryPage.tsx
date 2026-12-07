@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import {
@@ -76,17 +76,27 @@ export const DirectoryPage: React.FC = () => {
   const debouncedWorkerSearch = useDebounce(workerSearch, 400);
   const [workerCategory, setWorkerCategory] = useState('ALL');
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(() => searchParams.get('workerId'));
+  const lastSyncedWorkerIdRef = useRef<string | null>(searchParams.get('workerId'));
   const [workerPage, setWorkerPage] = useState(1);
   const workerPageSize = 10;
 
   useEffect(() => {
     const wid = searchParams.get('workerId');
-    if (wid !== selectedWorkerId) {
+    if (wid !== lastSyncedWorkerIdRef.current) {
+      lastSyncedWorkerIdRef.current = wid;
       setSelectedWorkerId(wid);
     }
-  }, [searchParams, selectedWorkerId]);
+  }, [searchParams]);
 
   const handleSelectWorker = (id: string | null) => {
+    if (id) {
+      lastSyncedWorkerIdRef.current = id;
+    } else {
+      const closingWid = searchParams.get('workerId');
+      if (closingWid) {
+        lastSyncedWorkerIdRef.current = closingWid;
+      }
+    }
     setSelectedWorkerId(id);
     setSearchParams((prev) => {
       const next = new window.URLSearchParams(prev);

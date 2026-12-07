@@ -334,7 +334,10 @@ describe('Super Admin Sheet — Open Bugs Regression Suite', () => {
       />
     );
 
-    expect(screen.getByText('Other: QA functional test')).toBeInTheDocument();
+    expect(screen.getByTestId('booking-cancel-reason-row')).toHaveTextContent(
+      'Cancellation Reason: Other - QA functional test'
+    );
+    expect(screen.getByTestId('booking-cancel-reason-value')).toHaveTextContent('Other - QA functional test');
   });
 
   it('BUG-59: closing booking or customer detail modals opened via deep link does not auto-reopen', async () => {

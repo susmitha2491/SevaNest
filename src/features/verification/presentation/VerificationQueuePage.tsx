@@ -170,6 +170,9 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
   const [selectedDossierId, setSelectedDossierId] = useState<string | null>(
     () => searchParams.get('workerId') || searchParams.get('dossierId') || null
   );
+  const lastSyncedDossierIdRef = useRef<string | null>(
+    searchParams.get('workerId') || searchParams.get('dossierId')
+  );
 
   // References for modal accessibility & focus restore
   const triggerElementRef = useRef<{ focus: () => void } | null>(null);
@@ -179,6 +182,10 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
       if (typeof document !== 'undefined' && document.activeElement && 'focus' in document.activeElement) {
         triggerElementRef.current = document.activeElement as { focus: () => void };
       }
+      lastSyncedDossierIdRef.current = workerIdOrDossierId;
+    } else {
+      const closingId = searchParams.get('workerId') || searchParams.get('dossierId');
+      lastSyncedDossierIdRef.current = closingId;
     }
     setSelectedDossierId(workerIdOrDossierId);
     updateUrlParams({ workerId: workerIdOrDossierId, dossierId: workerIdOrDossierId });
@@ -186,6 +193,10 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
 
   const handleCloseModal = useCallback(() => {
     const returnTo = searchParams.get('returnTo');
+    const closingId = searchParams.get('workerId') || searchParams.get('dossierId');
+    if (closingId) {
+      lastSyncedDossierIdRef.current = closingId;
+    }
     setSelectedDossierId(null);
 
     const state = location.state as { fromWorkerProfile?: boolean; returnTo?: string } | null;
@@ -225,10 +236,13 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
       setSearchTerm(urlSearch);
     }
     const urlWorkerId = searchParams.get('workerId') || searchParams.get('dossierId');
-    if (urlWorkerId !== null && urlWorkerId !== selectedDossierId) {
+    if (urlWorkerId !== lastSyncedDossierIdRef.current) {
+      lastSyncedDossierIdRef.current = urlWorkerId;
       setSelectedDossierId(urlWorkerId);
-      queryClient.invalidateQueries({ queryKey: ['verification', 'queue'] });
-      queryClient.invalidateQueries({ queryKey: ['verification', 'dossier', urlWorkerId] });
+      if (urlWorkerId !== null) {
+        queryClient.invalidateQueries({ queryKey: ['verification', 'queue'] });
+        queryClient.invalidateQueries({ queryKey: ['verification', 'dossier', urlWorkerId] });
+      }
     }
     const urlSortOrder = searchParams.get('sortOrder');
     if (urlSortOrder === 'asc' && sortOrder !== 'asc') {
@@ -255,7 +269,7 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
         setCurrentPage(1);
       }
     }
-  }, [searchParams, selectedDossierId, sortOrder, selectedStatus, selectedCheckType, defaultStatusForMode, effectiveViewMode, queryClient]);
+  }, [searchParams, sortOrder, selectedStatus, selectedCheckType, defaultStatusForMode, effectiveViewMode, queryClient]);
 
   // Query verification queue with debounced search and keepPreviousData
   const { data: queueData, isLoading, isFetching, isError, error: queueError, refetch } = useQuery({

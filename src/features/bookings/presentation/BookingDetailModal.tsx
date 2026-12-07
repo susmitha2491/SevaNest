@@ -44,6 +44,7 @@ import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
 import { BookingAttendanceSection } from './BookingAttendanceSection';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
+import { formatCancellationReason } from '../domain/cancellationReason';
 
 interface BookingDetailModalProps {
   booking: BookingDetail | null;
@@ -1383,14 +1384,21 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                       <span style={{ color: '#64748b' }}>Current Lifecycle Status:</span>
                       <StatusBadge status={booking.status} />
                     </div>
-                    {booking.cancelReason && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', color: '#dc2626' }}>
-                        <span style={{ whiteSpace: 'nowrap' }}>Cancellation Reason: </span>
-                        <strong style={{ textAlign: 'right' }}>
-                          {booking.cancelReason.replace(/^(Other|Reason):\s*/i, '$1: ')}
-                        </strong>
-                      </div>
-                    )}
+                    {(() => {
+                      const formattedCancelReason = formatCancellationReason(booking.cancelReason);
+                      if (!formattedCancelReason) return null;
+                      return (
+                        <div
+                          data-testid="booking-cancel-reason-row"
+                          style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', color: '#dc2626' }}
+                        >
+                          <span style={{ whiteSpace: 'nowrap' }}>Cancellation Reason:{' '}</span>
+                          <strong data-testid="booking-cancel-reason-value" style={{ textAlign: 'right' }}>
+                            {formattedCancelReason}
+                          </strong>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>

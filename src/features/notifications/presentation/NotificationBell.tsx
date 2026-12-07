@@ -85,6 +85,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ pollInterval
   const panelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const prevUnreadCountRef = useRef<number | null>(null);
+  const navigatingNotificationIdRef = useRef<string | null>(null);
 
   const effectivePollIntervalMs = Math.max(
     1000,
@@ -250,6 +251,9 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ pollInterval
 
   const handleNotificationClick = useCallback(
     async (item: NotificationItem) => {
+      if (navigatingNotificationIdRef.current === item.id) return;
+      navigatingNotificationIdRef.current = item.id;
+
       // 1. Mark notification as read
       if (!item.readAt) {
         markAsReadMutation.mutate(item.id);
@@ -280,6 +284,10 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ pollInterval
         }
       } catch (navError) {
         console.warn('Notification navigation failed gracefully:', navError);
+      } finally {
+        if (navigatingNotificationIdRef.current === item.id) {
+          navigatingNotificationIdRef.current = null;
+        }
       }
     },
     [markAsReadMutation, navigate, queryClient, user]

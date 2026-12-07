@@ -192,6 +192,9 @@ export const WorkersListPage: React.FC = () => {
   const [detailModalId, setDetailModalId] = useState<string | null>(
     () => searchParams.get('workerId') || searchParams.get('applicationId') || null
   );
+  const lastSyncedWorkerIdRef = useRef<string | null>(
+    searchParams.get('workerId') || searchParams.get('applicationId')
+  );
   const [refreshToast, setRefreshToast] = useState(false);
 
   const tableContainerRef = useRef<HTMLDivElement>(null);
@@ -234,7 +237,8 @@ export const WorkersListPage: React.FC = () => {
 
   useEffect(() => {
     const wid = searchParams.get('workerId') || searchParams.get('applicationId');
-    if (wid !== null) {
+    if (wid !== lastSyncedWorkerIdRef.current) {
+      lastSyncedWorkerIdRef.current = wid;
       setDetailModalId(wid);
     }
     const q = searchParams.get('search') || '';
@@ -311,6 +315,7 @@ export const WorkersListPage: React.FC = () => {
   const hasActiveFilters = Boolean(searchTerm.trim() || categoryFilter !== 'ALL' || verificationFilter !== 'ALL');
 
   const handleOpenDetailModal = (id: string) => {
+    lastSyncedWorkerIdRef.current = id;
     setDetailModalId(id);
     setSearchParams((prev) => {
       const next = new window.URLSearchParams(prev);
@@ -321,8 +326,13 @@ export const WorkersListPage: React.FC = () => {
   };
 
   const handleCloseDetailModal = () => {
+    const closingWid = searchParams.get('workerId') || searchParams.get('applicationId');
+    if (closingWid) {
+      lastSyncedWorkerIdRef.current = closingWid;
+    }
     setDetailModalId(null);
     setSearchParams((prev) => {
+      if (!prev.has('workerId') && !prev.has('applicationId')) return prev;
       const next = new window.URLSearchParams(prev);
       next.delete('workerId');
       next.delete('applicationId');

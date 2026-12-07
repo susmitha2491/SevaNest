@@ -139,9 +139,13 @@ export const CustomersListPage: React.FC = () => {
   };
 
   const handleCloseDetailModal = () => {
-    lastSyncedCustomerIdRef.current = null;
+    const closingCid = searchParams.get('customerId');
+    if (closingCid) {
+      lastSyncedCustomerIdRef.current = closingCid;
+    }
     setDetailModalId(null);
     setSearchParams((prev) => {
+      if (!prev.has('customerId')) return prev;
       const next = new window.URLSearchParams(prev);
       next.delete('customerId');
       return next;
@@ -862,8 +866,18 @@ export const CustomersListPage: React.FC = () => {
                 return (
                   <div
                     key={customer.id}
+                    role={canView ? 'button' : undefined}
+                    tabIndex={canView ? 0 : undefined}
+                    aria-label={canView ? `View profile for ${customer.name} (${customer.id})` : undefined}
                     className="mobile-record-card"
                     onClick={() => canView && handleOpenDetailModal(customer.id)}
+                    onKeyDown={(e) => {
+                      if (!canView) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleOpenDetailModal(customer.id);
+                      }
+                    }}
                     style={{ cursor: canView ? 'pointer' : 'default' }}
                   >
                     <div className="mobile-record-card-header">
@@ -980,339 +994,339 @@ export const CustomersListPage: React.FC = () => {
             </div>
           )
         ) : (
-        <table
-          style={{
-            width: '100%',
-            minWidth: '680px',
-            borderCollapse: 'separate',
-            borderSpacing: 0,
-            textAlign: 'left',
-            fontSize: 'var(--font-size-xs)',
-          }}
-        >
-          <thead
+          <table
             style={{
-              position: 'sticky',
-              top: 0,
-              zIndex: 10,
-              backgroundColor: 'var(--color-bg-subtle)',
-              borderBottom: '1px solid var(--color-border-subtle)',
-              boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)',
+              width: '100%',
+              minWidth: '680px',
+              borderCollapse: 'separate',
+              borderSpacing: 0,
+              textAlign: 'left',
+              fontSize: 'var(--font-size-xs)',
             }}
           >
-            <tr>
-              <th
-                style={{
-                  backgroundColor: 'var(--color-bg-subtle)',
-                  padding: '10px 12px',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  color: 'var(--color-text-muted)',
-                  textTransform: 'uppercase',
-                  whiteSpace: 'nowrap',
-                  width: '110px',
-                }}
-              >
-                Customer ID
-              </th>
-              <th style={{ position: 'sticky', top: 0, backgroundColor: 'var(--color-bg-subtle)', padding: '10px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
-                Customer Name
-              </th>
-              <th style={{ position: 'sticky', top: 0, backgroundColor: 'var(--color-bg-subtle)', padding: '10px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
-                Contact
-              </th>
-              <th style={{ position: 'sticky', top: 0, backgroundColor: 'var(--color-bg-subtle)', padding: '10px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
-                Cluster Locality
-              </th>
-              <th style={{ position: 'sticky', top: 0, backgroundColor: 'var(--color-bg-subtle)', padding: '10px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
-                Account Status
-              </th>
-              <th style={{ position: 'sticky', top: 0, backgroundColor: 'var(--color-bg-subtle)', padding: '10px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', textAlign: 'center', whiteSpace: 'nowrap' }}>
-                Bookings
-              </th>
-              <th style={{ position: 'sticky', top: 0, backgroundColor: 'var(--color-bg-subtle)', padding: '10px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', textAlign: 'right', whiteSpace: 'nowrap', width: '1%' }}>
-                Actions
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {isLoading && !data ? (
+            <thead
+              style={{
+                position: 'sticky',
+                top: 0,
+                zIndex: 10,
+                backgroundColor: 'var(--color-bg-subtle)',
+                borderBottom: '1px solid var(--color-border-subtle)',
+                boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)',
+              }}
+            >
               <tr>
-                <td colSpan={7} style={{ textAlign: 'center', padding: 'var(--space-8)' }}>
-                  <LoadingSpinner message="Loading customer directory..." />
-                </td>
-              </tr>
-            ) : isError ? (
-              <tr>
-                <td colSpan={7} style={{ textAlign: 'center', padding: 'var(--space-8)', color: 'var(--color-status-danger-text)' }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--space-2)' }}>
-                    <span>{error instanceof Error ? error.message : 'Failed to search customer records.'}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchTerm('');
-                        setSearchParams((prev) => {
-                          const next = new window.URLSearchParams(prev);
-                          next.delete('search');
-                          return next;
-                        }, { replace: true });
-                        refetch();
-                      }}
-                      style={{
-                        padding: '6px 14px',
-                        backgroundColor: 'var(--color-primary)',
-                        color: '#fff',
-                        borderRadius: 'var(--radius-md)',
-                        fontSize: 'var(--font-size-xs)',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        border: 'none',
-                      }}
-                    >
-                      Clear Search & Reload
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ) : filteredAndSortedCustomers.length === 0 ? (
-              <tr>
-                <td colSpan={7} style={{ textAlign: 'center', padding: 'var(--space-8)', color: 'var(--color-text-muted)' }}>
-                  No customer accounts match your search and filter criteria.
-                </td>
-              </tr>
-            ) : (
-              filteredAndSortedCustomers.map((customer: Customer) => (
-                <tr
-                  key={customer.id}
-                  tabIndex={canView ? 0 : undefined}
-                  role={canView ? "button" : undefined}
-                  aria-label={canView ? `View profile for ${customer.name} (${customer.id})` : undefined}
-                  className={canView ? "clickable-table-row" : undefined}
-                  onClick={(e) => {
-                    if (!canView) return;
-                    const target = e.target as { closest?: (selector: string) => unknown };
-                    if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                      return;
-                    }
-                    handleOpenDetailModal(customer.id);
+                <th
+                  style={{
+                    backgroundColor: 'var(--color-bg-subtle)',
+                    padding: '10px 12px',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    color: 'var(--color-text-muted)',
+                    textTransform: 'uppercase',
+                    whiteSpace: 'nowrap',
+                    width: '110px',
                   }}
-                  onKeyDown={(e) => {
-                    if (!canView) return;
-                    if (e.key === 'Enter' || e.key === ' ') {
+                >
+                  Customer ID
+                </th>
+                <th style={{ position: 'sticky', top: 0, backgroundColor: 'var(--color-bg-subtle)', padding: '10px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
+                  Customer Name
+                </th>
+                <th style={{ position: 'sticky', top: 0, backgroundColor: 'var(--color-bg-subtle)', padding: '10px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
+                  Contact
+                </th>
+                <th style={{ position: 'sticky', top: 0, backgroundColor: 'var(--color-bg-subtle)', padding: '10px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
+                  Cluster Locality
+                </th>
+                <th style={{ position: 'sticky', top: 0, backgroundColor: 'var(--color-bg-subtle)', padding: '10px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
+                  Account Status
+                </th>
+                <th style={{ position: 'sticky', top: 0, backgroundColor: 'var(--color-bg-subtle)', padding: '10px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                  Bookings
+                </th>
+                <th style={{ position: 'sticky', top: 0, backgroundColor: 'var(--color-bg-subtle)', padding: '10px 12px', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-muted)', textTransform: 'uppercase', textAlign: 'right', whiteSpace: 'nowrap', width: '1%' }}>
+                  Actions
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {isLoading && !data ? (
+                <tr>
+                  <td colSpan={7} style={{ textAlign: 'center', padding: 'var(--space-8)' }}>
+                    <LoadingSpinner message="Loading customer directory..." />
+                  </td>
+                </tr>
+              ) : isError ? (
+                <tr>
+                  <td colSpan={7} style={{ textAlign: 'center', padding: 'var(--space-8)', color: 'var(--color-status-danger-text)' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--space-2)' }}>
+                      <span>{error instanceof Error ? error.message : 'Failed to search customer records.'}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchTerm('');
+                          setSearchParams((prev) => {
+                            const next = new window.URLSearchParams(prev);
+                            next.delete('search');
+                            return next;
+                          }, { replace: true });
+                          refetch();
+                        }}
+                        style={{
+                          padding: '6px 14px',
+                          backgroundColor: 'var(--color-primary)',
+                          color: '#fff',
+                          borderRadius: 'var(--radius-md)',
+                          fontSize: 'var(--font-size-xs)',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          border: 'none',
+                        }}
+                      >
+                        Clear Search & Reload
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ) : filteredAndSortedCustomers.length === 0 ? (
+                <tr>
+                  <td colSpan={7} style={{ textAlign: 'center', padding: 'var(--space-8)', color: 'var(--color-text-muted)' }}>
+                    No customer accounts match your search and filter criteria.
+                  </td>
+                </tr>
+              ) : (
+                filteredAndSortedCustomers.map((customer: Customer) => (
+                  <tr
+                    key={customer.id}
+                    tabIndex={canView ? 0 : undefined}
+                    role={canView ? "button" : undefined}
+                    aria-label={canView ? `View profile for ${customer.name} (${customer.id})` : undefined}
+                    className={canView ? "clickable-table-row" : undefined}
+                    onClick={(e) => {
+                      if (!canView) return;
                       const target = e.target as { closest?: (selector: string) => unknown };
                       if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
                         return;
                       }
-                      e.preventDefault();
                       handleOpenDetailModal(customer.id);
-                    }
-                  }}
-                  style={{
-                    borderBottom: '1px solid var(--color-border-subtle)',
-                    cursor: canView ? 'pointer' : 'default',
-                  }}
-                >
-                  <td
-                    style={{
-                      padding: '8px 12px',
-                      fontWeight: 700,
-                      color: 'var(--color-accent)',
-                      fontFamily: 'monospace',
-                      whiteSpace: 'nowrap',
-                      maxWidth: '160px',
                     }}
-                    title={`Full Customer ID: ${customer.id}`}
+                    onKeyDown={(e) => {
+                      if (!canView) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        const target = e.target as { closest?: (selector: string) => unknown };
+                        if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
+                          return;
+                        }
+                        e.preventDefault();
+                        handleOpenDetailModal(customer.id);
+                      }
+                    }}
+                    style={{
+                      borderBottom: '1px solid var(--color-border-subtle)',
+                      cursor: canView ? 'pointer' : 'default',
+                    }}
                   >
-                    <span
-                      data-testid="customer-short-id"
-                      data-full-id={customer.id}
+                    <td
                       style={{
-                        display: 'inline-block',
-                        maxWidth: '140px',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        verticalAlign: 'middle',
+                        padding: '8px 12px',
+                        fontWeight: 700,
+                        color: 'var(--color-accent)',
+                        fontFamily: 'monospace',
+                        whiteSpace: 'nowrap',
+                        maxWidth: '160px',
                       }}
+                      title={`Full Customer ID: ${customer.id}`}
                     >
-                      {formatShortCustomerId(customer.id)}
-                    </span>
-                  </td>
-                  <td style={{ padding: '8px 12px' }}>
-                    <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', whiteSpace: 'nowrap' }}>{customer.name}</div>
-                    <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>Registered: {formatRegistrationDateIST(customer.registeredDate)}</div>
-                  </td>
-                  <td style={{ padding: '8px 12px', whiteSpace: 'nowrap' }}>
-                    {(() => {
-                      const rawCustomerMobile =
-                        (customer.unmaskedPhone && !customer.unmaskedPhone.includes('*') ? customer.unmaskedPhone : null) ||
-                        (customer.phone && !customer.phone.includes('*') ? customer.phone : null) ||
-                        (customer.mobile && !customer.mobile.includes('*') ? customer.mobile : null) ||
-                        getCustomerPhone(customer.id) ||
-                        (customer.userId ? getCustomerPhone(customer.userId) : null) ||
-                        resolvedPhones[customer.id] ||
-                        (customer.maskedPhone && !customer.maskedPhone.includes('*') ? customer.maskedPhone : null) ||
-                        '';
-                      const displayCustomerMobile = rawCustomerMobile ? formatPhoneNumber(rawCustomerMobile) : '';
-                      return displayCustomerMobile ? (
-                        <span
-                          data-testid="customer-mobile-text"
-                          style={{
-                            color: 'var(--color-text-secondary, #475569)',
-                            fontFamily: 'monospace',
-                            fontSize: 'var(--font-size-xs, 12px)',
-                            letterSpacing: '0.02em',
-                          }}
-                        >
-                          {displayCustomerMobile}
-                        </span>
-                      ) : (
-                        <span style={{ color: 'var(--color-text-muted)', fontSize: 'var(--font-size-xs, 12px)' }}>—</span>
-                      );
-                    })()}
-                  </td>
-                  <td style={{ padding: '8px 12px', color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
-                    {customer.locality}
-                  </td>
-                  <td style={{ padding: '8px 12px', whiteSpace: 'nowrap' }}>
-                    <StatusBadge status={customer.status} />
-                  </td>
-                  <td style={{ padding: '8px 12px', color: 'var(--color-text-primary)', fontWeight: 600, textAlign: 'center', whiteSpace: 'nowrap' }}>
-                    {(() => {
-                      const bookingState = bookingCounts[customer.id];
-                      if (bookingState?.isError) {
-                        return (
+                      <span
+                        data-testid="customer-short-id"
+                        data-full-id={customer.id}
+                        style={{
+                          display: 'inline-block',
+                          maxWidth: '140px',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          verticalAlign: 'middle',
+                        }}
+                      >
+                        {formatShortCustomerId(customer.id)}
+                      </span>
+                    </td>
+                    <td style={{ padding: '8px 12px' }}>
+                      <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', whiteSpace: 'nowrap' }}>{customer.name}</div>
+                      <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>Registered: {formatRegistrationDateIST(customer.registeredDate)}</div>
+                    </td>
+                    <td style={{ padding: '8px 12px', whiteSpace: 'nowrap' }}>
+                      {(() => {
+                        const rawCustomerMobile =
+                          (customer.unmaskedPhone && !customer.unmaskedPhone.includes('*') ? customer.unmaskedPhone : null) ||
+                          (customer.phone && !customer.phone.includes('*') ? customer.phone : null) ||
+                          (customer.mobile && !customer.mobile.includes('*') ? customer.mobile : null) ||
+                          getCustomerPhone(customer.id) ||
+                          (customer.userId ? getCustomerPhone(customer.userId) : null) ||
+                          resolvedPhones[customer.id] ||
+                          (customer.maskedPhone && !customer.maskedPhone.includes('*') ? customer.maskedPhone : null) ||
+                          '';
+                        const displayCustomerMobile = rawCustomerMobile ? formatPhoneNumber(rawCustomerMobile) : '';
+                        return displayCustomerMobile ? (
                           <span
-                            data-testid={`customer-booking-count-error-${customer.id}`}
-                            title="Failed to load booking count from server"
+                            data-testid="customer-mobile-text"
                             style={{
-                              color: 'var(--color-status-danger-text, #ef4444)',
+                              color: 'var(--color-text-secondary, #475569)',
+                              fontFamily: 'monospace',
                               fontSize: 'var(--font-size-xs, 12px)',
-                              fontWeight: 600,
+                              letterSpacing: '0.02em',
                             }}
                           >
-                            —
+                            {displayCustomerMobile}
                           </span>
-                        );
-                      }
-                      if (bookingState?.isLoading || (!bookingState && customer.totalBookings === undefined)) {
-                        return (
-                          <span
-                            data-testid={`customer-booking-count-loading-${customer.id}`}
-                            aria-label="Loading booking count"
-                            style={{
-                              color: 'var(--color-text-muted, #94a3b8)',
-                              fontSize: 'var(--font-size-xs, 12px)',
-                            }}
-                          >
-                            ...
-                          </span>
-                        );
-                      }
-                      const count = bookingState?.count ?? customer.totalBookings ?? 0;
-                      return (
-                        <span
-                          data-testid={`customer-booking-count-${customer.id}`}
-                          style={{
-                            fontVariantNumeric: 'tabular-nums',
-                          }}
-                        >
-                          {count}
-                        </span>
-                      );
-                    })()}
-                  </td>
-                  <td style={{ padding: '8px 12px', textAlign: 'right', whiteSpace: 'nowrap', width: '1%' }}>
-                    <div
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end', whiteSpace: 'nowrap' }}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {canView && (
-                        <button
-                          type="button"
-                          data-testid="customer-view-profile-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleOpenDetailModal(customer.id);
-                          }}
-                          aria-label={`View profile for ${customer.name}`}
-                          style={{
-                            padding: '4px 8px',
-                            borderRadius: 'var(--radius-sm)',
-                            border: '1px solid var(--color-border)',
-                            backgroundColor: 'var(--color-surface)',
-                            color: 'var(--color-text-primary)',
-                            fontSize: 'var(--font-size-xs, 12px)',
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          <Eye size={12} />
-                          <span>View Profile</span>
-                        </button>
-                      )}
-
-                      <PermissionGate permission={PERMISSIONS.CUSTOMERS_MANAGE_STATUS}>
-                        {customer.status === 'ACTIVE' ? (
-                          <button
-                            onClick={(e) => handleOpenSuspendModal(customer, e)}
-                            disabled={isActionLoading}
-                            aria-label={`Suspend customer ${customer.name}`}
-                            style={{
-                              padding: '4px 8px',
-                              borderRadius: 'var(--radius-sm)',
-                              border: '1px solid var(--color-status-danger-text)',
-                              backgroundColor: 'var(--color-status-danger-bg)',
-                              color: 'var(--color-status-danger-text)',
-                              fontSize: 'var(--font-size-xs)',
-                              fontWeight: 600,
-                              cursor: isActionLoading ? 'not-allowed' : 'pointer',
-                              opacity: isActionLoading ? 0.6 : 1,
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            <Ban size={13} />
-                            <span>Suspend</span>
-                          </button>
                         ) : (
+                          <span style={{ color: 'var(--color-text-muted)', fontSize: 'var(--font-size-xs, 12px)' }}>—</span>
+                        );
+                      })()}
+                    </td>
+                    <td style={{ padding: '8px 12px', color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
+                      {customer.locality}
+                    </td>
+                    <td style={{ padding: '8px 12px', whiteSpace: 'nowrap' }}>
+                      <StatusBadge status={customer.status} />
+                    </td>
+                    <td style={{ padding: '8px 12px', color: 'var(--color-text-primary)', fontWeight: 600, textAlign: 'center', whiteSpace: 'nowrap' }}>
+                      {(() => {
+                        const bookingState = bookingCounts[customer.id];
+                        if (bookingState?.isError) {
+                          return (
+                            <span
+                              data-testid={`customer-booking-count-error-${customer.id}`}
+                              title="Failed to load booking count from server"
+                              style={{
+                                color: 'var(--color-status-danger-text, #ef4444)',
+                                fontSize: 'var(--font-size-xs, 12px)',
+                                fontWeight: 600,
+                              }}
+                            >
+                              —
+                            </span>
+                          );
+                        }
+                        if (bookingState?.isLoading || (!bookingState && customer.totalBookings === undefined)) {
+                          return (
+                            <span
+                              data-testid={`customer-booking-count-loading-${customer.id}`}
+                              aria-label="Loading booking count"
+                              style={{
+                                color: 'var(--color-text-muted, #94a3b8)',
+                                fontSize: 'var(--font-size-xs, 12px)',
+                              }}
+                            >
+                              ...
+                            </span>
+                          );
+                        }
+                        const count = bookingState?.count ?? customer.totalBookings ?? 0;
+                        return (
+                          <span
+                            data-testid={`customer-booking-count-${customer.id}`}
+                            style={{
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            {count}
+                          </span>
+                        );
+                      })()}
+                    </td>
+                    <td style={{ padding: '8px 12px', textAlign: 'right', whiteSpace: 'nowrap', width: '1%' }}>
+                      <div
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end', whiteSpace: 'nowrap' }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {canView && (
                           <button
-                            onClick={(e) => handleOpenActivateModal(customer, e)}
-                            disabled={isActionLoading}
-                            aria-label={`Unsuspend customer ${customer.name}`}
+                            type="button"
+                            data-testid="customer-view-profile-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenDetailModal(customer.id);
+                            }}
+                            aria-label={`View profile for ${customer.name}`}
                             style={{
                               padding: '4px 8px',
                               borderRadius: 'var(--radius-sm)',
-                              border: '1px solid var(--color-status-success-text)',
-                              backgroundColor: 'var(--color-status-success-bg)',
-                              color: 'var(--color-status-success-text)',
-                              fontSize: 'var(--font-size-xs)',
+                              border: '1px solid var(--color-border)',
+                              backgroundColor: 'var(--color-surface)',
+                              color: 'var(--color-text-primary)',
+                              fontSize: 'var(--font-size-xs, 12px)',
                               fontWeight: 600,
-                              cursor: isActionLoading ? 'not-allowed' : 'pointer',
-                              opacity: isActionLoading ? 0.6 : 1,
+                              cursor: 'pointer',
                               display: 'inline-flex',
                               alignItems: 'center',
                               gap: '4px',
                               whiteSpace: 'nowrap',
                             }}
                           >
-                            <CheckCircle size={13} />
-                            <span>Unsuspend</span>
+                            <Eye size={12} />
+                            <span>View Profile</span>
                           </button>
                         )}
-                      </PermissionGate>
-                    </div>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+
+                        <PermissionGate permission={PERMISSIONS.CUSTOMERS_MANAGE_STATUS}>
+                          {customer.status === 'ACTIVE' ? (
+                            <button
+                              onClick={(e) => handleOpenSuspendModal(customer, e)}
+                              disabled={isActionLoading}
+                              aria-label={`Suspend customer ${customer.name}`}
+                              style={{
+                                padding: '4px 8px',
+                                borderRadius: 'var(--radius-sm)',
+                                border: '1px solid var(--color-status-danger-text)',
+                                backgroundColor: 'var(--color-status-danger-bg)',
+                                color: 'var(--color-status-danger-text)',
+                                fontSize: 'var(--font-size-xs)',
+                                fontWeight: 600,
+                                cursor: isActionLoading ? 'not-allowed' : 'pointer',
+                                opacity: isActionLoading ? 0.6 : 1,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              <Ban size={13} />
+                              <span>Suspend</span>
+                            </button>
+                          ) : (
+                            <button
+                              onClick={(e) => handleOpenActivateModal(customer, e)}
+                              disabled={isActionLoading}
+                              aria-label={`Unsuspend customer ${customer.name}`}
+                              style={{
+                                padding: '4px 8px',
+                                borderRadius: 'var(--radius-sm)',
+                                border: '1px solid var(--color-status-success-text)',
+                                backgroundColor: 'var(--color-status-success-bg)',
+                                color: 'var(--color-status-success-text)',
+                                fontSize: 'var(--font-size-xs)',
+                                fontWeight: 600,
+                                cursor: isActionLoading ? 'not-allowed' : 'pointer',
+                                opacity: isActionLoading ? 0.6 : 1,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              <CheckCircle size={13} />
+                              <span>Unsuspend</span>
+                            </button>
+                          )}
+                        </PermissionGate>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         )}
 
         {/* Page-based Pagination Controls */}

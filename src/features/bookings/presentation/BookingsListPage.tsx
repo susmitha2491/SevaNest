@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import {
@@ -56,13 +56,31 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
   const debouncedSearchTerm = useDebounce(searchTerm, 400);
   const lastSyncedSearchRef = useRef<string>(searchTerm);
 
-  const normalizeTabStatus = (raw: string | null | undefined): string => {
-    const val = (raw || '').trim();
+  const normalizeTabStatus = useCallback((raw: string | null | undefined): string => {
+    const val = (raw || '').trim().toUpperCase();
+    if (!val) return '';
     if (val === 'INTERVIEW_TRIAL_SCHEDULED') return 'INTERVIEW_SCHEDULED';
-    return val;
-  };
+    if (val === 'NEW_REQUEST') return 'REQUESTED';
+    if (val === 'ACTIVE') return 'SERVICE_ACTIVE';
+    if (val === 'REPLACEMENTS' || val === 'REPLACEMENT') return 'REPLACEMENT_REQUESTED';
+    const validStatuses = new Set([
+      'ALL',
+      'REQUESTED',
+      'MATCHED',
+      'INTERVIEW_SCHEDULED',
+      'INTERVIEW_TRIAL_COMPLETED',
+      'CONFIRMED',
+      'SERVICE_ACTIVE',
+      'COMPLETED',
+      'REPLACEMENT_REQUESTED',
+      'CANCELLED',
+    ]);
+    return validStatuses.has(val) ? val : 'ALL';
+  }, []);
 
-  const [selectedStatus, setSelectedStatus] = useState<string>(() => normalizeTabStatus(searchParams.get('status')) || defaultStatus || 'ALL');
+  const [selectedStatus, setSelectedStatus] = useState<string>(
+    () => normalizeTabStatus(searchParams.get('status')) || defaultStatus || 'ALL'
+  );
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [selectedLocality, setSelectedLocality] = useState('ALL');
   const [currentPage, setCurrentPage] = useState(1);
@@ -104,8 +122,10 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
       setSelectedStatus(normalizeTabStatus(statusParam));
     } else if (defaultStatus) {
       setSelectedStatus(defaultStatus);
+    } else {
+      setSelectedStatus('ALL');
     }
-  }, [searchParams, defaultStatus]);
+  }, [searchParams, defaultStatus, normalizeTabStatus]);
 
   // Modals state
   const [selectedBooking, setSelectedBooking] = useState<BookingDetail | null>(null);
@@ -113,22 +133,39 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
 
   // Deep-link auto-open for bookingId parameter from notifications or search
   const handledBookingIdRef = useRef<string | null>(null);
+  const clearBookingIdParam = useCallback(() => {
+    setSearchParams((prev) => {
+      if (!prev.has('bookingId')) return prev;
+      const next = new window.URLSearchParams(prev);
+      next.delete('bookingId');
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
+
   useEffect(() => {
     const bookingIdParam = searchParams.get('bookingId');
     if (!bookingIdParam) {
       handledBookingIdRef.current = null;
       return;
     }
-    if (bookingIdParam !== handledBookingIdRef.current && !selectedBooking && !isDetailOpen) {
-      handledBookingIdRef.current = bookingIdParam;
-      bookingRepository.getBookingById(bookingIdParam).then((b) => {
-        if (b) {
+    if (bookingIdParam === handledBookingIdRef.current) {
+      return;
+    }
+    handledBookingIdRef.current = bookingIdParam;
+    let active = true;
+    bookingRepository
+      .getBookingById(bookingIdParam)
+      .then((b) => {
+        if (active && b) {
           setSelectedBooking(b);
           setIsDetailOpen(true);
         }
-      }).catch(() => {});
-    }
-  }, [searchParams, selectedBooking, isDetailOpen]);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [searchParams]);
   const [isMatchOpen, setIsMatchOpen] = useState(false);
   const [isTrialOutcomeOpen, setIsTrialOutcomeOpen] = useState(false);
   const [isReplacementOpen, setIsReplacementOpen] = useState(false);
@@ -165,7 +202,7 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
         category: selectedCategory,
         locality: selectedLocality,
         page: currentPage,
-        pageSize: 6,
+        pageSize: 10,
       }),
     enabled: canView,
     staleTime: 30000,
@@ -378,8 +415,22 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
             <CustomSelect
               value={selectedStatus}
               onChange={(val) => {
-                setSelectedStatus(val);
+                const nextStatus = normalizeTabStatus(val) || 'ALL';
+                setSelectedStatus(nextStatus);
                 setCurrentPage(1);
+                if (!defaultStatus) {
+                  setSearchParams((prev) => {
+                    const next = new window.URLSearchParams(prev);
+                    if (nextStatus === 'ALL') {
+                      if (!next.has('status')) return prev;
+                      next.delete('status');
+                    } else {
+                      if (next.get('status') === nextStatus) return prev;
+                      next.set('status', nextStatus);
+                    }
+                    return next;
+                  }, { replace: true });
+                }
               }}
               options={[
                 { value: 'ALL', label: 'All Bookings' },
@@ -1145,34 +1196,37 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
         booking={selectedBooking}
         isOpen={isDetailOpen}
         onClose={() => {
+          const urlBookingId = searchParams.get('bookingId');
+          handledBookingIdRef.current = urlBookingId;
           setIsDetailOpen(false);
           setSelectedBooking(null);
-          setSearchParams((prev) => {
-            if (!prev.has('bookingId')) return prev;
-            const next = new window.URLSearchParams(prev);
-            next.delete('bookingId');
-            return next;
-          }, { replace: true });
+          if (urlBookingId) {
+            clearBookingIdParam();
+          }
         }}
         onOpenMatchWizard={canManage ? (b) => {
           setIsDetailOpen(false);
           setSelectedBooking(b);
           setIsMatchOpen(true);
+          clearBookingIdParam();
         } : undefined}
         onOpenTrialOutcome={canManage ? (b) => {
           setIsDetailOpen(false);
           setSelectedBooking(b);
           setIsTrialOutcomeOpen(true);
+          clearBookingIdParam();
         } : undefined}
         onOpenReplacement={canManage ? (b) => {
           setIsDetailOpen(false);
           setSelectedBooking(b);
           setIsReplacementOpen(true);
+          clearBookingIdParam();
         } : undefined}
         onOpenCancel={canManage ? (b) => {
           setIsDetailOpen(false);
           setSelectedBooking(b);
           setIsCancelOpen(true);
+          clearBookingIdParam();
         } : undefined}
       />
 

@@ -189,13 +189,17 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
         }
       }
       // If not in current page items yet, fetch by ID directly
+      let active = true;
       supportRepository.getTicketById(ticketIdParam).then((tkt) => {
-        if (tkt) {
+        if (active && tkt) {
           handledTicketIdRef.current = ticketIdParam;
           setSelectedTicket(tkt);
           setIsDetailOpen(true);
         }
       }).catch(() => {});
+      return () => {
+        active = false;
+      };
     }
   }, [searchParams, supportData]);
 
