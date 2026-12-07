@@ -29,6 +29,7 @@ import { SearchInput } from '../../../components/common/SearchInput';
 import { WorkerAvatar } from '../../../shared/components/WorkerAvatar';
 import { formatPhoneNumber, getWorkerPhone, fetchWorkerUnmaskedPhone } from '../../../core/utils/phoneDirectory';
 import { formatExperienceShort } from '../../../shared/formatters/experience';
+import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 
 
 type VerificationFilterValue = 'ALL' | 'VERIFIED' | 'PENDING' | 'IN_REVIEW' | 'REJECTED' | 'RECHECK_DUE';
@@ -167,6 +168,7 @@ function getVerificationBadgeSpec(worker: Worker) {
 }
 
 export const WorkersListPage: React.FC = () => {
+  const isMobile = useIsMobile(767);
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -922,6 +924,140 @@ export const WorkersListPage: React.FC = () => {
         </div>
 
         {/* Workers Roster Table with Sticky Header */}
+        {isMobile ? (
+          isLoading && !data && !isError ? (
+            <div style={{ textAlign: 'center', padding: 'var(--space-8)' }}>
+              <LoadingSpinner message="Loading domestic worker roster..." />
+            </div>
+          ) : isError ? (
+            <div style={{ textAlign: 'center', padding: 'var(--space-8)', color: 'var(--color-status-danger-text)' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--space-2)' }}>
+                <AlertTriangle size={24} />
+                <span style={{ fontWeight: 600, fontSize: 'var(--font-size-sm)' }}>Backend Validation Error</span>
+                <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', maxWidth: '480px' }}>
+                  {error instanceof Error ? error.message : 'Validation failed while retrieving workers from the backend.'}
+                </span>
+              </div>
+            </div>
+          ) : filteredAndSortedWorkers.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: 'var(--space-8)', color: 'var(--color-text-muted)' }}>
+              No domestic workers match your search and filter criteria.
+            </div>
+          ) : (
+            <div className="mobile-record-list" data-testid="workers-mobile-cards">
+              {filteredAndSortedWorkers.map((worker: Worker) => {
+                const rawMobile =
+                  (worker.phone && !worker.phone.includes('*') ? worker.phone : null) ||
+                  (worker.mobile && !worker.mobile.includes('*') ? worker.mobile : null) ||
+                  getWorkerPhone(worker.id) ||
+                  (worker.userId ? getWorkerPhone(worker.userId) : null) ||
+                  resolvedWorkerPhones[worker.id] ||
+                  (worker.phoneMasked && !worker.phoneMasked.includes('*') ? worker.phoneMasked : null) ||
+                  '';
+                const displayMobile = rawMobile ? formatPhoneNumber(rawMobile) : '';
+                const { primarySkill, extraCount } = getPrimarySkillDisplay(worker, categoryFilter);
+                const displayState = deriveWorkerDisplayState({ worker });
+                const badge = getVerificationBadgeSpec(worker);
+                const BadgeIcon = badge.Icon;
+                const isAccountActive = displayState.isAccountActive;
+                return (
+                  <div
+                    key={worker.id}
+                    className="mobile-record-card"
+                    onClick={() => handleOpenDetailModal(worker.id)}
+                    style={{ cursor: 'pointer' }}
+                  >
+                    <div className="mobile-record-card-header">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                        <WorkerAvatar
+                          workerId={worker.id}
+                          name={worker.name}
+                          size={34}
+                          variant="thumbnail"
+                          initialsCount={2}
+                          hasProfilePhoto={worker.hasProfilePhoto}
+                          initialPhotoUrl={worker.photoUrl}
+                          initialPhoto={worker.photo}
+                          showLoadingSpinner={false}
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)' }}>
+                            {worker.name}
+                          </div>
+                          {displayMobile && (
+                            <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', fontFamily: 'monospace' }}>
+                              {displayMobile}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <span
+                        data-testid={badge.testId}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '2px 8px',
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          borderRadius: 'var(--radius-full)',
+                          backgroundColor: badge.bg,
+                          border: `1px solid ${badge.border}`,
+                          color: badge.color,
+                        }}
+                      >
+                        <BadgeIcon size={11} />
+                        <span>{badge.label}</span>
+                      </span>
+                    </div>
+
+                    <div className="mobile-record-meta-grid">
+                      <div>
+                        <div className="mobile-record-label">Primary Skill</div>
+                        <div className="mobile-record-value">
+                          {primarySkill}{extraCount > 0 ? ` (+${extraCount})` : ''}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="mobile-record-label">Experience</div>
+                        <div className="mobile-record-value">{formatExperienceShort(worker)}</div>
+                      </div>
+                      <div>
+                        <div className="mobile-record-label">Account Status</div>
+                        <div className="mobile-record-value">{isAccountActive ? 'Active' : 'Inactive'}</div>
+                      </div>
+                    </div>
+
+                    <div className="mobile-record-actions" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenDetailModal(worker.id)}
+                        aria-label={`View profile for ${worker.name}`}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: 'var(--radius-sm)',
+                          border: '1px solid var(--color-border-subtle)',
+                          backgroundColor: 'var(--color-surface)',
+                          color: 'var(--color-primary)',
+                          fontSize: 'var(--font-size-xs)',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          minHeight: '34px',
+                        }}
+                      >
+                        <Eye size={13} />
+                        <span>View Profile</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        ) : (
         <div
           data-testid="worker-table-scroll-container"
           ref={tableContainerRef}
@@ -1241,6 +1377,7 @@ export const WorkersListPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+        )}
 
         {/* Page-based Pagination Controls (10 records per page) */}
         {totalCount > 0 && (

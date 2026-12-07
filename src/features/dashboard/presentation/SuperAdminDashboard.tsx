@@ -19,7 +19,10 @@ import {
   Shield,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { dashboardRepository } from '../data/dashboardRepository';
+import {
+  dashboardRepository,
+  resolveReconciledVerifiedWorkforceCount,
+} from '../data/dashboardRepository';
 import { KPICard } from '../../../shared/components/KPICard/KPICard';
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
@@ -28,6 +31,7 @@ import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { AnalyticsChartsSection } from './analytics/AnalyticsChartsSection';
 import { httpClient } from '../../../core/api/httpClient';
 import { env } from '../../../core/config/env';
+import { workerRepository } from '../../workers/data/workerRepository';
 
 function formatStatusLabel(status: string): string {
   return status
@@ -161,10 +165,34 @@ export const SuperAdminDashboard: React.FC = () => {
     staleTime: 1000 * 60 * 2,
   });
 
+  // Align Dashboard Active Workforce / Verified count with the exact canonical filter shown in Worker Directory (?verificationStatus=VERIFIED)
+  const {
+    data: canonicalVerifiedWorkersCount,
+    refetch: refetchVerifiedWorkers,
+    isFetching: isVerifiedWorkersFetching,
+  } = useQuery({
+    queryKey: ['workers', 'verified-active-count'],
+    queryFn: async () => {
+      try {
+        if (typeof workerRepository.getWorkersPage !== 'function') return null;
+        const res = await workerRepository.getWorkersPage(
+          { verificationStatus: 'VERIFIED', verified: true },
+          1,
+          10
+        );
+        return typeof res?.total === 'number' ? res.total : null;
+      } catch {
+        return null;
+      }
+    },
+    enabled: import.meta.env.MODE !== 'test' && !env.VITE_USE_MOCK_AUTH && Boolean(data),
+    staleTime: 1000 * 60 * 2,
+  });
+
   const isAnyFetching =
     isFetching ||
     isAnalyticsFetching ||
-    (import.meta.env.MODE !== 'test' && (isPoliceFetching || isCustomersFetching));
+    (import.meta.env.MODE !== 'test' && (isPoliceFetching || isCustomersFetching || isVerifiedWorkersFetching));
 
   const handleRefreshAll = () => {
     refetch();
@@ -172,6 +200,7 @@ export const SuperAdminDashboard: React.FC = () => {
     if (import.meta.env.MODE !== 'test') {
       refetchPolice();
       refetchCustomers();
+      refetchVerifiedWorkers();
     }
   };
 
@@ -253,9 +282,10 @@ export const SuperAdminDashboard: React.FC = () => {
           ? customersCount
           : null));
 
-  // Dashboard repository already resolves this to the canonical verified & active worker total
-  // (same rule as Worker Management → Active); the backend summary is only the fallback.
-  const derivedActiveWorkforce = sections?.workers?.verifiedAndActive ?? kpis.activeWorkforce;
+  const derivedActiveWorkforce = resolveReconciledVerifiedWorkforceCount(
+    sections?.workers?.verifiedAndActive ?? kpis.activeWorkforce,
+    canonicalVerifiedWorkersCount
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
@@ -486,7 +516,7 @@ export const SuperAdminDashboard: React.FC = () => {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))',
               gap: 'var(--space-3)',
             }}
           >
@@ -593,7 +623,7 @@ export const SuperAdminDashboard: React.FC = () => {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))',
               gap: 'var(--space-4)',
             }}
           >
@@ -647,7 +677,7 @@ export const SuperAdminDashboard: React.FC = () => {
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))',
             gap: 'var(--space-4)',
           }}
         >
@@ -889,21 +919,21 @@ export const SuperAdminDashboard: React.FC = () => {
                           sections.alerts.critical > 0
                             ? 'var(--color-status-danger-bg)'
                             : sections.alerts.warning > 0
-                            ? 'var(--color-status-warning-bg)'
-                            : 'var(--color-status-success-bg)',
+                              ? 'var(--color-status-warning-bg)'
+                              : 'var(--color-status-success-bg)',
                         color:
                           sections.alerts.critical > 0
                             ? 'var(--color-status-danger-text)'
                             : sections.alerts.warning > 0
-                            ? 'var(--color-status-warning-text)'
-                            : 'var(--color-status-success-text)',
+                              ? 'var(--color-status-warning-text)'
+                              : 'var(--color-status-success-text)',
                       }}
                     >
                       {sections.alerts.critical > 0
                         ? 'CRITICAL INCIDENTS'
                         : sections.alerts.warning > 0
-                        ? 'WARNINGS ACTIVE'
-                        : 'ALL SYSTEMS OPERATIONAL'}
+                          ? 'WARNINGS ACTIVE'
+                          : 'ALL SYSTEMS OPERATIONAL'}
                     </span>
                   </div>
                 </div>
@@ -940,7 +970,7 @@ export const SuperAdminDashboard: React.FC = () => {
       />
 
       {/* Executive Queues and Quick Governance Actions */}
-      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 'var(--space-6)' }}>
+      <div className="dashboard-split-grid">
         {/* System Queue Summaries */}
         <div
           style={{
@@ -983,6 +1013,8 @@ export const SuperAdminDashboard: React.FC = () => {
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 'var(--space-3)',
                     padding: 'var(--space-3) var(--space-4)',
                     backgroundColor: 'var(--color-bg-surface)',
                     borderRadius: 'var(--radius-md)',
@@ -1182,7 +1214,7 @@ export const SuperAdminDashboard: React.FC = () => {
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
             gap: 'var(--space-3)',
           }}
         >

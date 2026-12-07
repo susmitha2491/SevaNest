@@ -77,8 +77,8 @@ describe('Admin Profile Backend API Integration Suite', () => {
       expect(await screen.findByRole('heading', { name: /Super Administrator \(Backend Verified\)/i })).toBeInTheDocument();
       // Staff ID updated
       expect(screen.getAllByText(/STF-ADM-999/i).length).toBeGreaterThanOrEqual(1);
-      // Phone updated
-      expect(screen.getByTestId('account-user-phone')).toHaveTextContent('+91 99999 11111');
+      // Phone row omitted from Profile Information card
+      expect(screen.queryByTestId('account-user-phone')).not.toBeInTheDocument();
       // Role preserved
       expect(screen.getAllByText(/Super Admin/i).length).toBeGreaterThanOrEqual(1);
     });
@@ -145,7 +145,8 @@ describe('Admin Profile Backend API Integration Suite', () => {
       });
 
       expect(await screen.findByTestId('profile-edit-success')).toHaveTextContent('Profile details successfully updated.');
-      expect(screen.getByTestId('account-user-phone')).toHaveTextContent('+91 97777 66666');
+      expect(useAuthStore.getState().user?.phone).toBe('+91 97777 66666');
+      expect(screen.queryByTestId('account-user-phone')).not.toBeInTheDocument();
     });
   });
 

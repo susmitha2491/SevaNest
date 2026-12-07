@@ -298,7 +298,6 @@ export const MyAccountPage: React.FC = () => {
     );
   }
 
-  const effectivePhone = user.phone || user.mobile;
   const effectiveStatus = user.status || 'Active';
 
   return (
@@ -661,7 +660,7 @@ export const MyAccountPage: React.FC = () => {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))',
           gap: 'var(--space-6)',
           alignItems: 'start',
         }}
@@ -1055,36 +1054,6 @@ export const MyAccountPage: React.FC = () => {
                   </div>
                 </div>
                 <span style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>Login Identifier</span>
-              </div>
-
-              {/* Field: Phone Number */}
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'flex-start',
-                  paddingBottom: 'var(--space-3)',
-                  borderBottom: '1px solid var(--color-border-subtle)',
-                }}
-              >
-                <div>
-                  <div style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600, color: 'var(--color-text-secondary)' }}>
-                    Phone Number
-                  </div>
-                  <div
-                    data-testid="account-user-phone"
-                    style={{
-                      fontSize: 'var(--font-size-sm)',
-                      fontWeight: 600,
-                      color: effectivePhone ? 'var(--color-text-primary)' : 'var(--color-text-muted)',
-                      fontStyle: effectivePhone ? 'normal' : 'italic',
-                      marginTop: '2px',
-                    }}
-                  >
-                    {effectivePhone || 'Not provided'}
-                  </div>
-                </div>
-                <span style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>Direct Telephony</span>
               </div>
 
               {/* Field: Role Designation */}

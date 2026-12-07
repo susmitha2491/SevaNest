@@ -16,6 +16,7 @@ import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge'
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { SearchInput } from '../../../components/common/SearchInput';
+import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 
 export interface VerificationCheckStatusViewProps {
   onSelectDossier: (dossierId: string) => void;
@@ -24,6 +25,7 @@ export interface VerificationCheckStatusViewProps {
 export const VerificationCheckStatusView: React.FC<VerificationCheckStatusViewProps> = ({
   onSelectDossier,
 }) => {
+  const isMobile = useIsMobile(767);
   const [searchTerm, setSearchTerm] = useState('');
   const debouncedSearchTerm = useDebounce(searchTerm, 400);
 
@@ -56,7 +58,7 @@ export const VerificationCheckStatusView: React.FC<VerificationCheckStatusViewPr
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))',
             gap: 'var(--space-3)',
           }}
         >
@@ -303,20 +305,105 @@ export const VerificationCheckStatusView: React.FC<VerificationCheckStatusViewPr
             <CheckCircle2 size={36} color="var(--color-brand-600)" style={{ marginBottom: '8px' }} />
             <p style={{ fontWeight: 600, fontSize: 'var(--font-size-sm)' }}>No verification check records found</p>
           </div>
+        ) : isMobile ? (
+          <div className="mobile-record-list" data-testid="check-status-mobile-cards">
+            {items.map((item) => {
+              const targetWorkerId = item.workerId || item.id;
+              const isPendingCheck = (type: string) =>
+                Array.isArray(item.pendingChecks) &&
+                item.pendingChecks.some((t: string) => t.toUpperCase().includes(type.toUpperCase()));
+              const checkCells = [
+                { label: 'Mobile OTP', pending: false, pendingText: 'Passed', okText: 'Passed' },
+                { label: 'Identity', pending: isPendingCheck('IDENTITY') || isPendingCheck('AADHAAR'), pendingText: 'Pending Review', okText: 'Verified' },
+                { label: 'Address', pending: isPendingCheck('ADDRESS'), pendingText: 'Pending Review', okText: 'Verified' },
+                { label: 'Emergency', pending: isPendingCheck('EMERGENCY'), pendingText: 'Call Vetting Due', okText: 'Verified' },
+                { label: 'Reference', pending: isPendingCheck('REFERENCE') || isPendingCheck('EMPLOY'), pendingText: 'Call Vetting Due', okText: 'Verified' },
+                { label: 'Police', pending: isPendingCheck('POLICE'), pendingText: 'Pending Clearance', okText: 'Clear' },
+              ];
+              return (
+                <div
+                  key={item.id}
+                  className="mobile-record-card"
+                  onClick={() => onSelectDossier(targetWorkerId)}
+                  style={{ cursor: 'pointer' }}
+                >
+                  <div className="mobile-record-card-header">
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 700, color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)' }}>
+                        {item.workerName}
+                      </div>
+                      <div style={{ fontFamily: 'monospace', color: 'var(--color-brand-600)', fontSize: '11px', marginTop: '2px', overflowWrap: 'anywhere' }}>
+                        {item.workerId} • {item.category}
+                      </div>
+                    </div>
+                    <StatusBadge status={item.status} />
+                  </div>
+
+                  <div className="mobile-record-meta-grid">
+                    {checkCells.map((cell) => (
+                      <div key={cell.label}>
+                        <div className="mobile-record-label">{cell.label}</div>
+                        <span
+                          style={{
+                            padding: '2px 6px',
+                            borderRadius: 'var(--radius-sm)',
+                            backgroundColor: cell.pending ? 'var(--color-warning-bg, #fef3c7)' : 'var(--color-status-success-bg, #ecfdf5)',
+                            color: cell.pending ? 'var(--color-warning-text, #92400e)' : 'var(--color-status-success-text, #065f46)',
+                            fontWeight: 600,
+                            fontSize: '10px',
+                            display: 'inline-block',
+                          }}
+                        >
+                          {cell.pending ? cell.pendingText : cell.okText}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="mobile-record-actions">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectDossier(targetWorkerId);
+                      }}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: 'var(--radius-md)',
+                        border: '1px solid var(--color-primary)',
+                        backgroundColor: 'var(--color-primary-subtle)',
+                        color: 'var(--color-primary)',
+                        fontWeight: 600,
+                        fontSize: '12px',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        minHeight: '34px',
+                      }}
+                    >
+                      <Eye size={12} />
+                      <span>Inspect Checks</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--font-size-xs)' }}>
+          <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+            <table style={{ width: '100%', minWidth: '960px', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--font-size-xs)' }}>
               <thead style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)' }}>
                 <tr>
-                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Worker Application</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Overall Level</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Mobile OTP</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Identity</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Address</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Emergency Contact</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Employer Reference</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Police Clearance</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', textAlign: 'right' }}>Action</th>
+                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Worker Application</th>
+                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Overall Level</th>
+                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Mobile OTP</th>
+                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Identity</th>
+                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Address</th>
+                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Emergency Contact</th>
+                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Employer Reference</th>
+                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Police Clearance</th>
+                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', textAlign: 'right', whiteSpace: 'nowrap' }}>Action</th>
                 </tr>
               </thead>
               <tbody>

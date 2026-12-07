@@ -15,6 +15,7 @@ import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/Loadin
 import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { SearchInput } from '../../../components/common/SearchInput';
 import { verificationHistoryRepository } from '../data/verificationHistoryRepository';
+import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 import {
   VerificationHistoryEntry,
   VerificationHistoryOutcomeFilter,
@@ -28,6 +29,7 @@ export interface VerificationHistoryPageProps {
 export const VerificationHistoryPage: React.FC<VerificationHistoryPageProps> = ({
   hideHeader = false,
 }) => {
+  const isMobile = useIsMobile(767);
   const [searchTerm, setSearchTerm] = useState('');
   const debouncedSearchTerm = useDebounce(searchTerm, 350);
   const [outcomeFilter, setOutcomeFilter] = useState<VerificationHistoryOutcomeFilter>('ALL');
@@ -492,6 +494,60 @@ export const VerificationHistoryPage: React.FC<VerificationHistoryPageProps> = (
             <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)', maxWidth: '400px', margin: '0 auto' }}>
               No recorded verification events match the active search or filters.
             </p>
+          </div>
+        ) : isMobile ? (
+          <div
+            data-testid="verification-history-mobile-cards"
+            style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)', padding: 'var(--space-3)' }}
+          >
+            {entries.map((entry) => (
+              <div
+                key={entry.id}
+                data-testid={`history-row-${entry.id}`}
+                style={{
+                  border: '1px solid var(--color-border)',
+                  borderRadius: 'var(--radius-md)',
+                  padding: 'var(--space-3)',
+                  backgroundColor: 'var(--color-surface)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 'var(--space-2)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                  <div style={{ minWidth: 0, flex: '1 1 160px' }}>
+                    <div style={{ fontWeight: 700, fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)', overflowWrap: 'anywhere' }}>
+                      {entry.workerName}
+                    </div>
+                    <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
+                      Worker ID: {entry.workerId}
+                    </div>
+                    {entry.applicationReference && (
+                      <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
+                        Application Reference: {entry.applicationReference}
+                      </div>
+                    )}
+                  </div>
+                  <StatusBadge status={entry.resultStatus} />
+                </div>
+
+                <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-primary)', fontWeight: 600 }}>
+                  {entry.actionLabel}
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px', fontSize: '11px', color: 'var(--color-text-secondary)', paddingTop: '4px', borderTop: '1px solid var(--color-border-subtle)' }}>
+                  <span>
+                    <strong>By:</strong> {entry.performedByName} ({entry.performedByRole})
+                  </span>
+                  <span title={entry.timestamp || undefined}>{entry.formattedTimestamp}</span>
+                </div>
+                {entry.previousStatus && (
+                  <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)' }}>
+                    {entry.previousStatus} → {entry.resultStatus}
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         ) : (
           <div style={{ overflowX: 'auto' }}>

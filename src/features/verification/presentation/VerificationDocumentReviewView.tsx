@@ -12,7 +12,7 @@ import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge'
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
-
+import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 
 export interface VerificationDocumentReviewViewProps {
   selectedDossierId: string | null;
@@ -25,6 +25,7 @@ export const VerificationDocumentReviewView: React.FC<VerificationDocumentReview
   onSelectDossier,
   onClearSelectedDossier,
 }) => {
+  const isMobile = useIsMobile(767);
   const [lookupId, setLookupId] = useState('');
 
   // Query pending & in-review queue applications for quick document review selection
@@ -77,7 +78,7 @@ export const VerificationDocumentReviewView: React.FC<VerificationDocumentReview
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))',
             gap: 'var(--space-3)',
             marginTop: 'var(--space-2)',
           }}
@@ -268,17 +269,100 @@ export const VerificationDocumentReviewView: React.FC<VerificationDocumentReview
             <CheckCircle2 size={36} color="var(--color-brand-600)" style={{ marginBottom: '8px' }} />
             <p style={{ fontWeight: 600, fontSize: 'var(--font-size-sm)' }}>All applications have been reviewed</p>
           </div>
+        ) : isMobile ? (
+          <div className="mobile-record-list" data-testid="doc-review-mobile-cards">
+            {queueData.items.map((item) => {
+              const targetWorkerId = item.workerId || item.id;
+              return (
+                <div
+                  key={item.id}
+                  className="mobile-record-card"
+                  onClick={() => onSelectDossier(targetWorkerId)}
+                  style={{ cursor: 'pointer' }}
+                >
+                  <div className="mobile-record-card-header">
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 700, color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)' }}>{item.workerName}</div>
+                      <div style={{ fontFamily: 'monospace', color: 'var(--color-brand-600)', fontSize: '11px', marginTop: '2px', overflowWrap: 'anywhere' }}>
+                        {item.workerId}
+                      </div>
+                    </div>
+                    <StatusBadge status={item.status} />
+                  </div>
+                  <div className="mobile-record-meta-grid">
+                    <div>
+                      <div className="mobile-record-label">Category & Locality</div>
+                      <div className="mobile-record-value">{item.category}</div>
+                      {item.locality && <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>{item.locality}</div>}
+                    </div>
+                    <div>
+                      <div className="mobile-record-label">Submission Time</div>
+                      <div className="mobile-record-value">{formatDateTimeIST(item.submissionTime)}</div>
+                    </div>
+                  </div>
+                  {(item.pendingChecks || []).length > 0 && (
+                    <div>
+                      <div className="mobile-record-label">Pending Checks</div>
+                      <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginTop: '4px' }}>
+                        {(item.pendingChecks ?? []).map((t: string) => (
+                          <span
+                            key={t}
+                            style={{
+                              padding: '2px 6px',
+                              borderRadius: 'var(--radius-sm)',
+                              backgroundColor: 'var(--color-warning-bg, #fef3c7)',
+                              color: 'var(--color-warning-text, #92400e)',
+                              fontSize: '10px',
+                              fontWeight: 600,
+                            }}
+                          >
+                            {t}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <div className="mobile-record-actions">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectDossier(targetWorkerId);
+                      }}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: 'var(--radius-md)',
+                        backgroundColor: 'var(--color-primary)',
+                        color: '#ffffff',
+                        border: 'none',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        minHeight: '34px',
+                      }}
+                    >
+                      <Eye size={12} />
+                      <span>Start Document Review</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--font-size-xs)' }}>
+          <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+            <table style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--font-size-xs)' }}>
               <thead style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)' }}>
                 <tr>
-                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Worker Name & ID</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Category</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Submission Time</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Pending Checks</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Status</th>
-                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', textAlign: 'right' }}>Action</th>
+                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Worker Name & ID</th>
+                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Category</th>
+                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Submission Time</th>
+                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Pending Checks</th>
+                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Status</th>
+                  <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', textAlign: 'right', whiteSpace: 'nowrap' }}>Action</th>
                 </tr>
               </thead>
               <tbody>

@@ -26,6 +26,7 @@ import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
 import { formatDateIST, formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
+import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 
 function renderStars(score: number): string {
   const clamped = Math.min(5, Math.max(0, Math.round(score)));
@@ -33,6 +34,7 @@ function renderStars(score: number): string {
 }
 
 export const RatingsReviewsPage: React.FC = () => {
+  const isMobile = useIsMobile(767);
   const queryClient = useQueryClient();
   const navigationContext = useContext(UNSAFE_NavigationContext);
   const user = useAuthStore((s) => s.user);
@@ -474,6 +476,104 @@ export const RatingsReviewsPage: React.FC = () => {
               Retry
             </button>
           </div>
+        ) : isMobile ? (
+          !ratingsData?.items.length ? (
+            <div style={{ padding: 'var(--space-8)', textAlign: 'center', color: 'var(--color-text-secondary)' }}>
+              No ratings match the selected filters.
+            </div>
+          ) : (
+            <div className="mobile-record-list" data-testid="ratings-mobile-cards">
+              {ratingsData.items.map((item) => {
+                const isHidden = item.status === 'HIDDEN';
+                return (
+                  <div
+                    key={item.id}
+                    className="mobile-record-card"
+                    onClick={() => setDetailRatingId(item.id)}
+                    style={{ cursor: 'pointer' }}
+                  >
+                    <div className="mobile-record-card-header">
+                      <div>
+                        <div style={{ fontFamily: 'monospace', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
+                          {item.id.slice(0, 12)}
+                        </div>
+                        <div style={{ fontWeight: 700, fontSize: 'var(--font-size-sm)', marginTop: '2px' }}>
+                          <span style={{ color: '#d97706', marginRight: '4px' }}>{renderStars(item.score)}</span>
+                          <span>({item.score})</span>
+                        </div>
+                      </div>
+                      <StatusBadge status={item.status} />
+                    </div>
+                    <div style={{ fontSize: '12.5px', color: 'var(--color-text-primary)', lineHeight: 1.45, overflowWrap: 'anywhere' }}>
+                      {item.review || 'No written comment'}
+                    </div>
+                    <div className="mobile-record-meta-grid">
+                      <div>
+                        <div className="mobile-record-label">Worker</div>
+                        <div className="mobile-record-value">{item.workerName || item.workerId}</div>
+                      </div>
+                      <div>
+                        <div className="mobile-record-label">Customer</div>
+                        <div className="mobile-record-value">{item.customerName || item.customerUserId || 'Not specified'}</div>
+                      </div>
+                      <div>
+                        <div className="mobile-record-label">Booking Ref</div>
+                        <div className="mobile-record-value" style={{ fontFamily: 'monospace' }}>{item.bookingId.slice(0, 12)}</div>
+                      </div>
+                      <div>
+                        <div className="mobile-record-label">Submitted</div>
+                        <div className="mobile-record-value">{formatDateIST(item.createdAt)}</div>
+                      </div>
+                    </div>
+                    <div className="mobile-record-actions" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => setDetailRatingId(item.id)}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: 'var(--radius-md)',
+                          border: '1px solid var(--color-border)',
+                          backgroundColor: 'var(--color-bg-surface)',
+                          fontSize: 'var(--font-size-xs)',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          minHeight: '34px',
+                        }}
+                      >
+                        View
+                      </button>
+                      {canModerate && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModalError(null);
+                            setModerateTarget({ item, action: isHidden ? 'unhide' : 'hide' });
+                          }}
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: 'var(--radius-md)',
+                            border: `1px solid ${isHidden ? 'var(--color-status-success-border)' : 'var(--color-status-warning-border)'}`,
+                            backgroundColor: isHidden ? 'var(--color-status-success-bg)' : 'var(--color-status-warning-bg)',
+                            color: isHidden ? 'var(--color-status-success-text)' : 'var(--color-status-warning-text)',
+                            fontSize: 'var(--font-size-xs)',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            minHeight: '34px',
+                          }}
+                        >
+                          {isHidden ? <Eye size={12} /> : <EyeOff size={12} />}
+                          <span>{isHidden ? 'Unhide' : 'Hide'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
         ) : (
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', minWidth: '860px', borderCollapse: 'collapse', textAlign: 'left' }}>

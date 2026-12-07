@@ -179,7 +179,7 @@ describe('Account Page: Removal of Assigned Permissions Scope Across All Admin R
 
         expect(await screen.findByTestId('account-user-name')).toHaveTextContent(user.name);
         expect(screen.getByTestId('account-user-email')).toHaveTextContent(user.email);
-        expect(screen.getByTestId('account-user-phone')).toHaveTextContent(user.phone || '');
+        expect(screen.queryByTestId('account-user-phone')).not.toBeInTheDocument();
         expect(screen.getByTestId('account-user-role')).toHaveTextContent(roleLabel);
         expect(screen.getByTestId('account-user-status')).toHaveTextContent('ACTIVE');
         expect(screen.getByTestId('account-user-id')).toHaveTextContent(user.staffId || user.id);

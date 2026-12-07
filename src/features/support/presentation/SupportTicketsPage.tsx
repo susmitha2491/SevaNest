@@ -31,6 +31,7 @@ import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { SearchInput } from '../../../components/common/SearchInput';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
+import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 
 
 export interface SupportTicketsPageProps {
@@ -42,6 +43,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
   viewMode: propViewMode,
   defaultStatus: propDefaultStatus,
 }) => {
+  const isMobile = useIsMobile(767);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const handledTicketIdRef = React.useRef<string | null>(null);
@@ -686,6 +688,160 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
           border: '1px solid var(--color-border, #e2e8f0)',
         }}
       >
+        {isMobile ? (
+          isLoading && !supportData ? (
+            <div style={{ padding: 'var(--space-8)', textAlign: 'center' }}>
+              <LoadingSpinner message="Loading customer & worker grievance queue..." />
+            </div>
+          ) : isError && !supportData ? (
+            <div style={{ padding: 'var(--space-8)', textAlign: 'center', color: 'var(--color-error-dark)' }}>
+              <div style={{ fontWeight: 600 }}>Failed to load support tickets</div>
+            </div>
+          ) : displayItems.length === 0 ? (
+            <div style={{ padding: 'var(--space-8)', textAlign: 'center', color: 'var(--color-text-secondary)' }}>
+              No support tickets found matching the selected criteria.
+            </div>
+          ) : (
+            <div className="mobile-record-list" data-testid="support-tickets-mobile-cards">
+              {displayItems.map((tkt) => (
+                <div
+                  key={tkt.id}
+                  className="mobile-record-card"
+                  onClick={() => {
+                    setSelectedTicket(tkt);
+                    setIsDetailOpen(true);
+                  }}
+                  style={{ cursor: 'pointer' }}
+                >
+                  <div className="mobile-record-card-header">
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 700, color: 'var(--color-brand-600)', fontFamily: 'monospace', fontSize: 'var(--font-size-xs)', overflowWrap: 'anywhere' }}>
+                        {tkt.id}
+                      </div>
+                      <div style={{ fontWeight: 700, color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)', marginTop: '2px' }}>
+                        {tkt.complainantName}
+                      </div>
+                    </div>
+                    <StatusBadge status={tkt.status === 'CLOSED' ? 'RESOLVED' : tkt.status} />
+                  </div>
+
+                  <div className="mobile-record-meta-grid">
+                    <div>
+                      <div className="mobile-record-label">Complainant Role & Contact</div>
+                      <div className="mobile-record-value">{tkt.complainantType}</div>
+                      <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>
+                        <MaskedPhoneText
+                          phone={tkt.complainantPhoneMasked}
+                          entityId={tkt.complainantId}
+                          entityType={tkt.complainantType === 'WORKER' ? 'worker' : 'customer'}
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="mobile-record-label">Issue / Category</div>
+                      <div className="mobile-record-value">
+                        {(tkt.disputeCategory || (tkt as { category?: string }).category || 'DISPUTE').replace(/_/g, ' ')}
+                      </div>
+                      <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>
+                        {tkt.serviceCategory || 'Domestic Service'} {tkt.bookingRef ? `• ${tkt.bookingRef}` : ''}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="mobile-record-label">Priority & SLA</div>
+                      <div className="mobile-record-value">
+                        {tkt.priority} • {tkt.slaStatus}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mobile-record-actions" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedTicket(tkt);
+                        setIsDetailOpen(true);
+                      }}
+                      aria-label={`View Chat for support ticket ${tkt.id}`}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: 'var(--radius-md)',
+                        border: '1px solid var(--color-border)',
+                        backgroundColor: 'var(--color-surface)',
+                        color: 'var(--color-text-primary)',
+                        fontSize: 'var(--font-size-xs)',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        minHeight: '34px',
+                      }}
+                    >
+                      <MessageSquare size={13} color="var(--color-primary, #0f766e)" />
+                      <span>View Chat</span>
+                    </button>
+                    {canManage &&
+                      tkt.status !== 'RESOLVED' &&
+                      tkt.status !== 'CLOSED' &&
+                      tkt.status !== 'ESCALATED' &&
+                      tkt.status !== 'REPLACEMENT_INITIATED' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedTicket(tkt);
+                              setResolveError(null);
+                              setIsResolveOpen(true);
+                            }}
+                            style={{
+                              padding: '6px 10px',
+                              borderRadius: 'var(--radius-md)',
+                              border: '1px solid var(--color-success-border)',
+                              backgroundColor: 'var(--color-success-bg)',
+                              color: 'var(--color-success-dark)',
+                              fontSize: 'var(--font-size-xs)',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              minHeight: '34px',
+                            }}
+                          >
+                            <CheckCircle2 size={12} /> Resolve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedTicket(tkt);
+                              setEscalateError(null);
+                              setIsEscalateOpen(true);
+                            }}
+                            style={{
+                              padding: '6px 10px',
+                              borderRadius: 'var(--radius-md)',
+                              border: '1px solid var(--color-border)',
+                              backgroundColor: 'var(--color-surface)',
+                              color: 'var(--color-error-dark)',
+                              fontSize: 'var(--font-size-xs)',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              minHeight: '34px',
+                            }}
+                          >
+                            <ArrowUpRight size={12} /> Escalate
+                          </button>
+                        </>
+                      )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        ) : (
         <div className="table-responsive-container" style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse', textAlign: 'left' }}>
             <thead style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)' }}>
@@ -967,6 +1123,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
             </tbody>
           </table>
         </div>
+        )}
 
         {/* Pagination Bar */}
         {supportData && supportData.totalPages > 1 && (

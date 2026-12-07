@@ -2227,7 +2227,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))',
                     gap: 'var(--space-4)',
                   }}
                 >
@@ -2384,7 +2384,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))',
                     gap: 'var(--space-4)',
                   }}
                 >
@@ -2591,7 +2591,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))',
                     gap: 'var(--space-4)',
                   }}
                 >
@@ -2915,7 +2915,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))',
                     gap: 'var(--space-4)',
                   }}
                 >
@@ -3095,7 +3095,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))',
                     gap: 'var(--space-4)',
                   }}
                 >
@@ -3488,20 +3488,20 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                 </div>
 
                 {/* Submitted Documents List */}
-                <div style={{ border: '1px solid var(--color-border-subtle)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--font-size-xs)' }}>
+                <div style={{ border: '1px solid var(--color-border-subtle)', borderRadius: 'var(--radius-md)', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+                  <table style={{ width: '100%', minWidth: '540px', borderCollapse: 'collapse', fontSize: 'var(--font-size-xs)' }}>
                     <thead style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border-subtle)' }}>
                       <tr style={{ textAlign: 'left', color: 'var(--color-text-muted)' }}>
-                        <th style={{ padding: '8px 12px' }}>
+                        <th style={{ padding: '8px 12px', whiteSpace: 'nowrap' }}>
                           <span>Document</span>
                           <span style={{ position: 'absolute', opacity: 0, pointerEvents: 'none', width: '1px', height: '1px', overflow: 'hidden' }}>
                             Document Type
                           </span>
                         </th>
-                        <th style={{ padding: '8px 12px' }}>Reference / Number</th>
-                        <th style={{ padding: '8px 12px' }}>Submitted On</th>
-                        <th style={{ padding: '8px 12px' }}>Status</th>
-                        <th style={{ padding: '8px 12px', textAlign: 'right' }}>Action</th>
+                        <th style={{ padding: '8px 12px', whiteSpace: 'nowrap' }}>Reference / Number</th>
+                        <th style={{ padding: '8px 12px', whiteSpace: 'nowrap' }}>Submitted On</th>
+                        <th style={{ padding: '8px 12px', whiteSpace: 'nowrap' }}>Status</th>
+                        <th style={{ padding: '8px 12px', textAlign: 'right', whiteSpace: 'nowrap' }}>Action</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -4893,7 +4893,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))',
                   gap: 'var(--space-3)',
                 }}
               >

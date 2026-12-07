@@ -42,6 +42,7 @@ import {
   CorrectAttendanceModal,
   RecordAttendanceModal,
 } from './AttendanceModals';
+import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 
 const PAGE_SIZE = 15;
 
@@ -82,6 +83,7 @@ type AttendanceTableRow =
     };
 
 export const AttendanceLogsPage: React.FC = () => {
+  const isMobile = useIsMobile(767);
   const navigationContext = useContext(UNSAFE_NavigationContext);
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
@@ -782,9 +784,171 @@ export const AttendanceLogsPage: React.FC = () => {
               Retry
             </button>
           </div>
+        ) : isMobile ? (
+          isLoading && !hasInvalidDateRange ? (
+            <div style={{ padding: 'var(--space-8)', textAlign: 'center', color: 'var(--color-text-secondary)' }}>
+              Loading attendance logs...
+            </div>
+          ) : visibleRows.length === 0 ? (
+            <div style={{ padding: 'var(--space-8)', textAlign: 'center', color: 'var(--color-text-secondary)' }}>
+              <Calendar size={22} color="#94a3b8" style={{ display: 'block', margin: '0 auto 8px' }} />
+              <div style={{ fontSize: 'var(--font-size-sm)', fontWeight: 600, color: 'var(--color-text-primary)' }}>
+                {emptyStateMessage}
+              </div>
+            </div>
+          ) : (
+            <div className="mobile-record-list" data-testid="attendance-mobile-cards">
+              {visibleRows.map((row) => {
+                if (row.kind === 'PENDING_FOR_DATE') {
+                  const { booking, serviceDate: pendingServiceDate } = row;
+                  return (
+                    <div key={row.key} className="mobile-record-card" style={{ backgroundColor: '#fcfdff' }}>
+                      <div className="mobile-record-card-header">
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: 'var(--font-size-xs)', color: 'var(--color-primary)' }}>
+                            {formatBookingReference(booking.id)}
+                          </div>
+                          <div style={{ fontWeight: 700, color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)', marginTop: '2px' }}>
+                            {booking.customerName}
+                          </div>
+                        </div>
+                        <StatusBadge status="NOT_RECORDED" />
+                      </div>
+                      <div className="mobile-record-meta-grid">
+                        <div>
+                          <div className="mobile-record-label">Assigned Worker</div>
+                          <div className="mobile-record-value">{booking.assignedWorkerName || 'Assigned Worker'}</div>
+                        </div>
+                        <div>
+                          <div className="mobile-record-label">Service Date</div>
+                          <div className="mobile-record-value">{formatDateIST(pendingServiceDate)}</div>
+                        </div>
+                        <div>
+                          <div className="mobile-record-label">Status Note</div>
+                          <div className="mobile-record-value">Pending entry</div>
+                        </div>
+                      </div>
+                      <div className="mobile-record-actions">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModalError(null);
+                            idempotencyRef.current = null;
+                            setRecordTarget({ booking, date: pendingServiceDate });
+                          }}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            padding: '6px 12px',
+                            borderRadius: 'var(--radius-md)',
+                            border: '1px solid transparent',
+                            backgroundColor: 'var(--color-primary)',
+                            color: '#ffffff',
+                            fontSize: 'var(--font-size-xs)',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            minHeight: '34px',
+                          }}
+                        >
+                          <Plus size={12} />
+                          <span>Record Attendance</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
+
+                const { entry, booking } = row;
+                return (
+                  <div
+                    key={row.key}
+                    className="mobile-record-card"
+                    onClick={() => setDetailEntry(entry)}
+                    style={{ cursor: 'pointer' }}
+                  >
+                    <div className="mobile-record-card-header">
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: 'var(--font-size-xs)', color: 'var(--color-primary)' }}>
+                          {formatBookingReference(entry.bookingId)}
+                        </div>
+                        <div style={{ fontWeight: 700, color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)', marginTop: '2px' }}>
+                          {booking?.customerName || 'Customer Details Unavailable'}
+                        </div>
+                      </div>
+                      <StatusBadge status={entry.status} />
+                    </div>
+                    <div className="mobile-record-meta-grid">
+                      <div>
+                        <div className="mobile-record-label">Worker</div>
+                        <div className="mobile-record-value">{booking?.assignedWorkerName || formatBookingReference(entry.workerId)}</div>
+                      </div>
+                      <div>
+                        <div className="mobile-record-label">Service Date</div>
+                        <div className="mobile-record-value">{formatDateIST(entry.date)}</div>
+                      </div>
+                      <div>
+                        <div className="mobile-record-label">Check-In / Out</div>
+                        <div className="mobile-record-value">
+                          {formatAttendanceTimestamp(entry.checkInTime)} / {formatAttendanceTimestamp(entry.checkOutTime)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="mobile-record-label">Recorded By</div>
+                        <div className="mobile-record-value">{formatRecordedBy(entry)}</div>
+                      </div>
+                    </div>
+                    <div className="mobile-record-actions" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => setDetailEntry(entry)}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: 'var(--radius-md)',
+                          border: '1px solid var(--color-border)',
+                          backgroundColor: '#ffffff',
+                          fontSize: 'var(--font-size-xs)',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          minHeight: '34px',
+                        }}
+                      >
+                        Details
+                      </button>
+                      {canManage && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModalError(null);
+                            setCorrectEntry(entry);
+                          }}
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: 'var(--radius-md)',
+                            border: '1px solid var(--color-border)',
+                            backgroundColor: '#f8fafc',
+                            fontSize: 'var(--font-size-xs)',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            minHeight: '34px',
+                          }}
+                        >
+                          <Edit3 size={12} />
+                          <span>Correct</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
         ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+          <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+            <table style={{ width: '100%', minWidth: '880px', borderCollapse: 'collapse', textAlign: 'left' }}>
               <thead style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid var(--color-border)' }}>
                 <tr>
                   {[

@@ -2746,18 +2746,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                   WebkitOverflowScrolling: 'touch',
                 }}
               >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    maxWidth: '850px',
-                    margin: '0 auto',
-                    minWidth: '460px',
-                    width: '100%',
-                    gap: 'var(--space-2)',
-                  }}
-                >
+                <div className="verification-stepper-track">
                   {([1, 2, 3, 4] as WizardStep[]).map((stepNum, idx) => {
                     const isCurrent = stepNum === currentStep;
                     const stepStatus = getStepStatus(stepNum);
@@ -2862,6 +2851,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                             )}
                           </div>
                           <span
+                            className="verification-stepper-label"
                             style={{
                               fontSize: '11px',
                               fontWeight: isCurrent ? 800 : isStepCompleted ? 600 : 500,
@@ -2876,13 +2866,13 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                       : isBlocked
                                         ? 'var(--color-text-disabled)'
                                         : 'var(--color-text-secondary)',
-                              whiteSpace: 'nowrap',
                             }}
                           >
                             {STEP_LABELS[stepNum]}
                           </span>
                           {isCurrent && (
                             <div
+                              className="verification-stepper-connector"
                               style={{
                                 width: '16px',
                                 height: '2px',
@@ -2897,6 +2887,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         {/* Connecting Line between bubbles */}
                         {idx < 3 && (
                           <div
+                            className="verification-stepper-connector"
                             style={{
                               flex: 1,
                               minWidth: '16px',
@@ -3000,7 +2991,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       border: '1px solid var(--color-border)',
                       padding: 'var(--space-4)',
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
                       gap: 'var(--space-3)',
                       textAlign: 'left',
                     }}
@@ -3168,7 +3159,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     }}
                   >
                     {/* Left: Avatar & Applicant Identity */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)', minWidth: '280px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', minWidth: 0, flex: '1 1 240px', maxWidth: '100%' }}>
                       <WorkerAvatar
                         workerId={dossier.workerId || dossierId}
                         name={dossier.workerName}
@@ -3179,7 +3170,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         alt={dossier.workerName || 'Worker profile photo'}
                         loadingTestId="worker-profile-photo-loading"
                       />
-                      <div>
+                      <div style={{ minWidth: 0, flex: 1 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '2px' }}>
                           <User size={13} color="var(--color-primary)" />
                           <span
@@ -3321,7 +3312,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                   <div
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))',
                       gap: 'var(--space-4)',
                     }}
                   >
@@ -3816,13 +3807,15 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       style={{
                         border: '1px solid var(--color-border)',
                         borderRadius: 'var(--radius-sm)',
-                        overflow: 'hidden',
+                        overflowX: 'auto',
+                        WebkitOverflowScrolling: 'touch',
                         backgroundColor: 'var(--color-surface)',
                       }}
                     >
                       <table
                         style={{
                           width: '100%',
+                          minWidth: '420px',
                           borderCollapse: 'collapse',
                           fontSize: 'var(--font-size-xs)',
                           textAlign: 'left',
@@ -3835,10 +3828,10 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                               borderBottom: '1px solid var(--color-border)',
                             }}
                           >
-                            <th style={{ padding: '8px 12px', fontWeight: 700, color: 'var(--color-text-secondary)', width: '45%' }}>
+                            <th style={{ padding: '8px 12px', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                               Verification Requirement
                             </th>
-                            <th style={{ padding: '8px 12px', fontWeight: 700, color: 'var(--color-text-secondary)', width: '25%' }}>
+                            <th style={{ padding: '8px 12px', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                               Status
                             </th>
                             <th style={{ padding: '8px 12px', fontWeight: 700, color: 'var(--color-text-secondary)', width: '30%' }}>
@@ -5032,807 +5025,807 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                 const verificationResultState =
                   isApplicationRejected || hasRejectedCheck
                     ? {
-                        label: 'Verification rejected',
-                        tone: 'danger' as const,
-                        detail: isApplicationRejected
-                          ? 'Worker application was rejected and closed.'
-                          : `${rejectedItems.map((c) => c.title).join(', ') || 'One or more checks'} rejected and unresolved.`,
-                      }
+                      label: 'Verification rejected',
+                      tone: 'danger' as const,
+                      detail: isApplicationRejected
+                        ? 'Worker application was rejected and closed.'
+                        : `${rejectedItems.map((c) => c.title).join(', ') || 'One or more checks'} rejected and unresolved.`,
+                    }
                     : allMandatoryPassed || isFinalizedApproved
                       ? {
-                          label: 'All mandatory checks passed',
-                          tone: 'success' as const,
-                          detail:
-                            isPostApprovalActiveLifecycle && docReverificationSummary.hasActiveReverification
-                              ? 'Approved KYC baseline remains valid while requested document re-upload is active.'
-                              : 'All mandatory checks are satisfied; Not Applicable checks do not block approval.',
-                        }
+                        label: 'All mandatory checks passed',
+                        tone: 'success' as const,
+                        detail:
+                          isPostApprovalActiveLifecycle && docReverificationSummary.hasActiveReverification
+                            ? 'Approved KYC baseline remains valid while requested document re-upload is active.'
+                            : 'All mandatory checks are satisfied; Not Applicable checks do not block approval.',
+                      }
                       : {
-                          label: 'Verification incomplete',
-                          tone: 'warning' as const,
-                          detail: `${approvedChecksCount} of ${totalMandatoryCount} mandatory checks approved. Pending: ${pendingMandatoryItems.map((c) => c.title).join(', ') || 'Required checks'}.`,
-                        };
+                        label: 'Verification incomplete',
+                        tone: 'warning' as const,
+                        detail: `${approvedChecksCount} of ${totalMandatoryCount} mandatory checks approved. Pending: ${pendingMandatoryItems.map((c) => c.title).join(', ') || 'Required checks'}.`,
+                      };
 
                 const eligibilityState = isFinalizedApproved
                   ? {
-                      label: 'Approved & signed off',
-                      tone: 'success' as const,
-                      detail: 'Final administrative approval and verification sign-off are already recorded.',
-                    }
+                    label: 'Approved & signed off',
+                    tone: 'success' as const,
+                    detail: 'Final administrative approval and verification sign-off are already recorded.',
+                  }
                   : canSubmitFinalDecision
                     ? {
-                        label: 'Eligible for approval',
-                        tone: 'success' as const,
-                        detail: 'All mandatory criteria and permissions are satisfied for final approval.',
-                      }
+                      label: 'Eligible for approval',
+                      tone: 'success' as const,
+                      detail: 'All mandatory criteria and permissions are satisfied for final approval.',
+                    }
                     : {
-                        label: 'Approval blocked',
-                        tone: 'danger' as const,
-                        detail: isApplicationRejected
-                          ? 'Application rejected and closed.'
-                          : hasRejectedCheck
-                            ? 'Resolve rejected verification check(s) before final approval.'
-                            : dossier.contractInconsistency
-                              ? 'Backend verification contract inconsistency must be resolved first.'
-                              : !allMandatoryPassed
-                                ? 'Mandatory verification criteria are still incomplete.'
-                                : !canApproveWorker
-                                  ? 'Account lacks verification.signoff permission.'
-                                  : 'Final executive remarks exceed the 1000-character limit.',
-                      };
+                      label: 'Approval blocked',
+                      tone: 'danger' as const,
+                      detail: isApplicationRejected
+                        ? 'Application rejected and closed.'
+                        : hasRejectedCheck
+                          ? 'Resolve rejected verification check(s) before final approval.'
+                          : dossier.contractInconsistency
+                            ? 'Backend verification contract inconsistency must be resolved first.'
+                            : !allMandatoryPassed
+                              ? 'Mandatory verification criteria are still incomplete.'
+                              : !canApproveWorker
+                                ? 'Account lacks verification.signoff permission.'
+                                : 'Final executive remarks exceed the 1000-character limit.',
+                    };
 
                 const toneStyle = (tone: 'success' | 'warning' | 'danger') =>
                   tone === 'success'
                     ? {
-                        bg: 'var(--color-status-success-bg)',
-                        border: 'var(--color-status-success-border)',
-                        text: 'var(--color-status-success-text)',
-                      }
+                      bg: 'var(--color-status-success-bg)',
+                      border: 'var(--color-status-success-border)',
+                      text: 'var(--color-status-success-text)',
+                    }
                     : tone === 'warning'
                       ? {
-                          bg: 'var(--color-warning-bg)',
-                          border: 'var(--color-warning-border)',
-                          text: 'var(--color-warning-text)',
-                        }
+                        bg: 'var(--color-warning-bg)',
+                        border: 'var(--color-warning-border)',
+                        text: 'var(--color-warning-text)',
+                      }
                       : {
-                          bg: 'var(--color-error-bg)',
-                          border: 'var(--color-error-border)',
-                          text: 'var(--color-error-dark)',
-                        };
+                        bg: 'var(--color-error-bg)',
+                        border: 'var(--color-error-border)',
+                        text: 'var(--color-error-dark)',
+                      };
 
                 const vrStyle = toneStyle(verificationResultState.tone);
                 const elStyle = toneStyle(eligibilityState.tone);
                 const recordedFinalRemark = dossier.approvalHistory?.[0]?.remarks;
 
                 return (
-                <div
-                  data-testid="step4-final-review-page"
-                  style={{
-                    backgroundColor: 'var(--color-surface)',
-                    borderRadius: 'var(--radius-lg)',
-                    border: '1px solid var(--color-border)',
-                    padding: 'var(--space-6)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 'var(--space-5)',
-                  }}
-                >
-                  {/* A. Header */}
-                  <div style={{ borderBottom: '1px solid var(--color-border)', paddingBottom: 'var(--space-3)' }}>
-                    <h3
-                      style={{
-                        fontSize: 'var(--font-size-lg)',
-                        fontWeight: 800,
-                        color: 'var(--color-navy)',
-                        margin: '0 0 4px 0',
-                      }}
-                    >
-                      Step 4 — Final Review & Approval
-                    </h3>
-                    <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', margin: 0 }}>
-                      Review the worker application and verification outcome before making the final decision.
-                    </p>
-                  </div>
-
-                  {/* Final Approval Error Banner (if mutation failed and dialog closed) */}
-                  {!isConfirmFinalApproveOpen && finalApprovalError && (
-                    <div
-                      style={{
-                        padding: 'var(--space-3) var(--space-4)',
-                        backgroundColor: 'var(--color-error-bg)',
-                        border: '1px solid var(--color-error-border)',
-                        borderRadius: 'var(--radius-md)',
-                        color: 'var(--color-error-dark)',
-                        fontSize: 'var(--font-size-xs)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 'var(--space-2)',
-                      }}
-                    >
-                      <AlertTriangle size={16} />
-                      <span>{finalApprovalError}</span>
-                    </div>
-                  )}
-
-                  {/* B. Worker Profile Summary */}
-                  <section
-                    aria-label="Worker Profile Summary"
-                    data-testid="step4-worker-profile-summary"
+                  <div
+                    data-testid="step4-final-review-page"
                     style={{
-                      padding: 'var(--space-4)',
-                      backgroundColor: 'var(--color-bg-subtle)',
-                      borderRadius: 'var(--radius-md)',
-                      border: '1px solid var(--color-border)',
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 'var(--space-4)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', minWidth: 0, flex: '1 1 280px' }}>
-                      <div
-                        aria-hidden="true"
-                        style={{
-                          width: '44px',
-                          height: '44px',
-                          borderRadius: 'var(--radius-full)',
-                          backgroundColor: 'var(--color-navy)',
-                          color: '#ffffff',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          fontWeight: 800,
-                          fontSize: 'var(--font-size-sm)',
-                          flexShrink: 0,
-                        }}
-                      >
-                        {workerInitials}
-                      </div>
-                      <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: 'var(--font-size-base)', fontWeight: 700, color: 'var(--color-text-primary)' }}>
-                            {dossier.workerName}
-                          </span>
-                          <span
-                            style={{
-                              fontSize: '11px',
-                              fontFamily: 'monospace',
-                              color: 'var(--color-text-secondary)',
-                              backgroundColor: 'var(--color-surface)',
-                              border: '1px solid var(--color-border)',
-                              borderRadius: 'var(--radius-sm)',
-                              padding: '1px 6px',
-                              overflowWrap: 'anywhere',
-                            }}
-                          >
-                            ID: {dossier.workerId || dossier.id}
-                          </span>
-                        </div>
-                        <div
-                          style={{
-                            display: 'flex',
-                            flexWrap: 'wrap',
-                            gap: 'var(--space-3)',
-                            fontSize: 'var(--font-size-xs)',
-                            color: 'var(--color-text-secondary)',
-                          }}
-                        >
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                            <Briefcase size={13} />
-                            {serviceCategoryLabel}
-                          </span>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                            <Phone size={13} />
-                            {displayMobileNumber}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--space-4)' }}>
-                      <div>
-                        <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block', marginBottom: '2px' }}>
-                          Application Status
-                        </span>
-                        <StatusBadge status={isApplicationRejected ? 'REJECTED' : (dossier.applicationStatus || dossier.status)} />
-                      </div>
-                      <div>
-                        <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block', marginBottom: '2px' }}>
-                          Verification Status
-                        </span>
-                        <StatusBadge status={effectiveKycLevel} />
-                      </div>
-                    </div>
-                  </section>
-
-                  {/* C. Application Assessment */}
-                  <section aria-label="Application Assessment" data-testid="step4-application-assessment">
-                    <h4 style={{ fontSize: 'var(--font-size-xs)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--color-text-secondary)', margin: '0 0 var(--space-2) 0' }}>
-                      Application Assessment
-                    </h4>
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-                        gap: 'var(--space-3)',
-                      }}
-                    >
-                      <div
-                        data-testid="step4-verification-result-card"
-                        style={{
-                          padding: 'var(--space-4)',
-                          borderRadius: 'var(--radius-md)',
-                          backgroundColor: vrStyle.bg,
-                          border: `1px solid ${vrStyle.border}`,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '6px',
-                        }}
-                      >
-                        <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em', color: vrStyle.text }}>
-                          Verification Result
-                        </span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: vrStyle.text, fontWeight: 800, fontSize: 'var(--font-size-sm)' }}>
-                          {verificationResultState.tone === 'success' ? (
-                            <CheckCircle2 size={18} />
-                          ) : (
-                            <AlertTriangle size={18} />
-                          )}
-                          <span>{verificationResultState.label}</span>
-                        </div>
-                        <p style={{ margin: 0, fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
-                          {verificationResultState.detail}
-                        </p>
-                      </div>
-
-                      <div
-                        data-testid="step4-application-eligibility-card"
-                        style={{
-                          padding: 'var(--space-4)',
-                          borderRadius: 'var(--radius-md)',
-                          backgroundColor: elStyle.bg,
-                          border: `1px solid ${elStyle.border}`,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '6px',
-                        }}
-                      >
-                        <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em', color: elStyle.text }}>
-                          Application Eligibility
-                        </span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: elStyle.text, fontWeight: 800, fontSize: 'var(--font-size-sm)' }}>
-                          {eligibilityState.tone === 'success' ? (
-                            <ShieldCheck size={18} />
-                          ) : (
-                            <Lock size={18} />
-                          )}
-                          <span>{eligibilityState.label}</span>
-                        </div>
-                        <p style={{ margin: 0, fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
-                          {eligibilityState.detail}
-                        </p>
-                      </div>
-                    </div>
-                  </section>
-
-                  {/* D. Applicant Information */}
-                  <section
-                    aria-label="Applicant Information"
-                    data-testid="step4-applicant-information"
-                    style={{
-                      padding: 'var(--space-4)',
-                      borderRadius: 'var(--radius-md)',
-                      border: '1px solid var(--color-border)',
                       backgroundColor: 'var(--color-surface)',
-                    }}
-                  >
-                    <h4 style={{ fontSize: 'var(--font-size-xs)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--color-text-secondary)', margin: '0 0 var(--space-3) 0' }}>
-                      Applicant Information
-                    </h4>
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                        gap: 'var(--space-3)',
-                      }}
-                    >
-                      <div>
-                        <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>Worker Name</span>
-                        <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
-                          {dossier.workerName}
-                        </strong>
-                      </div>
-                      <div>
-                        <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>Service Category</span>
-                        <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
-                          {serviceCategoryLabel}
-                        </strong>
-                      </div>
-                      <div>
-                        <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>Mobile Number</span>
-                        <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
-                          {displayMobileNumber}
-                        </strong>
-                      </div>
-                      <div>
-                        <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block', marginBottom: '2px' }}>
-                          Application Status
-                        </span>
-                        <StatusBadge status={isApplicationRejected ? 'REJECTED' : (dossier.applicationStatus || dossier.status)} />
-                      </div>
-                      <div>
-                        <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block', marginBottom: '2px' }}>
-                          Verification Status
-                        </span>
-                        <StatusBadge status={effectiveKycLevel} />
-                      </div>
-                    </div>
-                  </section>
-
-                  {/* E. Executive Review */}
-                  <section
-                    aria-label="Executive Review"
-                    data-testid="step4-executive-review"
-                    style={{
-                      padding: 'var(--space-4)',
-                      borderRadius: 'var(--radius-md)',
+                      borderRadius: 'var(--radius-lg)',
                       border: '1px solid var(--color-border)',
-                      backgroundColor: 'var(--color-bg-subtle)',
+                      padding: 'var(--space-6)',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: 'var(--space-2)',
+                      gap: 'var(--space-5)',
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-2)' }}>
-                      <label
-                        htmlFor="step4-executive-remarks-input"
-                        style={{ fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-primary)' }}
+                    {/* A. Header */}
+                    <div style={{ borderBottom: '1px solid var(--color-border)', paddingBottom: 'var(--space-3)' }}>
+                      <h3
+                        style={{
+                          fontSize: 'var(--font-size-lg)',
+                          fontWeight: 800,
+                          color: 'var(--color-navy)',
+                          margin: '0 0 4px 0',
+                        }}
                       >
-                        Executive Review — Final Assessment Remarks
-                      </label>
-                      {!isReadOnly && !isFinalizedApproved && !isApplicationRejected && (
-                        <span
-                          style={{
-                            fontSize: '11px',
-                            color: isFinalRemarksTooLong ? 'var(--color-danger)' : 'var(--color-text-muted)',
-                          }}
-                        >
-                          {finalApprovalNotes.length} / 1000
-                        </span>
-                      )}
-                    </div>
-                    {!isReadOnly && !isFinalizedApproved && !isApplicationRejected ? (
-                      <>
-                        <textarea
-                          id="step4-executive-remarks-input"
-                          data-testid="step4-executive-remarks-input"
-                          value={finalApprovalNotes}
-                          aria-invalid={isFinalRemarksTooLong}
-                          onChange={(e) => {
-                            setFinalApprovalNotes(e.target.value);
-                            if (finalApprovalError) setFinalApprovalError(null);
-                          }}
-                          rows={3}
-                          placeholder="Enter your final assessment or additional observations..."
-                          style={{
-                            width: '100%',
-                            backgroundColor: 'var(--color-surface)',
-                            border: isFinalRemarksTooLong
-                              ? '1px solid var(--color-danger)'
-                              : '1px solid var(--color-border)',
-                            borderRadius: 'var(--radius-md)',
-                            color: 'var(--color-text-primary)',
-                            padding: 'var(--space-3)',
-                            fontSize: 'var(--font-size-sm)',
-                            fontFamily: 'inherit',
-                            resize: 'vertical',
-                          }}
-                        />
-                        {isFinalRemarksTooLong && (
-                          <p
-                            data-testid="step4-remarks-validation-error"
-                            role="alert"
-                            style={{ margin: 0, fontSize: 'var(--font-size-xs)', fontWeight: 500, color: 'var(--color-danger)' }}
-                          >
-                            Executive remarks cannot exceed 1000 characters.
-                          </p>
-                        )}
-                      </>
-                    ) : (
-                      <p style={{ margin: 0, fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
-                        {recordedFinalRemark
-                          ? `Recorded sign-off remarks: ${recordedFinalRemark}`
-                          : 'Final administrative review is read-only because this worker application decision is already finalized.'}
+                        Step 4 — Final Review & Approval
+                      </h3>
+                      <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', margin: 0 }}>
+                        Review the worker application and verification outcome before making the final decision.
                       </p>
+                    </div>
+
+                    {/* Final Approval Error Banner (if mutation failed and dialog closed) */}
+                    {!isConfirmFinalApproveOpen && finalApprovalError && (
+                      <div
+                        style={{
+                          padding: 'var(--space-3) var(--space-4)',
+                          backgroundColor: 'var(--color-error-bg)',
+                          border: '1px solid var(--color-error-border)',
+                          borderRadius: 'var(--radius-md)',
+                          color: 'var(--color-error-dark)',
+                          fontSize: 'var(--font-size-xs)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 'var(--space-2)',
+                        }}
+                      >
+                        <AlertTriangle size={16} />
+                        <span>{finalApprovalError}</span>
+                      </div>
                     )}
-                  </section>
 
-                  {/* Active Worker Document Re-Verification Note (non-downgrading) */}
-                  {!isApplicationRejected && isPostApprovalActiveLifecycle && docReverificationSummary.hasActiveReverification && (
-                    <div
-                      data-testid="step4-active-reverification-notice"
-                      style={{
-                        padding: 'var(--space-3) var(--space-4)',
-                        backgroundColor: '#eff6ff',
-                        border: '1px solid #bfdbfe',
-                        borderRadius: 'var(--radius-md)',
-                        fontSize: 'var(--font-size-xs)',
-                        color: '#1e3a8a',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 'var(--space-2)',
-                      }}
-                    >
-                      <Info size={16} color="#2563eb" style={{ flexShrink: 0 }} />
-                      <span>
-                        <strong>Active Worker Re-Verification:</strong> Document update requested for{' '}
-                        {docReverificationSummary.checkTypes.map((t) => formatCheckTypeLabel(t)).join(', ') || 'selected document'}. Existing approval and ACTIVE status remain intact.
-                      </span>
-                    </div>
-                  )}
-
-                  {/* Application Rejected Alert Card */}
-                  {isApplicationRejected && (
-                    <div
-                      data-testid="application-rejected-notice"
+                    {/* B. Worker Profile Summary */}
+                    <section
+                      aria-label="Worker Profile Summary"
+                      data-testid="step4-worker-profile-summary"
                       style={{
                         padding: 'var(--space-4)',
-                        backgroundColor: '#fef2f2',
-                        border: '1px solid #fecaca',
+                        backgroundColor: 'var(--color-bg-subtle)',
                         borderRadius: 'var(--radius-md)',
+                        border: '1px solid var(--color-border)',
                         display: 'flex',
-                        flexDirection: 'column',
-                        gap: 'var(--space-2)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-                        <AlertTriangle size={18} color="#dc2626" />
-                        <strong style={{ fontSize: 'var(--font-size-sm)', color: '#991b1b' }}>
-                          Worker Application Rejected — Final Approval Closed
-                        </strong>
-                      </div>
-                      <p style={{ margin: 0, fontSize: 'var(--font-size-xs)', color: '#7f1d1d', lineHeight: 1.5 }}>
-                        This worker application has been rejected and closed. Final verification sign-off and commercial platform activation are disabled.
-                      </p>
-                      {originalRejectionSummary && (
-                        <div
-                          data-testid="original-rejection-details"
-                          style={{
-                            marginTop: '4px',
-                            padding: '8px 12px',
-                            borderRadius: 'var(--radius-sm)',
-                            backgroundColor: '#ffffff',
-                            border: '1px solid #fecaca',
-                            fontSize: 'var(--font-size-xs)',
-                            color: '#7f1d1d',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: '2px',
-                          }}
-                        >
-                          {originalRejectionSummary.reasonCode && (
-                            <div>
-                              <strong>Original Rejection Category:</strong> {originalRejectionSummary.reasonCode}
-                            </div>
-                          )}
-                          {originalRejectionSummary.remarksText && (
-                            <div>
-                              <strong>Original Rejection Reason & Remarks:</strong> {originalRejectionSummary.remarksText}
-                            </div>
-                          )}
-                          {originalRejectionSummary.rejectedAt && (
-                            <div>
-                              <strong>Rejected At:</strong> {formatDateTimeIST(originalRejectionSummary.rejectedAt)}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Terminal Disqualification Banner */}
-                  {isApplicationRejected && isTerminalDisqualified && (
-                    <div
-                      data-testid="terminal-disqualification-banner"
-                      style={{
-                        padding: 'var(--space-4)',
-                        backgroundColor: '#fef2f2',
-                        border: '1px solid #fecaca',
-                        borderRadius: 'var(--radius-md)',
-                        fontSize: 'var(--font-size-xs)',
-                        color: '#991b1b',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 'var(--space-1)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', fontWeight: 700 }}>
-                        <AlertTriangle size={16} color="#dc2626" />
-                        <span>Permanent Compliance Disqualification</span>
-                      </div>
-                      <p style={{ margin: 0, color: '#7f1d1d', lineHeight: 1.4 }}>
-                        This worker application was rejected for terminal compliance reasons (criminal record or suspected document tampering). Under platform governance, terminal disqualifications permanently block reopening, re-review, and platform activation.
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Reopen Eligible Banner (Informational — action is rendered once in dossier footer for Super Admin) */}
-                  {isApplicationRejected && !isTerminalDisqualified && (
-                    <div
-                      data-testid="reopen-eligible-banner"
-                      style={{
-                        padding: 'var(--space-4)',
-                        backgroundColor: '#eff6ff',
-                        border: '1px solid #bfdbfe',
-                        borderRadius: 'var(--radius-md)',
-                        fontSize: 'var(--font-size-xs)',
-                        color: '#1e40af',
-                        display: 'flex',
+                        flexWrap: 'wrap',
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         gap: 'var(--space-4)',
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--space-2)' }}>
-                        <RotateCcw size={18} color="#2563eb" style={{ flexShrink: 0, marginTop: '2px' }} />
-                        <div>
-                          <strong style={{ display: 'block', marginBottom: '2px', color: '#1e3a8a' }}>
-                            Eligible to Reopen Application for Re-Review
-                          </strong>
-                          <span style={{ color: '#1d4ed8', lineHeight: 1.4 }}>
-                            {canReopenApplication
-                              ? 'This application was rejected for non-terminal reasons. As Super Admin, you may use Reopen Application below to return this application to active verification review.'
-                              : 'This application was rejected for non-terminal reasons. Only an authorized Super Admin may reopen rejected worker applications.'}
-                          </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', minWidth: 0, flex: '1 1 280px' }}>
+                        <div
+                          aria-hidden="true"
+                          style={{
+                            width: '44px',
+                            height: '44px',
+                            borderRadius: 'var(--radius-full)',
+                            backgroundColor: 'var(--color-navy)',
+                            color: '#ffffff',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontWeight: 800,
+                            fontSize: 'var(--font-size-sm)',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {workerInitials}
+                        </div>
+                        <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: 'var(--font-size-base)', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                              {dossier.workerName}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: '11px',
+                                fontFamily: 'monospace',
+                                color: 'var(--color-text-secondary)',
+                                backgroundColor: 'var(--color-surface)',
+                                border: '1px solid var(--color-border)',
+                                borderRadius: 'var(--radius-sm)',
+                                padding: '1px 6px',
+                                overflowWrap: 'anywhere',
+                              }}
+                            >
+                              ID: {dossier.workerId || dossier.id}
+                            </span>
+                          </div>
+                          <div
+                            style={{
+                              display: 'flex',
+                              flexWrap: 'wrap',
+                              gap: 'var(--space-3)',
+                              fontSize: 'var(--font-size-xs)',
+                              color: 'var(--color-text-secondary)',
+                            }}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                              <Briefcase size={13} />
+                              {serviceCategoryLabel}
+                            </span>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                              <Phone size={13} />
+                              {displayMobileNumber}
+                            </span>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  )}
 
-                  {/* Action Required Alert Card */}
-                  {!isApplicationRejected && !isPostApprovalActiveLifecycle && hasRejectedCheck && (
-                    <div
-                      data-testid="application-action-required-step4-card"
+                      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--space-4)' }}>
+                        <div>
+                          <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block', marginBottom: '2px' }}>
+                            Application Status
+                          </span>
+                          <StatusBadge status={isApplicationRejected ? 'REJECTED' : (dossier.applicationStatus || dossier.status)} />
+                        </div>
+                        <div>
+                          <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block', marginBottom: '2px' }}>
+                            Verification Status
+                          </span>
+                          <StatusBadge status={effectiveKycLevel} />
+                        </div>
+                      </div>
+                    </section>
+
+                    {/* C. Application Assessment */}
+                    <section aria-label="Application Assessment" data-testid="step4-application-assessment">
+                      <h4 style={{ fontSize: 'var(--font-size-xs)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--color-text-secondary)', margin: '0 0 var(--space-2) 0' }}>
+                        Application Assessment
+                      </h4>
+                      <div
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
+                          gap: 'var(--space-3)',
+                        }}
+                      >
+                        <div
+                          data-testid="step4-verification-result-card"
+                          style={{
+                            padding: 'var(--space-4)',
+                            borderRadius: 'var(--radius-md)',
+                            backgroundColor: vrStyle.bg,
+                            border: `1px solid ${vrStyle.border}`,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '6px',
+                          }}
+                        >
+                          <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em', color: vrStyle.text }}>
+                            Verification Result
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: vrStyle.text, fontWeight: 800, fontSize: 'var(--font-size-sm)' }}>
+                            {verificationResultState.tone === 'success' ? (
+                              <CheckCircle2 size={18} />
+                            ) : (
+                              <AlertTriangle size={18} />
+                            )}
+                            <span>{verificationResultState.label}</span>
+                          </div>
+                          <p style={{ margin: 0, fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
+                            {verificationResultState.detail}
+                          </p>
+                        </div>
+
+                        <div
+                          data-testid="step4-application-eligibility-card"
+                          style={{
+                            padding: 'var(--space-4)',
+                            borderRadius: 'var(--radius-md)',
+                            backgroundColor: elStyle.bg,
+                            border: `1px solid ${elStyle.border}`,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '6px',
+                          }}
+                        >
+                          <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em', color: elStyle.text }}>
+                            Application Eligibility
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: elStyle.text, fontWeight: 800, fontSize: 'var(--font-size-sm)' }}>
+                            {eligibilityState.tone === 'success' ? (
+                              <ShieldCheck size={18} />
+                            ) : (
+                              <Lock size={18} />
+                            )}
+                            <span>{eligibilityState.label}</span>
+                          </div>
+                          <p style={{ margin: 0, fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
+                            {eligibilityState.detail}
+                          </p>
+                        </div>
+                      </div>
+                    </section>
+
+                    {/* D. Applicant Information */}
+                    <section
+                      aria-label="Applicant Information"
+                      data-testid="step4-applicant-information"
                       style={{
                         padding: 'var(--space-4)',
-                        backgroundColor: isReopenedApplication ? '#f8fafc' : '#fffbeb',
-                        border: isReopenedApplication ? '1px solid #cbd5e1' : '1px solid #fde68a',
                         borderRadius: 'var(--radius-md)',
+                        border: '1px solid var(--color-border)',
+                        backgroundColor: 'var(--color-surface)',
+                      }}
+                    >
+                      <h4 style={{ fontSize: 'var(--font-size-xs)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--color-text-secondary)', margin: '0 0 var(--space-3) 0' }}>
+                        Applicant Information
+                      </h4>
+                      <div
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))',
+                          gap: 'var(--space-3)',
+                        }}
+                      >
+                        <div>
+                          <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>Worker Name</span>
+                          <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
+                            {dossier.workerName}
+                          </strong>
+                        </div>
+                        <div>
+                          <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>Service Category</span>
+                          <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
+                            {serviceCategoryLabel}
+                          </strong>
+                        </div>
+                        <div>
+                          <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>Mobile Number</span>
+                          <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
+                            {displayMobileNumber}
+                          </strong>
+                        </div>
+                        <div>
+                          <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block', marginBottom: '2px' }}>
+                            Application Status
+                          </span>
+                          <StatusBadge status={isApplicationRejected ? 'REJECTED' : (dossier.applicationStatus || dossier.status)} />
+                        </div>
+                        <div>
+                          <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block', marginBottom: '2px' }}>
+                            Verification Status
+                          </span>
+                          <StatusBadge status={effectiveKycLevel} />
+                        </div>
+                      </div>
+                    </section>
+
+                    {/* E. Executive Review */}
+                    <section
+                      aria-label="Executive Review"
+                      data-testid="step4-executive-review"
+                      style={{
+                        padding: 'var(--space-4)',
+                        borderRadius: 'var(--radius-md)',
+                        border: '1px solid var(--color-border)',
+                        backgroundColor: 'var(--color-bg-subtle)',
                         display: 'flex',
                         flexDirection: 'column',
                         gap: 'var(--space-2)',
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-                        {isReopenedApplication ? (
-                          <Info size={18} color="#0284c7" />
-                        ) : (
-                          <AlertTriangle size={18} color="#d97706" />
-                        )}
-                        <strong style={{ fontSize: 'var(--font-size-sm)', color: isReopenedApplication ? '#0f172a' : '#92400e' }}>
-                          {isReopenedApplication
-                            ? 'Awaiting Updated Check Approvals — Reopened Verification Cycle'
-                            : 'Prerequisites Incomplete — Candidate Correction Required'}
-                        </strong>
-                      </div>
-                      <p style={{ margin: 0, fontSize: 'var(--font-size-xs)', color: isReopenedApplication ? '#334155' : '#78350f', lineHeight: 1.5 }}>
-                        {isReopenedApplication
-                          ? <>Authoritative backend status is <strong>{dossier.applicationStatus || 'ACTION_REQUIRED'}</strong> while previous-cycle checks remain unapproved. Final verification sign-off and platform activation remain gated until all mandatory checks pass.</>
-                          : <>One or more verification checks have been rejected with <strong>ACTION REQUIRED</strong>. Final verification sign-off and platform activation are blocked until all prerequisite checks are satisfied.</>}
-                      </p>
-                    </div>
-                  )}
-
-                  {/* RBAC Permission Callout if Unauthorized */}
-                  {!canApproveWorker && !isHistoricallyVerified && !isPostApprovalActiveLifecycle && dossier.status !== 'APPROVED' && !isApplicationRejected && !hasRejectedCheck && (
-                    <div
-                      style={{
-                        padding: 'var(--space-3) var(--space-4)',
-                        backgroundColor: 'var(--color-warning-bg)',
-                        border: '1px solid var(--color-warning-border)',
-                        borderRadius: 'var(--radius-md)',
-                        fontSize: 'var(--font-size-xs)',
-                        color: 'var(--color-warning-text)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 'var(--space-2)',
-                      }}
-                    >
-                      <Lock size={16} />
-                      <span>
-                        Permission Restricted: You do not have the required permission (<code>verification.signoff</code>) to execute final verification sign-off. Only Verification Executive and Super Admin accounts granted <code>verification.signoff</code> are authorized for final worker approval.
-                      </span>
-                    </div>
-                  )}
-
-                  {/* Already Approved Banner (preserves historical & active post-approval re-verification messaging) */}
-                  {isFinalizedApproved && (
-                    <div
-                      style={{
-                        padding: 'var(--space-3) var(--space-4)',
-                        backgroundColor: 'var(--color-status-success-bg)',
-                        border: '1px solid var(--color-status-success-border)',
-                        borderRadius: 'var(--radius-md)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 'var(--space-3)',
-                      }}
-                    >
-                      <CheckCircle2 size={20} color="var(--color-status-success-text)" />
-                      <div>
-                        <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-status-success-text)', display: 'block' }}>
-                          Worker Verification Completed & Signed Off
-                        </strong>
-                        <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                          Application has met all mandatory KYC standards and final sign-off has been granted.
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Single Audit History Card (strictly real backend records) */}
-                  {((dossier.rejectionHistory && dossier.rejectionHistory.length > 0) ||
-                    (dossier.reconsiderationHistory && dossier.reconsiderationHistory.length > 0) ||
-                    (dossier.approvalHistory && dossier.approvalHistory.length > 0) ||
-                    applicationAuditEvents.length > 0) && (
-                      <div
-                        data-testid="verification-audit-trail-card"
-                        style={{
-                          padding: 'var(--space-4)',
-                          borderRadius: 'var(--radius-md)',
-                          border: '1px solid var(--color-border)',
-                          backgroundColor: 'var(--color-bg-subtle)',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: 'var(--space-3)' }}>
-                          <Clock size={16} color="var(--color-text-secondary)" />
-                          <h4
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-2)' }}>
+                        <label
+                          htmlFor="step4-executive-remarks-input"
+                          style={{ fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-primary)' }}
+                        >
+                          Executive Review — Final Assessment Remarks
+                        </label>
+                        {!isReadOnly && !isFinalizedApproved && !isApplicationRejected && (
+                          <span
                             style={{
-                              fontSize: 'var(--font-size-xs)',
-                              fontWeight: 700,
-                              textTransform: 'uppercase',
-                              color: 'var(--color-text-secondary)',
-                              margin: 0,
+                              fontSize: '11px',
+                              color: isFinalRemarksTooLong ? 'var(--color-danger)' : 'var(--color-text-muted)',
                             }}
                           >
-                            Verification Decision & Audit History
-                          </h4>
+                            {finalApprovalNotes.length} / 1000
+                          </span>
+                        )}
+                      </div>
+                      {!isReadOnly && !isFinalizedApproved && !isApplicationRejected ? (
+                        <>
+                          <textarea
+                            id="step4-executive-remarks-input"
+                            data-testid="step4-executive-remarks-input"
+                            value={finalApprovalNotes}
+                            aria-invalid={isFinalRemarksTooLong}
+                            onChange={(e) => {
+                              setFinalApprovalNotes(e.target.value);
+                              if (finalApprovalError) setFinalApprovalError(null);
+                            }}
+                            rows={3}
+                            placeholder="Enter your final assessment or additional observations..."
+                            style={{
+                              width: '100%',
+                              backgroundColor: 'var(--color-surface)',
+                              border: isFinalRemarksTooLong
+                                ? '1px solid var(--color-danger)'
+                                : '1px solid var(--color-border)',
+                              borderRadius: 'var(--radius-md)',
+                              color: 'var(--color-text-primary)',
+                              padding: 'var(--space-3)',
+                              fontSize: 'var(--font-size-sm)',
+                              fontFamily: 'inherit',
+                              resize: 'vertical',
+                            }}
+                          />
+                          {isFinalRemarksTooLong && (
+                            <p
+                              data-testid="step4-remarks-validation-error"
+                              role="alert"
+                              style={{ margin: 0, fontSize: 'var(--font-size-xs)', fontWeight: 500, color: 'var(--color-danger)' }}
+                            >
+                              Executive remarks cannot exceed 1000 characters.
+                            </p>
+                          )}
+                        </>
+                      ) : (
+                        <p style={{ margin: 0, fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+                          {recordedFinalRemark
+                            ? `Recorded sign-off remarks: ${recordedFinalRemark}`
+                            : 'Final administrative review is read-only because this worker application decision is already finalized.'}
+                        </p>
+                      )}
+                    </section>
+
+                    {/* Active Worker Document Re-Verification Note (non-downgrading) */}
+                    {!isApplicationRejected && isPostApprovalActiveLifecycle && docReverificationSummary.hasActiveReverification && (
+                      <div
+                        data-testid="step4-active-reverification-notice"
+                        style={{
+                          padding: 'var(--space-3) var(--space-4)',
+                          backgroundColor: '#eff6ff',
+                          border: '1px solid #bfdbfe',
+                          borderRadius: 'var(--radius-md)',
+                          fontSize: 'var(--font-size-xs)',
+                          color: '#1e3a8a',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 'var(--space-2)',
+                        }}
+                      >
+                        <Info size={16} color="#2563eb" style={{ flexShrink: 0 }} />
+                        <span>
+                          <strong>Active Worker Re-Verification:</strong> Document update requested for{' '}
+                          {docReverificationSummary.checkTypes.map((t) => formatCheckTypeLabel(t)).join(', ') || 'selected document'}. Existing approval and ACTIVE status remain intact.
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Application Rejected Alert Card */}
+                    {isApplicationRejected && (
+                      <div
+                        data-testid="application-rejected-notice"
+                        style={{
+                          padding: 'var(--space-4)',
+                          backgroundColor: '#fef2f2',
+                          border: '1px solid #fecaca',
+                          borderRadius: 'var(--radius-md)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 'var(--space-2)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                          <AlertTriangle size={18} color="#dc2626" />
+                          <strong style={{ fontSize: 'var(--font-size-sm)', color: '#991b1b' }}>
+                            Worker Application Rejected — Final Approval Closed
+                          </strong>
                         </div>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: 'var(--font-size-xs)' }}>
-                          {dossier.rejectionHistory?.map((rej, idx) => (
-                            <div
-                              key={`rej-${idx}`}
-                              data-testid={`audit-rejection-${idx}`}
-                              style={{
-                                padding: '8px 12px',
-                                backgroundColor: '#fff5f5',
-                                borderRadius: 'var(--radius-sm)',
-                                borderLeft: '4px solid #ef4444',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '2px',
-                              }}
-                            >
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                <span style={{ fontWeight: 700, color: '#b91c1c' }}>
-                                  • Rejection #{idx + 1}: {rej.reasonCode || 'OPERATIONAL_REJECTION'} {rej.terminal ? '(Permanent Compliance Disqualification)' : '(Eligible to Reopen)'}
-                                </span>
-                                <span style={{ color: 'var(--color-text-tertiary)', fontSize: '11px' }}>
-                                  {formatDateTimeIST(rej.rejectedAt)}
-                                </span>
+                        <p style={{ margin: 0, fontSize: 'var(--font-size-xs)', color: '#7f1d1d', lineHeight: 1.5 }}>
+                          This worker application has been rejected and closed. Final verification sign-off and commercial platform activation are disabled.
+                        </p>
+                        {originalRejectionSummary && (
+                          <div
+                            data-testid="original-rejection-details"
+                            style={{
+                              marginTop: '4px',
+                              padding: '8px 12px',
+                              borderRadius: 'var(--radius-sm)',
+                              backgroundColor: '#ffffff',
+                              border: '1px solid #fecaca',
+                              fontSize: 'var(--font-size-xs)',
+                              color: '#7f1d1d',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '2px',
+                            }}
+                          >
+                            {originalRejectionSummary.reasonCode && (
+                              <div>
+                                <strong>Original Rejection Category:</strong> {originalRejectionSummary.reasonCode}
                               </div>
-                              {rej.remarks && (
-                                <div style={{ color: 'var(--color-text-primary)' }}>
-                                  <strong>Reason Remarks:</strong> {rej.remarks}
-                                </div>
-                              )}
-                            </div>
-                          ))}
+                            )}
+                            {originalRejectionSummary.remarksText && (
+                              <div>
+                                <strong>Original Rejection Reason & Remarks:</strong> {originalRejectionSummary.remarksText}
+                              </div>
+                            )}
+                            {originalRejectionSummary.rejectedAt && (
+                              <div>
+                                <strong>Rejected At:</strong> {formatDateTimeIST(originalRejectionSummary.rejectedAt)}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
-                          {dossier.reconsiderationHistory?.map((rec, idx) => (
-                            <div
-                              key={`rec-${idx}`}
-                              data-testid={`audit-reconsideration-${idx}`}
-                              style={{
-                                padding: '8px 12px',
-                                backgroundColor: '#eff6ff',
-                                borderRadius: 'var(--radius-sm)',
-                                borderLeft: '4px solid #3b82f6',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '2px',
-                              }}
-                            >
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                <span style={{ fontWeight: 700, color: '#1d4ed8' }}>
-                                  • Application Reopened #{idx + 1} for Verification Review
-                                </span>
-                                <span style={{ color: 'var(--color-text-tertiary)', fontSize: '11px' }}>
-                                  {formatDateTimeIST(rec.reconsideredAt)}
-                                </span>
-                              </div>
-                              <div style={{ color: 'var(--color-text-primary)' }}>
-                                <strong>Reopening Reason:</strong> {rec.remarks}
-                              </div>
-                              {rec.reconsideredBy && (
-                                <div style={{ color: 'var(--color-text-secondary)', fontSize: '11px' }}>
-                                  <strong>Acting Super Admin:</strong> {rec.reconsideredBy}
-                                </div>
-                              )}
-                            </div>
-                          ))}
+                    {/* Terminal Disqualification Banner */}
+                    {isApplicationRejected && isTerminalDisqualified && (
+                      <div
+                        data-testid="terminal-disqualification-banner"
+                        style={{
+                          padding: 'var(--space-4)',
+                          backgroundColor: '#fef2f2',
+                          border: '1px solid #fecaca',
+                          borderRadius: 'var(--radius-md)',
+                          fontSize: 'var(--font-size-xs)',
+                          color: '#991b1b',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 'var(--space-1)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', fontWeight: 700 }}>
+                          <AlertTriangle size={16} color="#dc2626" />
+                          <span>Permanent Compliance Disqualification</span>
+                        </div>
+                        <p style={{ margin: 0, color: '#7f1d1d', lineHeight: 1.4 }}>
+                          This worker application was rejected for terminal compliance reasons (criminal record or suspected document tampering). Under platform governance, terminal disqualifications permanently block reopening, re-review, and platform activation.
+                        </p>
+                      </div>
+                    )}
 
-                          {applicationAuditEvents.map((ev, idx) => (
-                            <div
-                              key={`audit-ev-${ev.id || idx}`}
-                              data-testid={`backend-audit-event-${idx}`}
-                              style={{
-                                padding: '8px 12px',
-                                backgroundColor: ev.action === 'worker.reject' ? '#fff5f5' : '#f8fafc',
-                                borderRadius: 'var(--radius-sm)',
-                                borderLeft: ev.action === 'worker.reject' ? '4px solid #dc2626' : '4px solid #0284c7',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '2px',
-                              }}
-                            >
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                                <span style={{ fontWeight: 700, color: 'var(--color-navy)' }}>
-                                  • Audit Log ({ev.action})
-                                  {ev.fromStatus || ev.toStatus ? `: ${ev.fromStatus || '—'} -> ${ev.toStatus || '—'}` : ''}
-                                </span>
-                                <span style={{ color: 'var(--color-text-tertiary)', fontSize: '11px' }}>
-                                  {formatDateTimeIST(ev.createdAt)}
-                                </span>
-                              </div>
-                              {ev.reason && (
-                                <div style={{ color: 'var(--color-text-primary)' }}>
-                                  <strong>Reason:</strong> {ev.reason}
-                                </div>
-                              )}
-                              <div style={{ color: 'var(--color-text-secondary)', fontSize: '11px' }}>
-                                {ev.actorRole ? `Role: ${ev.actorRole}` : ''}
-                                {ev.actorId ? ` • Actor: ${ev.actorId}` : ''}
-                                {ev.entityId ? ` • Worker: ${ev.entityId}` : ''}
-                                {dossier.applicationId ? ` • Application: ${dossier.applicationId}` : ''}
-                              </div>
-                            </div>
-                          ))}
-
-                          {dossier.approvalHistory?.map((appr, idx) => (
-                            <div
-                              key={`appr-${idx}`}
-                              data-testid={`audit-approval-${idx}`}
-                              style={{
-                                padding: '8px 12px',
-                                backgroundColor: '#f0fdf4',
-                                borderRadius: 'var(--radius-sm)',
-                                borderLeft: '4px solid #22c55e',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '2px',
-                              }}
-                            >
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                <span style={{ fontWeight: 700, color: '#15803d' }}>
-                                  • Approved & Signed Off #{idx + 1}
-                                </span>
-                                <span style={{ color: 'var(--color-text-tertiary)', fontSize: '11px' }}>
-                                  {formatDateTimeIST(appr.approvedAt)}
-                                </span>
-                              </div>
-                              {appr.remarks && (
-                                <div style={{ color: 'var(--color-text-primary)' }}>
-                                  <strong>Sign-Off Notes:</strong> {appr.remarks}
-                                </div>
-                              )}
-                            </div>
-                          ))}
+                    {/* Reopen Eligible Banner (Informational — action is rendered once in dossier footer for Super Admin) */}
+                    {isApplicationRejected && !isTerminalDisqualified && (
+                      <div
+                        data-testid="reopen-eligible-banner"
+                        style={{
+                          padding: 'var(--space-4)',
+                          backgroundColor: '#eff6ff',
+                          border: '1px solid #bfdbfe',
+                          borderRadius: 'var(--radius-md)',
+                          fontSize: 'var(--font-size-xs)',
+                          color: '#1e40af',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 'var(--space-4)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--space-2)' }}>
+                          <RotateCcw size={18} color="#2563eb" style={{ flexShrink: 0, marginTop: '2px' }} />
+                          <div>
+                            <strong style={{ display: 'block', marginBottom: '2px', color: '#1e3a8a' }}>
+                              Eligible to Reopen Application for Re-Review
+                            </strong>
+                            <span style={{ color: '#1d4ed8', lineHeight: 1.4 }}>
+                              {canReopenApplication
+                                ? 'This application was rejected for non-terminal reasons. As Super Admin, you may use Reopen Application below to return this application to active verification review.'
+                                : 'This application was rejected for non-terminal reasons. Only an authorized Super Admin may reopen rejected worker applications.'}
+                            </span>
+                          </div>
                         </div>
                       </div>
                     )}
-                </div>
+
+                    {/* Action Required Alert Card */}
+                    {!isApplicationRejected && !isPostApprovalActiveLifecycle && hasRejectedCheck && (
+                      <div
+                        data-testid="application-action-required-step4-card"
+                        style={{
+                          padding: 'var(--space-4)',
+                          backgroundColor: isReopenedApplication ? '#f8fafc' : '#fffbeb',
+                          border: isReopenedApplication ? '1px solid #cbd5e1' : '1px solid #fde68a',
+                          borderRadius: 'var(--radius-md)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 'var(--space-2)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                          {isReopenedApplication ? (
+                            <Info size={18} color="#0284c7" />
+                          ) : (
+                            <AlertTriangle size={18} color="#d97706" />
+                          )}
+                          <strong style={{ fontSize: 'var(--font-size-sm)', color: isReopenedApplication ? '#0f172a' : '#92400e' }}>
+                            {isReopenedApplication
+                              ? 'Awaiting Updated Check Approvals — Reopened Verification Cycle'
+                              : 'Prerequisites Incomplete — Candidate Correction Required'}
+                          </strong>
+                        </div>
+                        <p style={{ margin: 0, fontSize: 'var(--font-size-xs)', color: isReopenedApplication ? '#334155' : '#78350f', lineHeight: 1.5 }}>
+                          {isReopenedApplication
+                            ? <>Authoritative backend status is <strong>{dossier.applicationStatus || 'ACTION_REQUIRED'}</strong> while previous-cycle checks remain unapproved. Final verification sign-off and platform activation remain gated until all mandatory checks pass.</>
+                            : <>One or more verification checks have been rejected with <strong>ACTION REQUIRED</strong>. Final verification sign-off and platform activation are blocked until all prerequisite checks are satisfied.</>}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* RBAC Permission Callout if Unauthorized */}
+                    {!canApproveWorker && !isHistoricallyVerified && !isPostApprovalActiveLifecycle && dossier.status !== 'APPROVED' && !isApplicationRejected && !hasRejectedCheck && (
+                      <div
+                        style={{
+                          padding: 'var(--space-3) var(--space-4)',
+                          backgroundColor: 'var(--color-warning-bg)',
+                          border: '1px solid var(--color-warning-border)',
+                          borderRadius: 'var(--radius-md)',
+                          fontSize: 'var(--font-size-xs)',
+                          color: 'var(--color-warning-text)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 'var(--space-2)',
+                        }}
+                      >
+                        <Lock size={16} />
+                        <span>
+                          Permission Restricted: You do not have the required permission (<code>verification.signoff</code>) to execute final verification sign-off. Only Verification Executive and Super Admin accounts granted <code>verification.signoff</code> are authorized for final worker approval.
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Already Approved Banner (preserves historical & active post-approval re-verification messaging) */}
+                    {isFinalizedApproved && (
+                      <div
+                        style={{
+                          padding: 'var(--space-3) var(--space-4)',
+                          backgroundColor: 'var(--color-status-success-bg)',
+                          border: '1px solid var(--color-status-success-border)',
+                          borderRadius: 'var(--radius-md)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 'var(--space-3)',
+                        }}
+                      >
+                        <CheckCircle2 size={20} color="var(--color-status-success-text)" />
+                        <div>
+                          <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-status-success-text)', display: 'block' }}>
+                            Worker Verification Completed & Signed Off
+                          </strong>
+                          <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
+                            Application has met all mandatory KYC standards and final sign-off has been granted.
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Single Audit History Card (strictly real backend records) */}
+                    {((dossier.rejectionHistory && dossier.rejectionHistory.length > 0) ||
+                      (dossier.reconsiderationHistory && dossier.reconsiderationHistory.length > 0) ||
+                      (dossier.approvalHistory && dossier.approvalHistory.length > 0) ||
+                      applicationAuditEvents.length > 0) && (
+                        <div
+                          data-testid="verification-audit-trail-card"
+                          style={{
+                            padding: 'var(--space-4)',
+                            borderRadius: 'var(--radius-md)',
+                            border: '1px solid var(--color-border)',
+                            backgroundColor: 'var(--color-bg-subtle)',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: 'var(--space-3)' }}>
+                            <Clock size={16} color="var(--color-text-secondary)" />
+                            <h4
+                              style={{
+                                fontSize: 'var(--font-size-xs)',
+                                fontWeight: 700,
+                                textTransform: 'uppercase',
+                                color: 'var(--color-text-secondary)',
+                                margin: 0,
+                              }}
+                            >
+                              Verification Decision & Audit History
+                            </h4>
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: 'var(--font-size-xs)' }}>
+                            {dossier.rejectionHistory?.map((rej, idx) => (
+                              <div
+                                key={`rej-${idx}`}
+                                data-testid={`audit-rejection-${idx}`}
+                                style={{
+                                  padding: '8px 12px',
+                                  backgroundColor: '#fff5f5',
+                                  borderRadius: 'var(--radius-sm)',
+                                  borderLeft: '4px solid #ef4444',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '2px',
+                                }}
+                              >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                  <span style={{ fontWeight: 700, color: '#b91c1c' }}>
+                                    • Rejection #{idx + 1}: {rej.reasonCode || 'OPERATIONAL_REJECTION'} {rej.terminal ? '(Permanent Compliance Disqualification)' : '(Eligible to Reopen)'}
+                                  </span>
+                                  <span style={{ color: 'var(--color-text-tertiary)', fontSize: '11px' }}>
+                                    {formatDateTimeIST(rej.rejectedAt)}
+                                  </span>
+                                </div>
+                                {rej.remarks && (
+                                  <div style={{ color: 'var(--color-text-primary)' }}>
+                                    <strong>Reason Remarks:</strong> {rej.remarks}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+
+                            {dossier.reconsiderationHistory?.map((rec, idx) => (
+                              <div
+                                key={`rec-${idx}`}
+                                data-testid={`audit-reconsideration-${idx}`}
+                                style={{
+                                  padding: '8px 12px',
+                                  backgroundColor: '#eff6ff',
+                                  borderRadius: 'var(--radius-sm)',
+                                  borderLeft: '4px solid #3b82f6',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '2px',
+                                }}
+                              >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                  <span style={{ fontWeight: 700, color: '#1d4ed8' }}>
+                                    • Application Reopened #{idx + 1} for Verification Review
+                                  </span>
+                                  <span style={{ color: 'var(--color-text-tertiary)', fontSize: '11px' }}>
+                                    {formatDateTimeIST(rec.reconsideredAt)}
+                                  </span>
+                                </div>
+                                <div style={{ color: 'var(--color-text-primary)' }}>
+                                  <strong>Reopening Reason:</strong> {rec.remarks}
+                                </div>
+                                {rec.reconsideredBy && (
+                                  <div style={{ color: 'var(--color-text-secondary)', fontSize: '11px' }}>
+                                    <strong>Acting Super Admin:</strong> {rec.reconsideredBy}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+
+                            {applicationAuditEvents.map((ev, idx) => (
+                              <div
+                                key={`audit-ev-${ev.id || idx}`}
+                                data-testid={`backend-audit-event-${idx}`}
+                                style={{
+                                  padding: '8px 12px',
+                                  backgroundColor: ev.action === 'worker.reject' ? '#fff5f5' : '#f8fafc',
+                                  borderRadius: 'var(--radius-sm)',
+                                  borderLeft: ev.action === 'worker.reject' ? '4px solid #dc2626' : '4px solid #0284c7',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '2px',
+                                }}
+                              >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                                  <span style={{ fontWeight: 700, color: 'var(--color-navy)' }}>
+                                    • Audit Log ({ev.action})
+                                    {ev.fromStatus || ev.toStatus ? `: ${ev.fromStatus || '—'} -> ${ev.toStatus || '—'}` : ''}
+                                  </span>
+                                  <span style={{ color: 'var(--color-text-tertiary)', fontSize: '11px' }}>
+                                    {formatDateTimeIST(ev.createdAt)}
+                                  </span>
+                                </div>
+                                {ev.reason && (
+                                  <div style={{ color: 'var(--color-text-primary)' }}>
+                                    <strong>Reason:</strong> {ev.reason}
+                                  </div>
+                                )}
+                                <div style={{ color: 'var(--color-text-secondary)', fontSize: '11px' }}>
+                                  {ev.actorRole ? `Role: ${ev.actorRole}` : ''}
+                                  {ev.actorId ? ` • Actor: ${ev.actorId}` : ''}
+                                  {ev.entityId ? ` • Worker: ${ev.entityId}` : ''}
+                                  {dossier.applicationId ? ` • Application: ${dossier.applicationId}` : ''}
+                                </div>
+                              </div>
+                            ))}
+
+                            {dossier.approvalHistory?.map((appr, idx) => (
+                              <div
+                                key={`appr-${idx}`}
+                                data-testid={`audit-approval-${idx}`}
+                                style={{
+                                  padding: '8px 12px',
+                                  backgroundColor: '#f0fdf4',
+                                  borderRadius: 'var(--radius-sm)',
+                                  borderLeft: '4px solid #22c55e',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '2px',
+                                }}
+                              >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                  <span style={{ fontWeight: 700, color: '#15803d' }}>
+                                    • Approved & Signed Off #{idx + 1}
+                                  </span>
+                                  <span style={{ color: 'var(--color-text-tertiary)', fontSize: '11px' }}>
+                                    {formatDateTimeIST(appr.approvedAt)}
+                                  </span>
+                                </div>
+                                {appr.remarks && (
+                                  <div style={{ color: 'var(--color-text-primary)' }}>
+                                    <strong>Sign-Off Notes:</strong> {appr.remarks}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                  </div>
                 );
               })()}
             </div>
@@ -6188,37 +6181,37 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                               borderRadius: 'var(--radius-md)',
                               backgroundColor:
                                 allMandatoryPassed &&
-                                canApproveWorker &&
-                                !hasRejectedCheck &&
-                                !dossier?.contractInconsistency &&
-                                finalApprovalNotes.trim().length <= 1000
+                                  canApproveWorker &&
+                                  !hasRejectedCheck &&
+                                  !dossier?.contractInconsistency &&
+                                  finalApprovalNotes.trim().length <= 1000
                                   ? 'var(--color-success)'
                                   : '#e2e8f0',
                               color:
                                 allMandatoryPassed &&
-                                canApproveWorker &&
-                                !hasRejectedCheck &&
-                                !dossier?.contractInconsistency &&
-                                finalApprovalNotes.trim().length <= 1000
+                                  canApproveWorker &&
+                                  !hasRejectedCheck &&
+                                  !dossier?.contractInconsistency &&
+                                  finalApprovalNotes.trim().length <= 1000
                                   ? '#ffffff'
                                   : '#475569',
                               border:
                                 allMandatoryPassed &&
-                                canApproveWorker &&
-                                !hasRejectedCheck &&
-                                !dossier?.contractInconsistency &&
-                                finalApprovalNotes.trim().length <= 1000
+                                  canApproveWorker &&
+                                  !hasRejectedCheck &&
+                                  !dossier?.contractInconsistency &&
+                                  finalApprovalNotes.trim().length <= 1000
                                   ? '1px solid #15803d'
                                   : '1px solid #cbd5e1',
                               fontSize: 'var(--font-size-sm)',
                               fontWeight: 700,
                               cursor:
                                 allMandatoryPassed &&
-                                canApproveWorker &&
-                                !hasRejectedCheck &&
-                                !dossier?.contractInconsistency &&
-                                finalApprovalNotes.trim().length <= 1000 &&
-                                !finalApproveMutation.isPending
+                                  canApproveWorker &&
+                                  !hasRejectedCheck &&
+                                  !dossier?.contractInconsistency &&
+                                  finalApprovalNotes.trim().length <= 1000 &&
+                                  !finalApproveMutation.isPending
                                   ? 'pointer'
                                   : 'not-allowed',
                               display: 'inline-flex',
@@ -6226,10 +6219,10 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                               gap: '6px',
                               boxShadow:
                                 allMandatoryPassed &&
-                                canApproveWorker &&
-                                !hasRejectedCheck &&
-                                !dossier?.contractInconsistency &&
-                                finalApprovalNotes.trim().length <= 1000
+                                  canApproveWorker &&
+                                  !hasRejectedCheck &&
+                                  !dossier?.contractInconsistency &&
+                                  finalApprovalNotes.trim().length <= 1000
                                   ? '0 2px 6px rgba(22, 163, 74, 0.3)'
                                   : 'none',
                             }}
@@ -6385,7 +6378,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))',
                   gap: 'var(--space-3)',
                   fontSize: 'var(--font-size-xs)',
                   backgroundColor: 'var(--color-bg-subtle)',
@@ -7862,7 +7855,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       backgroundColor: '#fff5f5',
                       border: '1px solid #fecaca',
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
                       gap: 'var(--space-3)',
                       alignItems: 'start',
                     }}
@@ -7945,7 +7938,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       <div
                         style={{
                           display: 'grid',
-                          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))',
                           gap: 'var(--space-2)',
                         }}
                       >
@@ -8077,7 +8070,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                               border: '1px solid var(--color-border)',
                               fontSize: '11.5px',
                               display: 'grid',
-                              gridTemplateColumns: 'minmax(150px, auto) minmax(0, 1fr) auto',
+                              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))',
                               alignItems: 'center',
                               gap: '6px 12px',
                             }}
@@ -8097,7 +8090,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                 </span>
                               )}
                             </div>
-                            <span style={{ color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
+                            <span style={{ color: 'var(--color-text-secondary)' }}>
                               {ev.createdAt ? formatDateTimeIST(ev.createdAt) : 'Timestamp unavailable'}
                             </span>
                           </div>
@@ -8622,7 +8615,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                 gap: '6px',
               }}
             >
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '6px 12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))', gap: '6px 12px' }}>
                 <div>
                   <span style={{ color: 'var(--color-text-muted)' }}>Worker Name: </span>
                   <strong style={{ color: 'var(--color-text-primary)' }}>{dossier.workerName || 'Unknown'}</strong>

@@ -131,7 +131,7 @@ describe('BUG 008 — Account / Profile Information: Profile Changes Not Reflect
     });
 
     expect(await screen.findByTestId('profile-edit-success')).toHaveTextContent('Profile details successfully updated.');
-    expect(screen.getByTestId('account-user-phone')).toHaveTextContent('+919876500002');
+    expect(screen.queryByTestId('account-user-phone')).not.toBeInTheDocument();
   });
 
   it('does NOT display success message on failure and preserves user-entered form inputs', async () => {

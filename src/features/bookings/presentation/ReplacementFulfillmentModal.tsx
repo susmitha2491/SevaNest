@@ -368,7 +368,7 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
                 </span>
               ) : null}
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 'var(--space-2)', marginTop: '4px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 'var(--space-2)', marginTop: '4px' }}>
               <div>
                 <strong>Prior Domestic Worker:</strong> {effectiveReplacement.priorWorkerName || effectiveReplacement.priorWorkerId || 'Unassigned'} {effectiveReplacement.priorWorkerId ? `(${effectiveReplacement.priorWorkerId})` : ''}
               </div>
@@ -617,7 +617,7 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
                   No eligible replacement candidates currently available for this category and locality.
                 </div>
               ) : (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 'var(--space-3)' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 240px), 1fr))', gap: 'var(--space-3)' }}>
                   {candidates.map((cand) => {
                     const isSelected = selectedCandidate?.workerId === cand.workerId;
                     return (

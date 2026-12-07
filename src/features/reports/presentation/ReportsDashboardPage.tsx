@@ -31,6 +31,7 @@ import { NoAccessView } from '../../../shared/components/NoAccessView/NoAccessVi
 import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { SearchInput } from '../../../components/common/SearchInput';
 import { CustomSelect } from '../../../components/common/CustomSelect';
+import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 
 function triggerDownload(
   content: string | ArrayBuffer | Uint8Array,
@@ -212,8 +213,8 @@ const ReportDataTable: React.FC<ReportDataTableProps> = ({
         )}
       </div>
 
-      <div style={{ overflowX: 'auto', maxHeight, overflowY: maxHeight ? 'auto' : undefined }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--font-size-xs)' }}>
+      <div style={{ overflowX: 'auto', maxHeight, overflowY: maxHeight ? 'auto' : undefined, WebkitOverflowScrolling: 'touch' }}>
+        <table style={{ width: '100%', minWidth: '560px', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--font-size-xs)' }}>
           <thead>
             <tr style={{ backgroundColor: 'var(--color-bg-app)', borderBottom: '1px solid var(--color-border)' }}>
               {columns.map((col, idx) => {
@@ -286,6 +287,7 @@ const ReportDataTable: React.FC<ReportDataTableProps> = ({
 
 export const ReportsDashboardPage: React.FC = () => {
   const user = useAuthStore((s) => s.user);
+  const isMobile = useIsMobile(767);
   const todayIST = useMemo(() => getTodayISTDateString(), []);
 
   // Catalogue state
@@ -1325,6 +1327,101 @@ export const ReportsDashboardPage: React.FC = () => {
                 Retry Loading
               </button>
             </div>
+          ) : isMobile ? (
+            <div className="mobile-record-list" data-testid="reports-registry-mobile-cards">
+              {reports && reports.length > 0 ? (
+                reports.map((report) => {
+                  const catColor = getCategoryBadgeColors(report.category);
+                  return (
+                    <div key={report.id} className="mobile-record-card">
+                      <div className="mobile-record-card-header">
+                        <span
+                          style={{
+                            fontFamily: 'monospace',
+                            fontWeight: 700,
+                            fontSize: '11px',
+                            color: 'var(--color-brand-700)',
+                            backgroundColor: 'var(--color-brand-50)',
+                            padding: '3px 7px',
+                            borderRadius: 'var(--radius-sm)',
+                            border: '1px solid var(--color-brand-200)',
+                          }}
+                        >
+                          {report.requirement}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: '11px',
+                            fontWeight: 600,
+                            padding: '3px 9px',
+                            borderRadius: 'var(--radius-full)',
+                            backgroundColor: catColor.bg,
+                            color: catColor.text,
+                            border: '1px solid rgba(0, 0, 0, 0.05)',
+                          }}
+                        >
+                          {report.category}
+                        </span>
+                      </div>
+
+                      <div>
+                        <div style={{ fontWeight: 700, color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)', marginBottom: '3px' }}>
+                          {report.name}
+                        </div>
+                        <div style={{ fontSize: '12px', color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
+                          {report.description}
+                        </div>
+                      </div>
+
+                      <div className="mobile-record-meta-grid">
+                        <div>
+                          <div className="mobile-record-label">Cadence / Scope</div>
+                          <div className="mobile-record-value">{report.cadence}</div>
+                        </div>
+                      </div>
+
+                      <div className="mobile-record-actions">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedReportId(report.id)}
+                          data-testid={`view-report-${report.id}`}
+                          aria-label={`View Report: ${report.name}`}
+                          title={`View Report: ${report.name}`}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            padding: '7px 12px',
+                            borderRadius: 'var(--radius-md)',
+                            backgroundColor: 'var(--color-brand-600)',
+                            color: '#ffffff',
+                            border: 'none',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            minHeight: '36px',
+                          }}
+                        >
+                          <Eye size={13} /> View Report
+                        </button>
+                        {canExport && (
+                          <ExportButton
+                            ariaLabel={`Export: ${report.name}`}
+                            disabled={isExporting}
+                            isExportingThis={isExporting && exportingReportId === report.id}
+                            onExport={() => handleExport(report.id, report)}
+                          />
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <div style={{ padding: 'var(--space-6)', textAlign: 'center', color: 'var(--color-text-muted)' }}>
+                  No reports match your selected category or filter query.
+                </div>
+              )}
+            </div>
           ) : (
             <div
               style={{
@@ -1335,14 +1432,14 @@ export const ReportsDashboardPage: React.FC = () => {
                 overflow: 'hidden',
               }}
             >
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--font-size-xs)' }}>
+              <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+                <table style={{ width: '100%', minWidth: '840px', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--font-size-xs)' }}>
                   <thead>
                     <tr style={{ backgroundColor: 'var(--color-bg-app)', borderBottom: '1px solid var(--color-border)' }}>
                       <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', width: '112px', whiteSpace: 'nowrap' }}>Requirement</th>
-                      <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', minWidth: '240px' }}>Report Name & Description</th>
+                      <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', minWidth: '240px', whiteSpace: 'nowrap' }}>Report Name & Description</th>
                       <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', width: '118px', whiteSpace: 'nowrap' }}>Category</th>
-                      <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', width: '190px' }}>Cadence / Scope</th>
+                      <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', minWidth: '170px', whiteSpace: 'nowrap' }}>Cadence / Scope</th>
                       <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', width: '204px', textAlign: 'right', whiteSpace: 'nowrap' }}>Actions</th>
                     </tr>
                   </thead>

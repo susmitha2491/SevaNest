@@ -338,7 +338,7 @@ export const AuditDetailModal: React.FC<AuditDetailModalProps> = ({
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
               gap: '16px',
             }}
           >
@@ -567,7 +567,7 @@ export const AuditDetailModal: React.FC<AuditDetailModalProps> = ({
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
                   gap: '12px',
                 }}
               >
@@ -695,7 +695,7 @@ export const AuditDetailModal: React.FC<AuditDetailModalProps> = ({
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
                 gap: '12px',
                 backgroundColor: '#f8fafc',
                 padding: '14px 16px',

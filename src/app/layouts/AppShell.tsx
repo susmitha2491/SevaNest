@@ -31,6 +31,7 @@ export const AppShell: React.FC = () => {
   const location = useLocation();
 
   const accessibleModules = getAccessibleNavigation(user);
+  const isDrawerExpanded = sidebarOpen || mobileMenuOpen;
 
   // Reset main content scroll position to top on route navigation
   useEffect(() => {
@@ -152,14 +153,14 @@ export const AppShell: React.FC = () => {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: sidebarOpen ? '0 12px' : '0 8px',
+            padding: isDrawerExpanded ? '0 12px' : '0 8px',
             borderBottom: '1px solid var(--color-border-subtle)',
             gap: '8px',
             flexShrink: 0,
             boxSizing: 'border-box',
           }}
         >
-          {sidebarOpen ? (
+          {isDrawerExpanded ? (
             <div
               style={{
                 display: 'flex',
@@ -218,11 +219,11 @@ export const AppShell: React.FC = () => {
                 setSidebarOpen(!sidebarOpen);
               }
             }}
-            aria-label="Toggle sidebar"
-            aria-expanded={sidebarOpen}
-            title={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+            aria-label={mobileMenuOpen ? 'Close navigation drawer' : 'Toggle sidebar'}
+            aria-expanded={isDrawerExpanded}
+            title={mobileMenuOpen ? 'Close menu' : sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
           >
-            {sidebarOpen ? <X size={18} strokeWidth={2} /> : <Menu size={20} strokeWidth={2} />}
+            {isDrawerExpanded ? <X size={18} strokeWidth={2} /> : <Menu size={20} strokeWidth={2} />}
           </button>
         </div>
 
@@ -239,7 +240,7 @@ export const AppShell: React.FC = () => {
             padding: 'var(--space-2) 0 var(--space-4) 0',
           }}
         >
-          <nav style={{ display: 'flex', flexDirection: 'column', gap: '2px', padding: sidebarOpen ? '0 var(--space-2)' : '0 4px' }}>
+          <nav style={{ display: 'flex', flexDirection: 'column', gap: '2px', padding: isDrawerExpanded ? '0 var(--space-2)' : '0 4px' }}>
             {accessibleModules.map((mod) => {
               const Icon = mod.icon;
               const hasSubItems = Boolean(mod.subItems && mod.subItems.length > 0);
@@ -277,8 +278,8 @@ export const AppShell: React.FC = () => {
                       const active = mod.path === '/verification'
                         ? (location.pathname === '/verification' || (location.pathname.startsWith('/verification') && !location.pathname.startsWith('/verification/history')))
                         : mod.path === '/verification/history'
-                        ? (location.pathname.startsWith('/verification/history') || location.pathname.startsWith('/reviews-history'))
-                        : (!hasSubItems && (isActive || isItemActive));
+                          ? (location.pathname.startsWith('/verification/history') || location.pathname.startsWith('/reviews-history'))
+                          : (!hasSubItems && (isActive || isItemActive));
                       return active ? 'active' : '';
                     }}
                     onClick={(e) => {
@@ -309,8 +310,8 @@ export const AppShell: React.FC = () => {
                       const active = mod.path === '/verification'
                         ? (location.pathname === '/verification' || (location.pathname.startsWith('/verification') && !location.pathname.startsWith('/verification/history')))
                         : mod.path === '/verification/history'
-                        ? (location.pathname.startsWith('/verification/history') || location.pathname.startsWith('/reviews-history'))
-                        : (!hasSubItems && (isActive || isItemActive));
+                          ? (location.pathname.startsWith('/verification/history') || location.pathname.startsWith('/reviews-history'))
+                          : (!hasSubItems && (isActive || isItemActive));
                       const bg = active
                         ? 'var(--color-primary-subtle)'
                         : isSubmenuRouteActive
@@ -330,7 +331,7 @@ export const AppShell: React.FC = () => {
                         alignItems: 'center',
                         gap: '8px',
                         height: '32px',
-                        padding: sidebarOpen ? '0 10px' : '0',
+                        padding: isDrawerExpanded ? '0 10px' : '0',
                         width: '100%',
                         borderRadius: 'var(--radius-md)',
                         fontSize: 'var(--font-size-sm)',
@@ -339,17 +340,17 @@ export const AppShell: React.FC = () => {
                         color: textColor,
                         borderLeft: border,
                         transition: 'all var(--transition-fast)',
-                        justifyContent: sidebarOpen ? 'flex-start' : 'center',
+                        justifyContent: isDrawerExpanded ? 'flex-start' : 'center',
                         whiteSpace: 'nowrap',
                         textDecoration: 'none',
                         boxSizing: 'border-box',
                       };
                     }}
                     aria-expanded={hasSubItems && !isPermanentlyExpanded ? isParentExpanded : undefined}
-                    title={!sidebarOpen ? mod.name : undefined}
+                    title={!isDrawerExpanded ? mod.name : undefined}
                   >
                     {Icon && <Icon size={16} style={{ flexShrink: 0 }} />}
-                    {sidebarOpen && (
+                    {isDrawerExpanded && (
                       <span
                         style={{
                           overflow: 'hidden',
@@ -362,7 +363,7 @@ export const AppShell: React.FC = () => {
                         {mod.name}
                       </span>
                     )}
-                    {sidebarOpen && hasSubItems && !isPermanentlyExpanded && (
+                    {isDrawerExpanded && hasSubItems && !isPermanentlyExpanded && (
                       <span
                         style={{
                           display: 'inline-flex',
@@ -374,7 +375,7 @@ export const AppShell: React.FC = () => {
                         {isParentExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                       </span>
                     )}
-                    {!sidebarOpen && !Icon && (
+                    {!isDrawerExpanded && !Icon && (
                       <span style={{ fontSize: '11px', fontWeight: 700 }}>
                         {mod.name.charAt(0)}
                       </span>
@@ -382,7 +383,7 @@ export const AppShell: React.FC = () => {
                   </NavLink>
 
                   {/* Expandable Submenus (e.g. for Verification Executive) */}
-                  {hasSubItems && isParentExpanded && sidebarOpen && mod.subItems && (
+                  {hasSubItems && isParentExpanded && isDrawerExpanded && mod.subItems && (
                     <div
                       role="group"
                       aria-label={`${mod.name} submenus`}
@@ -461,7 +462,7 @@ export const AppShell: React.FC = () => {
             backgroundColor: 'var(--color-bg-app)',
           }}
         >
-          {sidebarOpen && user && (
+          {isDrawerExpanded && user && (
             <div style={{ marginBottom: 'var(--space-1)', padding: '0 var(--space-1)' }}>
               <div
                 data-testid="sidebar-user-name"
@@ -508,14 +509,14 @@ export const AppShell: React.FC = () => {
               backgroundColor: isActive ? 'var(--color-primary-subtle)' : 'transparent',
               textDecoration: 'none',
               marginBottom: '3px',
-              justifyContent: sidebarOpen ? 'flex-start' : 'center',
+              justifyContent: isDrawerExpanded ? 'flex-start' : 'center',
               whiteSpace: 'nowrap',
               boxSizing: 'border-box',
             })}
-            title={!sidebarOpen ? 'My Account' : undefined}
+            title={!isDrawerExpanded ? 'My Account' : undefined}
           >
             <User size={14} style={{ flexShrink: 0 }} />
-            {sidebarOpen && <span>My Account</span>}
+            {isDrawerExpanded && <span>My Account</span>}
           </NavLink>
           <button
             onClick={handleLogout}
@@ -530,16 +531,16 @@ export const AppShell: React.FC = () => {
               color: 'var(--color-status-danger-text)',
               fontSize: 'var(--font-size-xs)',
               fontWeight: 600,
-              justifyContent: sidebarOpen ? 'flex-start' : 'center',
+              justifyContent: isDrawerExpanded ? 'flex-start' : 'center',
               background: 'none',
               border: 'none',
               cursor: 'pointer',
               boxSizing: 'border-box',
             }}
-            title={!sidebarOpen ? 'Sign Out' : undefined}
+            title={!isDrawerExpanded ? 'Sign Out' : undefined}
           >
             <LogOut size={14} style={{ flexShrink: 0 }} />
-            {sidebarOpen && <span>Sign Out</span>}
+            {isDrawerExpanded && <span>Sign Out</span>}
           </button>
         </div>
       </aside>

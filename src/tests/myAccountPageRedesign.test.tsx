@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { routes } from '../app/router/routes';
@@ -103,12 +103,14 @@ describe('My Account & Staff Profile Redesign', () => {
       expect(await screen.findByTestId('account-profile-card')).toBeInTheDocument();
       expect(screen.getByTestId('account-identity-card')).toBeInTheDocument();
 
+      const identityCard = screen.getByTestId('account-identity-card');
       expect(screen.getByTestId('account-user-name')).toHaveTextContent('Rahul Varma');
       expect(screen.getByTestId('account-user-email')).toHaveTextContent('support.exec@sevanest.internal');
-      expect(screen.getByTestId('account-user-phone')).toHaveTextContent('+91 98765 12345');
       expect(screen.getByTestId('account-user-role')).toHaveTextContent('Support Executive');
       expect(screen.getByTestId('account-user-id')).toHaveTextContent('Staff ID: usr-support-01');
       expect(screen.getByTestId('account-user-status')).toHaveTextContent('ACTIVE');
+      expect(screen.queryByTestId('account-user-phone')).not.toBeInTheDocument();
+      expect(within(identityCard).queryByText(/Phone Number|Direct Telephony|Not provided/i)).not.toBeInTheDocument();
     });
 
     it('confirms Assigned Permissions Scope card and badges are absent from the UI (BUG-001)', async () => {

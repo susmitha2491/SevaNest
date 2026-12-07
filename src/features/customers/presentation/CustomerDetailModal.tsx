@@ -387,13 +387,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
           {activeTab === 'profile' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
               {/* Quick Metrics */}
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(4, 1fr)',
-                  gap: 'var(--space-3)',
-                }}
-              >
+              <div className="responsive-metrics-4col">
                 <div style={{ padding: 'var(--space-3)', backgroundColor: 'var(--color-bg-subtle)', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border-subtle)' }}>
                   <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)' }}>Total Bookings</div>
                   <div style={{ fontSize: 'var(--font-size-xl)', fontWeight: 700, color: 'var(--color-text-primary)' }}>{customer.totalBookings}</div>
@@ -426,7 +420,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                   gap: 'var(--space-3)',
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
                   <h3 style={{ fontSize: 'var(--font-size-sm)', fontWeight: 700, color: 'var(--color-text-primary)' }}>
                     Household Contact & Locality Details
                   </h3>
@@ -469,8 +463,8 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                   </PermissionGate>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-4)', fontSize: 'var(--font-size-sm)' }}>
-                  <div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: 'var(--space-4)', fontSize: 'var(--font-size-sm)' }}>
+                  <div style={{ minWidth: 0 }}>
                     <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)', display: 'block' }}>Phone Number:</span>
                     <MaskedPhoneText
                       phone={effectivePhone}
@@ -482,15 +476,15 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                       initialRevealed={Boolean(revealedPII?.phone || customer.unmaskedPhone)}
                     />
                   </div>
-                  <div>
+                  <div style={{ minWidth: 0 }}>
                     <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)', display: 'block' }}>Email Address:</span>
-                    <span style={{ fontWeight: 600, color: 'var(--color-text-primary)', fontFamily: 'monospace' }}>
+                    <span style={{ fontWeight: 600, color: 'var(--color-text-primary)', fontFamily: 'monospace', wordBreak: 'break-all', overflowWrap: 'anywhere' }}>
                       {effectiveEmail}
                     </span>
                   </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 'var(--space-4)', paddingTop: 'var(--space-2)', borderTop: '1px solid var(--color-border-subtle)' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: 'var(--space-4)', paddingTop: 'var(--space-2)', borderTop: '1px solid var(--color-border-subtle)' }}>
                   <div>
                     <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)', display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '2px' }}>
                       <MapPin size={13} /> Registered Locality & Address:
@@ -514,7 +508,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                     <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
                       <MapPin size={12} /> Saved Household Addresses ({customer.addresses.length}):
                     </span>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '8px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 220px), 1fr))', gap: '8px' }}>
                       {customer.addresses.map((addr) => (
                         <div
                           key={addr.id}
@@ -529,7 +523,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                             gap: '2px',
                           }}
                         >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
                             <span style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>
                               {addr.label || 'Household'}
                             </span>
@@ -572,7 +566,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                     View All ({customer.totalBookings || customer.bookings.length}) <ExternalLink size={12} />
                   </button>
                 </div>
-                <div style={{ border: '1px solid var(--color-border-subtle)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
+                <div style={{ border: '1px solid var(--color-border-subtle)', borderRadius: 'var(--radius-md)', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--font-size-xs)' }}>
                     <thead style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border-subtle)' }}>
                       <tr style={{ textAlign: 'left', color: 'var(--color-text-muted)' }}>
@@ -664,7 +658,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                   </Link>
                 </div>
               </div>
-              <div style={{ border: '1px solid var(--color-border-subtle)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
+              <div style={{ border: '1px solid var(--color-border-subtle)', borderRadius: 'var(--radius-md)', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--font-size-xs)' }}>
                   <thead style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border-subtle)' }}>
                     <tr style={{ textAlign: 'left', color: 'var(--color-text-muted)' }}>
@@ -770,7 +764,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                 </div>
               </div>
 
-              <div style={{ border: '1px solid var(--color-border-subtle)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
+              <div style={{ border: '1px solid var(--color-border-subtle)', borderRadius: 'var(--radius-md)', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--font-size-xs)' }}>
                   <thead style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border-subtle)' }}>
                     <tr style={{ textAlign: 'left', color: 'var(--color-text-muted)' }}>

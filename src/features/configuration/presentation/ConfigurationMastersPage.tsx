@@ -71,6 +71,7 @@ import {
 } from '../../../core/rbac/permissions';
 import { NoAccessView } from '../../../shared/components/NoAccessView/NoAccessView';
 import { CustomSelect } from '../../../components/common/CustomSelect';
+import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 
 const CONFIGURATION_SECTIONS: Array<{
   id: ConfigurationTab;
@@ -238,6 +239,7 @@ const PERMISSION_MODULE_GROUPS: PermissionModuleConfig[] = [
 ];
 
 export const ConfigurationMastersPage: React.FC = () => {
+  const isMobile = useIsMobile(767);
 
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
@@ -1317,24 +1319,167 @@ export const ConfigurationMastersPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Fee Items Table */}
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+            {/* Fee Items Table / Mobile Cards */}
+            {isMobile ? (
+              <div className="mobile-record-list" data-testid="config-fees-mobile-cards">
+                {editingFees?.map((fee) => {
+                  const isChanged = fee.draftValueINR !== fee.liveValueINR;
+                  return (
+                    <div key={fee.id} className="mobile-record-card">
+                      <div className="mobile-record-card-header">
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontWeight: 700, fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
+                            {fee.parameterName}
+                          </div>
+                          {fee.notes && (
+                            <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
+                              {fee.notes}
+                            </div>
+                          )}
+                        </div>
+                        <span style={{ fontSize: '11px', fontWeight: 600, padding: '2px 8px', borderRadius: 'var(--radius-sm)', backgroundColor: 'var(--color-bg-subtle)', color: 'var(--color-text-secondary)' }}>
+                          {fee.classification}
+                        </span>
+                      </div>
+
+                      <div className="mobile-record-meta-grid">
+                        <div>
+                          <div className="mobile-record-label">Live Value</div>
+                          <div className="mobile-record-value">{formatCurrencyINR(fee.liveValueINR)}</div>
+                        </div>
+                        <div>
+                          <div className="mobile-record-label">Decision Status</div>
+                          <div>
+                            {fee.decisionStatus === 'PENDING_DECISION' ? (
+                              <span style={{ padding: '2px 8px', borderRadius: 'var(--radius-full)', backgroundColor: 'var(--color-warning-bg)', color: 'var(--color-warning-dark)', fontSize: '11px', fontWeight: 700, display: 'inline-block' }}>
+                                Pending Commercial Sign-off
+                              </span>
+                            ) : (
+                              <span style={{ padding: '2px 8px', borderRadius: 'var(--radius-full)', backgroundColor: 'var(--color-success-bg)', color: 'var(--color-success-dark)', fontSize: '11px', fontWeight: 700, display: 'inline-block' }}>
+                                Approved Baseline
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="mobile-record-label" style={{ marginBottom: '6px' }}>Proposed Draft Value (₹)</div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                          <div
+                            className={`currency-input-group ${isChanged ? 'is-modified' : ''}`}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              position: 'relative',
+                              width: '130px',
+                              height: '36px',
+                              minHeight: '36px',
+                              backgroundColor: isChanged ? 'var(--color-primary-subtle, #f0fdfa)' : 'var(--color-bg-surface, #ffffff)',
+                              border: isChanged ? '1.5px solid var(--color-primary, #0f766e)' : '1px solid var(--color-border, #cbd5e1)',
+                              borderRadius: 'var(--radius-md, 8px)',
+                              boxSizing: 'border-box',
+                            }}
+                          >
+                            <span
+                              className="currency-input-prefix"
+                              style={{
+                                position: 'absolute',
+                                left: '10px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                fontSize: '13px',
+                                fontWeight: 600,
+                                color: isChanged ? 'var(--color-primary, #0f766e)' : 'var(--color-text-secondary, #64748b)',
+                                pointerEvents: 'none',
+                              }}
+                            >
+                              ₹
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              value={fee.draftValueINR}
+                              onChange={(e) => handleFeeChange(fee.id, Number(e.target.value))}
+                              className="currency-draft-input hide-number-spinners"
+                              style={{
+                                width: '100%',
+                                height: '100%',
+                                padding: '0 10px 0 26px',
+                                background: 'transparent',
+                                border: 'none',
+                                outline: 'none',
+                                fontFamily: 'inherit',
+                                fontSize: 'var(--font-size-sm, 14px)',
+                                fontWeight: 600,
+                                color: 'var(--color-text-primary, #0f172a)',
+                                boxSizing: 'border-box',
+                              }}
+                              aria-label={`Draft value for ${fee.parameterName}`}
+                            />
+                          </div>
+                          {isChanged && (
+                            <>
+                              <span
+                                style={{
+                                  fontSize: '11px',
+                                  color: 'var(--color-brand-700, #0f766e)',
+                                  fontWeight: 700,
+                                  backgroundColor: 'var(--color-brand-50, #f0fdfa)',
+                                  padding: '2px 8px',
+                                  borderRadius: 'var(--radius-sm, 4px)',
+                                  border: '1px solid var(--color-brand-200, #99f6e4)',
+                                }}
+                              >
+                                (Draft Modified)
+                              </span>
+                              <button
+                                type="button"
+                                aria-label={`Reset ${fee.parameterName} to live value`}
+                                onClick={() => handleFeeChange(fee.id, fee.liveValueINR)}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  padding: '4px 8px',
+                                  fontSize: '11px',
+                                  fontWeight: 600,
+                                  borderRadius: 'var(--radius-sm, 4px)',
+                                  border: '1px solid var(--color-border, #cbd5e1)',
+                                  backgroundColor: '#ffffff',
+                                  color: 'var(--color-text-secondary, #64748b)',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <RotateCcw size={12} /> Reset
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+            <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+              <table style={{ width: '100%', minWidth: '780px', borderCollapse: 'collapse', textAlign: 'left' }}>
                 <thead style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)' }}>
                   <tr>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                       Fee / Plan Parameter
                     </th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                       Classification
                     </th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                       Live Value
                     </th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                       Proposed Draft Value (₹)
                     </th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                       Decision Status
                     </th>
                   </tr>
@@ -1499,6 +1644,7 @@ export const ConfigurationMastersPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
+            )}
           </div>
         </div>
       ))}
@@ -1678,25 +1824,111 @@ export const ConfigurationMastersPage: React.FC = () => {
               boxShadow: 'var(--shadow-sm)',
             }}
           >
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+            {isMobile ? (
+              <div className="mobile-record-list" data-testid="config-areas-mobile-cards">
+                {operationalAreasWithDensity.map((area) => (
+                  <div key={area.id} className="mobile-record-card">
+                    <div className="mobile-record-card-header">
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontWeight: 700, color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)' }}>
+                          {area.clusterName}
+                        </div>
+                        <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', fontFamily: 'monospace', marginTop: '2px' }}>
+                          {area.id} • {area.cityName}
+                        </div>
+                      </div>
+                      <span
+                        style={{
+                          padding: '3px 8px',
+                          borderRadius: 'var(--radius-full)',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          backgroundColor: area.status === 'ACTIVE' ? 'var(--color-success-bg)' : 'var(--color-warning-bg)',
+                          color: area.status === 'ACTIVE' ? 'var(--color-success-dark)' : 'var(--color-warning-dark)',
+                        }}
+                      >
+                        {area.status}
+                      </span>
+                    </div>
+
+                    <div className="mobile-record-meta-grid">
+                      <div>
+                        <div className="mobile-record-label">Active Worker Density</div>
+                        <div className="mobile-record-value">{area.activeWorkersCount} Verified Workers</div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="mobile-record-label">Covered Pin Codes</div>
+                      <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginTop: '4px' }}>
+                        {area.pincodes.map((pin) => (
+                          <span key={pin} style={{ fontSize: '11px', padding: '2px 6px', borderRadius: 'var(--radius-sm)', backgroundColor: 'var(--color-bg-subtle)', color: 'var(--color-text-secondary)', fontFamily: 'monospace' }}>
+                            {pin}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="mobile-record-actions">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAreaModalMode('edit');
+                          setAreaDraft({
+                            id: area.id,
+                            clusterName: area.clusterName,
+                            cityName: area.cityName,
+                            pincodes: Array.isArray(area.pincodes) ? [...area.pincodes] : [],
+                            status: area.status,
+                            activeWorkersCount: area.activeWorkersCount || 0,
+                            etag: area.etag,
+                          });
+                          setNewPincodeInput('');
+                          setPincodeError(null);
+                          setAreaModalError(null);
+                          setIsAreaModalOpen(true);
+                        }}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: 'var(--radius-md)',
+                          border: '1px solid var(--color-border)',
+                          backgroundColor: 'var(--color-surface)',
+                          fontSize: 'var(--font-size-xs)',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          minHeight: '34px',
+                        }}
+                      >
+                        <Edit2 size={12} /> Edit
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+            <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+            <table style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse', textAlign: 'left' }}>
               <thead style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)' }}>
                 <tr>
-                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                     Cluster ID & Name
                   </th>
-                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                     City
                   </th>
-                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                     Covered Pin Codes
                   </th>
-                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                     Active Worker Density
                   </th>
-                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                     Status
                   </th>
-                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textAlign: 'right' }}>
+                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textAlign: 'right', whiteSpace: 'nowrap' }}>
                     Actions
                   </th>
                 </tr>
@@ -1825,6 +2057,8 @@ export const ConfigurationMastersPage: React.FC = () => {
                 ))}
               </tbody>
             </table>
+            </div>
+            )}
           </div>
         </div>
       ))}
@@ -2685,25 +2919,123 @@ export const ConfigurationMastersPage: React.FC = () => {
                 boxShadow: 'var(--shadow-sm)',
               }}
             >
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+              {isMobile ? (
+                <div className="mobile-record-list" data-testid="config-admin-users-mobile-cards">
+                  {adminAccountsData?.items.length === 0 ? (
+                    <div style={{ padding: 'var(--space-6)', textAlign: 'center', color: 'var(--color-text-secondary)', fontSize: 'var(--font-size-sm)' }}>
+                      No administrative personnel accounts found matching criteria.
+                    </div>
+                  ) : (
+                    adminAccountsData?.items.map((acc) => {
+                      const isSelf = user?.id === acc.id;
+                      return (
+                        <div key={acc.id} className="mobile-record-card">
+                          <div className="mobile-record-card-header">
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div style={{ fontWeight: 700, color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)' }}>
+                                {acc.name}
+                              </div>
+                              <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', fontFamily: 'monospace', marginTop: '2px', overflowWrap: 'anywhere' }}>
+                                {acc.id} {isSelf && <span style={{ color: 'var(--color-brand-600)', fontWeight: 600 }}>(You)</span>}
+                              </div>
+                            </div>
+                            <StatusBadge status={acc.status} />
+                          </div>
+
+                          <div className="mobile-record-meta-grid">
+                            <div>
+                              <div className="mobile-record-label">Email Address</div>
+                              <div className="mobile-record-value">{acc.email}</div>
+                            </div>
+                            <div>
+                              <div className="mobile-record-label">Mobile Number</div>
+                              <div className="mobile-record-value" style={{ fontFamily: 'monospace' }}>{acc.mobileMasked || '—'}</div>
+                            </div>
+                            <div>
+                              <div className="mobile-record-label">Assigned Role</div>
+                              <div className="mobile-record-value">{acc.role.replace(/_/g, ' ')}</div>
+                            </div>
+                          </div>
+
+                          <div className="mobile-record-actions">
+                            <button
+                              type="button"
+                              disabled={isSelf}
+                              onClick={() => {
+                                setTargetAdminForRole(acc);
+                                setNewRoleCode(acc.role);
+                                setChangeRoleReason('');
+                                setIsChangeRoleModalOpen(true);
+                              }}
+                              style={{
+                                padding: '6px 10px',
+                                borderRadius: 'var(--radius-sm)',
+                                backgroundColor: 'transparent',
+                                border: '1px solid var(--color-border)',
+                                fontSize: 'var(--font-size-xs)',
+                                fontWeight: 600,
+                                color: isSelf ? 'var(--color-text-tertiary)' : 'var(--color-brand-600)',
+                                cursor: isSelf ? 'not-allowed' : 'pointer',
+                                minHeight: '34px',
+                              }}
+                            >
+                              Change Role
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSelf}
+                              onClick={() => {
+                                setTargetAdminForStatus(acc);
+                                setNewStatus(acc.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE');
+                                setStatusChangeReason('');
+                                setIsStatusModalOpen(true);
+                              }}
+                              style={{
+                                padding: '6px 10px',
+                                borderRadius: 'var(--radius-sm)',
+                                backgroundColor: 'transparent',
+                                border: '1px solid',
+                                borderColor: acc.status === 'ACTIVE' ? 'var(--color-status-danger-border)' : 'var(--color-status-success-border)',
+                                fontSize: 'var(--font-size-xs)',
+                                fontWeight: 600,
+                                color: isSelf
+                                  ? 'var(--color-text-tertiary)'
+                                  : acc.status === 'ACTIVE'
+                                  ? 'var(--color-status-danger-text)'
+                                  : 'var(--color-status-success-text)',
+                                cursor: isSelf ? 'not-allowed' : 'pointer',
+                                minHeight: '34px',
+                              }}
+                            >
+                              {acc.status === 'ACTIVE' ? 'Suspend' : 'Reactivate'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              ) : (
+              <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+              <table style={{ width: '100%', minWidth: '820px', borderCollapse: 'collapse', textAlign: 'left' }}>
                 <thead style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)' }}>
                   <tr>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                       Staff ID & Name
                     </th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                       Email Address
                     </th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                       Mobile Number
                     </th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                       Assigned Role
                     </th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                       Account Status
                     </th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textAlign: 'right' }}>
+                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textAlign: 'right', whiteSpace: 'nowrap' }}>
                       Actions
                     </th>
                   </tr>
@@ -2857,6 +3189,8 @@ export const ConfigurationMastersPage: React.FC = () => {
                   )}
                 </tbody>
               </table>
+              </div>
+              )}
             </div>
           )}
         </div>
@@ -3343,16 +3677,75 @@ export const ConfigurationMastersPage: React.FC = () => {
               </div>
             ) : (
               <div>
-                <div style={{ overflowX: 'auto' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+                {isMobile ? (
+                  <div className="mobile-record-list" data-testid="config-sessions-mobile-cards">
+                    {paginatedSessions.map((session) => (
+                      <div key={session.id} className="mobile-record-card">
+                        <div className="mobile-record-card-header">
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontSize: 'var(--font-size-sm)', fontWeight: 700, color: 'var(--color-text-primary, #0f172a)' }}>
+                              {session.deviceName || 'Administrative Web Browser'}
+                            </div>
+                            <div style={{ fontSize: '11px', fontFamily: 'monospace', color: 'var(--color-text-secondary, #64748b)', marginTop: '2px', overflowWrap: 'anywhere' }}>
+                              {session.id}
+                            </div>
+                          </div>
+                          {session.isCurrent ? (
+                            <span style={{ padding: '2px 8px', borderRadius: 'var(--radius-sm, 4px)', fontSize: '10px', fontWeight: 700, backgroundColor: 'var(--color-brand-100, #dbeafe)', color: 'var(--color-brand-800, #1e40af)' }}>
+                              Current Session
+                            </span>
+                          ) : (
+                            <span style={{ padding: '2px 8px', borderRadius: 'var(--radius-sm, 4px)', fontSize: '10px', fontWeight: 600, backgroundColor: 'var(--color-bg-subtle, #f1f5f9)', color: 'var(--color-text-secondary, #64748b)' }}>
+                              Active Device
+                            </span>
+                          )}
+                        </div>
+                        <div className="mobile-record-meta-grid">
+                          <div>
+                            <div className="mobile-record-label">Created At</div>
+                            <div className="mobile-record-value">{formatDateTimeIST(session.createdAt || '')}</div>
+                          </div>
+                          <div>
+                            <div className="mobile-record-label">Last Active</div>
+                            <div className="mobile-record-value">{formatDateTimeIST(session.lastActiveAt || session.createdAt || '')}</div>
+                          </div>
+                        </div>
+                        {!session.isCurrent && (
+                          <div className="mobile-record-actions">
+                            <button
+                              type="button"
+                              onClick={() => revokeSessionMutation.mutate(session.id)}
+                              disabled={revokeSessionMutation.isPending}
+                              style={{
+                                padding: '6px 12px',
+                                borderRadius: 'var(--radius-sm, 4px)',
+                                border: '1px solid var(--color-status-danger-border, #fecaca)',
+                                backgroundColor: 'transparent',
+                                color: 'var(--color-status-danger-text, #991b1b)',
+                                fontSize: '12px',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                                minHeight: '34px',
+                              }}
+                            >
+                              Revoke
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+                  <table style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse', textAlign: 'left' }}>
                     <thead style={{ backgroundColor: 'var(--color-bg-subtle, #f8fafc)', borderBottom: '1px solid var(--color-border, #e2e8f0)' }}>
                       <tr>
-                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)' }}>DEVICE / CLIENT</th>
-                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)' }}>SESSION REF</th>
-                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)' }}>CREATED AT</th>
-                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)' }}>LAST ACTIVE</th>
-                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)' }}>STATUS</th>
-                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)', textAlign: 'right' }}>ACTION</th>
+                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)', whiteSpace: 'nowrap' }}>DEVICE / CLIENT</th>
+                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)', whiteSpace: 'nowrap' }}>SESSION REF</th>
+                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)', whiteSpace: 'nowrap' }}>CREATED AT</th>
+                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)', whiteSpace: 'nowrap' }}>LAST ACTIVE</th>
+                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)', whiteSpace: 'nowrap' }}>STATUS</th>
+                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary, #64748b)', textAlign: 'right', whiteSpace: 'nowrap' }}>ACTION</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -3425,6 +3818,7 @@ export const ConfigurationMastersPage: React.FC = () => {
                     </tbody>
                   </table>
                 </div>
+                )}
                 {totalSessionPages > 1 && (
                   <div
                     data-testid="active-sessions-pagination"
@@ -3591,7 +3985,7 @@ export const ConfigurationMastersPage: React.FC = () => {
               style={{
                 padding: '16px 20px',
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))',
                 gap: '16px',
                 maxHeight: 'calc(100vh - 140px)',
                 overflowY: 'auto',
@@ -3721,7 +4115,7 @@ export const ConfigurationMastersPage: React.FC = () => {
                   <div
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(4, 1fr)',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 110px), 1fr))',
                       gap: '4px 6px',
                       backgroundColor: 'var(--color-bg-subtle, #f8fafc)',
                       padding: '6px 8px',
@@ -4687,14 +5081,14 @@ export const ConfigurationMastersPage: React.FC = () => {
                 <X size={18} />
               </button>
             </div>
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+            <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+              <table style={{ width: '100%', minWidth: '480px', borderCollapse: 'collapse', textAlign: 'left' }}>
                 <thead style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)' }}>
                   <tr>
-                    <th style={{ padding: 'var(--space-2) var(--space-3)', fontSize: 'var(--font-size-xs)' }}>Parameter</th>
-                    <th style={{ padding: 'var(--space-2) var(--space-3)', fontSize: 'var(--font-size-xs)' }}>Live Baseline</th>
-                    <th style={{ padding: 'var(--space-2) var(--space-3)', fontSize: 'var(--font-size-xs)' }}>Proposed Draft</th>
-                    <th style={{ padding: 'var(--space-2) var(--space-3)', fontSize: 'var(--font-size-xs)' }}>Delta</th>
+                    <th style={{ padding: 'var(--space-2) var(--space-3)', fontSize: 'var(--font-size-xs)', whiteSpace: 'nowrap' }}>Parameter</th>
+                    <th style={{ padding: 'var(--space-2) var(--space-3)', fontSize: 'var(--font-size-xs)', whiteSpace: 'nowrap' }}>Live Baseline</th>
+                    <th style={{ padding: 'var(--space-2) var(--space-3)', fontSize: 'var(--font-size-xs)', whiteSpace: 'nowrap' }}>Proposed Draft</th>
+                    <th style={{ padding: 'var(--space-2) var(--space-3)', fontSize: 'var(--font-size-xs)', whiteSpace: 'nowrap' }}>Delta</th>
                   </tr>
                 </thead>
                 <tbody>

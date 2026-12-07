@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { routes } from '../app/router/routes';
@@ -186,19 +186,22 @@ describe('Admin Profile Menu & Account Details Workflow', () => {
   });
 
   describe('3. Displaying Authenticated User Real Profile Information', () => {
-    it('displays full name, email, phone, role, status, staff ID without placeholders', async () => {
+    it('displays full name, email, role, status, staff ID without Phone Number section or placeholders', async () => {
       useAuthStore.getState().setSession(TEST_ADMIN_USER, 'token-test-01');
       renderApp('/account');
 
-      expect(await screen.findByTestId('account-user-name')).toHaveTextContent('Sushmitha Polugari');
+      const identityCard = await screen.findByTestId('account-identity-card');
+      expect(screen.getByTestId('account-user-name')).toHaveTextContent('Sushmitha Polugari');
       expect(screen.getByTestId('account-user-email')).toHaveTextContent('sushmitha@sevanest.internal');
       expect(screen.getByTestId('account-user-role')).toHaveTextContent('Operations Admin');
-      expect(screen.getByTestId('account-user-phone')).toHaveTextContent('+91 98765 43210');
       expect(screen.getByTestId('account-user-status')).toHaveTextContent('ACTIVE');
       expect(screen.getByTestId('account-user-id')).toHaveTextContent('Staff ID: usr-admin-01');
+      expect(screen.queryByTestId('account-user-phone')).not.toBeInTheDocument();
+      expect(within(identityCard).queryByText(/Phone Number/i)).not.toBeInTheDocument();
+      expect(within(identityCard).queryByText(/Direct Telephony/i)).not.toBeInTheDocument();
     });
 
-    it('displays simple "Not provided" label when phone number is omitted by backend', async () => {
+    it('omits Phone Number, Direct Telephony, and Not provided even when phone number is omitted by backend', async () => {
       const userWithoutPhone: AdminUser = {
         ...TEST_ADMIN_USER,
         phone: null,
@@ -207,7 +210,11 @@ describe('Admin Profile Menu & Account Details Workflow', () => {
       useAuthStore.getState().setSession(userWithoutPhone, 'token-test-01');
       renderApp('/account');
 
-      expect(await screen.findByTestId('account-user-phone')).toHaveTextContent('Not provided');
+      const identityCard = await screen.findByTestId('account-identity-card');
+      expect(screen.queryByTestId('account-user-phone')).not.toBeInTheDocument();
+      expect(within(identityCard).queryByText(/Phone Number/i)).not.toBeInTheDocument();
+      expect(within(identityCard).queryByText(/Direct Telephony/i)).not.toBeInTheDocument();
+      expect(within(identityCard).queryByText(/Not provided/i)).not.toBeInTheDocument();
     });
 
     it('does not render telemetry, boundaries, or permissions matrix sections', async () => {

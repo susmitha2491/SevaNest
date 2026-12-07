@@ -32,13 +32,14 @@ import { CustomSelect } from '../../../components/common/CustomSelect';
 import { RequiredIndicator } from '../../../components/common/RequiredIndicator';
 import { SearchInput } from '../../../components/common/SearchInput';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
-
+import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 
 export interface BookingsListPageProps {
   defaultStatus?: string;
 }
 
 export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatus }) => {
+  const isMobile = useIsMobile(767);
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -491,6 +492,175 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
           border: '1px solid var(--color-border)',
         }}
       >
+        {isMobile ? (
+          isLoading && !bookingsData ? (
+            <div style={{ padding: 'var(--space-8)', textAlign: 'center' }}>
+              <LoadingSpinner message="Loading active bookings & service requests..." />
+            </div>
+          ) : isError && !bookingsData ? (
+            <div style={{ padding: 'var(--space-8)', textAlign: 'center', color: 'var(--color-error-dark)' }}>
+              <div style={{ fontWeight: 600 }}>Failed to load bookings</div>
+            </div>
+          ) : !bookingsData?.items.length ? (
+            <div style={{ padding: 'var(--space-8)', textAlign: 'center', color: 'var(--color-text-secondary)' }}>
+              No bookings match your search or status filter.
+            </div>
+          ) : (
+            <div className="mobile-record-list" data-testid="bookings-mobile-cards">
+              {bookingsData.items.map((booking) => {
+                const isReplacementTab = selectedStatus === 'REPLACEMENT_REQUESTED';
+                const priorWorkerName =
+                  booking.replacement?.priorWorkerName ||
+                  booking.assignedWorkerName ||
+                  'Prior Worker';
+                const priorWorkerId = booking.replacement?.priorWorkerId || booking.assignedWorkerId;
+                return (
+                  <div
+                    key={booking.id}
+                    className="mobile-record-card"
+                    onClick={() => {
+                      setSelectedBooking(booking);
+                      setIsDetailOpen(true);
+                    }}
+                    style={{ cursor: 'pointer' }}
+                  >
+                    <div className="mobile-record-card-header">
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontWeight: 700, color: 'var(--color-brand-600)', fontFamily: 'monospace', fontSize: 'var(--font-size-xs)', overflowWrap: 'anywhere' }}>
+                          {booking.id}
+                        </div>
+                        <div style={{ fontWeight: 700, color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)', marginTop: '2px' }}>
+                          {booking.customerName}
+                        </div>
+                      </div>
+                      {isReplacementTab && booking.replacement?.status ? (
+                        <StatusBadge status={booking.replacement.status} />
+                      ) : (
+                        <StatusBadge status={booking.status} />
+                      )}
+                    </div>
+
+                    <div className="mobile-record-meta-grid">
+                      <div>
+                        <div className="mobile-record-label">Customer Locality & Phone</div>
+                        <div className="mobile-record-value">{booking.customerLocality}</div>
+                        <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>
+                          <MaskedPhoneText phone={booking.customerPhoneMasked} entityId={booking.customerId} entityType="customer" />
+                        </div>
+                      </div>
+                      <div>
+                        <div className="mobile-record-label">{isReplacementTab ? 'Prior Worker' : 'Service Details'}</div>
+                        <div className="mobile-record-value">
+                          {isReplacementTab ? priorWorkerName : booking.serviceCategory}
+                        </div>
+                        <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>
+                          {isReplacementTab ? (priorWorkerId || booking.serviceCategory) : booking.engagementType.replace(/_/g, ' ')}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="mobile-record-label">{isReplacementTab ? 'Replacement Reason' : 'Assigned Worker'}</div>
+                        {isReplacementTab ? (
+                          <div className="mobile-record-value" style={{ color: 'var(--color-warning-dark)' }}>
+                            {(booking.replacement?.reasonCode && REPLACEMENT_REASONS[booking.replacement.reasonCode]) ||
+                              booking.replacement?.reason ||
+                              'Replacement Request'}
+                          </div>
+                        ) : booking.assignedWorkerName ? (
+                          <div className="mobile-record-value">{booking.assignedWorkerName}</div>
+                        ) : (
+                          <div className="mobile-record-value" style={{ color: 'var(--color-warning-dark)', fontStyle: 'italic' }}>
+                            Unassigned / Needs Match
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mobile-record-actions" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedBooking(booking);
+                          setIsDetailOpen(true);
+                        }}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: 'var(--radius-md)',
+                          border: '1px solid var(--color-border)',
+                          backgroundColor: 'var(--color-surface)',
+                          color: 'var(--color-text-primary)',
+                          fontSize: 'var(--font-size-xs)',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          minHeight: '34px',
+                        }}
+                      >
+                        <Eye size={13} /> View
+                      </button>
+                      {canMatch && (booking.status === 'REQUESTED' || booking.status === 'MATCHED') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedBooking(booking);
+                            setIsMatchOpen(true);
+                          }}
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: 'var(--radius-md)',
+                            border: '1px solid var(--color-brand-500)',
+                            backgroundColor: 'var(--color-brand-50)',
+                            color: 'var(--color-brand-700)',
+                            fontSize: 'var(--font-size-xs)',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            minHeight: '34px',
+                          }}
+                        >
+                          <UserPlus size={13} /> {booking.status === 'MATCHED' ? 'Schedule Trial' : 'Match Workers'}
+                        </button>
+                      )}
+                      {canManageReplacement &&
+                        booking.status !== 'CANCELLED' &&
+                        booking.replacement?.status !== 'CANCELLED' &&
+                        booking.replacement?.status !== 'REJECTED' &&
+                        booking.replacement?.status !== 'COMPLETED' &&
+                        (booking.status === 'REPLACEMENT_REQUESTED' || Boolean(booking.replacement)) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedBooking(booking);
+                              setIsReplacementOpen(true);
+                            }}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: 'var(--radius-md)',
+                              border: '1px solid var(--color-warning-dark)',
+                              backgroundColor: 'var(--color-warning-bg)',
+                              color: 'var(--color-warning-dark)',
+                              fontSize: 'var(--font-size-xs)',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              minHeight: '34px',
+                            }}
+                          >
+                            <RefreshCw size={13} /> Process Replacement
+                          </button>
+                        )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        ) : (
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', minWidth: '780px', borderCollapse: 'collapse', textAlign: 'left' }}>
             <thead style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)' }}>
@@ -913,6 +1083,7 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
             </tbody>
           </table>
         </div>
+        )}
 
         {/* Pagination Bar */}
         {bookingsData && bookingsData.totalPages > 1 && (

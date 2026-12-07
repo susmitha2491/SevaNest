@@ -1121,7 +1121,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))',
                   gap: '8px',
                 }}
               >
@@ -1251,7 +1251,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
                   gap: '8px',
                 }}
               >
@@ -1559,7 +1559,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
                     gap: '16px',
                     fontSize: '13px',
                   }}
@@ -1729,7 +1729,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                   <div
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
                       gap: '16px',
                       fontSize: '13px',
                     }}
@@ -2453,16 +2453,16 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                   Gateway Payment Transactions
                 </h4>
 
-                <div style={{ overflowX: 'auto' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', textAlign: 'left' }}>
+                <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+                  <table style={{ width: '100%', minWidth: '580px', borderCollapse: 'collapse', fontSize: '13px', textAlign: 'left' }}>
                     <thead>
                       <tr style={{ borderBottom: '2px solid #e2e8f0', color: '#64748b', fontSize: '11px', textTransform: 'uppercase' }}>
-                        <th style={{ padding: '10px 12px' }}>Receipt No</th>
-                        <th style={{ padding: '10px 12px' }}>Date & Time</th>
-                        <th style={{ padding: '10px 12px' }}>Payment Method</th>
-                        <th style={{ padding: '10px 12px' }}>Gateway Ref</th>
-                        <th style={{ padding: '10px 12px', textAlign: 'right' }}>Amount</th>
-                        <th style={{ padding: '10px 12px', textAlign: 'center' }}>Status</th>
+                        <th style={{ padding: '10px 12px', whiteSpace: 'nowrap' }}>Receipt No</th>
+                        <th style={{ padding: '10px 12px', whiteSpace: 'nowrap' }}>Date & Time</th>
+                        <th style={{ padding: '10px 12px', whiteSpace: 'nowrap' }}>Payment Method</th>
+                        <th style={{ padding: '10px 12px', whiteSpace: 'nowrap' }}>Gateway Ref</th>
+                        <th style={{ padding: '10px 12px', textAlign: 'right', whiteSpace: 'nowrap' }}>Amount</th>
+                        <th style={{ padding: '10px 12px', textAlign: 'center', whiteSpace: 'nowrap' }}>Status</th>
                       </tr>
                     </thead>
                     <tbody>

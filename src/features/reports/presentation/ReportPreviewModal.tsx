@@ -237,10 +237,11 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
               style={{
                 border: '1px solid var(--color-border)',
                 borderRadius: 'var(--radius-md)',
-                overflow: 'hidden',
+                overflowX: 'auto',
+                WebkitOverflowScrolling: 'touch',
               }}
             >
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+              <table style={{ width: '100%', minWidth: '520px', borderCollapse: 'collapse', textAlign: 'left' }}>
                 <thead style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)' }}>
                   <tr>
                     {currentReport.previewColumns.map((col) => (
@@ -251,6 +252,7 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
                           fontSize: 'var(--font-size-xs)',
                           fontWeight: 700,
                           color: 'var(--color-text-secondary)',
+                          whiteSpace: 'nowrap',
                         }}
                       >
                         {col}

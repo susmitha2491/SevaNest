@@ -12,9 +12,11 @@ import { env } from '../../../core/config/env';
 import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { SearchInput } from '../../../components/common/SearchInput';
+import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 
 export const AuditTrailPage: React.FC = () => {
   const user = useAuthStore((s) => s.user);
+  const isMobile = useIsMobile(767);
 
   const [searchTerm, setSearchTerm] = useState('');
   const debouncedSearchTerm = useDebounce(searchTerm, 400);
@@ -183,29 +185,167 @@ export const AuditTrailPage: React.FC = () => {
           border: '1px solid var(--color-border)',
         }}
       >
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', minWidth: '700px', borderCollapse: 'collapse', textAlign: 'left' }}>
+        {isMobile ? (
+          isLoading && !auditData ? (
+            <div style={{ padding: 'var(--space-8)', textAlign: 'center' }}>
+              <LoadingSpinner message="Loading immutable audit logs..." />
+            </div>
+          ) : auditData?.items.length === 0 ? (
+            <div style={{ padding: 'var(--space-8)', textAlign: 'center', color: 'var(--color-text-secondary)' }}>
+              No audit records found matching the filter criteria.
+            </div>
+          ) : (
+            <div className="mobile-record-list" data-testid="audit-mobile-cards">
+              {auditData?.items.map((log) => (
+                <div
+                  key={log.id}
+                  className="mobile-record-card"
+                  onClick={() => {
+                    setSelectedLog(log);
+                    setIsDetailOpen(true);
+                  }}
+                  style={{ cursor: 'pointer' }}
+                >
+                  <div className="mobile-record-card-header">
+                    <span
+                      style={{
+                        padding: '2px 6px',
+                        borderRadius: '4px',
+                        backgroundColor: '#f8fafc',
+                        border: '1px solid var(--color-border)',
+                        fontWeight: 700,
+                        color: 'var(--color-brand-600)',
+                        fontFamily: 'ui-monospace, monospace',
+                        fontSize: '11px',
+                      }}
+                    >
+                      {log.id.length > 20 ? `${log.id.slice(0, 8)}…${log.id.slice(-6)}` : log.id}
+                    </span>
+                    <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>
+                      {log.timestamp}
+                    </span>
+                  </div>
+
+                  <div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', marginBottom: '6px' }}>
+                      <span
+                        style={{
+                          padding: '2px 8px',
+                          borderRadius: 'var(--radius-sm)',
+                          backgroundColor: '#f1f5f9',
+                          color: '#334155',
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          fontFamily: 'monospace',
+                        }}
+                      >
+                        {log.actionType}
+                      </span>
+                      {log.outcome && (
+                        <span
+                          style={{
+                            padding: '2px 6px',
+                            borderRadius: '4px',
+                            fontSize: '10px',
+                            fontWeight: 700,
+                            textTransform: 'uppercase',
+                            backgroundColor:
+                              log.outcome === 'APPROVED' || log.outcome === 'SUCCESS' || log.outcome === 'UNBLACKLISTED'
+                                ? '#dcfce7'
+                                : log.outcome === 'DENIED' || log.outcome === 'BLOCKED' || log.outcome === 'BLACKLISTED'
+                                ? '#fee2e2'
+                                : log.outcome === 'REJECTED' || log.outcome === 'MUTATED'
+                                ? '#fef3c7'
+                                : '#e0f2fe',
+                            color:
+                              log.outcome === 'APPROVED' || log.outcome === 'SUCCESS' || log.outcome === 'UNBLACKLISTED'
+                                ? '#15803d'
+                                : log.outcome === 'DENIED' || log.outcome === 'BLOCKED' || log.outcome === 'BLACKLISTED'
+                                ? '#b91c1c'
+                                : log.outcome === 'REJECTED' || log.outcome === 'MUTATED'
+                                ? '#b45309'
+                                : '#0369a1',
+                          }}
+                        >
+                          {log.outcome}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: '13px', color: 'var(--color-text-primary)', lineHeight: 1.45, overflowWrap: 'anywhere' }}>
+                      {log.summary}
+                    </div>
+                  </div>
+
+                  <div className="mobile-record-meta-grid">
+                    <div>
+                      <div className="mobile-record-label">Actor Identity</div>
+                      <div className="mobile-record-value">{log.actorName}</div>
+                      <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>{log.actorRole || 'SYSTEM'}</div>
+                    </div>
+                    <div>
+                      <div className="mobile-record-label">Target Record</div>
+                      <div className="mobile-record-value">{log.targetEntityDisplay || log.targetEntityType || 'System'}</div>
+                      <div style={{ fontSize: '11px', fontFamily: 'monospace', color: 'var(--color-text-tertiary)', overflowWrap: 'anywhere' }}>
+                        {log.targetRecordId && log.targetRecordId.length > 22
+                          ? `${log.targetRecordId.slice(0, 10)}…${log.targetRecordId.slice(-6)}`
+                          : (log.targetRecordId || 'N/A')}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mobile-record-actions">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedLog(log);
+                        setIsDetailOpen(true);
+                      }}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: 'var(--radius-md)',
+                        border: '1px solid var(--color-border)',
+                        backgroundColor: 'var(--color-surface)',
+                        fontSize: 'var(--font-size-xs)',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        minHeight: '34px',
+                      }}
+                    >
+                      <Eye size={13} /> Inspect
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        ) : (
+        <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+          <table style={{ width: '100%', minWidth: '920px', borderCollapse: 'collapse', textAlign: 'left' }}>
             <thead style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)' }}>
               <tr>
-                <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase' }}>
+                <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
                   Event ID
                 </th>
-                <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase' }}>
+                <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
                   Actor Identity
                 </th>
-                <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase' }}>
+                <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
                   Action Type
                 </th>
-                <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase' }}>
+                <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
                   Target Record
                 </th>
-                <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase' }}>
+                <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase', whiteSpace: 'nowrap', minWidth: '220px' }}>
                   Summary / Delta
                 </th>
-                <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase' }}>
+                <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
                   Timeline
                 </th>
-                <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase', textAlign: 'right' }}>
+                <th style={{ padding: 'var(--space-3) var(--space-4)', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase', textAlign: 'right', whiteSpace: 'nowrap' }}>
                   Actions
                 </th>
               </tr>
@@ -411,6 +551,7 @@ export const AuditTrailPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+        )}
 
         {/* Pagination Bar */}
         {auditData && auditData.totalPages > 1 && (

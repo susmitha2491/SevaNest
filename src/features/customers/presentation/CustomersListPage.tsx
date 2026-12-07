@@ -19,6 +19,7 @@ import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { SearchInput } from '../../../components/common/SearchInput';
 import { extractSearchMobileDigits, getCustomerPhone, matchesPhoneDigits, formatPhoneNumber, fetchCustomerUnmaskedPhone } from '../../../core/utils/phoneDirectory';
+import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 
 
 
@@ -42,6 +43,7 @@ function parseRegisteredTimestamp(raw: string | undefined): number {
 }
 
 export const CustomersListPage: React.FC = () => {
+  const isMobile = useIsMobile(767);
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
@@ -823,12 +825,161 @@ export const CustomersListPage: React.FC = () => {
           borderRadius: 'var(--radius-lg)',
           boxShadow: 'var(--shadow-sm)',
           border: '1px solid var(--color-border-subtle)',
-          overflowX: 'auto',
+          overflowX: isMobile ? 'visible' : 'auto',
           position: 'relative',
           width: '100%',
           maxWidth: '100%',
         }}
       >
+        {isMobile ? (
+          isLoading && !data ? (
+            <div style={{ textAlign: 'center', padding: 'var(--space-8)' }}>
+              <LoadingSpinner message="Loading customer directory..." />
+            </div>
+          ) : isError ? (
+            <div style={{ textAlign: 'center', padding: 'var(--space-8)', color: 'var(--color-status-danger-text)' }}>
+              <span>{error instanceof Error ? error.message : 'Failed to search customer records.'}</span>
+            </div>
+          ) : filteredAndSortedCustomers.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: 'var(--space-8)', color: 'var(--color-text-muted)' }}>
+              No customer accounts match your search and filter criteria.
+            </div>
+          ) : (
+            <div className="mobile-record-list" data-testid="customers-mobile-cards">
+              {filteredAndSortedCustomers.map((customer: Customer) => {
+                const rawCustomerMobile =
+                  (customer.unmaskedPhone && !customer.unmaskedPhone.includes('*') ? customer.unmaskedPhone : null) ||
+                  (customer.phone && !customer.phone.includes('*') ? customer.phone : null) ||
+                  (customer.mobile && !customer.mobile.includes('*') ? customer.mobile : null) ||
+                  getCustomerPhone(customer.id) ||
+                  (customer.userId ? getCustomerPhone(customer.userId) : null) ||
+                  resolvedPhones[customer.id] ||
+                  (customer.maskedPhone && !customer.maskedPhone.includes('*') ? customer.maskedPhone : null) ||
+                  '';
+                const displayCustomerMobile = rawCustomerMobile ? formatPhoneNumber(rawCustomerMobile) : '';
+                const bookingState = bookingCounts[customer.id];
+                const bookingsLabel = bookingState?.isError ? '—' : bookingState?.isLoading ? '...' : String(bookingState?.count ?? customer.totalBookings ?? 0);
+                return (
+                  <div
+                    key={customer.id}
+                    className="mobile-record-card"
+                    onClick={() => canView && handleOpenDetailModal(customer.id)}
+                    style={{ cursor: canView ? 'pointer' : 'default' }}
+                  >
+                    <div className="mobile-record-card-header">
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontWeight: 700, color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)' }}>
+                          {customer.name}
+                        </div>
+                        <div style={{ fontSize: '11px', fontFamily: 'monospace', color: 'var(--color-accent)', marginTop: '2px', overflowWrap: 'anywhere' }}>
+                          {formatShortCustomerId(customer.id)} • Reg: {formatRegistrationDateIST(customer.registeredDate)}
+                        </div>
+                      </div>
+                      <StatusBadge status={customer.status} />
+                    </div>
+
+                    <div className="mobile-record-meta-grid">
+                      <div>
+                        <div className="mobile-record-label">Contact</div>
+                        <div className="mobile-record-value" style={{ fontFamily: 'monospace' }}>{displayCustomerMobile || '—'}</div>
+                      </div>
+                      <div>
+                        <div className="mobile-record-label">Cluster Locality</div>
+                        <div className="mobile-record-value">{customer.locality || '—'}</div>
+                      </div>
+                      <div>
+                        <div className="mobile-record-label">Bookings</div>
+                        <div className="mobile-record-value">{bookingsLabel}</div>
+                      </div>
+                    </div>
+
+                    <div className="mobile-record-actions" onClick={(e) => e.stopPropagation()}>
+                      {canView && (
+                        <button
+                          type="button"
+                          data-testid="customer-view-profile-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenDetailModal(customer.id);
+                          }}
+                          aria-label={`View profile for ${customer.name}`}
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: 'var(--radius-sm)',
+                            border: '1px solid var(--color-border)',
+                            backgroundColor: 'var(--color-surface)',
+                            color: 'var(--color-text-primary)',
+                            fontSize: 'var(--font-size-xs, 12px)',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            minHeight: '34px',
+                          }}
+                        >
+                          <Eye size={12} />
+                          <span>View Profile</span>
+                        </button>
+                      )}
+                      <PermissionGate permission={PERMISSIONS.CUSTOMERS_MANAGE_STATUS}>
+                        {customer.status === 'ACTIVE' ? (
+                          <button
+                            type="button"
+                            onClick={(e) => handleOpenSuspendModal(customer, e)}
+                            disabled={isActionLoading}
+                            aria-label={`Suspend customer ${customer.name}`}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: 'var(--radius-sm)',
+                              border: '1px solid var(--color-status-danger-text)',
+                              backgroundColor: 'var(--color-status-danger-bg)',
+                              color: 'var(--color-status-danger-text)',
+                              fontSize: 'var(--font-size-xs)',
+                              fontWeight: 600,
+                              cursor: isActionLoading ? 'not-allowed' : 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              minHeight: '34px',
+                            }}
+                          >
+                            <Ban size={13} />
+                            <span>Suspend</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => handleOpenActivateModal(customer, e)}
+                            disabled={isActionLoading}
+                            aria-label={`Unsuspend customer ${customer.name}`}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: 'var(--radius-sm)',
+                              border: '1px solid var(--color-status-success-text)',
+                              backgroundColor: 'var(--color-status-success-bg)',
+                              color: 'var(--color-status-success-text)',
+                              fontSize: 'var(--font-size-xs)',
+                              fontWeight: 600,
+                              cursor: isActionLoading ? 'not-allowed' : 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              minHeight: '34px',
+                            }}
+                          >
+                            <CheckCircle size={13} />
+                            <span>Unsuspend</span>
+                          </button>
+                        )}
+                      </PermissionGate>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        ) : (
         <table
           style={{
             width: '100%',
@@ -1162,6 +1313,7 @@ export const CustomersListPage: React.FC = () => {
             )}
           </tbody>
         </table>
+        )}
 
         {/* Page-based Pagination Controls */}
         {totalCount > 0 && (

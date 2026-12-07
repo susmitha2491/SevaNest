@@ -31,9 +31,10 @@ import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { SearchInput } from '../../../components/common/SearchInput';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
-
+import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 
 export const PaymentsListPage: React.FC = () => {
+  const isMobile = useIsMobile(767);
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -498,7 +499,7 @@ export const PaymentsListPage: React.FC = () => {
       )}
 
       {/* Metric Summary Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 'var(--space-4)' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 'var(--space-4)' }}>
         <div
           style={{
             backgroundColor: 'var(--color-surface)',
@@ -576,7 +577,7 @@ export const PaymentsListPage: React.FC = () => {
       </div>
 
       {/* Primary Module Tabs Navigation */}
-      <div style={{ display: 'flex', gap: '8px', borderBottom: '2px solid var(--color-border)', paddingBottom: '0px' }}>
+      <div className="payments-tab-strip" style={{ display: 'flex', gap: '8px', borderBottom: '2px solid var(--color-border)', paddingBottom: '0px', flexWrap: 'wrap' }}>
         <button
           type="button"
           onClick={() => handleTabChange('transactions')}
@@ -783,22 +784,175 @@ export const PaymentsListPage: React.FC = () => {
             </div>
           ) : (
             <>
-              <div style={{ overflowX: 'auto', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)' }}>
+              {isMobile ? (
+                <div className="mobile-record-list" data-testid="payments-mobile-cards">
+                  {paymentsData.items.map((txn) => {
+                    const isRefunded =
+                      txn.status === 'REFUNDED' ||
+                      txn.status === 'REFUND_PENDING' ||
+                      txn.refundStatus === 'REFUNDED' ||
+                      txn.refundStatus === 'REFUND_PENDING';
+                    return (
+                      <div
+                        key={txn.id}
+                        className="mobile-record-card"
+                        onClick={() => {
+                          setSelectedTxn(txn);
+                          setIsDetailOpen(true);
+                        }}
+                        style={{ cursor: 'pointer' }}
+                      >
+                        <div className="mobile-record-card-header">
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: 'var(--font-size-xs)', color: 'var(--color-text-primary)', overflowWrap: 'anywhere' }}>
+                              {txn.id}
+                            </div>
+                            <div style={{ fontWeight: 700, fontSize: 'var(--font-size-base)', color: 'var(--color-brand-700)', marginTop: '2px' }}>
+                              {formatCurrencyINR(txn.amountINR)}
+                            </div>
+                          </div>
+                          <StatusBadge status={txn.status} />
+                        </div>
+
+                        <div className="mobile-record-meta-grid">
+                          <div>
+                            <div className="mobile-record-label">Customer Payer</div>
+                            <div className="mobile-record-value">{txn.customerName}</div>
+                            <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>
+                              <MaskedPhoneText phone={txn.customerPhoneMasked} entityId={txn.customerId} entityType="customer" />
+                            </div>
+                          </div>
+                          <div>
+                            <div className="mobile-record-label">Booking</div>
+                            <div className="mobile-record-value">
+                              {canViewBookings && txn.bookingId ? (
+                                <Link
+                                  to={`/bookings?search=${encodeURIComponent(txn.bookingRef)}`}
+                                  style={{ color: 'var(--color-brand-600)', fontWeight: 600, textDecoration: 'none' }}
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  {txn.bookingRef}
+                                </Link>
+                              ) : (
+                                txn.bookingRef
+                              )}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="mobile-record-label">Fee Type</div>
+                            <div className="mobile-record-value">{txn.feeType.replace(/_/g, ' ')}</div>
+                          </div>
+                          <div>
+                            <div className="mobile-record-label">Method</div>
+                            <div className="mobile-record-value">{txn.paymentMethod}</div>
+                          </div>
+                          {activeTab === 'refunds' && (
+                            <div>
+                              <div className="mobile-record-label">Refunded</div>
+                              <div className="mobile-record-value" style={{ color: '#e11d48' }}>
+                                {formatCurrencyINR(txn.refund?.refundAmountINR || txn.amountINR)}
+                              </div>
+                            </div>
+                          )}
+                          <div>
+                            <div className="mobile-record-label">Recorded Date</div>
+                            <div className="mobile-record-value">{formatDateTimeIST(txn.paidAt || txn.createdAt || txn.timestamp)}</div>
+                          </div>
+                        </div>
+
+                        <div className="mobile-record-actions" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedTxn(txn);
+                              setIsDetailOpen(true);
+                            }}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: 'var(--radius-sm)',
+                              border: '1px solid var(--color-border)',
+                              backgroundColor: 'var(--color-surface)',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              minHeight: '34px',
+                            }}
+                          >
+                            <Eye size={13} />
+                            <span>View</span>
+                          </button>
+                          {canRefund && (txn.status === 'REFUND_PENDING' || txn.refundStatus === 'REFUND_PENDING') && (
+                            <button
+                              type="button"
+                              onClick={() => handleVerifyPaymentStatus(txn)}
+                              disabled={isVerifying}
+                              style={{
+                                padding: '6px 12px',
+                                borderRadius: 'var(--radius-sm)',
+                                border: '1px solid #fde68a',
+                                backgroundColor: '#fffbeb',
+                                color: '#92400e',
+                                cursor: isVerifying ? 'not-allowed' : 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                minHeight: '34px',
+                              }}
+                            >
+                              <RefreshCw size={12} className={isVerifying ? 'animate-spin' : ''} />
+                              <span>Reconcile</span>
+                            </button>
+                          )}
+                          {canRefund && (txn.status === 'PAID' || txn.status === 'SUCCEEDED') && !isRefunded && (
+                            <button
+                              type="button"
+                              onClick={() => handleInitiateRefundClick(txn)}
+                              style={{
+                                padding: '6px 12px',
+                                borderRadius: 'var(--radius-sm)',
+                                border: '1px solid #fecdd3',
+                                backgroundColor: '#fff1f2',
+                                color: '#e11d48',
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                minHeight: '34px',
+                              }}
+                            >
+                              <RotateCcw size={12} />
+                              <span>Refund</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+              <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)' }}>
                 <table style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse', fontSize: 'var(--font-size-xs)' }}>
                   <thead>
                     <tr style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)', textAlign: 'left' }}>
-                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Transaction Ref</th>
-                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Booking</th>
-                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Customer Payer</th>
-                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Fee Type</th>
-                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Amount</th>
+                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Transaction Ref</th>
+                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Booking</th>
+                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Customer Payer</th>
+                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Fee Type</th>
+                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Amount</th>
                       {activeTab === 'refunds' && (
-                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Refunded</th>
+                        <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Refunded</th>
                       )}
-                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Payment Method</th>
-                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Status</th>
-                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Recorded Date</th>
-                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', textAlign: 'right' }}>Actions</th>
+                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Payment Method</th>
+                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Status</th>
+                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Recorded Date</th>
+                      <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', textAlign: 'right', whiteSpace: 'nowrap' }}>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -961,6 +1115,7 @@ export const PaymentsListPage: React.FC = () => {
                   </tbody>
                 </table>
               </div>
+              )}
 
               {/* Pagination Controls */}
               {paymentsData.totalPages > 1 && (
@@ -1086,17 +1241,73 @@ export const PaymentsListPage: React.FC = () => {
                 No active commercial fee entries were returned by the backend fee catalog.
               </p>
             </div>
+          ) : isMobile ? (
+            <div className="mobile-record-list" data-testid="payments-fees-mobile-cards">
+              {feeRecords.map((fee) => {
+                const policyMap: Record<string, string> = {
+                  BOOKING: 'One-time platform fee for confirmed worker booking',
+                  PLACEMENT: 'Fee for successful monthly domestic staff placement',
+                  VERIFICATION: 'Optional background & police verification service',
+                  REPLACEMENT_PLAN: 'Extended replacement coverage plan',
+                  SUBSCRIPTION: 'Monthly/quarterly customer membership support plan',
+                  CANCELLATION: 'Cancellation policy terms & processing rate',
+                };
+                return (
+                  <div key={fee.code} className="mobile-record-card">
+                    <div className="mobile-record-card-header">
+                      <div>
+                        <div style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: 'var(--font-size-xs)' }}>
+                          {fee.code}
+                        </div>
+                        <div style={{ fontWeight: 800, color: 'var(--color-brand-700)', fontSize: 'var(--font-size-base)', marginTop: '2px' }}>
+                          {formatCurrencyINR(fee.amountINR)}
+                        </div>
+                      </div>
+                      <span
+                        style={{
+                          padding: '2px 8px',
+                          borderRadius: 'var(--radius-full)',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          backgroundColor: fee.isActive ? 'var(--color-status-success-bg)' : 'var(--color-bg-subtle)',
+                          color: fee.isActive ? 'var(--color-status-success-text)' : 'var(--color-text-tertiary)',
+                          border: `1px solid ${fee.isActive ? 'var(--color-status-success-border)' : 'var(--color-border)'}`,
+                        }}
+                      >
+                        {fee.isActive ? 'ACTIVE' : 'INACTIVE'}
+                      </span>
+                    </div>
+                    <div className="mobile-record-meta-grid">
+                      <div>
+                        <div className="mobile-record-label">Revenue Stream Kind</div>
+                        <div className="mobile-record-value">{fee.kind.replace(/_/g, ' ')}</div>
+                      </div>
+                      <div>
+                        <div className="mobile-record-label">Last Updated</div>
+                        <div className="mobile-record-value">{formatDateTimeIST(fee.updatedAt)}</div>
+                      </div>
+                    </div>
+                    <div>
+                      <div className="mobile-record-label">Revenue Policy</div>
+                      <div style={{ fontSize: '12px', color: 'var(--color-text-secondary)', lineHeight: 1.4 }}>
+                        {policyMap[fee.kind] || 'Commercial fee schedule'}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           ) : (
-            <div style={{ overflowX: 'auto', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', backgroundColor: 'var(--color-surface)' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--font-size-xs)' }}>
+            <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', backgroundColor: 'var(--color-surface)' }}>
+              <table style={{ width: '100%', minWidth: '780px', borderCollapse: 'collapse', fontSize: 'var(--font-size-xs)' }}>
                 <thead>
                   <tr style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)', textAlign: 'left' }}>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Fee Code</th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Revenue Stream Kind</th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Configured Rate</th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Commercial Status</th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Last Updated</th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Revenue Policy</th>
+                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Fee Code</th>
+                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Revenue Stream Kind</th>
+                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Configured Rate</th>
+                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Commercial Status</th>
+                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Last Updated</th>
+                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Revenue Policy</th>
                   </tr>
                 </thead>
                 <tbody>

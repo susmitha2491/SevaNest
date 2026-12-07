@@ -491,7 +491,7 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
                 </p>
               </div>
             ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 'var(--space-3)' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 240px), 1fr))', gap: 'var(--space-3)' }}>
                 {candidates?.map((cand) => {
                   const isSelected = selectedCandidate?.workerId === cand.workerId;
                   return (

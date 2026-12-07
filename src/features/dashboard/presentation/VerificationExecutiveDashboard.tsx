@@ -27,11 +27,13 @@ import { formatRegistrationDateIST } from '../../../shared/formatters/dateTime';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
 import { clearWorkerEnrichmentCache } from '../../verification/data/verificationRepository';
+import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 
 export const VerificationExecutiveDashboard: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
+  const isMobile = useIsMobile(767);
 
   const canViewDashboard = !user || hasPermission(user?.permissions, PERMISSIONS.DASHBOARD_VIEW);
   const [refreshFeedback, setRefreshFeedback] = React.useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -497,17 +499,93 @@ export const VerificationExecutiveDashboard: React.FC = () => {
               All verification queues are up to date. Zero pending worker documents awaiting review.
             </p>
           </div>
+        ) : isMobile ? (
+          <div className="mobile-record-list" data-testid="recent-applications-mobile-cards">
+            {recentAttentionApplications.map((app) => (
+              <div
+                key={app.id || app.workerId}
+                className="mobile-record-card"
+                onClick={() => handleOpenDossier(app.workerId)}
+                style={{ cursor: 'pointer' }}
+              >
+                <div className="mobile-record-card-header">
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        fontSize: 'var(--font-size-sm)',
+                        fontWeight: 700,
+                        color: 'var(--color-text-primary)',
+                        overflowWrap: 'anywhere',
+                        lineHeight: 1.3,
+                      }}
+                    >
+                      {app.applicantName}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '11px',
+                        fontFamily: 'var(--font-mono, monospace)',
+                        color: 'var(--color-text-secondary)',
+                        marginTop: '3px',
+                        overflowWrap: 'anywhere',
+                      }}
+                    >
+                      ID: {app.applicationId || app.workerId}
+                    </div>
+                  </div>
+                  <StatusBadge status={app.status} />
+                </div>
+
+                <div className="mobile-record-meta-grid">
+                  <div>
+                    <div className="mobile-record-label">Service Category</div>
+                    <div className="mobile-record-value">{app.serviceCategory || '—'}</div>
+                  </div>
+                  <div>
+                    <div className="mobile-record-label">Submission Date</div>
+                    <div className="mobile-record-value">
+                      {app.submissionDate ? formatRegistrationDateIST(app.submissionDate) : '—'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mobile-record-actions">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenDossier(app.workerId);
+                    }}
+                    style={{
+                      padding: '8px 14px',
+                      borderRadius: 'var(--radius-md)',
+                      backgroundColor: 'var(--color-primary)',
+                      color: '#ffffff',
+                      border: 'none',
+                      fontWeight: 600,
+                      fontSize: 'var(--font-size-xs)',
+                      cursor: 'pointer',
+                      minHeight: '36px',
+                      width: '100%',
+                    }}
+                  >
+                    Review KYC
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
         ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--font-size-xs)' }}>
+          <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+            <table style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--font-size-xs)' }}>
               <thead>
                 <tr style={{ backgroundColor: 'var(--color-bg-app)', borderBottom: '1px solid var(--color-border)', color: 'var(--color-text-secondary)' }}>
-                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600 }}>Applicant Name</th>
-                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600 }}>Application ID</th>
-                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600 }}>Service Category</th>
-                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600 }}>Submission Date</th>
-                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600 }}>Verification Status</th>
-                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600, textAlign: 'right' }}>Action</th>
+                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600, whiteSpace: 'nowrap' }}>Applicant Name</th>
+                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600, whiteSpace: 'nowrap' }}>Application ID</th>
+                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600, whiteSpace: 'nowrap' }}>Service Category</th>
+                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600, whiteSpace: 'nowrap' }}>Submission Date</th>
+                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600, whiteSpace: 'nowrap' }}>Verification Status</th>
+                  <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 600, textAlign: 'right', whiteSpace: 'nowrap' }}>Action</th>
                 </tr>
               </thead>
               <tbody>
