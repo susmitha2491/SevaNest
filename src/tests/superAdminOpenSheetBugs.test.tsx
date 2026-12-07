@@ -246,23 +246,28 @@ describe('Super Admin Sheet — Open Bugs Regression Suite', () => {
     );
   });
 
-  it('BUG-51: ConfigurationMastersPage paginates Active Administrator Token Sessions at 10 rows per page', async () => {
+  it('BUG-51: ConfigurationMastersPage filters Active Administrator Token Sessions to Last 3 Days and paginates at 10 rows per page without View Older Sessions', async () => {
     const user = userEvent.setup();
+    const now = Date.now();
     vi.spyOn(configurationRepository, 'getServiceCategories').mockResolvedValue([]);
     vi.spyOn(authRepository, 'listSessions').mockResolvedValue(
       Array.from({ length: 12 }, (_, idx) => ({
         id: `sess-${idx + 1}`,
         deviceName: `Browser Device ${idx + 1}`,
-        createdAt: '2026-12-01T10:00:00Z',
-        lastActiveAt: '2026-12-01T11:00:00Z',
+        createdAt: new Date(now - (idx + 1) * 3600 * 1000).toISOString(),
+        lastActiveAt: new Date(now - idx * 1800 * 1000).toISOString(),
         isCurrent: idx === 0,
       }))
     );
 
     renderWithProviders(<ConfigurationMastersPage />, '/configuration?tab=security');
+    expect(await screen.findByTestId('sessions-window-badge')).toHaveTextContent('Last 3 Days');
+    expect(screen.queryByTestId('toggle-older-sessions-btn')).not.toBeInTheDocument();
     expect(await screen.findByTestId('active-sessions-pagination')).toHaveTextContent(
       'Showing 1–10 of 12 sessions'
     );
+    expect(screen.getByText('Page 1 of 2')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
     expect(screen.getByText('Browser Device 1')).toBeInTheDocument();
     expect(screen.queryByText('Browser Device 11')).not.toBeInTheDocument();
 
@@ -270,6 +275,8 @@ describe('Super Admin Sheet — Open Bugs Regression Suite', () => {
     expect(screen.getByTestId('active-sessions-pagination')).toHaveTextContent(
       'Showing 11–12 of 12 sessions'
     );
+    expect(screen.getByText('Page 2 of 2')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
     expect(screen.getByText('Browser Device 11')).toBeInTheDocument();
   });
 

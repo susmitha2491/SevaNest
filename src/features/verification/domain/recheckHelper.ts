@@ -607,6 +607,9 @@ export function validateReVerificationReason(rawReason: string): string | null {
   return validateDescriptiveRemarks(rawReason, 'Re-verification reason');
 }
 
+export const EMPLOYER_REFERENCE_CALL_NOTES_MIN_LENGTH = 10;
+export const EMPLOYER_REFERENCE_CALL_NOTES_MAX_LENGTH = 500;
+
 /**
  * Normalizes Employer Reference Call Notes by trimming leading/trailing whitespace
  * and collapsing excessive internal horizontal whitespace while preserving line breaks.
@@ -623,28 +626,25 @@ export function normalizeEmployerReferenceCallNotes(rawNotes: string): string {
 
 /**
  * Validates Employer Reference Call Outcome / Call Notes:
- * rejects empty, whitespace-only, numeric-only, punctuation-only, short (<5 meaningful chars),
- * repetitive meaningless input (`aaaaaaaaaa`, `testtesttest`, `ok ok ok`), or >1000 chars,
+ * rejects empty, whitespace-only, numeric-only, punctuation-only, short (<10 meaningful chars),
+ * repetitive meaningless input (`aaaaaaaaaaaa`, `testtesttest`, `ok ok ok`), or >500 chars,
  * while accepting genuine telephone verification notes containing dates, names, and numbers.
  */
 export function validateEmployerReferenceCallNotes(rawNotes: string): string | null {
   const normalized = normalizeEmployerReferenceCallNotes(rawNotes);
   if (!normalized) {
-    return 'Call notes are required — Employer Reference approval requires actual call notes (check: callNote) documenting the reference check outcome.';
+    return 'Employer Reference Call Notes are required — please enter meaningful employer reference verification notes.';
   }
 
-  if (normalized.length > 1000) {
-    return 'Call notes cannot exceed 1000 characters.';
+  if (normalized.length > EMPLOYER_REFERENCE_CALL_NOTES_MAX_LENGTH) {
+    return `Employer Reference Call Notes cannot exceed ${EMPLOYER_REFERENCE_CALL_NOTES_MAX_LENGTH} characters.`;
   }
 
   const singleLine = normalized.replace(/\s+/g, ' ');
   const letters = singleLine.match(/\p{L}/gu) ?? [];
 
   if (letters.length === 0) {
-    if (/\d/.test(singleLine)) {
-      return 'Please enter meaningful call verification notes, not only numbers (numeric-only input is not allowed).';
-    }
-    return 'Please enter meaningful call verification notes.';
+    return 'Please enter meaningful employer reference verification notes. Numeric-only or repetitive content is not allowed.';
   }
 
   const collapsedNoSpace = singleLine.replace(/\s+/g, '');
@@ -671,17 +671,92 @@ export function validateEmployerReferenceCallNotes(rawNotes: string): string | n
     hasRepeatedSubsequenceSpam ||
     (collapsedNoSpace.length >= 5 && uniqueChars.size <= 2)
   ) {
-    return 'Please enter actual verification details instead of repetitive text or repeated characters.';
+    return 'Please enter meaningful employer reference verification notes. Numeric-only or repetitive content is not allowed.';
   }
 
+  const hasMultiLetterWord = alphaWords.some((w) => w.length >= 2);
   const meaningfulAlnum = singleLine.replace(/[^\p{L}\p{N}]/gu, '');
-  if (singleLine.length < 5 || meaningfulAlnum.length < 5 || letters.length < 4) {
-    return 'Please enter meaningful call notes with at least 5 characters.';
+  if (
+    singleLine.length < EMPLOYER_REFERENCE_CALL_NOTES_MIN_LENGTH ||
+    meaningfulAlnum.length < EMPLOYER_REFERENCE_CALL_NOTES_MIN_LENGTH ||
+    letters.length < 4 ||
+    !hasMultiLetterWord
+  ) {
+    return `Please enter meaningful employer reference verification notes with at least ${EMPLOYER_REFERENCE_CALL_NOTES_MIN_LENGTH} meaningful characters.`;
   }
 
   const digitCount = (singleLine.match(/\d/g) ?? []).length;
   if (digitCount >= 8 && digitCount >= letters.length * 2) {
-    return 'Please enter meaningful call verification notes, not excessive numbers.';
+    return 'Please enter meaningful employer reference verification notes. Numeric-only or repetitive content is not allowed.';
+  }
+
+  return null;
+}
+
+export const POLICE_CERTIFICATE_REF_MIN_LENGTH = 4;
+export const POLICE_CERTIFICATE_REF_MAX_LENGTH = 40;
+
+/**
+ * Normalizes a Police Clearance Certificate reference number by trimming
+ * leading/trailing whitespace and collapsing internal whitespace to single spaces.
+ */
+export function normalizePoliceClearanceReferenceNumber(rawRef: string): string {
+  return rawRef.trim().replace(/\s+/g, ' ');
+}
+
+/**
+ * Validates Police Clearance / Criminal Declaration Certificate Reference Number:
+ * - Required, 4–40 characters (bounded to accommodate standard station/PCC IDs while
+ *   blocking gibberish; backend `DocumentDetailsDto` defines `documentNumber` as string
+ *   without explicit maxLength or regex).
+ * - Rejects empty/whitespace, >40 chars, masked placeholders (`XXXX`, `*`), consecutive
+ *   separators or >2 space-separated tokens, punctuation-only, repeated character spam
+ *   (`1111`, `aaaa`), and repetitive sequence spam (`657657657`, `abcabcabc`).
+ * - Allows legitimate alphanumeric and numeric certificate references with `-` or `/`.
+ */
+export function validatePoliceClearanceReferenceNumber(rawRef: string): string | null {
+  const normalized = normalizePoliceClearanceReferenceNumber(rawRef);
+  if (!normalized) {
+    return 'Police Clearance / Certificate Reference Number is required.';
+  }
+
+  if (normalized.length > POLICE_CERTIFICATE_REF_MAX_LENGTH) {
+    return `Certificate Reference Number cannot exceed ${POLICE_CERTIFICATE_REF_MAX_LENGTH} characters.`;
+  }
+
+  if (normalized.length < POLICE_CERTIFICATE_REF_MIN_LENGTH) {
+    return `Certificate Reference Number must be at least ${POLICE_CERTIFICATE_REF_MIN_LENGTH} characters.`;
+  }
+
+  if (normalized.toUpperCase().includes('XXXX') || normalized.includes('*')) {
+    return 'Please enter the actual certificate reference number rather than a masked placeholder.';
+  }
+
+  if (
+    !/^[A-Za-z0-9]+(?:[-/\s][A-Za-z0-9]+)*$/.test(normalized) ||
+    normalized.split(/\s+/).length > 3
+  ) {
+    return 'Please enter a valid alphanumeric certificate reference number (letters, numbers, hyphens, or slashes only).';
+  }
+
+  const collapsedAlnum = normalized.replace(/[^A-Za-z0-9]/g, '');
+  if (collapsedAlnum.length < POLICE_CERTIFICATE_REF_MIN_LENGTH) {
+    return `Certificate Reference Number must contain at least ${POLICE_CERTIFICATE_REF_MIN_LENGTH} letters or digits.`;
+  }
+
+  const uniqueAlnum = new Set(collapsedAlnum.toLowerCase());
+  const hasRepeatedCharSpam = /([A-Za-z1-9])\1{3,}|0{5,}/.test(collapsedAlnum);
+  const hasRepeatedPatternSpam =
+    /([A-Za-z0-9]{2,6})\1{2,}/i.test(collapsedAlnum) ||
+    /([A-Za-z0-9]{3,6}).*\1.*\1/i.test(collapsedAlnum);
+
+  if (
+    uniqueAlnum.size <= 1 ||
+    (collapsedAlnum.length >= 6 && uniqueAlnum.size <= 2) ||
+    hasRepeatedCharSpam ||
+    hasRepeatedPatternSpam
+  ) {
+    return 'Please enter a valid certificate reference number without repeated characters or repetitive patterns.';
   }
 
   return null;

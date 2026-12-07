@@ -55,8 +55,12 @@ import {
   canRequestReVerification,
   formatCheckTypeLabel,
   normalizeEmployerReferenceCallNotes,
+  EMPLOYER_REFERENCE_CALL_NOTES_MAX_LENGTH,
+  normalizePoliceClearanceReferenceNumber,
+  POLICE_CERTIFICATE_REF_MAX_LENGTH,
   validateDescriptiveRemarks,
   validateEmployerReferenceCallNotes,
+  validatePoliceClearanceReferenceNumber,
   validateReVerificationReason,
   doesCheckRequireStartReview,
   isClaimConflictError,
@@ -316,6 +320,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
   const [expiryDateInput, setExpiryDateInput] = useState('');
   const [approvalValidationError, setApprovalValidationError] = useState<string | null>(null);
   const [callNotesValidationError, setCallNotesValidationError] = useState<string | null>(null);
+  const [policeRefValidationError, setPoliceRefValidationError] = useState<string | null>(null);
 
   const [checkToReject, setCheckToReject] = useState<{
     checkId: string;
@@ -1239,16 +1244,26 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
         existingExpiry: isIsoDate ? rawExp.trim() : undefined,
       });
 
+      const initialCallNotes = isReferenceCheckType(checkType)
+        ? chk?.contactDetails?.callNotes || dossier?.previousEmployer?.feedback || ''
+        : '';
+      const initialPoliceRef = isPoliceCheckType(checkType) && isGenuineRef ? rawRef.trim() : '';
+
       if (isReferenceCheckType(checkType)) {
-        setCallNotesInput(chk?.contactDetails?.callNotes || dossier?.previousEmployer?.feedback || '');
+        setCallNotesInput(initialCallNotes);
       } else if (isPoliceCheckType(checkType)) {
-        setReferenceNumberInput(isGenuineRef ? rawRef.trim() : '');
+        setReferenceNumberInput(initialPoliceRef);
         setExpiryDateInput(isIsoDate ? rawExp.trim() : '');
       } else if (isLicenseCheckType(checkType)) {
         setExpiryDateInput(isIsoDate ? rawExp.trim() : '');
       }
       setApprovalValidationError(null);
-      setCallNotesValidationError(null);
+      setCallNotesValidationError(
+        initialCallNotes.trim() ? validateEmployerReferenceCallNotes(initialCallNotes) : null
+      );
+      setPoliceRefValidationError(
+        initialPoliceRef.trim() ? validatePoliceClearanceReferenceNumber(initialPoliceRef) : null
+      );
     },
     [dossier?.previousEmployer?.feedback]
   );
@@ -1381,6 +1396,12 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
           throw new ValidationError(callNotesError);
         }
       }
+      if (isPoliceCheckType(checkType)) {
+        const refError = validatePoliceClearanceReferenceNumber(metadata?.referenceNumber || '');
+        if (refError) {
+          throw new ValidationError(refError);
+        }
+      }
 
       // Claim check via start-review only when required (SUBMITTED, RECHECK_DUE, or unclaimed/stale IN_REVIEW).
       // Never swallow claim failures or proceed unless the check is in IN_REVIEW.
@@ -1478,6 +1499,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       setExpiryDateInput('');
       setApprovalValidationError(null);
       setCallNotesValidationError(null);
+      setPoliceRefValidationError(null);
       invalidateRelated();
       await refetchDossier();
       setFeedbackTone('success');
@@ -7443,7 +7465,13 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                 : 'Confirm Approval'
           }
           isLoading={approveCheckMutation.isPending}
-          confirmDisabled={approvalCooldownSec > 0}
+          confirmDisabled={
+            approvalCooldownSec > 0 ||
+            (isReferenceCheckType(checkToApprove?.checkType) &&
+              Boolean(validateEmployerReferenceCallNotes(callNotesInput))) ||
+            (isPoliceCheckType(checkToApprove?.checkType) &&
+              Boolean(validatePoliceClearanceReferenceNumber(referenceNumberInput)))
+          }
           showRemarks={!isReferenceCheckType(checkToApprove?.checkType)}
           remarksPlaceholder="Enter notes on verification findings (optional)..."
           errorMessage={approvalValidationError}
@@ -7477,40 +7505,35 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                 }
               }
               if (isPoliceCheckType(checkToApprove.checkType)) {
-                const refVal = referenceNumberInput.trim();
-                const expVal = expiryDateInput.trim();
-                if (refVal && (refVal.includes('XXXX') || refVal.includes('*'))) {
-                  setApprovalValidationError(
-                    'Please enter the actual certificate reference number rather than a masked placeholder.'
-                  );
+                const refError = validatePoliceClearanceReferenceNumber(referenceNumberInput);
+                if (refError) {
+                  setPoliceRefValidationError(refError);
+                  setApprovalValidationError(null);
                   return;
                 }
-                if (refVal && !expVal) {
+                const expVal = expiryDateInput.trim();
+                if (!expVal) {
                   setApprovalValidationError('Certificate Expiration Date is required when recording Police Certificate details.');
                   return;
                 }
-                if (!refVal && expVal) {
-                  setApprovalValidationError('Police Clearance / Certificate Reference Number is required when recording Police Certificate details.');
+                const selectedDate = new Date(expVal);
+                const today = new Date();
+                today.setHours(0, 0, 0, 0);
+                if (isNaN(selectedDate.getTime()) || !/^\d{4}-\d{2}-\d{2}$/.test(expVal)) {
+                  setApprovalValidationError('A valid Certificate Expiration Date (YYYY-MM-DD) is required.');
                   return;
                 }
-                if (expVal) {
-                  const selectedDate = new Date(expVal);
-                  const today = new Date();
-                  today.setHours(0, 0, 0, 0);
-                  if (isNaN(selectedDate.getTime()) || !/^\d{4}-\d{2}-\d{2}$/.test(expVal)) {
-                    setApprovalValidationError('A valid Certificate Expiration Date (YYYY-MM-DD) is required.');
-                    return;
-                  }
-                  if (selectedDate <= today) {
-                    setApprovalValidationError('Certificate Expiration Date must be a future date.');
-                    return;
-                  }
+                if (selectedDate <= today) {
+                  setApprovalValidationError('Certificate Expiration Date must be a future date.');
+                  return;
                 }
               }
               const normalizedCallNotes = normalizeEmployerReferenceCallNotes(callNotesInput);
+              const normalizedPoliceRef = normalizePoliceClearanceReferenceNumber(referenceNumberInput);
               approveSubmitLockRef.current = true;
               setApprovalValidationError(null);
               setCallNotesValidationError(null);
+              setPoliceRefValidationError(null);
               approveCheckMutation.mutate({
                 checkId: checkToApprove.checkId,
                 checkType: checkToApprove.checkType,
@@ -7524,7 +7547,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                   callNotes: isReferenceCheckType(checkToApprove.checkType)
                     ? normalizedCallNotes || undefined
                     : callNotesInput.trim() || undefined,
-                  referenceNumber: referenceNumberInput.trim() || undefined,
+                  referenceNumber: isPoliceCheckType(checkToApprove.checkType)
+                    ? normalizedPoliceRef || undefined
+                    : referenceNumberInput.trim() || undefined,
                   expiresOn: expiryDateInput.trim() || undefined,
                 },
               });
@@ -7539,6 +7564,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
             setExpiryDateInput('');
             setApprovalValidationError(null);
             setCallNotesValidationError(null);
+            setPoliceRefValidationError(null);
           }}
         >
           {isReferenceCheckType(checkToApprove?.checkType) && (
@@ -7551,40 +7577,51 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                   Employer Reference Call Outcome / Call Notes <RequiredIndicator />
                 </label>
                 <span
+                  data-testid="call-notes-char-counter"
                   style={{
                     fontSize: '11px',
+                    fontWeight:
+                      Boolean(callNotesValidationError) ||
+                      normalizeEmployerReferenceCallNotes(callNotesInput).length >= EMPLOYER_REFERENCE_CALL_NOTES_MAX_LENGTH
+                        ? 600
+                        : 400,
                     color:
-                      normalizeEmployerReferenceCallNotes(callNotesInput).length > 1000
-                        ? 'var(--color-danger)'
+                      Boolean(callNotesValidationError) ||
+                      normalizeEmployerReferenceCallNotes(callNotesInput).length >= EMPLOYER_REFERENCE_CALL_NOTES_MAX_LENGTH
+                        ? '#dc2626'
                         : 'var(--color-text-muted)',
                   }}
                 >
-                  {normalizeEmployerReferenceCallNotes(callNotesInput).length} / 1000
+                  {normalizeEmployerReferenceCallNotes(callNotesInput).length}/{EMPLOYER_REFERENCE_CALL_NOTES_MAX_LENGTH}
                 </span>
               </div>
               <p style={{ fontSize: '11px', color: 'var(--color-text-secondary)', margin: 0 }}>
-                Enter meaningful telephone call notes (5–1000 characters; empty, numeric-only, punctuation-only, or repetitive text is not allowed).
+                Enter meaningful telephone call verification notes (10–{EMPLOYER_REFERENCE_CALL_NOTES_MAX_LENGTH} characters; numeric-only, punctuation-only, or repetitive text is not allowed).
               </p>
               <textarea
                 id="verification-call-notes-input"
                 data-testid="verification-call-notes-input"
                 value={callNotesInput}
+                maxLength={EMPLOYER_REFERENCE_CALL_NOTES_MAX_LENGTH}
                 aria-invalid={Boolean(callNotesValidationError)}
                 aria-describedby={callNotesValidationError ? 'call-notes-validation-error' : undefined}
                 onChange={(e) => {
-                  const nextValue = e.target.value;
-                  setCallNotesInput(nextValue);
-                  if (callNotesValidationError) {
-                    setCallNotesValidationError(validateEmployerReferenceCallNotes(nextValue));
-                  }
+                  const boundedValue = e.target.value.slice(0, EMPLOYER_REFERENCE_CALL_NOTES_MAX_LENGTH);
+                  setCallNotesInput(boundedValue);
+                  setCallNotesValidationError(validateEmployerReferenceCallNotes(boundedValue));
                   if (approvalValidationError) setApprovalValidationError(null);
+                }}
+                onBlur={() => {
+                  setCallNotesValidationError(validateEmployerReferenceCallNotes(callNotesInput));
                 }}
                 rows={3}
                 placeholder="Enter call outcome with previous employer (e.g., Spoke with employer regarding employment from 2022 to 2025)..."
                 style={{
-                  backgroundColor: 'var(--color-bg-app)',
+                  backgroundColor: callNotesValidationError
+                    ? '#fef2f2'
+                    : 'var(--color-bg-app)',
                   border: callNotesValidationError
-                    ? '1px solid var(--color-danger)'
+                    ? '1px solid #dc2626'
                     : '1px solid var(--color-border)',
                   borderRadius: 'var(--radius-md)',
                   color: 'var(--color-text-primary)',
@@ -7603,7 +7640,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     margin: 0,
                     fontSize: 'var(--font-size-xs)',
                     fontWeight: 500,
-                    color: 'var(--color-danger)',
+                    color: '#dc2626',
                   }}
                 >
                   {callNotesValidationError}
@@ -7618,26 +7655,61 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                 For Police Certificate verification, provide the certificate or manual clearance reference details:
               </p>
               <div>
-                <label
-                  htmlFor="police-ref-number-input"
-                  style={{ display: 'block', fontSize: 'var(--font-size-xs)', fontWeight: 600, color: 'var(--color-text-primary)', marginBottom: '4px' }}
-                >
-                  Police Clearance / Certificate Reference Number <RequiredIndicator />
-                </label>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-2)', marginBottom: '4px' }}>
+                  <label
+                    htmlFor="police-ref-number-input"
+                    style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600, color: 'var(--color-text-primary)' }}
+                  >
+                    Police Clearance / Certificate Reference Number <RequiredIndicator />
+                  </label>
+                  <span
+                    data-testid="police-ref-char-counter"
+                    style={{
+                      fontSize: '11px',
+                      fontWeight:
+                        Boolean(policeRefValidationError) ||
+                        normalizePoliceClearanceReferenceNumber(referenceNumberInput).length >= POLICE_CERTIFICATE_REF_MAX_LENGTH
+                          ? 600
+                          : 400,
+                      color:
+                        Boolean(policeRefValidationError) ||
+                        normalizePoliceClearanceReferenceNumber(referenceNumberInput).length >= POLICE_CERTIFICATE_REF_MAX_LENGTH
+                          ? '#dc2626'
+                          : 'var(--color-text-muted)',
+                    }}
+                  >
+                    {normalizePoliceClearanceReferenceNumber(referenceNumberInput).length}/{POLICE_CERTIFICATE_REF_MAX_LENGTH}
+                  </span>
+                </div>
+                <p style={{ fontSize: '11px', color: 'var(--color-text-secondary)', margin: '0 0 6px 0' }}>
+                  Enter a valid alphanumeric certificate reference ({4}–{POLICE_CERTIFICATE_REF_MAX_LENGTH} characters; hyphens or slashes allowed, no repeated spam).
+                </p>
                 <input
                   id="police-ref-number-input"
                   data-testid="police-ref-number-input"
                   type="text"
                   value={referenceNumberInput}
+                  maxLength={POLICE_CERTIFICATE_REF_MAX_LENGTH}
+                  aria-invalid={Boolean(policeRefValidationError)}
+                  aria-describedby={policeRefValidationError ? 'police-ref-validation-error' : undefined}
                   onChange={(e) => {
-                    setReferenceNumberInput(e.target.value);
+                    const boundedValue = e.target.value.slice(0, POLICE_CERTIFICATE_REF_MAX_LENGTH);
+                    setReferenceNumberInput(boundedValue);
+                    setPoliceRefValidationError(validatePoliceClearanceReferenceNumber(boundedValue));
                     if (approvalValidationError) setApprovalValidationError(null);
                   }}
-                  placeholder="e.g. PCC-2025-XXXXX or Station Ref"
+                  onBlur={() => {
+                    setPoliceRefValidationError(validatePoliceClearanceReferenceNumber(referenceNumberInput));
+                  }}
+                  placeholder="e.g. PCC-2025-4455 or Station Ref"
                   style={{
                     width: '100%',
-                    backgroundColor: 'var(--color-bg-app)',
-                    border: '1px solid var(--color-border)',
+                    backgroundColor: policeRefValidationError
+                      ? '#fef2f2'
+                      : 'var(--color-bg-app)',
+                    border: policeRefValidationError
+                      ? '1px solid #dc2626'
+                      : '1px solid var(--color-border)',
                     borderRadius: 'var(--radius-md)',
                     color: 'var(--color-text-primary)',
                     padding: 'var(--space-2) var(--space-3)',
@@ -7645,6 +7717,21 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     fontFamily: 'inherit',
                   }}
                 />
+                {policeRefValidationError && (
+                  <p
+                    id="police-ref-validation-error"
+                    data-testid="police-ref-validation-error"
+                    role="alert"
+                    style={{
+                      margin: '4px 0 0 0',
+                      fontSize: 'var(--font-size-xs)',
+                      fontWeight: 500,
+                      color: '#dc2626',
+                    }}
+                  >
+                    {policeRefValidationError}
+                  </p>
+                )}
               </div>
               <div>
                 <label

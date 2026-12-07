@@ -9,6 +9,48 @@ import { logger } from '../../../core/logging/logger';
 import { getStoredRefreshToken } from '../../../core/auth/tokenStorage';
 import { requestTokenRefresh } from '../../../core/auth/tokenRefreshCoordinator';
 
+export const SESSION_HISTORY_WINDOW_DAYS = 3;
+
+function parseSessionTimestampMs(value?: string | null): number | null {
+  if (!value) return null;
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Filters active administrator sessions to the most recent `windowDays` (72 hours)
+ * by `createdAt` or `lastActiveAt` (plus the current session), sorted newest activity first.
+ */
+export function filterRecentAdminSessions(
+  sessions: ReadonlyArray<ActiveSessionItem>,
+  nowMs = Date.now(),
+  windowDays = SESSION_HISTORY_WINDOW_DAYS
+): ActiveSessionItem[] {
+  const cutoffMs = nowMs - windowDays * 24 * 60 * 60 * 1000;
+  return sessions
+    .filter((s) => {
+      if (s.isCurrent) return true;
+      const createdMs = parseSessionTimestampMs(s.createdAt);
+      const lastActiveMs = parseSessionTimestampMs(s.lastActiveAt);
+      return (
+        (createdMs !== null && createdMs >= cutoffMs) ||
+        (lastActiveMs !== null && lastActiveMs >= cutoffMs)
+      );
+    })
+    .sort((a, b) => {
+      const aLast = parseSessionTimestampMs(a.lastActiveAt);
+      const aCreated = parseSessionTimestampMs(a.createdAt);
+      const bLast = parseSessionTimestampMs(b.lastActiveAt);
+      const bCreated = parseSessionTimestampMs(b.createdAt);
+      const aActivity = Math.max(aLast ?? -Infinity, aCreated ?? -Infinity);
+      const bActivity = Math.max(bLast ?? -Infinity, bCreated ?? -Infinity);
+      if (bActivity !== aActivity) return bActivity - aActivity;
+      const cDiff = (bCreated ?? -Infinity) - (aCreated ?? -Infinity);
+      if (cDiff !== 0) return cDiff;
+      return String(b.id || '').localeCompare(String(a.id || ''));
+    });
+}
+
 /**
  * Defined development-only demo credentials.
  * Used exclusively when VITE_USE_MOCK_AUTH is enabled.
@@ -694,8 +736,25 @@ export class RealAuthRepository implements IAuthRepository {
 
   async listSessions(): Promise<ActiveSessionItem[]> {
     try {
-      const response = await httpClient.get<ActiveSessionItem[]>('/auth/sessions');
-      return Array.isArray(response.data) ? response.data : [];
+      const response = await httpClient.get<Array<Record<string, unknown> | ActiveSessionItem>>('/auth/sessions');
+      if (!Array.isArray(response.data)) return [];
+      return response.data.map((raw) => {
+        const rec = raw as Record<string, unknown>;
+        return {
+          ...(raw as ActiveSessionItem),
+          id: String(rec.id || ''),
+          deviceName: typeof rec.deviceName === 'string' && rec.deviceName.trim() ? rec.deviceName : undefined,
+          createdAt: rec.createdAt ? String(rec.createdAt) : undefined,
+          // Backend SessionResponse uses `lastUsedAt` and `current`
+          lastActiveAt: rec.lastActiveAt
+            ? String(rec.lastActiveAt)
+            : rec.lastUsedAt
+              ? String(rec.lastUsedAt)
+              : undefined,
+          expiresAt: rec.expiresAt ? String(rec.expiresAt) : undefined,
+          isCurrent: Boolean(rec.isCurrent ?? rec.current),
+        };
+      });
     } catch (err: unknown) {
       throw mapHttpErrorToDomainError(err);
     }
@@ -999,12 +1058,14 @@ export class MockAuthRepository implements IAuthRepository {
   }
 
   async listSessions(): Promise<ActiveSessionItem[]> {
+    const nowIso = new Date().toISOString();
     return Promise.resolve([
       {
         id: 'sess-mock-01',
         deviceName: 'Chrome on Windows (Current Session)',
         ipAddress: '127.0.0.1',
-        lastActiveAt: new Date().toISOString(),
+        createdAt: nowIso,
+        lastActiveAt: nowIso,
         isCurrent: true,
       },
     ]);

@@ -33,7 +33,12 @@ import { getDocumentTypeDisplayName, deduplicateSubmittedDocuments } from '../do
 import { extractWorkerProfilePhoto } from '../domain/profilePhoto';
 import { isRejectionHistoryEvent } from '../domain/rejectionDetails';
 import { resolveEffectiveRequiredCheckKeys, deriveEffectiveKycLevel } from '../domain/kycPolicy';
-import { hasPriorReVerification } from '../domain/recheckHelper';
+import {
+  hasPriorReVerification,
+  normalizePoliceClearanceReferenceNumber,
+  validateEmployerReferenceCallNotes,
+  validatePoliceClearanceReferenceNumber,
+} from '../domain/recheckHelper';
 import { emitMockApplicationReopenedNotification } from '../../notifications/data/notificationRepository';
 import { formatPhoneNumber, getWorkerExperience, setWorkerExperience } from '../../../core/utils/phoneDirectory';
 import { extractWorkerExperience } from '../../../shared/formatters/experience';
@@ -720,6 +725,10 @@ export class MockVerificationRepository implements IVerificationRepository {
       result = result.filter((item) => item.reviewerUserId === filter.reviewerId);
     }
 
+    if (filter?.checkType && filter.checkType !== 'ALL') {
+      result = result.filter((item) => matchesCheckTypeDueFilter(item, filter.checkType));
+    }
+
     if (filter?.searchTerm) {
       const q = filter.searchTerm.toLowerCase();
       result = result.filter(
@@ -1149,6 +1158,12 @@ export class MockVerificationRepository implements IVerificationRepository {
   }
 
   async addCheckNote(checkId: string, note: string, _kind: 'CALL' | 'REVIEW' = 'REVIEW'): Promise<void> {
+    if (_kind === 'CALL') {
+      const callNotesError = validateEmployerReferenceCallNotes(note);
+      if (callNotesError) {
+        throw new ValidationError(callNotesError);
+      }
+    }
     for (const dossier of this.dossiers) {
       for (const check of Object.values(dossier.checks)) {
         if (check.id === checkId) {
@@ -1161,10 +1176,17 @@ export class MockVerificationRepository implements IVerificationRepository {
   }
 
   async updateDocumentDetails(checkId: string, details: { documentNumber?: string; referenceNumber?: string; expiresOn?: string }): Promise<void> {
+    const rawDocNum = details.documentNumber ?? details.referenceNumber;
+    if (rawDocNum !== undefined) {
+      const refError = validatePoliceClearanceReferenceNumber(rawDocNum);
+      if (refError) {
+        throw new ValidationError(refError);
+      }
+    }
     for (const dossier of this.dossiers) {
       for (const check of Object.values(dossier.checks)) {
         if (check.id === checkId) {
-          const docNum = details.documentNumber || details.referenceNumber;
+          const docNum = rawDocNum !== undefined ? normalizePoliceClearanceReferenceNumber(rawDocNum) : undefined;
           if (docNum) {
             check.referenceNumber = docNum;
             if (check.documentMetadata) {
@@ -1865,6 +1887,48 @@ export function normalizeCheckType(rawType: unknown): VerificationCheckType | nu
   }
 }
 
+/**
+ * Maps canonical frontend check types to backend `/admin/verification/queue` `checkType` query enum values.
+ */
+export function mapCheckTypeToBackendParam(checkType?: string | null): string | undefined {
+  if (!checkType) return undefined;
+  const upper = checkType.trim().toUpperCase();
+  if (!upper || upper === 'ALL') return undefined;
+  if (upper === 'POLICE_CLEARANCE' || upper === 'POLICE_VERIFICATION') {
+    return 'POLICE_VERIFICATION';
+  }
+  if (upper === 'REFERENCE' || upper === 'PREVIOUS_EMPLOYMENT') {
+    return 'PREVIOUS_EMPLOYMENT';
+  }
+  return upper;
+}
+
+/**
+ * Matches dossiers whose requested check type currently requires verification review.
+ * Synthetic `defaultCheck` placeholders (`status: 'PENDING'` with no check id) are excluded
+ * so applicants at earlier stages without a submitted check never leak into filtered queues.
+ */
+export function matchesCheckTypeDueFilter(
+  dossier: Pick<VerificationDossier, 'checks'>,
+  checkType?: string | null
+): boolean {
+  if (!checkType) return true;
+  const target = checkType.trim().toUpperCase();
+  if (!target || target === 'ALL') return true;
+  const check =
+    dossier.checks[target] ||
+    (target === 'POLICE_CLEARANCE' ? dossier.checks['POLICE_VERIFICATION'] : undefined) ||
+    (target === 'POLICE_VERIFICATION' ? dossier.checks['POLICE_CLEARANCE'] : undefined) ||
+    (target === 'REFERENCE' ? dossier.checks['PREVIOUS_EMPLOYMENT'] : undefined) ||
+    (target === 'PREVIOUS_EMPLOYMENT' ? dossier.checks['REFERENCE'] : undefined);
+  if (!check) return false;
+  const st = String(check.status || '').toUpperCase();
+  if (st === 'PENDING') {
+    return Boolean(check.id || check.checkId);
+  }
+  return st === 'SUBMITTED' || st === 'IN_REVIEW' || st === 'RECHECK_DUE';
+}
+
 export function mapCheckStatus(rawStatus: unknown): VerificationCheckStatus {
   if (typeof rawStatus !== 'string') return 'PENDING';
   const upper = rawStatus.trim().toUpperCase();
@@ -2338,6 +2402,11 @@ export class RealVerificationRepository implements IVerificationRepository {
         baseParams.category = filter.category;
       }
 
+      const backendCheckType = mapCheckTypeToBackendParam(filter?.checkType);
+      if (backendCheckType) {
+        baseParams.checkType = backendCheckType;
+      }
+
       // Do not send assignedTo and reviewerId together. The backend returns HTTP 400 if both are supplied.
       // Unassigned applications (reviewerUserId === null) must not be filtered out of the pending queue.
       if (filter?.assignedTo === 'me' && filter?.status !== 'PENDING_REVIEW' && (filter?.status as string) !== 'SUBMITTED') {
@@ -2353,7 +2422,12 @@ export class RealVerificationRepository implements IVerificationRepository {
       // checks marked APPROVED while the application is UNDER_REVIEW.
       // Therefore, query all status buckets in parallel to aggregate full worker dossiers,
       // and then apply canonical application status derivation.
-      if (
+      if (backendCheckType) {
+        // Check-type deep links (e.g. Police Verification Due) target active actionable checks (SUBMITTED / IN_REVIEW).
+        // Querying default active status with `checkType` uses server-side filtering and avoids 4x full-queue scans.
+        const activeChecks = await fetchStatusQueueChecks(undefined, baseParams);
+        rawItems = dedupeChecksById(activeChecks);
+      } else if (
         !filter?.status ||
         filter?.status === 'ALL' ||
         filter?.status === 'IN_REVIEW' ||
@@ -2412,7 +2486,69 @@ export class RealVerificationRepository implements IVerificationRepository {
         }
       }
 
-      if (
+      // When server-side filtering by checkType returned single-check rows, enrich each matched
+      // worker once with their full dossier checks/history so stage progress, rechecks, and status stay accurate.
+      const dossierChecksByWorkerId = new Map<string, {
+        checks: Record<string, VerificationCheck>;
+        applicationStatus?: string;
+        level?: string;
+        signedOffAt?: string;
+        activatedAt?: string;
+      }>();
+      if (backendCheckType && rawItems.length > 0) {
+        const matchedWorkerIds = new Set<string>();
+        for (const r of rawItems) {
+          const worker = (r.worker || r.workerProfile || r.applicant) as Record<string, unknown> | undefined;
+          const rwId = r.workerId || worker?.id || r.userId;
+          if (rwId) matchedWorkerIds.add(String(rwId));
+        }
+        await Promise.all(
+          Array.from(matchedWorkerIds).map(async (wId) => {
+            try {
+              const vRes = await httpClient.get<Record<string, unknown>>(
+                `/admin/workers/${encodeURIComponent(wId)}/verification`
+              );
+              const payload = vRes?.data as Record<string, unknown> | undefined;
+              const verif = (
+                payload?.data && typeof payload.data === 'object' ? payload.data : payload
+              ) as Record<string, unknown> | undefined;
+              if (!verif || typeof verif !== 'object' || !Array.isArray(verif.checks)) return;
+
+              const byId = new Map<string, Record<string, unknown>>();
+              const byType = new Map<string, Record<string, unknown>>();
+              for (const vc of verif.checks as Array<Record<string, unknown>>) {
+                if (vc?.checkId) byId.set(String(vc.checkId), vc);
+                if (vc?.checkType) byType.set(String(vc.checkType).toUpperCase(), vc);
+              }
+              for (const row of rawItems) {
+                const w = (row.worker || row.workerProfile || row.applicant) as Record<string, unknown> | undefined;
+                const rwId = row.workerId || w?.id || row.userId;
+                if (!rwId || String(rwId) !== wId) continue;
+                const rowCheckId = row.checkId || (row.check as Record<string, unknown> | undefined)?.id;
+                const match =
+                  (rowCheckId ? byId.get(String(rowCheckId)) : undefined) ||
+                  (row.checkType ? byType.get(String(row.checkType).toUpperCase()) : undefined);
+                if (!match) continue;
+                if (Array.isArray(match.history) && !Array.isArray(row.history)) row.history = match.history;
+                if (match.recheckAt !== undefined && row.recheckAt === undefined) row.recheckAt = match.recheckAt;
+                if (Array.isArray(match.documents) && !Array.isArray(row.documents)) row.documents = match.documents;
+                if (verif.applicationStatus && !row.applicationStatus) row.applicationStatus = verif.applicationStatus;
+                if (verif.level && !row.level) row.level = verif.level;
+              }
+
+              dossierChecksByWorkerId.set(wId, {
+                checks: mapChecks(verif.checks),
+                applicationStatus: verif.applicationStatus ? String(verif.applicationStatus).toUpperCase() : undefined,
+                level: verif.level ? String(verif.level).toUpperCase() : undefined,
+                signedOffAt: verif.signedOffAt ? String(verif.signedOffAt) : undefined,
+                activatedAt: verif.activatedAt ? String(verif.activatedAt) : undefined,
+              });
+            } catch {
+              // Gracefully keep queue-derived check data if detail endpoint is unavailable in tests
+            }
+          })
+        );
+      } else if (
         !filter?.status ||
         filter.status === 'ALL' ||
         filter.status === 'IN_REVIEW' ||
@@ -2688,10 +2824,18 @@ export class RealVerificationRepository implements IVerificationRepository {
       const deduped: VerificationDossier[] = Array.from(workerGroups.values()).map((g) => {
         const rawChecks = g.rawList;
         const enriched = g.enriched;
+        const dossierDetail = dossierChecksByWorkerId.get(g.workerId);
+        if (dossierDetail) {
+          Object.entries(dossierDetail.checks).forEach(([k, v]) => {
+            if (v.id || v.status !== 'PENDING' || !g.checksMap[k]) {
+              g.checksMap[k] = v;
+            }
+          });
+        }
 
-        const rawSignedOffAt = rawChecks.find((c) => c.signedOffAt)?.signedOffAt;
-        const rawActivatedAt = rawChecks.find((c) => c.activatedAt)?.activatedAt;
-        const rawAppStatusVal = rawChecks.find((c) => c.applicationStatus)?.applicationStatus;
+        const rawSignedOffAt = dossierDetail?.signedOffAt || rawChecks.find((c) => c.signedOffAt)?.signedOffAt;
+        const rawActivatedAt = dossierDetail?.activatedAt || rawChecks.find((c) => c.activatedAt)?.activatedAt;
+        const rawAppStatusVal = dossierDetail?.applicationStatus || rawChecks.find((c) => c.applicationStatus)?.applicationStatus;
         const derivedAppStatus =
           enriched?.applicationStatus ||
           (rawAppStatusVal ? String(rawAppStatusVal).toUpperCase() : undefined);
@@ -2706,7 +2850,7 @@ export class RealVerificationRepository implements IVerificationRepository {
           rawChecks,
           checksMap: g.checksMap,
           worker: enriched,
-          level: g.level,
+          level: dossierDetail?.level || g.level,
           signedOffAt: derivedSignedOffAt,
           activatedAt: derivedActivatedAt,
           applicationStatus: derivedAppStatus,
@@ -2828,17 +2972,8 @@ export class RealVerificationRepository implements IVerificationRepository {
       }
 
       // Filter by specific checkType when deep-linked from Dashboard (e.g. checkType=POLICE_CLEARANCE)
-      if (filter?.checkType) {
-        const target = filter.checkType.toUpperCase();
-        filtered = filtered.filter((item) => {
-          const check =
-            item.checks[target] ||
-            (target === 'POLICE_CLEARANCE' ? item.checks['POLICE_VERIFICATION'] : undefined) ||
-            (target === 'POLICE_VERIFICATION' ? item.checks['POLICE_CLEARANCE'] : undefined);
-          if (!check) return false;
-          const st = String(check.status || '').toUpperCase();
-          return st === 'PENDING' || st === 'SUBMITTED' || st === 'IN_REVIEW' || st === 'RECHECK_DUE';
-        });
+      if (filter?.checkType && filter.checkType !== 'ALL') {
+        filtered = filtered.filter((item) => matchesCheckTypeDueFilter(item, filter.checkType));
       }
 
       // Filter by category if category was passed
@@ -3600,6 +3735,26 @@ export class RealVerificationRepository implements IVerificationRepository {
       throw new ValidationError('Invalid checkId: worker ID, dossier ID, or synthetic check ID cannot be substituted for genuine checkId.');
     }
     try {
+      if (
+        (_checkType === 'REFERENCE' || _checkType === 'PREVIOUS_EMPLOYMENT') &&
+        metadata?.callNotes !== undefined
+      ) {
+        const callNotesError = validateEmployerReferenceCallNotes(metadata.callNotes);
+        if (callNotesError) {
+          throw new ValidationError(callNotesError);
+        }
+      }
+      if (
+        (_checkType === 'POLICE_CLEARANCE' || _checkType === 'POLICE_VERIFICATION') &&
+        (metadata?.referenceNumber !== undefined || metadata?.documentNumber !== undefined)
+      ) {
+        const refError = validatePoliceClearanceReferenceNumber(
+          metadata.referenceNumber ?? metadata.documentNumber ?? ''
+        );
+        if (refError) {
+          throw new ValidationError(refError);
+        }
+      }
       // Build payload strictly adhering to ApproveCheckDto: { remarks?: string, recheckAt?: string }
       const trimmedNotes = typeof notes === 'string' && notes.trim() !== ''
         ? notes.trim().slice(0, 1000)
@@ -3754,6 +3909,12 @@ export class RealVerificationRepository implements IVerificationRepository {
     if (!note || typeof note !== 'string' || note.trim() === '') {
       throw new ValidationError('Note content cannot be empty.');
     }
+    if (kind === 'CALL') {
+      const callNotesError = validateEmployerReferenceCallNotes(note);
+      if (callNotesError) {
+        throw new ValidationError(callNotesError);
+      }
+    }
     const cleanCheckId = checkId.trim();
     try {
       await httpClient.post(`/admin/verification/checks/${encodeURIComponent(cleanCheckId)}/notes`, {
@@ -3771,9 +3932,13 @@ export class RealVerificationRepository implements IVerificationRepository {
     }
     const cleanCheckId = checkId.trim();
     const payload: { documentNumber?: string; expiresOn?: string } = {};
-    const docNum = details.documentNumber || details.referenceNumber;
-    if (docNum && !docNum.includes('XXXX') && !docNum.includes('*') && docNum.trim() !== '') {
-      payload.documentNumber = docNum.trim();
+    const rawDocNum = details.documentNumber ?? details.referenceNumber;
+    if (rawDocNum !== undefined) {
+      const refError = validatePoliceClearanceReferenceNumber(rawDocNum);
+      if (refError) {
+        throw new ValidationError(refError);
+      }
+      payload.documentNumber = normalizePoliceClearanceReferenceNumber(rawDocNum);
     }
     if (details.expiresOn && details.expiresOn.trim() !== '') {
       payload.expiresOn = details.expiresOn.trim();

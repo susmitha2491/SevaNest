@@ -84,6 +84,7 @@
   --color-status-danger-bg: #FEF2F2;
   --color-status-danger-border: #FECACA;
   --color-status-danger-text: #991B1B;
+  --color-danger: #DC2626;
   --color-danger-bg: #FEF2F2;
   --color-danger-border: #FECACA;
   --color-danger-dark: #991B1B;
@@ -547,9 +548,28 @@ div:not(.login-input-wrapper):not(.currency-input-group):has(select:focus) {
 }
 
 /* Hover state on clean form inputs */
-input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not(.login-input-field):not(.currency-draft-input):not(.search-input-field):hover:not(:disabled):not(:focus),
-textarea:hover:not(:disabled):not(:focus) {
+input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not(.login-input-field):not(.currency-draft-input):not(.search-input-field):hover:not(:disabled):not(:focus):not([aria-invalid="true"]),
+textarea:hover:not(:disabled):not(:focus):not([aria-invalid="true"]) {
   border-color: var(--color-border-muted);
+}
+
+/* Invalid form controls preserve red error styling across default, hover, and focus states */
+input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not(.login-input-field):not(.currency-draft-input):not(.search-input-field)[aria-invalid="true"],
+input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not(.login-input-field):not(.currency-draft-input):not(.search-input-field)[aria-invalid="true"]:hover:not(:disabled),
+textarea[aria-invalid="true"],
+textarea[aria-invalid="true"]:hover:not(:disabled) {
+  border-color: var(--color-error) !important;
+  background-color: var(--color-error-bg) !important;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not(.login-input-field):not(.currency-draft-input):not(.search-input-field)[aria-invalid="true"]:focus,
+input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not(.login-input-field):not(.currency-draft-input):not(.search-input-field)[aria-invalid="true"]:focus-visible,
+textarea[aria-invalid="true"]:focus,
+textarea[aria-invalid="true"]:focus-visible {
+  border-color: var(--color-error) !important;
+  background-color: var(--color-error-bg) !important;
+  outline: none !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16) !important;
 }
 
 /* Pricing Draft Currency Input */
@@ -1903,11 +1923,3 @@ table thead th {
   overflow-wrap: normal;
   word-break: normal;
 }
-
-
-
-
-
-
-
-

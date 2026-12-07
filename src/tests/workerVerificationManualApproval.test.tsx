@@ -330,18 +330,21 @@ describe('Manual Approval for Employer Reference and Police Certificate', () => 
     await user.click(approveBtn);
     expect(await screen.findByText(/Approve Employer Reference/i)).toBeInTheDocument();
 
-    // Confirm button without call notes should trigger validation error
+    // Confirm button is disabled until valid call notes are provided; blurring empty notes shows validation error
     const confirmBtn = screen.getByRole('button', { name: /Confirm Approval/i });
-    await user.click(confirmBtn);
+    expect(confirmBtn).toBeDisabled();
+    const callNotesInput = screen.getByTestId('verification-call-notes-input');
+    await user.click(callNotesInput);
+    await user.tab();
 
     expect(
-      await screen.findByText(/Employer Reference approval requires actual call notes \(check: callNote\)/i)
+      await screen.findByText(/Employer Reference Call Notes are required/i)
     ).toBeInTheDocument();
     expect(approveSpy).not.toHaveBeenCalled();
 
     // Fill in call notes
-    const callNotesInput = screen.getByTestId('verification-call-notes-input');
     await user.type(callNotesInput, 'Spoke with prior employer. Verified 2 years experience with good performance.');
+    expect(confirmBtn).toBeEnabled();
 
     await user.click(confirmBtn);
 
@@ -383,17 +386,28 @@ describe('Manual Approval for Employer Reference and Police Certificate', () => 
     expect(polApproveBtn).toBeInTheDocument();
     expect(within(polCard).queryByRole('button', { name: /Reject Check/i })).not.toBeInTheDocument();
 
-    // Approve Police Certificate directly without digital document attachment
+    // Approve Police Certificate with valid certificate reference and future expiration date
     await user.click(polApproveBtn);
 
     expect(await screen.findByText(/Approve Police Certificate/i)).toBeInTheDocument();
+
+    await user.type(await screen.findByTestId('police-ref-number-input'), 'PCC-HYD-2026-001');
+    await user.type(screen.getByTestId('police-expiry-date-input'), '2029-12-31');
 
     const confirmBtn = screen.getByRole('button', { name: /Confirm Approval/i });
     await user.click(confirmBtn);
 
     await waitFor(() => {
       expect(claimSpy).toHaveBeenCalledWith('chk-pol-001');
-      expect(approveSpy).toHaveBeenCalledWith('chk-pol-001', 'POLICE_CLEARANCE', expect.any(String));
+      expect(approveSpy).toHaveBeenCalledWith(
+        'chk-pol-001',
+        'POLICE_CLEARANCE',
+        expect.any(String),
+        expect.objectContaining({
+          referenceNumber: 'PCC-HYD-2026-001',
+          expiresOn: '2029-12-31',
+        })
+      );
     });
 
     expect(await screen.findByText(/Check marked as verified & approved\./i)).toBeInTheDocument();
@@ -420,6 +434,9 @@ describe('Manual Approval for Employer Reference and Police Certificate', () => 
     const polApproveBtn = within(polCard).getByRole('button', { name: /Approve Check/i });
 
     await user.click(polApproveBtn);
+
+    await user.type(await screen.findByTestId('police-ref-number-input'), 'PCC-HYD-2026-002');
+    await user.type(screen.getByTestId('police-expiry-date-input'), '2029-12-31');
 
     const confirmBtn = screen.getByRole('button', { name: /Confirm Approval/i });
     await user.click(confirmBtn);

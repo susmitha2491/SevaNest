@@ -495,12 +495,15 @@ function mapBackendSupportTicketToDomain(raw: Record<string, unknown>, etag?: st
   const categoryObj = typeof raw.category === 'object' && raw.category !== null ? (raw.category as Record<string, unknown>) : null;
   const categoryLabel = String(categoryObj?.label || categoryObj?.name || (typeof raw.category === 'string' ? raw.category : raw.serviceCategory || 'General Support'));
 
+  const rawStatusUpper = String(raw.status || '').toUpperCase();
+  const isClosedOrResolved = rawStatusUpper === 'CLOSED' || rawStatusUpper === 'RESOLVED' || Boolean(raw.closedAt);
+
   let slaStatus: SupportTicketDetail['slaStatus'] = (raw.slaStatus as SupportTicketDetail['slaStatus']) || 'NORMAL';
   let slaRemainingText = String(raw.slaRemainingText || '');
   if (raw.slaBreachedAt) {
     slaStatus = 'BREACHED';
     slaRemainingText = 'SLA Target Breached';
-  } else if (raw.dueAt) {
+  } else if (raw.dueAt && !isClosedOrResolved) {
     const diffMs = new Date(String(raw.dueAt)).getTime() - Date.now();
     if (diffMs <= 0) {
       slaStatus = 'BREACHED';
@@ -513,6 +516,9 @@ function mapBackendSupportTicketToDomain(raw: Record<string, unknown>, etag?: st
       slaStatus = 'NORMAL';
       slaRemainingText = `Due by ${new Date(String(raw.dueAt)).toLocaleDateString()}`;
     }
+  } else if (isClosedOrResolved && slaStatus !== 'BREACHED') {
+    slaStatus = 'NORMAL';
+    slaRemainingText = 'Resolved / Closed';
   }
   if (!slaRemainingText) {
     slaRemainingText = 'Standard SLA Window';
@@ -631,14 +637,59 @@ function mapBackendSupportTicketToDomain(raw: Record<string, unknown>, etag?: st
   };
 }
 
+function isResolvedRawTicket(t: Record<string, unknown>): boolean {
+  const s = String(t.status || '').toUpperCase();
+  return s === 'CLOSED' || s === 'RESOLVED' || Boolean(t.closedAt);
+}
+
+function isEscalatedRawTicket(t: Record<string, unknown>): boolean {
+  if (isResolvedRawTicket(t)) return false;
+  const s = String(t.status || '').toUpperCase();
+  return s === 'ESCALATED' || s === 'REPLACEMENT_INITIATED' || Boolean(t.escalatedAt);
+}
+
+function isOpenInquiryRawTicket(t: Record<string, unknown>): boolean {
+  if (isResolvedRawTicket(t) || isEscalatedRawTicket(t)) return false;
+  return !t.assignedToUserId && !t.assignedToStaffId && !t.assigneeUserId;
+}
+
+function isInInvestigationRawTicket(t: Record<string, unknown>): boolean {
+  if (isResolvedRawTicket(t) || isEscalatedRawTicket(t) || isOpenInquiryRawTicket(t)) return false;
+  return true;
+}
+
+function isSlaAtRiskRawTicket(t: Record<string, unknown>, nowMs: number): boolean {
+  if (isResolvedRawTicket(t)) return false;
+  if (Boolean(t.slaBreachedAt) || t.slaStatus === 'BREACHED') return true;
+  if (t.slaStatus === 'AT_RISK') return true;
+  if (t.dueAt) {
+    const dueMs = new Date(String(t.dueAt)).getTime();
+    return !isNaN(dueMs) && dueMs - nowMs <= 24 * 3600 * 1000;
+  }
+  return false;
+}
+
+function matchesTicketSearch(mapped: SupportTicketDetail, queryLower: string): boolean {
+  return (
+    mapped.id.toLowerCase().includes(queryLower) ||
+    mapped.complainantName.toLowerCase().includes(queryLower) ||
+    Boolean(mapped.subjectWorkerName && mapped.subjectWorkerName.toLowerCase().includes(queryLower)) ||
+    Boolean(mapped.bookingRef && mapped.bookingRef.toLowerCase().includes(queryLower)) ||
+    mapped.description.toLowerCase().includes(queryLower) ||
+    mapped.serviceCategory.toLowerCase().includes(queryLower)
+  );
+}
+
 export class RealSupportRepository implements ISupportRepository {
   async getTickets(filter?: SupportFilterCriteria): Promise<PaginatedSupportTickets> {
     try {
       preloadCustomerPhones().catch(() => { });
       preloadWorkerPhones().catch(() => { });
+      const page = filter?.page || 1;
+      const pageSize = filter?.pageSize || 10;
       const params: Record<string, unknown> = {
-        page: filter?.page || 1,
-        limit: filter?.pageSize || 10,
+        page,
+        limit: pageSize,
       };
 
       if (filter?.status && filter.status !== 'ALL') {
@@ -670,43 +721,19 @@ export class RealSupportRepository implements ISupportRepository {
 
       const payload = res.data;
       const items = Array.isArray(payload.data) ? payload.data : [];
-      let mapped = items.map((item) => mapBackendSupportTicketToDomain(item));
 
-      if (filter?.status === 'CREATED' || filter?.status === 'UNASSIGNED') {
-        mapped = mapped.filter(
-          (t) =>
-            !t.assignedToStaffId &&
-            !t.assignedToStaffName &&
-            t.status !== 'CLOSED' &&
-            t.status !== 'RESOLVED' &&
-            t.status !== 'ESCALATED' &&
-            t.status !== 'REPLACEMENT_INITIATED'
-        );
-      }
-
-      if (filter?.searchTerm) {
-        const q = filter.searchTerm.toLowerCase();
-        mapped = mapped.filter(
-          (t) =>
-            t.id.toLowerCase().includes(q) ||
-            t.complainantName.toLowerCase().includes(q) ||
-            (t.subjectWorkerName && t.subjectWorkerName.toLowerCase().includes(q)) ||
-            (t.bookingRef && t.bookingRef.toLowerCase().includes(q)) ||
-            t.description.toLowerCase().includes(q) ||
-            t.serviceCategory.toLowerCase().includes(q)
-        );
-      }
-
-      // Authoritative population-level KPIs: to align Support Queue with Dashboard,
-      // calculate queue summary metrics across the full ticket population rather than an incomplete page slice.
+      // Authoritative population-level fetch: align KPI cards and tab/search counts across all tickets.
       let allRawTickets: Record<string, unknown>[] = items;
-      const isFilteredOrPaged =
-        Boolean(filter?.status && filter.status !== 'ALL') ||
+      let hasFullPopulation = false;
+      const hasSubFilters =
         Boolean(filter?.priority && filter.priority !== 'ALL') ||
         Boolean(filter?.complainantType && filter.complainantType !== 'ALL') ||
         Boolean(filter?.assignedToUserId) ||
-        Boolean(filter?.searchTerm) ||
-        (filter?.pageSize && filter.pageSize < 100);
+        Boolean(filter?.searchTerm?.trim());
+      const isFilteredOrPaged =
+        Boolean(filter?.status && filter.status !== 'ALL') ||
+        hasSubFilters ||
+        pageSize < 100;
 
       if (isFilteredOrPaged) {
         try {
@@ -716,76 +743,143 @@ export class RealSupportRepository implements ISupportRepository {
             meta?: { total?: number; totalItems?: number };
           }>('/admin/support/tickets', { params: { limit: 100 } });
           if (Array.isArray(summaryRes.data?.data)) {
-            allRawTickets = summaryRes.data.data;
+            allRawTickets = [...summaryRes.data.data];
+            const summaryTotal = summaryRes.data.meta?.total ?? summaryRes.data.meta?.totalItems ?? allRawTickets.length;
+            if (summaryTotal > allRawTickets.length) {
+              const totalSummaryPages = Math.ceil(summaryTotal / 100);
+              for (let p = 2; p <= totalSummaryPages; p++) {
+                const nextRes = await httpClient.get<{ data: Record<string, unknown>[] }>('/admin/support/tickets', {
+                  params: { limit: 100, page: p },
+                }).catch(() => null);
+                if (Array.isArray(nextRes?.data?.data) && nextRes.data.data.length > 0) {
+                  allRawTickets.push(...nextRes.data.data);
+                } else {
+                  break;
+                }
+              }
+            }
+            hasFullPopulation = true;
           }
         } catch {
           allRawTickets = items;
+          hasFullPopulation = false;
         }
       }
 
-      const now = Date.now();
-      const slaAtRiskCount = allRawTickets.filter((t) => {
-        if (t.status === 'CLOSED' || t.status === 'RESOLVED') return false;
-        if (Boolean(t.slaBreachedAt) || t.slaStatus === 'BREACHED') return true;
-        if (t.slaStatus === 'AT_RISK') return true;
-        if (t.dueAt) {
-          const dueMs = new Date(String(t.dueAt)).getTime();
-          return !isNaN(dueMs) && (dueMs - now <= 24 * 3600 * 1000);
+      const rawToDomain = new Map<Record<string, unknown>, SupportTicketDetail>();
+      const getMapped = (raw: Record<string, unknown>): SupportTicketDetail => {
+        let domain = rawToDomain.get(raw);
+        if (!domain) {
+          domain = mapBackendSupportTicketToDomain(raw);
+          rawToDomain.set(raw, domain);
         }
-        return false;
-      }).length;
+        return domain;
+      };
 
-      const unassignedCount = allRawTickets.filter(
-        (t) =>
-          !t.assignedToUserId &&
-          !t.assignedToStaffId &&
-          !t.assigneeUserId &&
-          t.status !== 'CLOSED' &&
-          t.status !== 'RESOLVED' &&
-          t.status !== 'ESCALATED' &&
-          t.status !== 'REPLACEMENT_INITIATED' &&
-          !t.escalatedAt &&
-          !t.closedAt
-      ).length;
+      const searchLower = filter?.searchTerm?.trim().toLowerCase() || '';
+      const matchesActiveSubFilters = (raw: Record<string, unknown>): boolean => {
+        const domain = getMapped(raw);
+        if (filter?.priority && filter.priority !== 'ALL' && String(domain.priority).toUpperCase() !== filter.priority.toUpperCase()) {
+          return false;
+        }
+        if (filter?.complainantType && filter.complainantType !== 'ALL' && domain.complainantType !== filter.complainantType) {
+          return false;
+        }
+        if (filter?.assignedToUserId) {
+          const assignee = String(raw.assignedToUserId || raw.assignedToStaffId || raw.assigneeUserId || '');
+          if (assignee !== filter.assignedToUserId) return false;
+        }
+        if (searchLower && !matchesTicketSearch(domain, searchLower)) {
+          return false;
+        }
+        return true;
+      };
 
-      const escalatedCount = allRawTickets.filter(
-        (t) =>
-          t.status === 'ESCALATED' ||
-          t.status === 'REPLACEMENT_INITIATED' ||
-          (Boolean(t.escalatedAt) && t.status !== 'CLOSED' && t.status !== 'RESOLVED')
-      ).length;
+      const kpiPopulation = hasFullPopulation && hasSubFilters
+        ? allRawTickets.filter(matchesActiveSubFilters)
+        : allRawTickets;
 
-      const resolvedTodayCount = allRawTickets.filter(
-        (t) => t.status === 'CLOSED' || t.status === 'RESOLVED' || Boolean(t.closedAt)
-      ).length;
+      const now = Date.now();
+      const slaAtRiskCount = kpiPopulation.filter((t) => isSlaAtRiskRawTicket(t, now)).length;
+      const unassignedCount = kpiPopulation.filter(isOpenInquiryRawTicket).length;
+      const escalatedCount = kpiPopulation.filter(isEscalatedRawTicket).length;
+      const resolvedTodayCount = kpiPopulation.filter(isResolvedRawTicket).length;
 
-      const rawTotalCount = payload.meta?.total ?? payload.meta?.totalItems ?? items.length;
-      const isUnassignedFilter = filter?.status === 'CREATED' || filter?.status === 'UNASSIGNED';
-      const hasUnassignedSubFilters =
-        Boolean(filter?.priority && filter.priority !== 'ALL') ||
-        Boolean(filter?.complainantType && filter.complainantType !== 'ALL') ||
-        Boolean(filter?.assignedToUserId) ||
-        Boolean(filter?.searchTerm);
-      const totalCount =
-        isUnassignedFilter && !hasUnassignedSubFilters
-          ? unassignedCount
-          : isUnassignedFilter && mapped.length < items.length
-            ? mapped.length
-            : rawTotalCount;
-      const page = payload.meta?.page ?? payload.meta?.currentPage ?? filter?.page ?? 1;
-      const pageSize = payload.meta?.limit ?? payload.meta?.itemsPerPage ?? filter?.pageSize ?? 10;
-      const totalPages = Math.ceil(totalCount / pageSize) || 1;
+      const escalatedItemsFull = kpiPopulation.filter(isEscalatedRawTicket).map(getMapped);
+      const resolvedItemsFull = kpiPopulation.filter(isResolvedRawTicket).map(getMapped);
+
+      const matchesStatusFilter = (raw: Record<string, unknown>, statusFilter?: string): boolean => {
+        if (!statusFilter || statusFilter === 'ALL') return true;
+        if (statusFilter === 'CREATED' || statusFilter === 'UNASSIGNED') return isOpenInquiryRawTicket(raw);
+        if (statusFilter === 'INVESTIGATION_PENDING') return isInInvestigationRawTicket(raw);
+        if (statusFilter === 'ESCALATED') return isEscalatedRawTicket(raw);
+        if (statusFilter === 'RESOLVED' || statusFilter === 'CLOSED') return isResolvedRawTicket(raw);
+        if (statusFilter === 'REPLACEMENT_INITIATED') return String(raw.status || '').toUpperCase() === 'REPLACEMENT_INITIATED';
+        return String(raw.status || '').toUpperCase() === statusFilter.toUpperCase();
+      };
+
+      let mapped: SupportTicketDetail[];
+      let totalCount: number;
+      let resolvedPage = payload.meta?.page ?? payload.meta?.currentPage ?? page;
+
+      if (hasFullPopulation && ((filter?.status && filter.status !== 'ALL') || hasSubFilters)) {
+        const filteredRaw = kpiPopulation.filter((raw) => matchesStatusFilter(raw, filter?.status));
+        totalCount = filteredRaw.length;
+        const maxPages = Math.max(1, Math.ceil(totalCount / pageSize));
+        resolvedPage = Math.min(page, maxPages);
+        const startIdx = (resolvedPage - 1) * pageSize;
+        mapped = filteredRaw.slice(startIdx, startIdx + pageSize).map(getMapped);
+      } else {
+        mapped = items.map(getMapped);
+        if (filter?.status === 'CREATED' || filter?.status === 'UNASSIGNED') {
+          mapped = mapped.filter(
+            (t) =>
+              !t.assignedToStaffId &&
+              !t.assignedToStaffName &&
+              t.status !== 'CLOSED' &&
+              t.status !== 'RESOLVED' &&
+              t.status !== 'ESCALATED' &&
+              t.status !== 'REPLACEMENT_INITIATED'
+          );
+        }
+        if (searchLower) {
+          mapped = mapped.filter((t) => matchesTicketSearch(t, searchLower));
+        }
+        const rawTotalCount = payload.meta?.total ?? payload.meta?.totalItems ?? items.length;
+        const isUnassignedFilter = filter?.status === 'CREATED' || filter?.status === 'UNASSIGNED';
+        totalCount =
+          isUnassignedFilter && !hasSubFilters
+            ? unassignedCount
+            : (isUnassignedFilter || Boolean(searchLower)) && mapped.length < items.length
+              ? mapped.length
+              : rawTotalCount;
+      }
+
+      const resolvedPageSize = payload.meta?.limit ?? payload.meta?.itemsPerPage ?? pageSize;
+      const totalPages = Math.max(1, Math.ceil(totalCount / resolvedPageSize));
 
       return {
         items: mapped,
         totalCount,
-        page,
-        pageSize,
+        page: resolvedPage,
+        pageSize: resolvedPageSize,
         totalPages,
         slaAtRiskCount,
         unassignedCount,
         escalatedCount,
         resolvedTodayCount,
+        escalatedBreakdown: {
+          replacementHandoffs: escalatedItemsFull.filter((t) => t.status === 'REPLACEMENT_INITIATED').length,
+          criticalEscalations: escalatedItemsFull.filter((t) => t.priority === 'CRITICAL').length,
+          resolvedEscalations: allRawTickets
+            .filter((t) => isResolvedRawTicket(t) && (Boolean(t.escalatedAt) || getMapped(t).caseNotes.some((n) => n.noteType === 'ESCALATION_SUMMARY')))
+            .length,
+        },
+        resolvedBreakdown: {
+          customerSettlements: resolvedItemsFull.filter((t) => t.complainantType === 'CUSTOMER').length,
+          workerInquiriesClosed: resolvedItemsFull.filter((t) => t.complainantType === 'WORKER').length,
+          slaCompliantMediations: resolvedItemsFull.filter((t) => t.slaStatus === 'NORMAL').length,
+        },
       };
     } catch (err) {
       throw mapHttpErrorToDomainError(err);

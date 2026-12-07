@@ -134,8 +134,12 @@ describe('Dashboard Module Audit & Validation (PRD Section 7 & Section 3 Complia
       expect(screen.getByText('10 requested, 4 approved')).toBeInTheDocument();
 
       // 6. Collections
-      expect(screen.getByText('Gross Collections')).toBeInTheDocument();
+      const grossCollectionsLabel = screen.getByText('Gross Collections');
+      expect(grossCollectionsLabel).toBeInTheDocument();
       expect(screen.getByText(formatCurrencyINR(485200))).toBeInTheDocument();
+      const grossCollectionsCard = grossCollectionsLabel.closest('.card, div[style]')?.parentElement;
+      expect(grossCollectionsCard?.querySelector('.lucide-indian-rupee')).toBeTruthy();
+      expect(grossCollectionsCard?.querySelector('.lucide-dollar-sign')).toBeNull();
     });
 
     it('honestly renders unavailable indicators when optional financial/booking metrics are omitted by backend', async () => {

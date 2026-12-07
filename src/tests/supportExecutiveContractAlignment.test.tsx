@@ -334,4 +334,90 @@ describe('Support Executive Contract Alignment & Backend Verifications', () => {
       expect(candidates[0].experienceYears).toBe(4);
     });
   });
+
+  describe('7. Support KPI Cards vs Table Count Consistency', () => {
+    it('aligns Open Inquiries (CREATED) table rows with unassignedCount KPI even when OPEN tickets appear after page 1', async () => {
+      const fullPopulation = [
+        ...Array.from({ length: 10 }, (_, idx) => ({
+          id: `T-ESC-${idx + 1}`,
+          status: 'ESCALATED',
+          priority: 'MEDIUM',
+          creatorKind: 'WORKER',
+          slaBreachedAt: '2026-12-06T05:00:00.000Z',
+          dueAt: '2026-12-06T04:00:00.000Z',
+        })),
+        {
+          id: 'T-OPEN-1',
+          status: 'OPEN',
+          priority: 'HIGH',
+          creatorKind: 'CUSTOMER',
+          description: 'Billing inquiry from customer',
+          dueAt: null,
+          slaBreachedAt: null,
+        },
+        {
+          id: 'T-OPEN-2',
+          status: 'OPEN',
+          priority: 'LOW',
+          creatorKind: 'WORKER',
+          description: 'Shift timing query',
+          dueAt: null,
+          slaBreachedAt: null,
+        },
+        {
+          id: 'T-CLOSED-1',
+          status: 'CLOSED',
+          priority: 'MEDIUM',
+          creatorKind: 'CUSTOMER',
+          closedAt: '2026-12-05T10:00:00.000Z',
+          dueAt: '2026-11-20T10:00:00.000Z',
+          slaBreachedAt: null,
+        },
+      ];
+
+      vi.spyOn(httpClient, 'get').mockImplementation(async (url: string, config?: any) => {
+        if (url === '/admin/support/tickets') {
+          if (config?.params?.limit === 100) {
+            return {
+              data: {
+                success: true,
+                data: fullPopulation,
+                meta: { total: fullPopulation.length, page: 1, limit: 100 },
+              },
+            } as any;
+          }
+          // Page 1 returns newest 10 (all ESCALATED), even with unassigned=true!
+          return {
+            data: {
+              success: true,
+              data: fullPopulation.slice(0, 10),
+              meta: { total: 12, page: 1, limit: 10 },
+            },
+          } as any;
+        }
+        throw new Error(`Unexpected GET ${url}`);
+      });
+
+      const repo = new RealSupportRepository();
+
+      // Open Inquiries tab must return the 2 OPEN tickets matching unassignedCount = 2
+      const openRes = await repo.getTickets({ status: 'CREATED', page: 1, pageSize: 10 });
+      expect(openRes.unassignedCount).toBe(2);
+      expect(openRes.totalCount).toBe(2);
+      expect(openRes.items.map((t) => t.id)).toEqual(['T-OPEN-1', 'T-OPEN-2']);
+
+      // Search filter must update both totalCount and KPIs across the full population
+      const searchRes = await repo.getTickets({ searchTerm: 'Billing inquiry', page: 1, pageSize: 10 });
+      expect(searchRes.totalCount).toBe(1);
+      expect(searchRes.unassignedCount).toBe(1);
+      expect(searchRes.escalatedCount).toBe(0);
+      expect(searchRes.items.map((t) => t.id)).toEqual(['T-OPEN-1']);
+
+      // Resolved ticket without slaBreachedAt stays NORMAL even if dueAt is in the past
+      const closedRes = await repo.getTickets({ status: 'RESOLVED', page: 1, pageSize: 10 });
+      expect(closedRes.totalCount).toBe(1);
+      expect(closedRes.resolvedTodayCount).toBe(1);
+      expect(closedRes.items[0].slaStatus).toBe('NORMAL');
+    });
+  });
 });

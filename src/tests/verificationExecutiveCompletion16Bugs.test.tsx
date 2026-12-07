@@ -362,9 +362,9 @@ describe('Verification Executive Role Completion — All 16 Open/Reopen Issues',
   });
 
   it('BUG-038: rejects numeric-only and repeated-character Employer Reference Call Notes while accepting descriptive text', () => {
-    expect(validateEmployerReferenceCallNotes('1234134444444444444444444444444444')).toMatch(/numeric-only|repeated/i);
-    expect(validateEmployerReferenceCallNotes('aaaaaaaaaaaa')).toMatch(/repeated characters/i);
-    expect(validateEmployerReferenceCallNotes('abcd')).toMatch(/at least 5 characters/i);
+    expect(validateEmployerReferenceCallNotes('1234134444444444444444444444444444')).toMatch(/numeric-only|repetitive/i);
+    expect(validateEmployerReferenceCallNotes('aaaaaaaaaaaa')).toMatch(/numeric-only|repetitive/i);
+    expect(validateEmployerReferenceCallNotes('abcd')).toMatch(/at least 10 meaningful characters/i);
     expect(validateEmployerReferenceCallNotes('Spoke with previous employer Mrs. Rao; confirmed 2 years of reliable cooking work.')).toBeNull();
   });
 

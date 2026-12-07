@@ -54,7 +54,7 @@ import { configurationRepository } from '../data/configurationRepository';
 import { workerRepository, resolveAreaId } from '../../workers/data/workerRepository';
 import { validatePincodeFormat, getAreaPincodes } from '../../../core/utils/areaPincodeDirectory';
 import { adminUserRepository } from '../../adminUsers/data/adminUserRepository';
-import { authRepository } from '../../auth/data/authRepository';
+import { authRepository, filterRecentAdminSessions } from '../../auth/data/authRepository';
 import { AdminAccountItem } from '../../adminUsers/domain/types';
 import { AdminRole } from '../../../core/auth/authTypes';
 import { useAuthStore } from '../../../core/auth/authStore';
@@ -423,6 +423,7 @@ export const ConfigurationMastersPage: React.FC = () => {
 
   const {
     data: activeSessions = [],
+    dataUpdatedAt: sessionsDataUpdatedAt,
     isLoading: isSessionsLoading,
     refetch: refetchSessions,
   } = useQuery({
@@ -431,11 +432,22 @@ export const ConfigurationMastersPage: React.FC = () => {
     enabled: canManageSecurity && activeTab === 'security',
   });
 
-  const totalSessionPages = Math.max(1, Math.ceil(activeSessions.length / SESSIONS_PAGE_SIZE));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- recalculate 72h cutoff whenever query refreshes
+  const recentSessions = useMemo(() => filterRecentAdminSessions(activeSessions), [activeSessions, sessionsDataUpdatedAt]);
+
+  useEffect(() => {
+    setSessionsPage(1);
+  }, [recentSessions]);
+
+  const totalSessionPages = Math.max(1, Math.ceil(recentSessions.length / SESSIONS_PAGE_SIZE));
   const safeSessionsPage = Math.min(sessionsPage, totalSessionPages);
-  const paginatedSessions = activeSessions.slice(
-    (safeSessionsPage - 1) * SESSIONS_PAGE_SIZE,
-    safeSessionsPage * SESSIONS_PAGE_SIZE
+  const paginatedSessions = useMemo(
+    () =>
+      recentSessions.slice(
+        (safeSessionsPage - 1) * SESSIONS_PAGE_SIZE,
+        safeSessionsPage * SESSIONS_PAGE_SIZE
+      ),
+    [recentSessions, safeSessionsPage]
   );
 
   const revokeSessionMutation = useMutation({
@@ -3631,19 +3643,40 @@ export const ConfigurationMastersPage: React.FC = () => {
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 'var(--space-2)',
               }}
             >
               <div>
-                <h3 style={{ margin: 0, fontSize: 'var(--font-size-sm, 14px)', fontWeight: 700, color: 'var(--color-text-primary, #0f172a)' }}>
-                  Active Administrator Token Sessions
-                </h3>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                  <h3 style={{ margin: 0, fontSize: 'var(--font-size-sm, 14px)', fontWeight: 700, color: 'var(--color-text-primary, #0f172a)' }}>
+                    Active Administrator Token Sessions
+                  </h3>
+                  <span
+                    data-testid="sessions-window-badge"
+                    style={{
+                      padding: '2px 8px',
+                      borderRadius: '9999px',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      backgroundColor: 'var(--color-brand-50, #eff6ff)',
+                      color: 'var(--color-brand-700, #1d4ed8)',
+                      border: '1px solid var(--color-brand-200, #bfdbfe)',
+                    }}
+                  >
+                    Last 3 Days
+                  </span>
+                </div>
                 <p style={{ margin: '2px 0 0 0', fontSize: 'var(--font-size-xs, 12px)', color: 'var(--color-text-secondary, #64748b)' }}>
-                  Active administrative logins and connected devices tracked via `/api/v1/auth/sessions`.
+                  Showing {recentSessions.length} active {recentSessions.length === 1 ? 'session' : 'sessions'} created or used in the last 3 days via `/api/v1/auth/sessions`.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => refetchSessions()}
+                onClick={() => {
+                  setSessionsPage(1);
+                  refetchSessions();
+                }}
                 disabled={isSessionsLoading}
                 aria-label="Refresh"
                 title="Refresh sessions list"
@@ -3671,9 +3704,9 @@ export const ConfigurationMastersPage: React.FC = () => {
               <div style={{ padding: 'var(--space-8)', display: 'flex', justifyContent: 'center' }}>
                 <LoadingSpinner />
               </div>
-            ) : activeSessions.length === 0 ? (
+            ) : recentSessions.length === 0 ? (
               <div style={{ padding: 'var(--space-6)', textAlign: 'center', color: 'var(--color-text-secondary, #64748b)', fontSize: 'var(--font-size-xs, 12px)' }}>
-                No active device sessions returned by administrative server.
+                No administrator sessions created or active in the last 3 days.
               </div>
             ) : (
               <div>
@@ -3819,64 +3852,64 @@ export const ConfigurationMastersPage: React.FC = () => {
                   </table>
                 </div>
                 )}
-                {totalSessionPages > 1 && (
-                  <div
-                    data-testid="active-sessions-pagination"
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      padding: 'var(--space-3) var(--space-4)',
-                      borderTop: '1px solid var(--color-border, #e2e8f0)',
-                      fontSize: 'var(--font-size-xs, 12px)',
-                      color: 'var(--color-text-secondary, #64748b)',
-                    }}
-                  >
-                    <span>
-                      Showing {(safeSessionsPage - 1) * SESSIONS_PAGE_SIZE + 1}–
-                      {Math.min(safeSessionsPage * SESSIONS_PAGE_SIZE, activeSessions.length)} of {activeSessions.length} sessions
+                <div
+                  data-testid="active-sessions-pagination"
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 'var(--space-2)',
+                    padding: 'var(--space-3) var(--space-4)',
+                    borderTop: '1px solid var(--color-border, #e2e8f0)',
+                    fontSize: 'var(--font-size-xs, 12px)',
+                    color: 'var(--color-text-secondary, #64748b)',
+                  }}
+                >
+                  <span>
+                    Showing {(safeSessionsPage - 1) * SESSIONS_PAGE_SIZE + 1}–
+                    {Math.min(safeSessionsPage * SESSIONS_PAGE_SIZE, recentSessions.length)} of {recentSessions.length} sessions
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                    <button
+                      type="button"
+                      onClick={() => setSessionsPage(Math.max(1, safeSessionsPage - 1))}
+                      disabled={safeSessionsPage <= 1}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: 'var(--radius-sm, 4px)',
+                        border: '1px solid var(--color-border, #cbd5e1)',
+                        backgroundColor: 'var(--color-bg-surface, #ffffff)',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        cursor: safeSessionsPage <= 1 ? 'not-allowed' : 'pointer',
+                        opacity: safeSessionsPage <= 1 ? 0.5 : 1,
+                      }}
+                    >
+                      Previous
+                    </button>
+                    <span style={{ fontWeight: 600, color: 'var(--color-text-primary, #0f172a)' }}>
+                      Page {safeSessionsPage} of {totalSessionPages}
                     </span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-                      <button
-                        type="button"
-                        onClick={() => setSessionsPage(Math.max(1, safeSessionsPage - 1))}
-                        disabled={safeSessionsPage <= 1}
-                        style={{
-                          padding: '4px 10px',
-                          borderRadius: 'var(--radius-sm, 4px)',
-                          border: '1px solid var(--color-border, #cbd5e1)',
-                          backgroundColor: 'var(--color-bg-surface, #ffffff)',
-                          fontSize: '12px',
-                          fontWeight: 600,
-                          cursor: safeSessionsPage <= 1 ? 'not-allowed' : 'pointer',
-                          opacity: safeSessionsPage <= 1 ? 0.5 : 1,
-                        }}
-                      >
-                        Previous
-                      </button>
-                      <span style={{ fontWeight: 600, color: 'var(--color-text-primary, #0f172a)' }}>
-                        Page {safeSessionsPage} of {totalSessionPages}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSessionsPage(Math.min(totalSessionPages, safeSessionsPage + 1))}
-                        disabled={safeSessionsPage >= totalSessionPages}
-                        style={{
-                          padding: '4px 10px',
-                          borderRadius: 'var(--radius-sm, 4px)',
-                          border: '1px solid var(--color-border, #cbd5e1)',
-                          backgroundColor: 'var(--color-bg-surface, #ffffff)',
-                          fontSize: '12px',
-                          fontWeight: 600,
-                          cursor: safeSessionsPage >= totalSessionPages ? 'not-allowed' : 'pointer',
-                          opacity: safeSessionsPage >= totalSessionPages ? 0.5 : 1,
-                        }}
-                      >
-                        Next
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSessionsPage(Math.min(totalSessionPages, safeSessionsPage + 1))}
+                      disabled={safeSessionsPage >= totalSessionPages}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: 'var(--radius-sm, 4px)',
+                        border: '1px solid var(--color-border, #cbd5e1)',
+                        backgroundColor: 'var(--color-bg-surface, #ffffff)',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        cursor: safeSessionsPage >= totalSessionPages ? 'not-allowed' : 'pointer',
+                        opacity: safeSessionsPage >= totalSessionPages ? 0.5 : 1,
+                      }}
+                    >
+                      Next
+                    </button>
                   </div>
-                )}
+                </div>
               </div>
             )}
           </div>

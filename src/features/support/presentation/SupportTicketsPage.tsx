@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useSearchParams, useLocation, useNavigate } from 'react-router-dom';
-import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUpRight,
   CheckCircle2,
@@ -158,7 +158,17 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
         pageSize: 10,
       }),
     enabled: canView,
-    placeholderData: keepPreviousData,
+    placeholderData: (previousData, previousQuery) => {
+      const prevKey = previousQuery?.queryKey as unknown[] | undefined;
+      if (!prevKey) return undefined;
+      const sameFilters =
+        prevKey[2] === effectiveViewMode &&
+        prevKey[3] === debouncedSearchTerm &&
+        prevKey[4] === selectedStatus &&
+        prevKey[5] === selectedPriority &&
+        prevKey[6] === selectedComplainantRole;
+      return sameFilters ? previousData : undefined;
+    },
   });
 
   useEffect(() => {
@@ -385,19 +395,19 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
     const rawItems = supportData?.items || [];
     if (effectiveViewMode === 'escalated') {
       return [
-        { label: 'Escalated to Operations', value: supportData?.escalatedCount || rawItems.filter((t) => t.status === 'ESCALATED').length, icon: ShieldAlert, color: 'var(--color-error-dark)', bg: 'var(--color-error-bg)' },
-        { label: 'Replacement Handoffs', value: rawItems.filter((t) => t.status === 'REPLACEMENT_INITIATED').length, icon: ArrowUpRight, color: 'var(--color-brand-700)', bg: 'var(--color-brand-50)' },
-        { label: 'Critical Escalations', value: rawItems.filter((t) => (t.status === 'ESCALATED' || t.status === 'REPLACEMENT_INITIATED') && t.priority === 'CRITICAL').length, icon: AlertTriangle, color: 'var(--color-error-dark)', bg: 'var(--color-error-bg)' },
-        { label: 'Resolved Escalations', value: rawItems.filter((t) => t.status === 'RESOLVED' && t.caseNotes.some((n) => n.noteType === 'ESCALATION_SUMMARY')).length, icon: CheckCircle, color: 'var(--color-success-dark)', bg: 'var(--color-success-bg)' },
+        { label: 'Escalated to Operations', value: supportData?.escalatedCount ?? rawItems.filter((t) => t.status === 'ESCALATED').length, icon: ShieldAlert, color: 'var(--color-error-dark)', bg: 'var(--color-error-bg)' },
+        { label: 'Replacement Handoffs', value: supportData?.escalatedBreakdown?.replacementHandoffs ?? rawItems.filter((t) => t.status === 'REPLACEMENT_INITIATED').length, icon: ArrowUpRight, color: 'var(--color-brand-700)', bg: 'var(--color-brand-50)' },
+        { label: 'Critical Escalations', value: supportData?.escalatedBreakdown?.criticalEscalations ?? rawItems.filter((t) => (t.status === 'ESCALATED' || t.status === 'REPLACEMENT_INITIATED') && t.priority === 'CRITICAL').length, icon: AlertTriangle, color: 'var(--color-error-dark)', bg: 'var(--color-error-bg)' },
+        { label: 'Resolved Escalations', value: supportData?.escalatedBreakdown?.resolvedEscalations ?? rawItems.filter((t) => t.status === 'RESOLVED' && t.caseNotes.some((n) => n.noteType === 'ESCALATION_SUMMARY')).length, icon: CheckCircle, color: 'var(--color-success-dark)', bg: 'var(--color-success-bg)' },
       ];
     }
     if (effectiveViewMode === 'resolved') {
       const resolved = rawItems.filter((t) => t.status === 'RESOLVED' || t.status === 'CLOSED');
       return [
-        { label: 'Total Resolved Grievances', value: supportData?.resolvedTodayCount || resolved.length, icon: CheckCircle, color: 'var(--color-success-dark)', bg: 'var(--color-success-bg)' },
-        { label: 'Customer Settlements', value: resolved.filter((t) => t.complainantType === 'CUSTOMER').length, icon: Users, color: 'var(--color-brand-700)', bg: 'var(--color-brand-50)' },
-        { label: 'Worker Inquiries Closed', value: resolved.filter((t) => t.complainantType === 'WORKER').length, icon: Briefcase, color: 'var(--color-navy)', bg: 'var(--color-bg-subtle)' },
-        { label: 'SLA Compliant Mediations', value: resolved.filter((t) => t.slaStatus === 'NORMAL').length, icon: Clock, color: 'var(--color-success-dark)', bg: 'var(--color-success-bg)' },
+        { label: 'Total Resolved Grievances', value: supportData?.resolvedTodayCount ?? resolved.length, icon: CheckCircle, color: 'var(--color-success-dark)', bg: 'var(--color-success-bg)' },
+        { label: 'Customer Settlements', value: supportData?.resolvedBreakdown?.customerSettlements ?? resolved.filter((t) => t.complainantType === 'CUSTOMER').length, icon: Users, color: 'var(--color-brand-700)', bg: 'var(--color-brand-50)' },
+        { label: 'Worker Inquiries Closed', value: supportData?.resolvedBreakdown?.workerInquiriesClosed ?? resolved.filter((t) => t.complainantType === 'WORKER').length, icon: Briefcase, color: 'var(--color-navy)', bg: 'var(--color-bg-subtle)' },
+        { label: 'SLA Compliant Mediations', value: supportData?.resolvedBreakdown?.slaCompliantMediations ?? resolved.filter((t) => t.slaStatus === 'NORMAL').length, icon: Clock, color: 'var(--color-success-dark)', bg: 'var(--color-success-bg)' },
       ];
     }
     // Default 'all' view (and collective support queue)

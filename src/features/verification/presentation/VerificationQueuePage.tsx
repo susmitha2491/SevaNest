@@ -91,7 +91,11 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
   const [selectedStatus, setSelectedStatus] = useState<string>(initialStatus);
   const lastUrlStatusRef = useRef<string | null>(rawStatus);
   const [selectedCategory, setSelectedCategory] = useState<string>(() => searchParams.get('category') || 'ALL');
-  const [selectedCheckType, setSelectedCheckType] = useState<string>(() => searchParams.get('checkType') || 'ALL');
+  const normalizeUrlCheckType = (raw: string | null): string => {
+    const trimmed = raw?.trim().toUpperCase();
+    return !trimmed || trimmed === 'ALL' ? 'ALL' : trimmed;
+  };
+  const [selectedCheckType, setSelectedCheckType] = useState<string>(() => normalizeUrlCheckType(searchParams.get('checkType')));
   const lastUrlCheckTypeRef = useRef<string | null>(searchParams.get('checkType'));
   const [currentPage, setCurrentPage] = useState<number>(() => {
     const p = searchParams.get('page');
@@ -245,7 +249,7 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
     const urlCheckType = searchParams.get('checkType');
     if (urlCheckType !== lastUrlCheckTypeRef.current) {
       lastUrlCheckTypeRef.current = urlCheckType;
-      const nextCheckType = urlCheckType || 'ALL';
+      const nextCheckType = normalizeUrlCheckType(urlCheckType);
       if (nextCheckType !== selectedCheckType) {
         setSelectedCheckType(nextCheckType);
         setCurrentPage(1);
@@ -901,7 +905,7 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                 </p>
                 {selectedCheckType !== 'ALL' && (
               <span
-                data-testid="verification-check-type-chip"
+                data-testid="verification-empty-check-type-chip"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',

@@ -9,6 +9,7 @@ import {
   ArrowRight,
   Sliders,
   DollarSign,
+  IndianRupee,
   AlertTriangle,
   History,
   Clock,
@@ -442,7 +443,7 @@ export const SuperAdminDashboard: React.FC = () => {
                 ? 'Platform booking & placement fees'
                 : 'Metric unavailable (pending contract definition)')
           }
-          icon={DollarSign}
+          icon={IndianRupee}
           onClick={() => navigate('/payments')}
         />
         <KPICard

@@ -97,6 +97,16 @@ export interface PaginatedSupportTickets {
   unassignedCount: number;
   escalatedCount: number;
   resolvedTodayCount: number;
+  escalatedBreakdown?: {
+    replacementHandoffs: number;
+    criticalEscalations: number;
+    resolvedEscalations: number;
+  };
+  resolvedBreakdown?: {
+    customerSettlements: number;
+    workerInquiriesClosed: number;
+    slaCompliantMediations: number;
+  };
 }
 
 export interface ISupportRepository {
