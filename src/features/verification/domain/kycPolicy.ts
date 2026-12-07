@@ -13,16 +13,119 @@ export const CORE_MANDATORY_CHECK_TYPES: VerificationCheckType[] = [
 const CORE_MANDATORY_SET = new Set<string>(CORE_MANDATORY_CHECK_TYPES);
 
 export function normalizePolicyCheckType(rawType?: string | null): VerificationCheckType {
-  const upper = String(rawType || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
-  if (upper === 'PREVIOUS_EMPLOYMENT' || upper === 'EMPLOYER_REFERENCE') return 'REFERENCE';
-  if (upper === 'POLICE_VERIFICATION' || upper === 'POLICE') return 'POLICE_CLEARANCE';
-  if (upper === 'DRIVING_LICENSE' || upper === 'DRIVER_LICENSE' || upper === 'COMMERCIAL_LICENSE' || upper === 'DRIVING_LICENCE') {
+  const upper = String(rawType || '').trim().toUpperCase().replace(/[\s/_-]+/g, '_');
+  if (upper === 'PREVIOUS_EMPLOYMENT' || upper === 'EMPLOYER_REFERENCE' || upper.includes('EMPLOYER_REFERENCE')) return 'REFERENCE';
+  if (upper === 'POLICE_VERIFICATION' || upper === 'POLICE' || upper.includes('POLICE_CLEARANCE') || upper.includes('CRIMINAL_DECLARATION')) return 'POLICE_CLEARANCE';
+  if (
+    upper === 'DRIVING_LICENSE' ||
+    upper === 'DRIVER_LICENSE' ||
+    upper === 'COMMERCIAL_LICENSE' ||
+    upper === 'DRIVING_LICENCE' ||
+    upper.includes('DRIVING_LICENSE') ||
+    upper.includes('DRIVING_LICENCE')
+  ) {
     return 'LICENSE';
   }
-  if (upper === 'SKILL' || upper === 'SKILLS' || upper === 'SKILL_CERT' || upper === 'TRAINING_CERTIFICATE') {
+  if (
+    upper === 'SKILL' ||
+    upper === 'SKILLS' ||
+    upper === 'SKILL_CERT' ||
+    upper === 'TRAINING_CERTIFICATE' ||
+    upper.includes('SKILL_CERTIFICATE')
+  ) {
     return 'SKILL_CERTIFICATE';
   }
   return upper as VerificationCheckType;
+}
+
+/**
+ * Resolves the canonical policy VerificationCheckType for an uploaded document metadata record,
+ * checking explicit checkType, backend documentType, linked check.type, and human-readable titles
+ * (e.g. "Driving License" -> "LICENSE") when backend omits or sends non-canonical checkType enums.
+ */
+export function resolveDocumentPolicyCheckType(
+  docItem?: {
+    checkType?: string | null;
+    documentType?: string | null;
+    documentTypeName?: string | null;
+    checkTitle?: string | null;
+  } | null,
+  relatedCheck?: Pick<VerificationCheck, 'type'> | null
+): VerificationCheckType | undefined {
+  const candidates = [
+    docItem?.checkType,
+    docItem?.documentType,
+    relatedCheck?.type,
+    docItem?.documentTypeName,
+    docItem?.checkTitle,
+  ];
+  for (const raw of candidates) {
+    if (!raw || typeof raw !== 'string') continue;
+    const clean = raw.trim();
+    if (!clean) continue;
+    const upper = clean.toUpperCase().replace(/[\s/_-]+/g, '_');
+    if (upper === 'DOCUMENT' || upper === 'SUBMITTED_DOCUMENT' || upper === 'KYC_ATTACHMENT') {
+      continue;
+    }
+    if (
+      upper === 'IDENTITY' ||
+      upper.includes('AADHAAR') ||
+      upper.includes('IDENTITY_PROOF') ||
+      upper === 'GOVERNMENT_ID'
+    ) {
+      return 'IDENTITY';
+    }
+    if (
+      upper === 'ADDRESS' ||
+      upper.includes('RESIDENTIAL_ADDRESS') ||
+      upper.includes('ADDRESS_PROOF')
+    ) {
+      return 'ADDRESS';
+    }
+    if (
+      upper === 'LICENSE' ||
+      upper.includes('DRIVING_LICENSE') ||
+      upper.includes('DRIVING_LICENCE') ||
+      upper === 'DRIVER_LICENSE' ||
+      upper === 'COMMERCIAL_LICENSE'
+    ) {
+      return 'LICENSE';
+    }
+    if (
+      upper === 'SKILL_CERTIFICATE' ||
+      upper === 'SKILL' ||
+      upper === 'SKILLS' ||
+      upper === 'SKILL_CERT' ||
+      upper === 'TRAINING_CERTIFICATE' ||
+      upper.includes('SKILL_CERTIFICATE')
+    ) {
+      return 'SKILL_CERTIFICATE';
+    }
+    if (
+      upper === 'POLICE_CLEARANCE' ||
+      upper === 'POLICE_VERIFICATION' ||
+      upper === 'POLICE' ||
+      upper.includes('POLICE_CLEARANCE') ||
+      upper.includes('POLICE_CERTIFICATE') ||
+      upper.includes('CRIMINAL_DECLARATION')
+    ) {
+      return 'POLICE_CLEARANCE';
+    }
+    if (
+      upper === 'REFERENCE' ||
+      upper === 'PREVIOUS_EMPLOYMENT' ||
+      upper.includes('EMPLOYER_REFERENCE') ||
+      upper.includes('EMPLOYEE_REFERENCE')
+    ) {
+      return 'REFERENCE';
+    }
+    if (upper.includes('EMERGENCY_CONTACT')) {
+      return 'EMERGENCY_CONTACT';
+    }
+    const normalized = normalizePolicyCheckType(clean);
+    if (normalized) return normalized;
+  }
+  return undefined;
 }
 
 export function isDriverWorkerCategory(

@@ -7,6 +7,7 @@ import {
 import {
   classifyCheckRequirement,
   normalizePolicyCheckType,
+  resolveDocumentPolicyCheckType,
   resolveEffectiveRequiredCheckKeys,
 } from './kycPolicy';
 import { hasPendingReVerification } from './recheckHelper';
@@ -635,8 +636,9 @@ export function evaluateDocumentStepReadiness(params: {
     }
   });
   submittedDocs.forEach((d) => {
-    if (d.checkType) {
-      candidateTypes.add(normalizePolicyCheckType(d.checkType));
+    const resolvedDocType = resolveDocumentPolicyCheckType(d);
+    if (resolvedDocType) {
+      candidateTypes.add(resolvedDocType);
     }
   });
 
@@ -653,7 +655,7 @@ export function evaluateDocumentStepReadiness(params: {
     if (classification !== 'REQUIRED') return;
 
     const hasUploadedDocForCheck =
-      submittedDocs.some((d) => normalizePolicyCheckType(d.checkType || '') === normType) ||
+      submittedDocs.some((d) => resolveDocumentPolicyCheckType(d) === normType) ||
       Boolean(chk?.documentMetadata?.documentId) ||
       Boolean(Array.isArray(chk?.documents) && chk.documents.some((d) => Boolean(d?.documentId || d?.id)));
 
@@ -678,7 +680,7 @@ export function evaluateDocumentStepReadiness(params: {
   requiredDocumentTypes.forEach((normType) => {
     const chk = resolveCheckByType(checks, normType);
     const matchingSubmittedDocs = submittedDocs.filter(
-      (d) => normalizePolicyCheckType(d.checkType || '') === normType
+      (d) => resolveDocumentPolicyCheckType(d, chk) === normType
     );
     const hasUploadedDoc =
       matchingSubmittedDocs.length > 0 ||
@@ -722,7 +724,7 @@ export function evaluateDocumentStepReadiness(params: {
   // or optional Skill Certificate) is currently REJECTED or awaiting re-verification. Never block for NOT_APPLICABLE uploads (BUG-042).
   submittedDocs.forEach((doc) => {
     const chk = resolveDocAssociatedCheck(doc, checks);
-    const normType = normalizePolicyCheckType(chk?.type || doc.checkType || '');
+    const normType = resolveDocumentPolicyCheckType(doc, chk);
     if (!normType || requiredSet.has(normType)) return;
     const docReq = classifyCheckRequirement(normType, {
       check: chk,

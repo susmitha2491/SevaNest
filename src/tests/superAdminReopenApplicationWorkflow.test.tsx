@@ -260,6 +260,19 @@ describe('Super Admin-Only Reopen Application Workflow', () => {
     renderDossierModal(dossier);
     await screen.findByTestId('application-rejected-header-banner');
     expect(screen.queryByTestId('reopen-application-btn')).not.toBeInTheDocument();
+
+    const realRepo = new RealVerificationRepository();
+    const postSpy = vi.spyOn(httpClient, 'post');
+    await expect(
+      realRepo.reconsiderApplication('w-rej-bhanu', 'Attempt without worker.reconsider')
+    ).rejects.toThrow(ForbiddenError);
+
+    // Unauthenticated (null user) direct API/repository call must also be rejected before HTTP dispatch
+    useAuthStore.setState({ user: null, accessToken: null, isAuthenticated: false });
+    await expect(
+      realRepo.reconsiderApplication('w-rej-bhanu', 'Unauthenticated attempt')
+    ).rejects.toThrow(ForbiddenError);
+    expect(postSpy).not.toHaveBeenCalled();
   });
 
   it('4. Hides Reopen Application for non-rejected applications, terminal disqualifications, and read-only history', async () => {

@@ -32,7 +32,11 @@ import { validateDocumentSignedUrl, isSafeDocumentUrl } from '../domain/document
 import { getDocumentTypeDisplayName, deduplicateSubmittedDocuments } from '../domain/documentUtils';
 import { extractWorkerProfilePhoto } from '../domain/profilePhoto';
 import { isRejectionHistoryEvent } from '../domain/rejectionDetails';
-import { resolveEffectiveRequiredCheckKeys, deriveEffectiveKycLevel } from '../domain/kycPolicy';
+import {
+  resolveEffectiveRequiredCheckKeys,
+  deriveEffectiveKycLevel,
+  resolveDocumentPolicyCheckType,
+} from '../domain/kycPolicy';
 import {
   hasPriorReVerification,
   normalizePoliceClearanceReferenceNumber,
@@ -1520,12 +1524,12 @@ export class MockVerificationRepository implements IVerificationRepository {
   ): Promise<AdminWorkerVerificationResponse> {
     const activeUser = useAuthStore.getState().user;
     if (
-      activeUser &&
-      (activeUser.role !== 'SUPER_ADMIN' ||
-        !(
-          activeUser.permissions?.includes('*') ||
-          hasPermission(activeUser.permissions, PERMISSIONS.WORKER_RECONSIDER)
-        ))
+      !activeUser ||
+      activeUser.role !== 'SUPER_ADMIN' ||
+      !(
+        activeUser.permissions?.includes('*') ||
+        hasPermission(activeUser.permissions, PERMISSIONS.WORKER_RECONSIDER)
+      )
     ) {
       throw new ForbiddenError(
         'Only Super Admin accounts holding worker.reconsider permission may reopen a rejected worker application.'
@@ -3474,6 +3478,14 @@ export class RealVerificationRepository implements IVerificationRepository {
               if (docId && isReviewable && !isDiscarded && !seenDocIds.has(docId)) {
                 seenDocIds.add(docId);
                 const rawType = String(rawChk.checkType || rawChk.type || docObj.documentType || 'DOCUMENT');
+                const resolvedPolicyCheckType =
+                  normalizeCheckType(rawType) ||
+                  resolveDocumentPolicyCheckType({
+                    checkType: rawType,
+                    documentType: docObj.documentType ? String(docObj.documentType) : undefined,
+                    documentTypeName: docObj.documentTypeName ? String(docObj.documentTypeName) : undefined,
+                    checkTitle: rawChk.title ? String(rawChk.title) : undefined,
+                  });
                 submittedDocuments.push({
                   id: docId,
                   documentId: docId,
@@ -3489,7 +3501,7 @@ export class RealVerificationRepository implements IVerificationRepository {
                   availability: docObj.availability ? String(docObj.availability) : undefined,
                   available: true,
                   reviewable: true,
-                  checkType: normalizeCheckType(rawType) || undefined,
+                  checkType: resolvedPolicyCheckType,
                   checkTitle: getDocumentTypeDisplayName(String(rawChk.title || rawType)),
                   checkId: rawChk.checkId ? String(rawChk.checkId) : (rawChk.id ? String(rawChk.id) : undefined),
                   submittedAt: docObj.submittedAt
@@ -4309,12 +4321,12 @@ export class RealVerificationRepository implements IVerificationRepository {
   ): Promise<AdminWorkerVerificationResponse> {
     const activeUser = useAuthStore.getState().user;
     if (
-      activeUser &&
-      (activeUser.role !== 'SUPER_ADMIN' ||
-        !(
-          activeUser.permissions?.includes('*') ||
-          hasPermission(activeUser.permissions, PERMISSIONS.WORKER_RECONSIDER)
-        ))
+      !activeUser ||
+      activeUser.role !== 'SUPER_ADMIN' ||
+      !(
+        activeUser.permissions?.includes('*') ||
+        hasPermission(activeUser.permissions, PERMISSIONS.WORKER_RECONSIDER)
+      )
     ) {
       throw new ForbiddenError(
         'Only Super Admin accounts holding worker.reconsider permission may reopen a rejected worker application.'

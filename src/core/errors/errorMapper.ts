@@ -104,7 +104,7 @@ export function mapHttpErrorToDomainError(error: unknown): DomainError {
     const axiosError = error as AxiosError<ApiErrorPayload>;
     const headers = axiosError.response?.headers;
     const payload = axiosError.response?.data;
-    
+
     // Extract correlation ID from backend request IDs, falling back to Cloudflare/Render edge trace IDs
     const correlationId =
       readHeaderValue(headers, 'x-correlation-id') ||
@@ -114,10 +114,18 @@ export function mapHttpErrorToDomainError(error: unknown): DomainError {
       readHeaderValue(headers, 'rndr-id');
 
     const status = axiosError.response?.status;
-    const serverMessage = payload && typeof payload === 'object' ? payload.message : undefined;
+    const rawServerMessage = payload && typeof payload === 'object' ? payload.message : undefined;
+    const serverMessage =
+      typeof rawServerMessage === 'string' && !/<[a-z][\s\S]*>/i.test(rawServerMessage)
+        ? rawServerMessage
+        : undefined;
+    const hasCfRay = Boolean(readHeaderValue(headers, 'cf-ray'));
     const isCfChallenge =
       readHeaderValue(headers, 'cf-mitigated')?.toLowerCase() === 'challenge' ||
-      (typeof payload === 'string' && /<title>Just a moment\.\.\.<\/title>|challenges\.cloudflare\.com|turnstile|cf-chl/i.test(payload));
+      (typeof payload === 'string' &&
+        (/<title>\s*(Just a moment|Attention Required!)/i.test(payload) ||
+          /challenges\.cloudflare\.com|\/cdn-cgi\/challenge-platform|cf-chl|cf-error-details|Enable JavaScript and cookies to continue/i.test(payload) ||
+          (hasCfRay && /cloudflare/i.test(payload))));
 
     // Network / CORS connectivity failure or Client-side Timeout
     if (!axiosError.response) {
@@ -355,9 +363,15 @@ export function mapHttpErrorToDomainError(error: unknown): DomainError {
               );
             }
 
-            const baseUnavailableMsg = isHibernateError
-              ? 'Authentication backend is waking up on Render (HTTP 503). Please retry in a few seconds.'
-              : `Authentication service is temporarily unavailable (HTTP ${status}). Please try again in a few moments.`;
+            const requestUrl = (axiosError.config?.url || '').toLowerCase();
+            const isAuthRoute = requestUrl.includes('/auth/');
+            const baseUnavailableMsg = isAuthRoute
+              ? isHibernateError
+                ? 'Authentication backend is waking up on Render (HTTP 503). Please retry in a few seconds.'
+                : `Authentication service is temporarily unavailable (HTTP ${status}). Please try again in a few moments.`
+              : isHibernateError
+                ? 'Backend service is waking up on Render (HTTP 503). Please retry in a few seconds.'
+                : `Backend service is temporarily unavailable (HTTP ${status}). Please wait a moment and try again.`;
             const defaultMsg =
               retrySec && retrySec > 0 ? `${baseUnavailableMsg} Retry after ${retrySec}s.` : baseUnavailableMsg;
             if (retrySec && retrySec > 0) {

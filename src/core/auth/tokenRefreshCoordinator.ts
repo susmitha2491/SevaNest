@@ -5,7 +5,7 @@ import { AdminUser } from './authTypes';
 import { getStoredRefreshToken, setStoredRefreshToken, clearStoredRefreshToken } from './tokenStorage';
 import { mapBackendUserToAdminUser } from '../../features/auth/data/authRepository';
 import { mapHttpErrorToDomainError } from '../errors/errorMapper';
-import { UnauthorizedError, ServerFailureError, ConcurrencyConflictError } from '../errors/DomainError';
+import { UnauthorizedError, ServerFailureError, ConcurrencyConflictError, RateLimitExceededError } from '../errors/DomainError';
 import { logger } from '../logging/logger';
 
 export interface TokenRefreshResult {
@@ -255,7 +255,9 @@ async function performHttpRefresh(currentToken: string, hasRetried = false): Pro
 
     const isExplicitAuthFailure =
       domainError instanceof UnauthorizedError ||
-      (axios.isAxiosError(err) && (err.response?.status === 401 || err.response?.status === 403));
+      (!(domainError instanceof RateLimitExceededError) &&
+        axios.isAxiosError(err) &&
+        (err.response?.status === 401 || err.response?.status === 403));
 
     // Only clear session when server explicitly rejects refresh token as expired or revoked
     // and no newer login/logout has superseded this refresh attempt

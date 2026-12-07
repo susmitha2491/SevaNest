@@ -2,12 +2,18 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, within, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { VerificationQueuePage } from '../features/verification/presentation/VerificationQueuePage';
 import { WorkerVerificationReviewModal } from '../features/verification/presentation/WorkerVerificationReviewModal';
-import { verificationRepository, RealVerificationRepository } from '../features/verification/data/verificationRepository';
+import {
+  verificationRepository,
+  RealVerificationRepository,
+} from '../features/verification/data/verificationRepository';
+import { ForbiddenError } from '../core/errors/DomainError';
 import { httpClient } from '../core/api/httpClient';
 import { useAuthStore } from '../core/auth/authStore';
 import { PERMISSIONS } from '../core/rbac/permissions';
-import { VerificationDossier, VerificationCheck } from '../features/verification/domain/types';
+import { VerificationDossier, VerificationCheck, IVerificationRepository } from '../features/verification/domain/types';
 
 function renderModal(props: {
   dossierId: string;
@@ -860,6 +866,339 @@ describe('Worker Application Reject Action Workflow', () => {
           'Applicant declined background verification consent.'
         );
       });
+    });
+  });
+
+  describe('Verification Executive vs Super Admin & Corrections Required Workstation Authorization Consistency', () => {
+    it('allows Verification Executive with verification.decide + worker.reject to reject an individual check and then reject the full application cleanly', async () => {
+      const user = userEvent.setup();
+      let appRejected = false;
+      let identityRejected = false;
+      const dossier: VerificationDossier = {
+        ...mockDossierApprovedChecks,
+        workerId: 'W-VE-SEQ-01',
+        id: 'W-VE-SEQ-01',
+        applicationId: 'SEVA00000199',
+        status: 'IN_REVIEW',
+        applicationStatus: 'UNDER_REVIEW',
+        level: 'IN_PROGRESS',
+        checks: {
+          IDENTITY: {
+            id: 'chk-id-seq',
+            checkId: 'chk-id-seq',
+            type: 'IDENTITY',
+            title: 'Identity Proof',
+            status: 'IN_REVIEW',
+            claimedAt: '2026-10-20T10:05:00Z',
+            required: true,
+            reviewerUserId: 'verif-exec-01',
+            evaluationMethod: 'DOCUMENT_INSPECTION',
+            documentMetadata: {
+              id: 'doc-id-seq',
+              documentId: 'doc-id-seq',
+              checkId: 'chk-id-seq',
+              checkType: 'IDENTITY',
+              documentTypeName: 'Aadhaar Identity Card',
+              reviewable: true,
+              available: true,
+            },
+          },
+          ADDRESS: {
+            id: 'chk-addr-seq',
+            checkId: 'chk-addr-seq',
+            type: 'ADDRESS',
+            title: 'Address Proof',
+            status: 'IN_REVIEW',
+            claimedAt: '2026-10-20T10:05:00Z',
+            required: true,
+            reviewerUserId: 'verif-exec-01',
+            evaluationMethod: 'DOCUMENT_INSPECTION',
+            documentMetadata: {
+              id: 'doc-addr-seq',
+              documentId: 'doc-addr-seq',
+              checkId: 'chk-addr-seq',
+              checkType: 'ADDRESS',
+              documentTypeName: 'Residential Address Proof',
+              reviewable: true,
+              available: true,
+            },
+          },
+          EMERGENCY_CONTACT: {
+            id: 'chk-ec-seq',
+            checkId: 'chk-ec-seq',
+            type: 'EMERGENCY_CONTACT',
+            title: 'Emergency Contact',
+            status: 'SUBMITTED',
+            required: true,
+            evaluationMethod: 'TELEPHONIC_VETTING',
+          },
+          REFERENCE: {
+            id: 'chk-ref-seq',
+            checkId: 'chk-ref-seq',
+            type: 'REFERENCE',
+            title: 'Employer Reference',
+            status: 'SUBMITTED',
+            required: true,
+            evaluationMethod: 'TELEPHONIC_VETTING',
+          },
+          POLICE_CLEARANCE: {
+            id: 'chk-pcc-seq',
+            checkId: 'chk-pcc-seq',
+            type: 'POLICE_CLEARANCE',
+            title: 'Police Certificate',
+            status: 'SUBMITTED',
+            required: true,
+            evaluationMethod: 'CERTIFICATE_TRACKING',
+          },
+        },
+        submittedDocuments: [
+          {
+            id: 'doc-id-seq',
+            documentId: 'doc-id-seq',
+            checkId: 'chk-id-seq',
+            checkType: 'IDENTITY',
+            documentTypeName: 'Aadhaar Identity Card',
+            reviewable: true,
+            available: true,
+          },
+        ],
+      };
+
+      const realRepo = new RealVerificationRepository();
+      vi.spyOn(verificationRepository, 'getDossierById').mockImplementation(async () => {
+        if (appRejected) {
+          return {
+            ...dossier,
+            status: 'REJECTED',
+            applicationStatus: 'REJECTED',
+            level: 'REJECTED',
+          };
+        }
+        if (identityRejected) {
+          return {
+            ...dossier,
+            status: 'ACTION_REQUIRED',
+            applicationStatus: 'ACTION_REQUIRED',
+            checks: {
+              ...dossier.checks,
+              IDENTITY: {
+                ...dossier.checks.IDENTITY,
+                status: 'REJECTED',
+                rejectionCode: 'BLURRY_IMAGE',
+                rejectionRemarks: 'Aadhaar scan is completely illegible.',
+              },
+            },
+          };
+        }
+        return dossier;
+      });
+      vi.spyOn(verificationRepository, 'getSignedDocumentUrl').mockResolvedValue({
+        signedUrl: 'https://example.com/aadhaar.pdf',
+        mimeType: 'application/pdf',
+        expiresAt: '2026-12-08T00:00:00Z',
+      });
+      const checkRejectSpy = vi.spyOn(verificationRepository, 'rejectCheck').mockImplementation(async () => {
+        identityRejected = true;
+        return {
+          workerId: 'W-VE-SEQ-01',
+          applicationStatus: 'ACTION_REQUIRED',
+          level: 'IN_PROGRESS',
+          requiredChecks: ['IDENTITY', 'ADDRESS', 'EMERGENCY_CONTACT', 'PREVIOUS_EMPLOYMENT', 'POLICE_VERIFICATION'],
+          checks: [
+            {
+              checkId: 'chk-id-seq',
+              checkType: 'IDENTITY',
+              status: 'REJECTED',
+              required: true,
+              rejectionCode: 'BLURRY_IMAGE',
+              remarks: 'Aadhaar scan is completely illegible.',
+            },
+          ],
+        } as never;
+      });
+
+      const postSpy = vi.spyOn(httpClient, 'post').mockImplementation(async (url: string) => {
+        if (url === '/admin/workers/W-VE-SEQ-01/reject') {
+          appRejected = true;
+          return {
+            data: {
+              workerId: 'W-VE-SEQ-01',
+              status: 'REJECTED',
+              applicationStatus: 'REJECTED',
+              level: 'REJECTED',
+              checks: [],
+            },
+          } as never;
+        }
+        return { data: {} } as never;
+      });
+
+      vi.spyOn(verificationRepository, 'rejectWorker').mockImplementation((wId, cat, rem) =>
+        realRepo.rejectWorker(wId, cat, rem)
+      );
+
+      renderModal({ dossierId: 'W-VE-SEQ-01', initialDossier: dossier });
+
+      // 1. Individual KYC check rejection in Step 2 using verification.decide
+      await user.click(await screen.findByTestId('step-bubble-2'));
+      await user.click(await screen.findByTestId('view-document-btn-doc-id-seq'));
+      const previewRejectBtn = await screen.findByRole('button', { name: /^Reject$/i });
+      await user.click(previewRejectBtn);
+      await user.type(
+        await screen.findByPlaceholderText(/Enter mandatory operational remarks/i),
+        'Aadhaar scan is completely illegible.'
+      );
+      await user.click(screen.getByRole('checkbox'));
+      await user.click(screen.getByRole('button', { name: /Confirm Rejection/i }));
+      await waitFor(() => {
+        expect(checkRejectSpy).toHaveBeenCalledTimes(1);
+      });
+      const closePreviewBtn = screen.queryByTestId('close-document-preview-overlay');
+      if (closePreviewBtn) {
+        await user.click(closePreviewBtn);
+      }
+
+      // 2. Full Application Rejection from Step 2 footer using worker.reject
+      const footerRejectBtn = await screen.findByTestId('footer-reject-application-btn');
+      await user.click(footerRejectBtn);
+      await user.selectOptions(await screen.findByTestId('reject-app-reason-category-select'), 'BLURRY_IMAGE');
+      await user.type(
+        screen.getByPlaceholderText(/Enter mandatory rejection remarks \/ rationale/i),
+        'Applicant repeatedly uploaded blurry identity proof.'
+      );
+      await user.click(screen.getByRole('checkbox'));
+      await user.click(screen.getByRole('button', { name: /Confirm Reject Application/i }));
+
+      await waitFor(() => {
+        expect(postSpy).toHaveBeenCalledWith(
+          '/admin/workers/W-VE-SEQ-01/reject',
+          expect.objectContaining({
+            category: 'BLURRY_IMAGE',
+            reasonCode: 'BLURRY_IMAGE',
+            remarks: 'Applicant repeatedly uploaded blurry identity proof.',
+          })
+        );
+      });
+      expect(await screen.findByTestId('application-rejected-header-banner')).toBeInTheDocument();
+    });
+
+    it('enforces consistent worker.reject authorization in Corrections Required workstation across Verification Executive and Super Admin', async () => {
+      const user = userEvent.setup();
+      const correctionsDossier: VerificationDossier = {
+        ...mockDossierApprovedChecks,
+        id: 'W-CORR-01',
+        workerId: 'W-CORR-01',
+        applicationId: 'SEVA00000210',
+        workerName: 'Kiran Corrections',
+        status: 'ACTION_REQUIRED',
+        applicationStatus: 'ACTION_REQUIRED',
+        checks: {
+          ...mockDossierApprovedChecks.checks,
+          IDENTITY: {
+            ...mockDossierApprovedChecks.checks.IDENTITY,
+            id: 'chk-id-corr',
+            checkId: 'chk-id-corr',
+            status: 'REJECTED',
+            terminal: false,
+            rejectionCode: 'BLURRY_IMAGE',
+            rejectionRemarks: 'Blurry photo uploaded previously',
+          },
+          ADDRESS: {
+            ...mockDossierApprovedChecks.checks.ADDRESS,
+            id: 'chk-addr-corr',
+            checkId: 'chk-addr-corr',
+            status: 'IN_REVIEW',
+          },
+        },
+      };
+
+      vi.spyOn(verificationRepository, 'getVerificationQueue').mockResolvedValue({
+        items: [correctionsDossier],
+        totalCount: 1,
+        page: 1,
+        pageSize: 10,
+        totalPages: 1,
+      });
+      vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(correctionsDossier);
+      vi.spyOn(
+        verificationRepository as Required<IVerificationRepository>,
+        'getApplicationAuditEvents'
+      ).mockResolvedValue([]);
+
+      // 1. VE without worker.reject in Corrections Required workstation cannot see Reject Application
+      useAuthStore.setState({
+        user: {
+          id: 've-no-reject',
+          email: 've.noreject@sevanest.internal',
+          name: 'VE Check Only',
+          role: 'VERIFICATION_EXECUTIVE',
+          permissions: [
+            PERMISSIONS.WORKER_VIEW,
+            PERMISSIONS.VERIFICATION_REVIEW,
+            PERMISSIONS.VERIFICATION_DECIDE,
+            PERMISSIONS.VERIFICATION_DOCUMENT_VIEW,
+          ],
+        },
+        isAuthenticated: true,
+        accessToken: 'jwt-no-reject',
+      });
+
+      const qc1 = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } });
+      const firstView = render(
+        <QueryClientProvider client={qc1}>
+          <MemoryRouter initialEntries={['/verification/corrections']}>
+            <VerificationQueuePage viewMode="corrections" />
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+
+      await user.click(await screen.findByRole('button', { name: /Review Corrections.*Kiran Corrections/i }));
+      await screen.findByRole('dialog');
+      await user.click(screen.getByTestId('step-bubble-2'));
+      expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
+      firstView.unmount();
+
+      // 2. Super Admin (and VE with worker.reject) sees Reject Application in Corrections Required workstation
+      useAuthStore.setState({
+        user: {
+          id: 'sa-corr',
+          email: 'sa@sevanest.internal',
+          name: 'Super Admin',
+          role: 'SUPER_ADMIN',
+          permissions: ['*'],
+        },
+        isAuthenticated: true,
+        accessToken: 'jwt-sa',
+      });
+
+      const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc2}>
+          <MemoryRouter initialEntries={['/verification/corrections']}>
+            <VerificationQueuePage viewMode="corrections" />
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+
+      await user.click(await screen.findByRole('button', { name: /Review Corrections.*Kiran Corrections/i }));
+      await screen.findByRole('dialog');
+      await user.click(screen.getByTestId('step-bubble-2'));
+      expect(await screen.findByTestId('footer-reject-application-btn')).toBeInTheDocument();
+    });
+
+    it('rejects direct API requests from unauthorized users with HTTP 403 ForbiddenError without check fallback', async () => {
+      const realRepo = new RealVerificationRepository();
+      const postSpy = vi.spyOn(httpClient, 'post').mockRejectedValueOnce({
+        isAxiosError: true,
+        response: { status: 403, data: { message: 'You do not have permission to perform this action.' } },
+      });
+      const getSpy = vi.spyOn(httpClient, 'get');
+
+      await expect(
+        realRepo.rejectWorker('W-UNAUTH-01', 'OTHER', 'Unauthorized direct rejection attempt')
+      ).rejects.toThrow(ForbiddenError);
+      expect(postSpy).toHaveBeenCalledTimes(1);
+      expect(getSpy).not.toHaveBeenCalled();
     });
   });
 });

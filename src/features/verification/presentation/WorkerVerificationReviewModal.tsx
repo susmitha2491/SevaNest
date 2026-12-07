@@ -33,7 +33,17 @@ import {
   History,
   ArrowLeft,
 } from 'lucide-react';
-import { ValidationError, NotFoundError, ForbiddenError, RateLimitExceededError } from '../../../core/errors/DomainError';
+import {
+  ValidationError,
+  NotFoundError,
+  ForbiddenError,
+  RateLimitExceededError,
+  TimeoutError,
+  NetworkError,
+  OfflineError,
+  ServerFailureError,
+  ConcurrencyConflictError,
+} from '../../../core/errors/DomainError';
 import {
   evaluateVerificationWorkflow,
   evaluateWorkerRejectionAvailability,
@@ -88,6 +98,7 @@ import {
   isDriverWorkerCategory,
   resolveEffectiveRequiredCheckKeys,
   normalizePolicyCheckType,
+  resolveDocumentPolicyCheckType,
   CheckRequirementClassification,
 } from '../domain/kycPolicy';
 import {
@@ -374,8 +385,44 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
 
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
   const [feedbackTone, setFeedbackTone] = useState<'success' | 'warning' | 'error'>('success');
+  const feedbackTimerRef = useRef<number | null>(null);
   const approveSubmitLockRef = useRef(false);
   const [approvalCooldownSec, setApprovalCooldownSec] = useState<number>(0);
+
+  const clearFeedback = useCallback(() => {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+    setFeedbackMessage(null);
+  }, []);
+
+  const showFeedback = useCallback(
+    (tone: 'success' | 'warning' | 'error', message: string, autoDismissMs?: number) => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+        feedbackTimerRef.current = null;
+      }
+      setFeedbackTone(tone);
+      setFeedbackMessage(message);
+      if (tone !== 'error' && autoDismissMs && autoDismissMs > 0) {
+        feedbackTimerRef.current = window.setTimeout(() => {
+          feedbackTimerRef.current = null;
+          setFeedbackMessage(null);
+        }, autoDismissMs);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+        feedbackTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (approvalCooldownSec <= 0) return;
@@ -430,20 +477,41 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
   });
 
   // Cross-entity cache invalidation helper
-  const invalidateRelated = useCallback(() => {
-    clearWorkerEnrichmentCache();
-    queryClient.invalidateQueries({ queryKey: ['verification'] });
-    queryClient.invalidateQueries({ queryKey: ['workers'] });
-    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-    queryClient.invalidateQueries({ queryKey: ['bookings'] });
-  }, [queryClient]);
+  const invalidateRelated = useCallback(
+    (options?: { includeDossier?: boolean }) => {
+      clearWorkerEnrichmentCache();
+      if (options?.includeDossier === false) {
+        queryClient.invalidateQueries({
+          queryKey: ['verification'],
+          predicate: (query) =>
+            !(
+              query.queryKey[0] === 'verification' &&
+              query.queryKey[1] === 'dossier' &&
+              query.queryKey[2] === dossierId
+            ),
+        });
+      } else {
+        queryClient.invalidateQueries({ queryKey: ['verification'] });
+      }
+      queryClient.invalidateQueries({ queryKey: ['workers'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings'] });
+    },
+    [queryClient, dossierId]
+  );
 
-  // Synchronize queue if dossier reports different authoritative status
+  // Synchronize queue only on genuine dossier status transitions without triggering redundant dossier refetches
+  const lastSyncedStatusRef = useRef<string | undefined>(initialDossier?.status);
   useEffect(() => {
-    if (dossier && initialDossier && dossier.status !== initialDossier.status) {
-      invalidateRelated();
+    lastSyncedStatusRef.current = initialDossier?.status;
+  }, [dossierId, initialDossier?.status]);
+
+  useEffect(() => {
+    if (dossier?.status && dossier.status !== lastSyncedStatusRef.current) {
+      lastSyncedStatusRef.current = dossier.status;
+      invalidateRelated({ includeDossier: false });
     }
-  }, [dossier, initialDossier, invalidateRelated]);
+  }, [dossier?.status, invalidateRelated]);
 
   const dossierPhoto = useWorkerProfilePhoto({
     workerId: dossier?.workerId || dossierId,
@@ -1231,6 +1299,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
   // Approve single check mutation
   const openApproveCheckDialog = useCallback(
     (checkId: string, checkType: VerificationCheckType, title: string, chk?: VerificationCheck) => {
+      if (approveSubmitLockRef.current) return;
       const rawRef = chk?.referenceNumber || chk?.documentMetadata?.docNumberMasked || '';
       const isGenuineRef = rawRef && !rawRef.includes('XXXX') && !rawRef.includes('*');
       const rawExp = chk?.expiresOn || chk?.documentMetadata?.expiryDate || '';
@@ -1250,14 +1319,18 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       const initialPoliceRef = isPoliceCheckType(checkType) && isGenuineRef ? rawRef.trim() : '';
 
       if (isReferenceCheckType(checkType)) {
+        setCallNotesInput(chk?.contactDetails?.callNotes || dossier?.previousEmployer?.feedback || '');
         setCallNotesInput(initialCallNotes);
       } else if (isPoliceCheckType(checkType)) {
+        setReferenceNumberInput(isGenuineRef ? rawRef.trim() : '');
         setReferenceNumberInput(initialPoliceRef);
         setExpiryDateInput(isIsoDate ? rawExp.trim() : '');
       } else if (isLicenseCheckType(checkType)) {
         setExpiryDateInput(isIsoDate ? rawExp.trim() : '');
       }
       setApprovalValidationError(null);
+      setCallNotesValidationError(null);
+      setPoliceRefValidationError(null);
       setCallNotesValidationError(
         initialCallNotes.trim() ? validateEmployerReferenceCallNotes(initialCallNotes) : null
       );
@@ -1321,20 +1394,22 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
           (prev) => applyCheckResponseToDossier(prev || dossier, response, checkId)
         );
       }
-      invalidateRelated();
+      invalidateRelated({ includeDossier: false });
       await refetchDossier();
-      setFeedbackTone('success');
-      setFeedbackMessage('Check moved into review (IN_REVIEW). You can now inspect and approve or reject.');
-      setTimeout(() => setFeedbackMessage(null), 4000);
+      showFeedback('success', 'Check moved into review (IN_REVIEW). You can now inspect and approve or reject.', 4000);
     },
     onError: (err: unknown) => {
       const msg = err instanceof Error ? err.message : 'Unable to start review for this check.';
-      setFeedbackTone('error');
-      setFeedbackMessage(`Start review failed: ${msg}`);
+      showFeedback('error', `Start review failed: ${msg}`);
     },
   });
 
   const approveCheckMutation = useMutation({
+    retry: false,
+    onMutate: () => {
+      clearFeedback();
+      setApprovalValidationError(null);
+    },
     mutationFn: async ({
       checkId,
       checkType,
@@ -1500,28 +1575,77 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       setApprovalValidationError(null);
       setCallNotesValidationError(null);
       setPoliceRefValidationError(null);
-      invalidateRelated();
+      invalidateRelated({ includeDossier: false });
       await refetchDossier();
-      setFeedbackTone('success');
-      setFeedbackMessage('Check marked as verified & approved.');
-      setTimeout(() => setFeedbackMessage(null), 4000);
+      showFeedback('success', 'Check marked as verified & approved.', 4000);
     },
-    onError: (err: unknown) => {
+    onError: async (err: unknown, variables) => {
       const code = (err as { errorCode?: string })?.errorCode;
       const errMessage = (err as Error)?.message || 'Server error occurred';
+      const isTransientGatewayOrTimeout =
+        err instanceof TimeoutError ||
+        (err instanceof NetworkError && !(err instanceof OfflineError)) ||
+        err instanceof ConcurrencyConflictError ||
+        err instanceof RateLimitExceededError ||
+        (err instanceof ServerFailureError &&
+          (!code || /^HTTP_50[234]$|^BACKEND_WAKING_UP$/.test(code)));
+
+      // When outcome is uncertain (timeout, network drop, 502/503/504, conflict), refresh authoritative state
+      // first so already-persisted approvals reconcile cleanly instead of duplicating non-idempotent POSTs.
+      let refreshedPending = false;
+      if (isTransientGatewayOrTimeout) {
+        try {
+          const refreshed = await refetchDossier();
+          const refreshedChecks = refreshed.data?.checks;
+          if (refreshedChecks) {
+            const targetType = variables.checkType;
+            const candidateCheck =
+              (targetType ? refreshedChecks[targetType] : undefined) ||
+              (targetType === 'PREVIOUS_EMPLOYMENT' ? refreshedChecks.REFERENCE : undefined) ||
+              (targetType === 'REFERENCE' ? refreshedChecks.PREVIOUS_EMPLOYMENT : undefined) ||
+              (targetType === 'POLICE_VERIFICATION' ? refreshedChecks.POLICE_CLEARANCE : undefined) ||
+              (targetType === 'POLICE_CLEARANCE' ? refreshedChecks.POLICE_VERIFICATION : undefined) ||
+              Object.values(refreshedChecks).find(
+                (c) => c && (c.id === variables.checkId || c.checkId === variables.checkId)
+              );
+
+            if (candidateCheck?.status === 'APPROVED') {
+              setCheckToApprove(null);
+              setCheckApproveNotes('');
+              setCallNotesInput('');
+              setReferenceNumberInput('');
+              setExpiryDateInput('');
+              setApprovalValidationError(null);
+              setCallNotesValidationError(null);
+              setPoliceRefValidationError(null);
+              invalidateRelated({ includeDossier: false });
+              showFeedback('success', 'Check approval confirmed from the server after a temporary connection interruption.', 4000);
+              return;
+            }
+            refreshedPending = true;
+          }
+        } catch {
+          // Keep failure state visible; do not assume approval succeeded
+        }
+      }
+
       if (err instanceof RateLimitExceededError && err.retryAfterSeconds && err.retryAfterSeconds > 0) {
         setApprovalCooldownSec(err.retryAfterSeconds);
       }
+
       if (code === 'APPROVAL_REQUIREMENTS_MISSING') {
-        invalidateRelated();
+        invalidateRelated({ includeDossier: false });
         setApprovalValidationError(
           `Approval requirements missing: ${errMessage}. Enter the Certificate Reference Number and a valid future Expiration Date above before confirming.`
+        );
+      } else if (refreshedPending) {
+        setApprovalValidationError(
+          `Approval failed: ${errMessage} Latest check status has been refreshed and remains pending — you may safely retry.`
         );
       } else {
         setApprovalValidationError(`Approval failed: ${errMessage}`);
       }
-      setFeedbackTone('error');
-      setFeedbackMessage(`Approval failed: ${errMessage}.`);
+      showFeedback('error', `Approval failed: ${errMessage}.`);
     },
     onSettled: () => {
       approveSubmitLockRef.current = false;
@@ -1595,9 +1719,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       setRejectionError(null);
       invalidateRelated();
       await refetchDossier();
-      setFeedbackTone('warning');
-      setFeedbackMessage('Check rejected and flagged for corrections.');
-      setTimeout(() => setFeedbackMessage(null), 4000);
+      showFeedback('warning', 'Check rejected and flagged for corrections.', 4000);
     },
     onError: (err: unknown) => {
       const code = (err as { errorCode?: string })?.errorCode;
@@ -1610,8 +1732,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
         msg = (err as Error).message || 'Check is permanently disqualified.';
       }
       setRejectionError(msg);
-      setFeedbackTone('error');
-      setFeedbackMessage(`Rejection failed: ${msg}.`);
+      showFeedback('error', `Rejection failed: ${msg}.`);
     },
   });
 
@@ -1699,16 +1820,16 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
           : undefined;
       const statusLabel = updatedCheck?.status || 'IN_REVIEW';
       const levelLabel = res && typeof res === 'object' && 'level' in res && res.level ? ` (Level: ${res.level})` : '';
-      setFeedbackTone('success');
-      setFeedbackMessage(
-        `Re-verification requested for ${recheckDocTitle || formatCheckTypeLabel(vars.checkTypes[0])}. Backend status: ${statusLabel}${levelLabel}.`
+      showFeedback(
+        'success',
+        `Re-verification requested for ${recheckDocTitle || formatCheckTypeLabel(vars.checkTypes[0])}. Backend status: ${statusLabel}${levelLabel}.`,
+        6000
       );
-      setTimeout(() => setFeedbackMessage(null), 6000);
     },
     onError: (err: Error) => {
       const msg = err.message || 'Server error occurred';
       setRecheckError(msg);
-      setFeedbackMessage(`Re-verification request failed: ${msg}.`);
+      showFeedback('error', `Re-verification request failed: ${msg}.`);
     },
   });
 
@@ -1811,6 +1932,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       if (isReadOnly) {
         throw new ValidationError('Mutations are prohibited in Review History. Historical records are strictly read-only.');
       }
+      if (!canRejectApplication || !hasPermission(user?.permissions, PERMISSIONS.WORKER_REJECT)) {
+        throw new ForbiddenError('You do not have permission to perform this action.');
+      }
       return await verificationRepository.rejectWorker(workerId, category, remarks);
     },
     onSuccess: async (res, variables) => {
@@ -1873,10 +1997,10 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
             },
           })
         );
-        setFeedbackMessage(null);
+        clearFeedback();
       } else {
-        setFeedbackTone('warning');
-        setFeedbackMessage(
+        showFeedback(
+          'warning',
           'Checks were moved to REJECTED (ACTION_REQUIRED). Terminal application rejection requires worker-level backend rejection support.'
         );
       }
@@ -2088,8 +2212,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
           },
         })
       );
-      setFeedbackMessage(`Application for ${workerName} reopened successfully. Ready for verification workflow.`);
-      setTimeout(() => setFeedbackMessage(null), 4000);
+      showFeedback('success', `Application for ${workerName} reopened successfully. Ready for verification workflow.`, 4000);
     },
     onError: (err: unknown) => {
       const msg = (err as Error)?.message || 'Failed to reopen application.';
@@ -2718,22 +2841,32 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
               {feedbackMessage && !isApplicationRejected && (() => {
                 const isErr =
                   feedbackTone === 'error' ||
-                  /^(approval failed|rejection failed|start review failed|error)/i.test(feedbackMessage);
+                  /^(approval failed|rejection failed|start review failed|re-verification request failed|reopen.*failed|error|failed)/i.test(
+                    feedbackMessage.trim()
+                  ) ||
+                  /(cloudflare|bad gateway|http 50[234]|timed out|unable to connect)/i.test(feedbackMessage);
                 const isWarn = !isErr && feedbackTone === 'warning';
+                const isSuccess = !isErr && !isWarn && feedbackTone === 'success';
                 return (
                   <div
                     role={isErr ? 'alert' : 'status'}
+                    data-testid="dossier-feedback-banner"
+                    data-tone={isErr ? 'error' : isWarn ? 'warning' : 'success'}
                     style={{
                       backgroundColor: isErr
                         ? 'var(--color-status-danger-bg)'
                         : isWarn
                           ? 'var(--color-status-warning-bg, #fffbeb)'
-                          : 'var(--color-primary-subtle)',
+                          : isSuccess
+                            ? 'var(--color-status-success-bg, #f0fdf4)'
+                            : 'var(--color-primary-subtle)',
                       border: `1px solid ${isErr
                         ? 'var(--color-status-danger-border)'
                         : isWarn
                           ? 'var(--color-status-warning-border, #fde68a)'
-                          : 'var(--color-border-subtle)'
+                          : isSuccess
+                            ? 'var(--color-status-success-border, #bbf7d0)'
+                            : 'var(--color-border-subtle)'
                         }`,
                       borderRadius: 'var(--radius-md)',
                       padding: 'var(--space-2) var(--space-3)',
@@ -2742,7 +2875,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         ? 'var(--color-status-danger-text)'
                         : isWarn
                           ? 'var(--color-status-warning-text, #92400e)'
-                          : 'var(--color-primary)',
+                          : isSuccess
+                            ? 'var(--color-status-success-text, #166534)'
+                            : 'var(--color-primary)',
                       display: 'flex',
                       alignItems: 'center',
                       gap: 'var(--space-2)',
@@ -3871,7 +4006,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                             const hasCheckDocs = Array.isArray(chkItem.check?.documents) &&
                               chkItem.check.documents.some((d) => Boolean((d.documentId && d.documentId.trim() !== '') || (d.id && d.id.trim() !== '')));
                             const hasMatchingSubmittedDoc = submittedDocs.some((d) => {
-                              const normDocType = (d.checkType === 'PREVIOUS_EMPLOYMENT' ? 'REFERENCE' : d.checkType === 'POLICE_VERIFICATION' ? 'POLICE_CLEARANCE' : d.checkType);
+                              const normDocType = resolveDocumentPolicyCheckType(d);
                               return normDocType === chkItem.type && Boolean((d.documentId && d.documentId.trim() !== '') || (d.id && d.id.trim() !== ''));
                             });
                             const hasDoc = hasDirectDoc || hasCheckDocs || hasMatchingSubmittedDoc;
@@ -4150,8 +4285,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: 'var(--space-4)', minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
                       {submittedDocs.map((docItem, docIdx) => {
                         const relatedCheck = resolveCheckForDocument(docItem, dossier.checks);
-                        const docRequirement = docItem.checkType
-                          ? classifyCheckRequirement(docItem.checkType, {
+                        const effectiveDocCheckType = resolveDocumentPolicyCheckType(docItem, relatedCheck);
+                        const docRequirement = effectiveDocCheckType
+                          ? classifyCheckRequirement(effectiveDocCheckType, {
                             check: relatedCheck,
                             backendRequiredChecks: dossier?.requiredChecks,
                             category: dossier?.category,
@@ -4160,6 +4296,10 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                           })
                           : 'REQUIRED';
                         const isDocNotApplicable = docRequirement === 'NOT_APPLICABLE';
+                        const docRequirementBadgeLabel =
+                          docRequirement === 'NOT_APPLICABLE'
+                            ? '(Not Required for Category)'
+                            : getCheckRequirementLabel(docRequirement);
                         const isRecheckPending = !isDocNotApplicable && hasPendingReVerification(relatedCheck, [docItem]);
                         const pendingRecheckReason = getPendingReVerificationReason(relatedCheck);
                         const isResubmitted = !isDocNotApplicable && isResubmittedCheck(relatedCheck, docItem);
@@ -4215,6 +4355,21 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                 >
                                   {docDisplayTitle}
                                 </strong>
+                                <span
+                                  data-testid={`doc-requirement-badge-${docItem.documentId || docItem.id}`}
+                                  style={{
+                                    fontSize: '10.5px',
+                                    fontWeight: docRequirement === 'REQUIRED' ? 600 : 500,
+                                    color:
+                                      docRequirement === 'REQUIRED'
+                                        ? 'var(--color-navy)'
+                                        : 'var(--color-text-secondary)',
+                                    whiteSpace: 'nowrap',
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {docRequirementBadgeLabel}
+                                </span>
                               </div>
                               {isDocNotApplicable ? (
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
@@ -4357,6 +4512,22 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                   }}
                                 >
                                   Current Resubmission • Replaces previous doc ({submissionDocs.previousDocs[0].documentId || submissionDocs.previousDocs[0].id})
+                                </div>
+                              )}
+                              {isDocNotApplicable && (
+                                <div
+                                  data-testid={`doc-not-applicable-note-${docItem.documentId || docItem.id}`}
+                                  style={{
+                                    marginTop: '2px',
+                                    paddingTop: '4px',
+                                    borderTop: '1px dashed var(--color-border)',
+                                    color: 'var(--color-text-secondary)',
+                                    fontWeight: 500,
+                                    whiteSpace: 'normal',
+                                    wordBreak: 'break-word',
+                                  }}
+                                >
+                                  Not required for {dossier?.category || 'this service category'} — retained read-only without verification action.
                                 </div>
                               )}
                             </div>
@@ -4898,7 +5069,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                   onClick={() => {
                                     openApproveCheckDialog(checkId, check.type, item.title, check);
                                   }}
-                                  disabled={approveCheckMutation.isPending || isDependencyLocked}
+                                  disabled={approveCheckMutation.isPending || approveSubmitLockRef.current || isDependencyLocked}
                                   title={
                                     isDependencyLocked
                                       ? 'Locked: Approve Emergency Contact before Employer Reference'
@@ -6328,6 +6499,19 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       </h3>
                       {(() => {
                         const previewChk = resolveCheckForDocument(activeDoc, dossier?.checks);
+                        const previewPolicyType = resolveDocumentPolicyCheckType(activeDoc, previewChk);
+                        const previewRequirement = previewPolicyType
+                          ? classifyCheckRequirement(previewPolicyType, {
+                            check: previewChk,
+                            backendRequiredChecks: dossier?.requiredChecks,
+                            category: dossier?.category,
+                            categories: dossier?.categories,
+                            trustExplicitRequiredChecksOnly,
+                          })
+                          : 'REQUIRED';
+                        if (previewRequirement === 'NOT_APPLICABLE') {
+                          return <StatusBadge status="NOT_APPLICABLE" />;
+                        }
                         if (isViewingPreviousDocument) {
                           return (
                             <span
@@ -7137,10 +7321,11 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       </button>
                     );
                   })()}
-                  {!isReadOnly && canDecide && (activeDoc.checkType || activeDoc.checkId) && resolveCheckForDocument(activeDoc, dossier?.checks)?.status !== 'APPROVED' && (() => {
+                  {!isReadOnly && canDecide && (activeDoc.checkType || activeDoc.checkId || resolveDocumentPolicyCheckType(activeDoc, resolveCheckForDocument(activeDoc, dossier?.checks))) && resolveCheckForDocument(activeDoc, dossier?.checks)?.status !== 'APPROVED' && (() => {
                     const chk = resolveCheckForDocument(activeDoc, dossier?.checks);
-                    const previewReq = activeDoc.checkType
-                      ? classifyCheckRequirement(activeDoc.checkType, {
+                    const previewPolicyType = resolveDocumentPolicyCheckType(activeDoc, chk);
+                    const previewReq = previewPolicyType
+                      ? classifyCheckRequirement(previewPolicyType, {
                         check: chk,
                         backendRequiredChecks: dossier?.requiredChecks,
                         category: dossier?.category,
@@ -7258,7 +7443,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                               chk
                             );
                           }}
-                          disabled={!targetCheckId || approveCheckMutation.isPending}
+                          disabled={!targetCheckId || approveCheckMutation.isPending || approveSubmitLockRef.current}
                           title={!targetCheckId ? 'Check UUID not yet assigned by backend' : 'Approve Check'}
                           style={{
                             padding: '6px 14px',
@@ -7335,8 +7520,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                   })()}
                   {(() => {
                     const chk = resolveCheckForDocument(activeDoc, dossier?.checks);
-                    const previewReq = activeDoc.checkType
-                      ? classifyCheckRequirement(activeDoc.checkType, {
+                    const previewPolicyType = resolveDocumentPolicyCheckType(activeDoc, chk);
+                    const previewReq = previewPolicyType
+                      ? classifyCheckRequirement(previewPolicyType, {
                         check: chk,
                         backendRequiredChecks: dossier?.requiredChecks,
                         category: dossier?.category,
@@ -7582,12 +7768,12 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     fontSize: '11px',
                     fontWeight:
                       Boolean(callNotesValidationError) ||
-                      normalizeEmployerReferenceCallNotes(callNotesInput).length >= EMPLOYER_REFERENCE_CALL_NOTES_MAX_LENGTH
+                        normalizeEmployerReferenceCallNotes(callNotesInput).length >= EMPLOYER_REFERENCE_CALL_NOTES_MAX_LENGTH
                         ? 600
                         : 400,
                     color:
                       Boolean(callNotesValidationError) ||
-                      normalizeEmployerReferenceCallNotes(callNotesInput).length >= EMPLOYER_REFERENCE_CALL_NOTES_MAX_LENGTH
+                        normalizeEmployerReferenceCallNotes(callNotesInput).length >= EMPLOYER_REFERENCE_CALL_NOTES_MAX_LENGTH
                         ? '#dc2626'
                         : 'var(--color-text-muted)',
                   }}
@@ -7668,12 +7854,12 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       fontSize: '11px',
                       fontWeight:
                         Boolean(policeRefValidationError) ||
-                        normalizePoliceClearanceReferenceNumber(referenceNumberInput).length >= POLICE_CERTIFICATE_REF_MAX_LENGTH
+                          normalizePoliceClearanceReferenceNumber(referenceNumberInput).length >= POLICE_CERTIFICATE_REF_MAX_LENGTH
                           ? 600
                           : 400,
                       color:
                         Boolean(policeRefValidationError) ||
-                        normalizePoliceClearanceReferenceNumber(referenceNumberInput).length >= POLICE_CERTIFICATE_REF_MAX_LENGTH
+                          normalizePoliceClearanceReferenceNumber(referenceNumberInput).length >= POLICE_CERTIFICATE_REF_MAX_LENGTH
                           ? '#dc2626'
                           : 'var(--color-text-muted)',
                     }}

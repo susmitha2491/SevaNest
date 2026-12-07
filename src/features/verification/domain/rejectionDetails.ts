@@ -13,6 +13,7 @@ import {
   hasPostRecheckSubmission,
   hasPriorReVerification,
 } from './recheckHelper';
+import { normalizePolicyCheckType, resolveDocumentPolicyCheckType } from './kycPolicy';
 
 export interface CheckRejectionDetails {
   hasRejection: boolean;
@@ -139,7 +140,9 @@ export function extractCheckRejectionDetails(check?: VerificationCheck | null): 
  * from another check, falling back to `docItem.checkType` only when IDs match or are absent.
  */
 export function resolveCheckForDocument(
-  docItem: Pick<VerificationDocumentMetadata, 'checkId' | 'checkType'>,
+  docItem: Pick<VerificationDocumentMetadata, 'checkId' | 'checkType' | 'documentTypeName' | 'checkTitle'> & {
+    documentType?: string | null;
+  },
   checks?: Partial<Record<VerificationCheckType, VerificationCheck>> | Record<string, VerificationCheck | undefined>
 ): VerificationCheck | undefined {
   if (!checks) return undefined;
@@ -153,8 +156,13 @@ export function resolveCheckForDocument(
     if (exactIdMatch) return exactIdMatch;
   }
 
-  if (docItem.checkType) {
-    const typedCheck = (checks as Record<string, VerificationCheck | undefined>)[docItem.checkType];
+  const candidateType = docItem.checkType || resolveDocumentPolicyCheckType(docItem);
+  if (candidateType) {
+    const normType = normalizePolicyCheckType(candidateType);
+    const typedCheck =
+      (checks as Record<string, VerificationCheck | undefined>)[candidateType] ||
+      (checks as Record<string, VerificationCheck | undefined>)[normType] ||
+      allChecks.find((chk) => normalizePolicyCheckType(chk.type) === normType);
     if (typedCheck) {
       const typedId = cleanText(typedCheck.checkId) || cleanText(typedCheck.id);
       if (!targetCheckId || !typedId || targetCheckId === typedId) {
