@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { routes } from '../app/router/routes';
@@ -58,89 +59,120 @@ describe('Admin Profile Menu & Account Details Workflow', () => {
     vi.restoreAllMocks();
   });
 
-  describe('1. Profile Icon Interaction & Dropdown Menu', () => {
+  describe('1. Direct Header Account Navigation (No Dropdown)', () => {
     beforeEach(() => {
       useAuthStore.getState().setSession(TEST_ADMIN_USER, 'token-test-01');
     });
 
-    it('opens dropdown menu when profile icon in the top-right header is clicked', async () => {
+    it('renders top-right Account section as an accessible navigation link without dropdown chevron or popover', async () => {
       renderApp('/dashboard');
 
-      const triggerBtn = await screen.findByTestId('header-profile-button');
-      expect(triggerBtn).toBeInTheDocument();
-      expect(triggerBtn).toHaveAttribute('aria-expanded', 'false');
-
-      // Click to open
-      fireEvent.click(triggerBtn);
-
-      expect(triggerBtn).toHaveAttribute('aria-expanded', 'true');
-      const menu = await screen.findByTestId('header-profile-menu');
-      expect(menu).toBeInTheDocument();
-
-      // Displays real authenticated user info
-      expect(screen.getByTestId('profile-menu-name')).toHaveTextContent('Sushmitha Polugari');
-      expect(screen.getByTestId('profile-menu-email')).toHaveTextContent('sushmitha@sevanest.internal');
-      expect(screen.getByTestId('profile-menu-role')).toHaveTextContent('Operations Admin');
-
-      // Action options: My Account lives in sidebar navigation (BUG-045); dropdown holds identity & Sign Out
-      expect(screen.queryByTestId('profile-menu-view')).not.toBeInTheDocument();
-      expect(screen.getByTestId('profile-menu-logout')).toHaveTextContent('Sign Out');
+      const accountLink = await screen.findByTestId('header-profile-button');
+      expect(accountLink).toBeInTheDocument();
+      expect(accountLink.tagName).toBe('A');
+      expect(accountLink).toHaveAttribute('href', '/account');
+      expect(accountLink).not.toHaveAttribute('aria-haspopup');
+      expect(accountLink).not.toHaveAttribute('aria-expanded');
+      expect(within(accountLink).getByTestId('header-user-name')).toHaveTextContent('Sushmitha Polugari');
+      expect(within(accountLink).getByTestId('header-user-role')).toHaveTextContent('Operations Admin');
+      expect(within(accountLink).getByText('S')).toBeInTheDocument();
+      expect(accountLink.querySelector('svg.lucide-chevron-down')).toBeNull();
+      expect(screen.queryByTestId('header-profile-menu')).not.toBeInTheDocument();
     });
 
-    it('closes profile dropdown when Escape key is pressed', async () => {
-      renderApp('/dashboard');
+    it('navigates directly to /account when clicking anywhere inside the Account section and never opens a dropdown', async () => {
+      for (const target of ['container', 'avatar', 'name', 'role'] as const) {
+        const { router, unmount } = renderApp('/dashboard');
 
-      const triggerBtn = await screen.findByTestId('header-profile-button');
-      fireEvent.click(triggerBtn);
-      expect(await screen.findByTestId('header-profile-menu')).toBeInTheDocument();
+        const accountLink = await screen.findByTestId('header-profile-button');
+        const clickTarget =
+          target === 'name'
+            ? within(accountLink).getByTestId('header-user-name')
+            : target === 'role'
+              ? within(accountLink).getByTestId('header-user-role')
+              : target === 'avatar'
+                ? within(accountLink).getByText('S')
+                : accountLink;
 
-      // Press Escape
-      fireEvent.keyDown(document, { key: 'Escape' });
+        fireEvent.click(clickTarget);
 
-      await waitFor(() => {
+        await waitFor(() => {
+          expect(router.state.location.pathname).toBe('/account');
+        });
         expect(screen.queryByTestId('header-profile-menu')).not.toBeInTheDocument();
-      });
+        expect(screen.queryByTestId('profile-menu-logout')).not.toBeInTheDocument();
+        unmount();
+      }
     });
 
-    it('closes profile dropdown when clicking outside the menu', async () => {
-      renderApp('/dashboard');
-
-      const triggerBtn = await screen.findByTestId('header-profile-button');
-      fireEvent.click(triggerBtn);
-      expect(await screen.findByTestId('header-profile-menu')).toBeInTheDocument();
-
-      // Click outside on body
-      fireEvent.mouseDown(document.body);
-
-      await waitFor(() => {
-        expect(screen.queryByTestId('header-profile-menu')).not.toBeInTheDocument();
-      });
-    });
-
-    it('navigates to /account when sidebar My Account link is clicked (no duplicate View Profile in header menu)', async () => {
+    it('supports keyboard activation with Enter when focused on the Account link', async () => {
+      const user = userEvent.setup();
       const { router } = renderApp('/dashboard');
 
-      const triggerBtn = await screen.findByTestId('header-profile-button');
-      fireEvent.click(triggerBtn);
-      expect(screen.queryByTestId('profile-menu-view')).not.toBeInTheDocument();
+      const accountLink = await screen.findByTestId('header-profile-button');
+      accountLink.focus();
+      expect(accountLink).toHaveFocus();
 
-      const myAccountLink = await screen.findByTestId('nav-item-account');
-      fireEvent.click(myAccountLink);
+      await user.keyboard('{Enter}');
 
       await waitFor(() => {
         expect(router.state.location.pathname).toBe('/account');
       });
+      expect(screen.queryByTestId('header-profile-menu')).not.toBeInTheDocument();
     });
 
-    it('signs out session when Sign Out option in profile menu is selected', async () => {
+    it('navigates directly to /account for all administrator roles', async () => {
+      const roleCases: Array<{
+        role: AdminUser['role'];
+        name: string;
+        roleLabel: string;
+        startPath: string;
+        permissions: string[];
+      }> = [
+        { role: 'SUPER_ADMIN', name: 'Super Admin', roleLabel: 'Super Admin', startPath: '/dashboard', permissions: ['*'] },
+        { role: 'OPERATIONS_ADMIN', name: 'Operations Manager', roleLabel: 'Operations Admin', startPath: '/dashboard', permissions: [PERMISSIONS.DASHBOARD_VIEW, PERMISSIONS.WORKER_VIEW] },
+        { role: 'VERIFICATION_EXECUTIVE', name: 'Verif Exec', roleLabel: 'Verification Executive', startPath: '/verification', permissions: [PERMISSIONS.VERIFICATION_REVIEW, PERMISSIONS.WORKER_VIEW] },
+        { role: 'SUPPORT_EXECUTIVE', name: 'Support Exec', roleLabel: 'Support Executive', startPath: '/dashboard', permissions: [PERMISSIONS.DASHBOARD_VIEW, PERMISSIONS.CUSTOMER_VIEW, PERMISSIONS.SUPPORT_VIEW] },
+      ];
+
+      for (const rc of roleCases) {
+        useAuthStore.getState().setSession(
+          {
+            ...TEST_ADMIN_USER,
+            id: `usr-${rc.role.toLowerCase()}`,
+            name: rc.name,
+            role: rc.role,
+            permissions: rc.permissions,
+          },
+          'token-role-test'
+        );
+
+        const { router, unmount } = renderApp(rc.startPath);
+        const accountLink = await screen.findByTestId('header-profile-button');
+        expect(within(accountLink).getByTestId('header-user-name')).toHaveTextContent(rc.name);
+        expect(within(accountLink).getByTestId('header-user-role')).toHaveTextContent(rc.roleLabel);
+
+        fireEvent.click(accountLink);
+        await waitFor(() => {
+          expect(router.state.location.pathname).toBe('/account');
+        });
+        unmount();
+      }
+    });
+
+    it('keeps sidebar My Account navigation and Sign Out functionality intact', async () => {
       const logoutSpy = vi.spyOn(authRepository, 'logout').mockResolvedValue();
       const { router } = renderApp('/dashboard');
 
-      const triggerBtn = await screen.findByTestId('header-profile-button');
-      fireEvent.click(triggerBtn);
+      const myAccountLink = await screen.findByTestId('nav-item-account');
+      fireEvent.click(myAccountLink);
+      await waitFor(() => {
+        expect(router.state.location.pathname).toBe('/account');
+      });
 
-      const logoutBtn = await screen.findByTestId('profile-menu-logout');
-      fireEvent.click(logoutBtn);
+      const sidebar = screen.getByRole('complementary');
+      const signOutBtn = within(sidebar).getByRole('button', { name: /Sign Out/i });
+      fireEvent.click(signOutBtn);
 
       await waitFor(() => {
         expect(logoutSpy).toHaveBeenCalled();
@@ -156,14 +188,18 @@ describe('Admin Profile Menu & Account Details Workflow', () => {
       useAuthStore.getState().setSession(TEST_ADMIN_USER, 'token-test-01');
     });
 
-    it('hides the Edit Profile option in header dropdown when backend does not support editing', async () => {
-      renderApp('/dashboard');
+    it('opens read-only /account directly from header Account link without dropdown or edit controls', async () => {
+      const { router } = renderApp('/dashboard');
 
-      const triggerBtn = await screen.findByTestId('header-profile-button');
-      fireEvent.click(triggerBtn);
+      const accountLink = await screen.findByTestId('header-profile-button');
+      fireEvent.click(accountLink);
 
-      expect(await screen.findByTestId('header-profile-menu')).toBeInTheDocument();
+      await waitFor(() => {
+        expect(router.state.location.pathname).toBe('/account');
+      });
+      expect(screen.queryByTestId('header-profile-menu')).not.toBeInTheDocument();
       expect(screen.queryByTestId('profile-menu-edit')).not.toBeInTheDocument();
+      expect(await screen.findByRole('heading', { name: /My Account & Staff Profile/i }, { timeout: 10000 })).toBeInTheDocument();
     });
 
     it('displays the single Profile Information card in read-only mode without edit button on /account', async () => {

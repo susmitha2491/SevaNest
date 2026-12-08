@@ -1,6 +1,6 @@
 /* global Event, CustomEvent */
 import React, { useState, useEffect, useRef } from 'react';
-import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
+import { Outlet, Link, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
   LogOut,
   Menu,
@@ -21,9 +21,7 @@ import { NotificationBell } from '../../features/notifications/presentation/Noti
 export const AppShell: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [globalToast, setGlobalToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
-  const profileMenuRef = useRef<React.ComponentRef<'div'>>(null);
   const mainViewportRef = useRef<React.ComponentRef<'main'>>(null);
   const user = useAuthStore((state) => state.user);
   const clearSession = useAuthStore((state) => state.clearSession);
@@ -72,28 +70,6 @@ export const AppShell: React.FC = () => {
     window.addEventListener('sevanest:toast', handleToast);
     return () => window.removeEventListener('sevanest:toast', handleToast);
   }, []);
-
-  useEffect(() => {
-    const handleClickOutside = (event: { target: unknown }) => {
-      if (profileMenuRef.current && !profileMenuRef.current.contains(event.target as React.ComponentRef<'div'>)) {
-        setProfileMenuOpen(false);
-      }
-    };
-    const handleKeyDown = (event: { key: string }) => {
-      if (event.key === 'Escape') {
-        setProfileMenuOpen(false);
-      }
-    };
-
-    if (profileMenuOpen) {
-      document.addEventListener('mousedown', handleClickOutside as (e: unknown) => void);
-      document.addEventListener('keydown', handleKeyDown as (e: unknown) => void);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside as (e: unknown) => void);
-      document.removeEventListener('keydown', handleKeyDown as (e: unknown) => void);
-    };
-  }, [profileMenuOpen]);
 
   const handleLogout = async () => {
     try {
@@ -591,121 +567,56 @@ export const AppShell: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', marginLeft: 'auto' }}>
             {user && <NotificationBell />}
             {user && (
-              <div ref={profileMenuRef} className="header-profile-menu-container" style={{ position: 'relative' }}>
-                <button
-                  type="button"
-                  data-testid="header-profile-button"
-                  onClick={() => setProfileMenuOpen((prev) => !prev)}
-                  aria-haspopup="menu"
-                  aria-expanded={profileMenuOpen}
-                  aria-label="Admin Profile Menu"
-                  className="header-profile-trigger"
+              <Link
+                to="/account"
+                data-testid="header-profile-button"
+                aria-label={`My Account (${user.name}, ${getRoleLabel(user.role)})`}
+                title="My Account"
+                className="header-profile-trigger"
+              >
+                <div
+                  style={{
+                    width: '28px',
+                    height: '28px',
+                    borderRadius: 'var(--radius-full)',
+                    backgroundColor: 'var(--color-primary-subtle)',
+                    border: '1px solid var(--color-primary)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: 'var(--color-primary)',
+                    fontWeight: 700,
+                    fontSize: 'var(--font-size-xs)',
+                    flexShrink: 0,
+                  }}
                 >
-                  <div
-                    style={{
-                      width: '28px',
-                      height: '28px',
-                      borderRadius: 'var(--radius-full)',
-                      backgroundColor: 'var(--color-primary-subtle)',
-                      border: '1px solid var(--color-primary)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: 'var(--color-primary)',
-                      fontWeight: 700,
-                      fontSize: 'var(--font-size-xs)',
-                    }}
+                  {user.avatarUrl ? (
+                    <img
+                      src={user.avatarUrl}
+                      alt={user.name}
+                      style={{ width: '100%', height: '100%', borderRadius: 'var(--radius-full)', objectFit: 'cover' }}
+                    />
+                  ) : user.name ? (
+                    user.name.charAt(0).toUpperCase()
+                  ) : (
+                    <User size={14} />
+                  )}
+                </div>
+                <div className="header-user-info-text" style={{ display: 'flex', flexDirection: 'column', textAlign: 'right' }}>
+                  <span
+                    data-testid="header-user-name"
+                    style={{ fontSize: 'var(--font-size-sm)', fontWeight: 600, color: 'var(--color-text-primary)', lineHeight: 1.2 }}
                   >
-                    {user.avatarUrl ? (
-                      <img
-                        src={user.avatarUrl}
-                        alt={user.name}
-                        style={{ width: '100%', height: '100%', borderRadius: 'var(--radius-full)', objectFit: 'cover' }}
-                      />
-                    ) : user.name ? (
-                      user.name.charAt(0).toUpperCase()
-                    ) : (
-                      <User size={14} />
-                    )}
-                  </div>
-                  <div className="header-user-info-text" style={{ display: 'flex', flexDirection: 'column', textAlign: 'right' }}>
-                    <span
-                      data-testid="header-user-name"
-                      style={{ fontSize: 'var(--font-size-sm)', fontWeight: 600, color: 'var(--color-text-primary)', lineHeight: 1.2 }}
-                    >
-                      {user.name}
-                    </span>
-                    <span
-                      data-testid="header-user-role"
-                      style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)', lineHeight: 1.2 }}
-                    >
-                      {getRoleLabel(user.role)}
-                    </span>
-                  </div>
-                  <ChevronDown
-                    size={12}
-                    style={{
-                      color: 'var(--color-text-muted)',
-                      transform: profileMenuOpen ? 'rotate(180deg)' : 'none',
-                      transition: 'transform var(--transition-fast)',
-                    }}
-                  />
-                </button>
-
-                {profileMenuOpen && (
-                  <div
-                    data-testid="header-profile-menu"
-                    role="menu"
-                    className="header-profile-dropdown"
+                    {user.name}
+                  </span>
+                  <span
+                    data-testid="header-user-role"
+                    style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)', lineHeight: 1.2 }}
                   >
-                    {/* Header Info */}
-                    <div style={{ padding: 'var(--space-2) var(--space-2) var(--space-3)', borderBottom: '1px solid var(--color-border-subtle)' }}>
-                      <div data-testid="profile-menu-name" style={{ fontWeight: 700, fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
-                        {user.name}
-                      </div>
-                      <div data-testid="profile-menu-email" style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', marginTop: '2px', wordBreak: 'break-all' }}>
-                        {user.email}
-                      </div>
-                      <div style={{ marginTop: 'var(--space-2)' }}>
-                        <span
-                          data-testid="profile-menu-role"
-                          style={{
-                            display: 'inline-block',
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            padding: '2px 8px',
-                            borderRadius: 'var(--radius-full)',
-                            backgroundColor: 'var(--color-primary-subtle)',
-                            color: 'var(--color-primary)',
-                            border: '1px solid var(--color-primary)',
-                            textTransform: 'uppercase',
-                            letterSpacing: '0.04em',
-                          }}
-                        >
-                          {getRoleLabel(user.role)}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Menu Actions (My Account lives in sidebar navigation per BUG-045) */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', padding: 'var(--space-1) 0' }}>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        data-testid="profile-menu-logout"
-                        onClick={() => {
-                          setProfileMenuOpen(false);
-                          handleLogout();
-                        }}
-                        className="header-profile-dropdown-item danger"
-                      >
-                        <LogOut size={16} />
-                        <span>Sign Out</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
+                    {getRoleLabel(user.role)}
+                  </span>
+                </div>
+              </Link>
             )}
           </div>
         </header>

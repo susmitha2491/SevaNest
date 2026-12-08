@@ -1086,11 +1086,7 @@ main.app-main-viewport {
   }
 }
 
-/* Header Profile Menu & Popover */
-.header-profile-menu-container {
-  position: relative;
-}
-
+/* Header Account Navigation Link */
 .header-profile-trigger {
   display: flex;
   align-items: center;
@@ -1100,68 +1096,21 @@ main.app-main-viewport {
   border: 1px solid transparent;
   background: transparent;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
   color: inherit;
+  text-decoration: none;
 }
 
-.header-profile-trigger:hover,
-.header-profile-trigger:focus-visible {
+.header-profile-trigger:hover {
   background-color: var(--color-bg-surface-elevated);
   border-color: var(--color-border-subtle);
-  outline: none;
 }
 
-.header-profile-dropdown {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  width: 280px;
-  max-width: min(280px, calc(100vw - 24px));
-  max-height: calc(100vh - 60px);
-  overflow-y: auto;
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
-  z-index: 50;
-  padding: var(--space-3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.header-profile-dropdown-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: 8px 12px;
-  border-radius: var(--radius-md);
-  border: none;
-  background: transparent;
-  color: var(--color-text-primary);
-  font-size: var(--font-size-sm);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color var(--transition-fast);
-  text-align: left;
-  width: 100%;
-}
-
-.header-profile-dropdown-item:hover,
-.header-profile-dropdown-item:focus-visible {
-  background-color: var(--color-bg-subtle);
-  color: var(--color-primary);
-  outline: none;
-}
-
-.header-profile-dropdown-item.danger {
-  color: var(--color-status-danger-text);
-}
-
-.header-profile-dropdown-item.danger:hover,
-.header-profile-dropdown-item.danger:focus-visible {
-  background-color: var(--color-status-danger-bg);
-  color: var(--color-status-danger-text);
+.header-profile-trigger:focus-visible {
+  background-color: var(--color-bg-surface-elevated);
+  border-color: var(--color-primary);
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 /* Global Notification Dropdown and Items */
@@ -1183,20 +1132,6 @@ div:has(> table) {
 @media (max-width: 1024px) {
   :root {
     --header-height: 60px;
-  }
-}
-
-@media (max-width: 768px) {
-  .header-profile-dropdown {
-    right: -8px;
-    width: 260px;
-  }
-}
-
-@media (max-width: 480px) {
-  .header-profile-dropdown {
-    right: -12px;
-    width: 240px;
   }
 }
 

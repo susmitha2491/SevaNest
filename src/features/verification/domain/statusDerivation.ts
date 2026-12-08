@@ -222,7 +222,10 @@ function isNonTerminalActionCheck(c: Record<string, unknown>): boolean {
 }
 
 function isIncompleteRequiredCheck(c: Record<string, unknown>): boolean {
-  if (c.required === false) return false;
+  const applicability = String(c.applicability || '').toUpperCase();
+  if (c.required === false || applicability === 'NOT_APPLICABLE' || applicability === 'OPTIONAL') {
+    return false;
+  }
   const s = String(c.status || '').toUpperCase();
   return s !== '' && s !== 'APPROVED' && s !== 'PASSED' && s !== 'NOT_APPLICABLE';
 }
@@ -367,9 +370,14 @@ export function deriveCanonicalApplicationStatus(ctx: ApplicationStatusContext):
     }) ||
     Object.values(checksMap).some((c) => c.status === 'IN_REVIEW');
 
+  const applicableRawChecks = rawChecks.filter((c) => {
+    const applicability = String(c.applicability || '').toUpperCase();
+    const s = String(c.status || '').toUpperCase();
+    return applicability !== 'NOT_APPLICABLE' && s !== 'NOT_APPLICABLE';
+  });
   const allRetrievedChecksApproved =
-    rawChecks.length > 0 &&
-    rawChecks.every((c) => String(c.status || '').toUpperCase() === 'APPROVED');
+    applicableRawChecks.length > 0 &&
+    applicableRawChecks.every((c) => String(c.status || '').toUpperCase() === 'APPROVED');
 
   const hasApprovedCheck =
     rawChecks.some((c) => String(c.status || '').toUpperCase() === 'APPROVED') ||

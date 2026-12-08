@@ -58,18 +58,20 @@ describe('Super Admin Manual Testing Report Bug Fixes Verification', () => {
     expect(screen.queryByTestId('account-permissions-scope-card')).not.toBeInTheDocument();
   });
 
-  // BUG-002 & BUG-045: Single My Account sidebar navigation path without duplicate View Profile / Edit Profile in header menu
-  it('BUG-002: AppShell header account dropdown omits duplicate View Profile / Edit Profile items', async () => {
+  // BUG-002 & BUG-045: Header Account links directly to /account without dropdown menu while keeping Sign Out in sidebar
+  it('BUG-002: AppShell header account section links directly to /account without opening a dropdown', async () => {
     const user = userEvent.setup();
     renderWithProviders(<AppShell />);
 
     const accountTrigger = screen.getByTestId('header-profile-button');
+    expect(accountTrigger).toHaveAttribute('href', '/account');
     await user.click(accountTrigger);
 
+    expect(screen.queryByTestId('header-profile-menu')).not.toBeInTheDocument();
     expect(screen.queryByTestId('profile-menu-view')).not.toBeInTheDocument();
     expect(screen.queryByTestId('profile-menu-edit')).not.toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: /Edit Profile/i })).not.toBeInTheDocument();
-    expect(screen.getByTestId('profile-menu-logout')).toBeInTheDocument();
+    expect(screen.queryByTestId('profile-menu-logout')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Sign Out/i })).toBeInTheDocument();
   });
 
   // BUG-003: Worker modal locks background scrolling

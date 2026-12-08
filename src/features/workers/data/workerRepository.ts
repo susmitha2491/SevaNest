@@ -1130,8 +1130,12 @@ export function mapBackendWorkerDetailToWorkerDetail(
     rawV?.checks;
   const checksList = Array.isArray(rawChecks) ? (rawChecks as Record<string, unknown>[]) : [];
   const hasIncompleteChecksList = checksList.length > 0 && checksList.some((c) => {
+    const applicability = String(c.applicability || '').toUpperCase();
+    if (c.required === false || applicability === 'NOT_APPLICABLE' || applicability === 'OPTIONAL') {
+      return false;
+    }
     const s = String(c.status || '').toUpperCase();
-    return s !== 'APPROVED' && s !== 'PASSED';
+    return s !== 'APPROVED' && s !== 'PASSED' && s !== 'NOT_APPLICABLE';
   });
 
   const rawOnboardingStatus = String(unwrappedData.onboardingStatus || '').toUpperCase();
@@ -1847,6 +1851,79 @@ export function skillMatchesCategory(skill: string, category?: string): boolean 
   return workerMatchesCategory({ category: skill }, category);
 }
 
+const LIFECYCLE_SUMMARY_FIELDS = [
+  'applicationStatus',
+  'verificationLevel',
+  'level',
+  'verificationStatus',
+  'isFullyVerified',
+  'signedOffAt',
+  'activatedAt',
+  'matchingEligible',
+  'recheckDueDate',
+  'hasPendingDocumentRecheck',
+  'rejectionCategory',
+  'rejectionReason',
+  'rejectionRemarks',
+  'reconsiderationRemarks',
+  'reconsideredAt',
+] as const;
+
+const workerSummaryCache = new Map<string, Record<string, unknown>>();
+
+export function clearWorkerSummaryCache(): void {
+  workerSummaryCache.clear();
+}
+
+function cacheWorkerSummaryRows(rows: Record<string, unknown>[]): void {
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const keys = [row.id, row.workerId, row.userId]
+      .map((k) => (k ? String(k).trim() : ''))
+      .filter(Boolean);
+    for (const key of keys) {
+      workerSummaryCache.set(key, row);
+    }
+  }
+}
+
+function getCachedWorkerSummary(...ids: Array<string | undefined>): Record<string, unknown> | undefined {
+  for (const rawId of ids) {
+    const clean = rawId ? rawId.trim() : '';
+    if (clean && workerSummaryCache.has(clean)) {
+      return workerSummaryCache.get(clean);
+    }
+  }
+  return undefined;
+}
+
+function hasAuthoritativeLifecycleFields(raw: Record<string, unknown>): boolean {
+  return (
+    raw.applicationStatus !== undefined ||
+    raw.verificationLevel !== undefined ||
+    raw.level !== undefined ||
+    raw.verificationStatus !== undefined ||
+    raw.isFullyVerified !== undefined ||
+    raw.signedOffAt !== undefined ||
+    raw.activatedAt !== undefined
+  );
+}
+
+function mergeWorkerSummaryLifecycleFields(
+  rawWorker: Record<string, unknown>,
+  summaryRow: Record<string, unknown>
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...rawWorker };
+  for (const field of LIFECYCLE_SUMMARY_FIELDS) {
+    const existing = merged[field];
+    const incoming = summaryRow[field];
+    if ((existing === undefined || existing === null || existing === '') && incoming !== undefined && incoming !== null && incoming !== '') {
+      merged[field] = incoming;
+    }
+  }
+  return merged;
+}
+
 export class RealWorkerRepository implements IWorkerRepository {
   private buildBaseListParams(
     filter?: WorkerFilterCriteria,
@@ -1895,6 +1972,7 @@ export class RealWorkerRepository implements IWorkerRepository {
       if (Array.isArray(inner.items)) list = inner.items as Record<string, unknown>[];
       else if (Array.isArray(inner.workers)) list = inner.workers as Record<string, unknown>[];
     }
+    cacheWorkerSummaryRows(list);
     return { list, meta };
   }
 
@@ -2540,6 +2618,8 @@ export class RealWorkerRepository implements IWorkerRepository {
         }
       }
 
+      cacheWorkerSummaryRows(list);
+
       const mappedItems = list.map((item) => {
         const id = String(item.id || item.workerId || '');
         const isVerifiedByBackend = verifiedParam === true || verifiedIds.has(id);
@@ -2734,7 +2814,10 @@ export class RealWorkerRepository implements IWorkerRepository {
         hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_REVIEW) ||
         hasPermission(user?.permissions, '*');
 
-      const [verifRes, refRes, availRes] = await Promise.all([
+      const needsSummaryLifecycleLookup =
+        !canViewVerification && !hasAuthoritativeLifecycleFields(rawWorker);
+
+      const [verifRes, refRes, availRes, liveSummaryRow] = await Promise.all([
         canViewVerification
           ? httpClient
             .get<Record<string, unknown>>(`/admin/workers/${encodeURIComponent(effectiveId)}/verification`)
@@ -2748,13 +2831,36 @@ export class RealWorkerRepository implements IWorkerRepository {
         httpClient
           .get<Record<string, unknown>>(`/admin/workers/${encodeURIComponent(effectiveId)}/availability`)
           .catch(() => ({ data: undefined })),
+        needsSummaryLifecycleLookup
+          ? findRecordInPaginatedList('/admin/workers', effectiveId).catch(() => null)
+          : Promise.resolve(null),
       ]);
 
-      const unwrappedWorker = rawWorker;
       const rawVerif = verifRes.data as Record<string, unknown> | undefined;
       const unwrappedVerif = (rawVerif?.data && typeof rawVerif.data === 'object' && !Array.isArray(rawVerif.data)
         ? rawVerif.data
         : rawVerif) as Record<string, unknown> | undefined;
+
+      const hasVerificationPayload = Boolean(unwrappedVerif && Object.keys(unwrappedVerif).length > 0);
+      let unwrappedWorker = rawWorker;
+      // AdminWorkerDetail omits applicationStatus/verificationLevel/signedOffAt/activatedAt;
+      // reconcile from /admin/workers summary when verification dossier is unavailable.
+      if (!hasVerificationPayload && !hasAuthoritativeLifecycleFields(unwrappedWorker)) {
+        const summaryRow =
+          liveSummaryRow ??
+          (canViewVerification
+            ? await findRecordInPaginatedList('/admin/workers', effectiveId).catch(() => null)
+            : null) ??
+          getCachedWorkerSummary(
+            effectiveId,
+            id,
+            rawWorker.id ? String(rawWorker.id) : undefined,
+            rawWorker.userId ? String(rawWorker.userId) : undefined
+          );
+        if (summaryRow) {
+          unwrappedWorker = mergeWorkerSummaryLifecycleFields(unwrappedWorker, summaryRow);
+        }
+      }
 
       const rawRefs = refRes.data as unknown;
       const rawAvail = availRes.data as unknown;
@@ -2792,6 +2898,7 @@ export class RealWorkerRepository implements IWorkerRepository {
         await httpClient.post(`/admin/workers/${encodeURIComponent(workerId)}/blacklist`, {
           reason: remarks || 'Worker blacklisted by administrator',
         });
+        clearWorkerSummaryCache();
         return;
       }
 
@@ -2801,6 +2908,7 @@ export class RealWorkerRepository implements IWorkerRepository {
         await httpClient.post(`/admin/workers/${encodeURIComponent(workerId)}/blacklist/lift`, {
           reason: remarks || 'Blacklist lifted by administrator',
         });
+        clearWorkerSummaryCache();
         return;
       }
 
@@ -2811,6 +2919,7 @@ export class RealWorkerRepository implements IWorkerRepository {
         status: status === 'ACTIVE' ? 'ACTIVE' : 'SUSPENDED',
         reason: remarks || `Status transitioned to ${status}`,
       });
+      clearWorkerSummaryCache();
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
     }
@@ -2977,6 +3086,7 @@ export class RealWorkerRepository implements IWorkerRepository {
 
     try {
       const response = await httpClient.post<Record<string, unknown>>(`/admin/workers/${encodeURIComponent(cleanWorkerId)}/activate`, {});
+      clearWorkerSummaryCache();
       const resData = (response.data?.data && typeof response.data.data === 'object' && !Array.isArray(response.data.data) ? response.data.data : response.data) as Record<string, unknown>;
       return mapBackendWorkerDetailToWorkerDetail(resData);
     } catch (err) {

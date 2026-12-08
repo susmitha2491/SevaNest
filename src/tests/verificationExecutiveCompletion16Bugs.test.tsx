@@ -396,9 +396,12 @@ describe('Verification Executive Role Completion — All 16 Open/Reopen Issues',
     renderWithProviders(<AppShell />, '/dashboard');
 
     expect(await screen.findByTestId('nav-item-account')).toBeInTheDocument();
-    await user.click(screen.getByTestId('header-profile-button'));
+    const headerAccountLink = screen.getByTestId('header-profile-button');
+    expect(headerAccountLink).toHaveAttribute('href', '/account');
+    await user.click(headerAccountLink);
+    expect(screen.queryByTestId('header-profile-menu')).not.toBeInTheDocument();
     expect(screen.queryByTestId('profile-menu-view')).not.toBeInTheDocument();
-    expect(screen.getByTestId('profile-menu-logout')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Sign Out/i })).toBeInTheDocument();
 
     const rejectedDossier: VerificationDossier = {
       id: 'W-REJ-41',

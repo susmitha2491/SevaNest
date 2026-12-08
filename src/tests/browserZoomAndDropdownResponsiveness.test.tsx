@@ -117,11 +117,11 @@ describe('Browser Zoom & Dropdown Responsiveness Audit', () => {
       expect(cssContent).toContain('padding-right: 30px !important');
       expect(cssContent).toContain('min-height: 32px');
 
-      // Check header profile dropdown zoom resilience
-      expect(cssContent).toContain('.header-profile-dropdown');
-      expect(cssContent).toContain('max-height: calc(100vh - 60px)');
-      expect(cssContent).toContain('overflow-y: auto');
-      expect(cssContent).toContain('max-width: min(280px, calc(100vw - 24px))');
+      // Check header account trigger hover, focus, and pointer styling
+      expect(cssContent).toContain('.header-profile-trigger');
+      expect(cssContent).toContain('cursor: pointer');
+      expect(cssContent).toContain('.header-profile-trigger:focus-visible');
+      expect(cssContent).not.toContain('.header-profile-dropdown');
 
       // Check table responsive wrapper
       expect(cssContent).toContain('.table-responsive');
@@ -284,7 +284,7 @@ describe('Browser Zoom & Dropdown Responsiveness Audit', () => {
       });
     });
 
-    it('renders header with zIndex 45 above sidebar and toggles profile menu cleanly', async () => {
+    it('renders header with zIndex 45 above sidebar and links header account section directly to /account', async () => {
       const queryClient = createTestQueryClient();
       render(
         <QueryClientProvider client={queryClient}>
@@ -302,13 +302,16 @@ describe('Browser Zoom & Dropdown Responsiveness Audit', () => {
       expect(header).toBeInTheDocument();
       expect(header?.style.zIndex).toBe('45');
 
-      const profileBtn = screen.getByTestId('header-profile-button');
-      expect(profileBtn).toHaveAttribute('aria-expanded', 'false');
+      const profileLink = screen.getByTestId('header-profile-button');
+      expect(profileLink).toHaveAttribute('href', '/account');
+      expect(profileLink).not.toHaveAttribute('aria-haspopup');
+      expect(profileLink).not.toHaveAttribute('aria-expanded');
 
-      fireEvent.click(profileBtn);
-      expect(profileBtn).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.click(profileLink);
+      expect(screen.queryByTestId('header-profile-menu')).not.toBeInTheDocument();
       expect(screen.queryByTestId('profile-menu-view')).not.toBeInTheDocument();
-      expect(screen.getByTestId('profile-menu-logout')).toBeInTheDocument();
+      expect(screen.queryByTestId('profile-menu-logout')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Sign Out/i })).toBeInTheDocument();
     });
   });
 
