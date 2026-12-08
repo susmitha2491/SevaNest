@@ -437,9 +437,9 @@ describe('Worker Application Reject Action Workflow', () => {
 
       renderModal({ dossierId: 'W-NISSY-NOTSUB', initialDossier: reviewedDossier });
       await screen.findByRole('dialog');
-      await user.click(screen.getByTestId('step-bubble-3'));
+      await user.click(screen.getByTestId('step-bubble-4'));
 
-      await user.click(screen.getByTestId('footer-reject-application-btn'));
+      await user.click(screen.getByTestId('reject-application-btn'));
       expect(await screen.findByText(/Reject Application: Nissy/i)).toBeInTheDocument();
       expect(screen.queryByTestId('worker-rejection-availability-notice')).not.toBeInTheDocument();
 
@@ -498,7 +498,7 @@ describe('Worker Application Reject Action Workflow', () => {
             ...mockDossierApprovedChecks.checks.POLICE_CLEARANCE,
             id: 'chk-empty-pol',
             checkId: 'chk-empty-pol',
-            status: 'IN_REVIEW',
+            status: 'REJECTED',
           },
         },
       };
@@ -511,7 +511,7 @@ describe('Worker Application Reject Action Workflow', () => {
 
       renderModal({ dossierId: 'W-EMPTY-CHKS', initialDossier: emptyChecksDossier });
       await screen.findByRole('dialog');
-      await user.click(screen.getByTestId('step-bubble-3'));
+      await user.click(screen.getByTestId('step-bubble-2'));
 
       await user.click(screen.getByTestId('footer-reject-application-btn'));
       expect(await screen.findByText(/Reject Application: Empty Checks Applicant/i)).toBeInTheDocument();
@@ -565,7 +565,7 @@ describe('Worker Application Reject Action Workflow', () => {
             checkId: '',
             type: 'POLICE_CLEARANCE',
             title: 'Police Certificate',
-            status: 'SUBMITTED',
+            status: 'REJECTED',
             evaluationMethod: 'CERTIFICATE_TRACKING',
           },
         } as unknown as Record<string, VerificationCheck>,
@@ -579,7 +579,7 @@ describe('Worker Application Reject Action Workflow', () => {
 
       renderModal({ dossierId: 'W-MISSING-IDS', initialDossier: missingIdsDossier });
       await screen.findByRole('dialog');
-      await user.click(screen.getByTestId('step-bubble-3'));
+      await user.click(screen.getByTestId('step-bubble-2'));
 
       await user.click(screen.getByTestId('footer-reject-application-btn'));
       expect(await screen.findByText(/Reject Application: Missing Check IDs Worker/i)).toBeInTheDocument();
@@ -631,9 +631,9 @@ describe('Worker Application Reject Action Workflow', () => {
 
       renderModal({ dossierId: 'W-FORBIDDEN-01', initialDossier: pendingDossier });
       await screen.findByRole('dialog');
-      await user.click(screen.getByTestId('step-bubble-3'));
+      await user.click(screen.getByTestId('step-bubble-4'));
 
-      await user.click(screen.getByTestId('footer-reject-application-btn'));
+      await user.click(screen.getByTestId('reject-application-btn'));
       await user.selectOptions(screen.getByTestId('reject-app-reason-category-select'), 'OTHER');
       await user.type(
         screen.getByPlaceholderText(/Enter mandatory rejection remarks \/ rationale/i),
@@ -753,11 +753,11 @@ describe('Worker Application Reject Action Workflow', () => {
       });
       const r1 = renderModal({ dossierId: 'W-TEST-REJECT-01', initialDossier: pending });
       await screen.findByRole('dialog');
-      await user.click(screen.getByTestId('step-bubble-3'));
-      expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
+      await user.click(screen.getByTestId('step-bubble-4'));
+      expect(screen.queryByTestId('reject-application-btn')).not.toBeInTheDocument();
       r1.unmount();
 
-      // 2. Role holding worker.reject (e.g. OPERATIONS_ADMIN without verification.decide/signoff) CAN reject at Step 3+
+      // 2. Role holding worker.reject (e.g. OPERATIONS_ADMIN without verification.decide/signoff) CAN reject at Step 4
       useAuthStore.setState({
         user: {
           id: 'ops-with-worker-reject',
@@ -770,11 +770,11 @@ describe('Worker Application Reject Action Workflow', () => {
       });
       const r2 = renderModal({ dossierId: 'W-TEST-REJECT-01', initialDossier: pending });
       await screen.findByRole('dialog');
-      await user.click(screen.getByTestId('step-bubble-3'));
-      expect(screen.getByTestId('footer-reject-application-btn')).toBeInTheDocument();
+      await user.click(screen.getByTestId('step-bubble-4'));
+      expect(screen.getByTestId('reject-application-btn')).toBeInTheDocument();
       r2.unmount();
 
-      // 3. SUPER_ADMIN wildcard (*) retains access at Step 3+
+      // 3. SUPER_ADMIN wildcard (*) retains access at Step 4
       useAuthStore.setState({
         user: {
           id: 'sa-wildcard',
@@ -787,8 +787,8 @@ describe('Worker Application Reject Action Workflow', () => {
       });
       const r3 = renderModal({ dossierId: 'W-TEST-REJECT-01', initialDossier: pending });
       await screen.findByRole('dialog');
-      await user.click(screen.getByTestId('step-bubble-3'));
-      expect(screen.getByTestId('footer-reject-application-btn')).toBeInTheDocument();
+      await user.click(screen.getByTestId('step-bubble-4'));
+      expect(screen.getByTestId('reject-application-btn')).toBeInTheDocument();
       r3.unmount();
     });
 
@@ -811,10 +811,10 @@ describe('Worker Application Reject Action Workflow', () => {
 
       renderModal({ dossierId: 'W-TEST-REJECT-01', initialDossier: pending });
       await screen.findByRole('dialog');
-      await user.click(screen.getByTestId('step-bubble-3'));
+      await user.click(screen.getByTestId('step-bubble-4'));
 
       // 1. Open dialog: no category selected by default, placeholder shown, Confirm disabled
-      await user.click(screen.getByTestId('footer-reject-application-btn'));
+      await user.click(screen.getByTestId('reject-application-btn'));
       const categorySelect = await screen.findByTestId('reject-app-reason-category-select');
       expect(categorySelect).toHaveValue('');
       expect(screen.getAllByText('Select rejection reason').length).toBeGreaterThanOrEqual(1);
@@ -843,7 +843,7 @@ describe('Worker Application Reject Action Workflow', () => {
 
       // Re-open after cancel -> category must reset back to unselected ('')
       await user.click(screen.getByRole('button', { name: /^Cancel$/i }));
-      await user.click(screen.getByTestId('footer-reject-application-btn'));
+      await user.click(screen.getByTestId('reject-application-btn'));
       const reopenedSelect = await screen.findByTestId('reject-app-reason-category-select');
       expect(reopenedSelect).toHaveValue('');
       expect(screen.getAllByText('Select rejection reason').length).toBeGreaterThanOrEqual(1);

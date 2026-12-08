@@ -129,6 +129,8 @@ export interface VerificationContactDetails {
   contactName: string;
   relationshipOrRole: string;
   phoneMasked: string;
+  alternatePhone?: string;
+  alternateMobile?: string;
   callNotes?: string;
 }
 
@@ -166,6 +168,9 @@ export interface VerificationCheck {
   rejectionRemarks?: string;
   verifiedAt?: string;
   decidedAt?: string;
+  submittedAt?: string;
+  updatedAt?: string;
+  approvedAt?: string;
   verifiedBy?: string;
   recheckDueDate?: string;
   notes?: string[];
@@ -202,6 +207,7 @@ export interface VerificationDossier {
   claimedAt?: string;
   level?: string;
   preCheckOtpVerified: boolean; // Automated pre-check
+  preCheckOtpVerifiedAt?: string;
   checks: Record<string, VerificationCheck>;
   submittedDocuments?: VerificationDocumentMetadata[];
   overallRemarks?: string;
@@ -219,11 +225,16 @@ export interface VerificationDossier {
   availability?: string;
   availabilitySchedule?: WorkerAvailabilitySchedule | null;
   expectedSalary?: number | string;
+  hasEmergencyContact?: boolean;
   emergencyContact?: {
     name?: string;
     relationship?: string;
+    mobile?: string;
     phoneMasked?: string;
     phone?: string;
+    alternatePhone?: string;
+    alternateMobile?: string;
+    callNotes?: string;
   };
   previousEmployer?: {
     name?: string;

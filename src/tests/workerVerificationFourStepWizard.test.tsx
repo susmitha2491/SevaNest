@@ -325,8 +325,9 @@ describe('4-Step Worker Verification Review Wizard', () => {
     // Zero Reject Check buttons anywhere in Step 3
     expect(within(step3).queryByRole('button', { name: /Reject/i })).not.toBeInTheDocument();
 
-    // Emergency Contact PII visible with WORKER_REVEAL_EMERGENCY_CONTACT permission
+    // Emergency Contact PII visible via View with WORKER_REVEAL_EMERGENCY_CONTACT permission
     const ecCard = within(step3).getByTestId('check-card-EMERGENCY_CONTACT');
+    await user.click(within(ecCard).getByTestId('step3-view-btn-EMERGENCY_CONTACT'));
     expect(within(ecCard).getByText(/Raju Kumar/i)).toBeInTheDocument();
 
     // Employer Reference is locked until Emergency Contact is APPROVED
@@ -336,7 +337,10 @@ describe('4-Step Worker Verification Review Wizard', () => {
 
     // Police Certificate manual tracking supported without file upload
     const polCard = within(step3).getByTestId('check-card-POLICE_CLEARANCE');
-    expect(within(polCard).getByText(/without mandatory file upload/i)).toBeInTheDocument();
+    await user.click(within(polCard).getByTestId('step3-view-btn-POLICE_CLEARANCE'));
+    expect(
+      within(polCard).getByText(/No police certificate document or reference details have been submitted yet/i)
+    ).toBeInTheDocument();
     expect(within(polCard).getByRole('button', { name: /Approve Check/i })).toBeEnabled();
   });
 
@@ -364,6 +368,7 @@ describe('4-Step Worker Verification Review Wizard', () => {
       } as Record<string, VerificationCheck>,
     });
     vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(dossier);
+    vi.spyOn(verificationRepository, 'claimCheck').mockResolvedValue(undefined);
     vi.spyOn(verificationRepository, 'addCheckNote').mockRejectedValue(new Error('Call note persistence failed on server'));
     const approveSpy = vi.spyOn(verificationRepository, 'approveCheck');
 
@@ -372,6 +377,8 @@ describe('4-Step Worker Verification Review Wizard', () => {
 
     await user.click(within(dialog).getByTestId('step-bubble-3'));
     const ecCard = await screen.findByTestId('check-card-EMERGENCY_CONTACT');
+    expect(within(ecCard).queryByText('Raju Kumar')).not.toBeInTheDocument();
+    await user.click(within(ecCard).getByTestId('step3-view-btn-EMERGENCY_CONTACT'));
     expect(within(ecCard).queryByText('Raju Kumar')).not.toBeInTheDocument();
     expect(within(ecCard).getByText(/requires contact access permission/i)).toBeInTheDocument();
 

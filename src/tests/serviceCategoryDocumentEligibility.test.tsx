@@ -256,11 +256,9 @@ describe('Service-Category-Based Document Eligibility Across Verification Steps 
 
     renderModal(nonDriverWithExtras);
 
-    // Step 1: Driving License is Not Applicable (never Submitted/Available)
-    expect(await screen.findByText(/Verification Status & Document Overview/i)).toBeInTheDocument();
-    const step1LicenseRow = screen.getByText(/Commercial \/ Driving License Verification/i).closest('tr')!;
-    expect(within(step1LicenseRow).getByText('Not Applicable')).toBeInTheDocument();
-    expect(within(step1LicenseRow).queryByText('Available')).not.toBeInTheDocument();
+    // Step 1: Displays Emergency Contact Details and omits the removed Verification Status & Document Overview table
+    expect(await screen.findByTestId('step1-emergency-contact-section')).toBeInTheDocument();
+    expect(screen.queryByText(/Verification Status & Document Overview/i)).not.toBeInTheDocument();
 
     // Step 2: Documents Review distinguishes Required, Optional, and Not Required uploaded docs cleanly
     await user.click(screen.getByRole('button', { name: /^Next$/i }));
@@ -297,7 +295,7 @@ describe('Service-Category-Based Document Eligibility Across Verification Steps 
     // Step 3: Commercial / Driving License Verification is Not Applicable
     await user.click(screen.getByRole('button', { name: /^Next$/i }));
     const licStep3Card = await screen.findByTestId('check-card-LICENSE');
-    expect(within(licStep3Card).getByTestId('check-requirement-LICENSE')).toHaveTextContent('(Not Applicable)');
+    expect(within(licStep3Card).getByText('Not Applicable')).toBeInTheDocument();
     expect(within(licStep3Card).queryByRole('button', { name: /Approve/i })).not.toBeInTheDocument();
   });
 

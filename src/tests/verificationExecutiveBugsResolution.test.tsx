@@ -284,7 +284,7 @@ describe('Verification Executive Open & Reopen Bugs Resolution', () => {
 
     await user.click(await screen.findByTestId('step-bubble-3'));
     const licenseCard = await screen.findByTestId('check-card-LICENSE');
-    expect(within(licenseCard).getByTestId('check-requirement-LICENSE')).toHaveTextContent('(Not Applicable)');
+    expect(within(licenseCard).getByText('Not Applicable')).toBeInTheDocument();
     expect(within(licenseCard).queryByRole('button', { name: /Approve/i })).not.toBeInTheDocument();
     expect(within(licenseCard).queryByRole('button', { name: /Reject/i })).not.toBeInTheDocument();
   });

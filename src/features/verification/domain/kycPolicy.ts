@@ -6,7 +6,6 @@ export const CORE_MANDATORY_CHECK_TYPES: VerificationCheckType[] = [
   'IDENTITY',
   'ADDRESS',
   'EMERGENCY_CONTACT',
-  'REFERENCE',
   'POLICE_CLEARANCE',
 ];
 
@@ -175,9 +174,11 @@ export interface CheckRequirementContext {
 
 /**
  * Classifies a verification check as REQUIRED, OPTIONAL, or NOT_APPLICABLE under
- * SevaNest's approved verification policy:
- * - Core 5 checks (IDENTITY, ADDRESS, EMERGENCY_CONTACT, REFERENCE, POLICE_CLEARANCE) are always REQUIRED
+ * SevaNest's aligned verification policy:
+ * - Core 4 checks (IDENTITY, ADDRESS, EMERGENCY_CONTACT, POLICE_CLEARANCE) are REQUIRED
  *   during active verification, unless evaluating a signed-off historical dossier with explicit backend requiredChecks.
+ * - REFERENCE (PREVIOUS_EMPLOYMENT / Employer Reference) is OPTIONAL unless explicitly required by backend policy,
+ *   staying visible for review/telephonic vetting without blocking unsubmitted applications.
  * - LICENSE is REQUIRED for Driver category or when explicitly required by backend; OPTIONAL if uploaded by non-driver; NOT_APPLICABLE otherwise.
  * - SKILL_CERTIFICATE is REQUIRED when explicitly required by backend policy; OPTIONAL if uploaded; NOT_APPLICABLE otherwise.
  */
@@ -217,6 +218,10 @@ export function classifyCheckRequirement(
       return 'REQUIRED';
     }
     return hasSubmittedOrReviewedCheckEvidence(context.check) ? 'OPTIONAL' : 'NOT_APPLICABLE';
+  }
+
+  if (normalized === 'REFERENCE') {
+    return isExplicitlyRequired ? 'REQUIRED' : 'OPTIONAL';
   }
 
   if (isExplicitlyRequired) {

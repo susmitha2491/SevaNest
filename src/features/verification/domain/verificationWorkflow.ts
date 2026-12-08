@@ -114,7 +114,8 @@ export interface VerificationWorkflowEvaluation {
  */
 export function evaluateVerificationWorkflow(
   checks?: Record<VerificationCheckType, VerificationCheck> | null,
-  otpPreCheckPassed: boolean = true
+  otpPreCheckPassed: boolean = true,
+  backendRequiredChecks?: string[] | null
 ): VerificationWorkflowEvaluation {
   const safeChecks = checks || ({} as Record<VerificationCheckType, VerificationCheck>);
 
@@ -123,6 +124,7 @@ export function evaluateVerificationWorkflow(
   let currentActionableStepNumber: number | null = null;
 
   let approvedCount = 0;
+  let mandatoryTotalCount = 0;
   let hasRejectedCheck = false;
   let hasRecheckDue = false;
 
@@ -130,12 +132,20 @@ export function evaluateVerificationWorkflow(
 
   for (let i = 0; i < VERIFICATION_CHECK_ORDER.length; i++) {
     const stepDef = VERIFICATION_CHECK_ORDER[i];
-    const check = safeChecks[stepDef.type];
+    const check = getCheckForStep(safeChecks, stepDef.type);
     const status: VerificationCheckStatus = check?.status || 'PENDING';
+    const reqClass = classifyCheckRequirement(stepDef.type, {
+      check,
+      backendRequiredChecks,
+    });
+    const isRequiredStep = reqClass === 'REQUIRED';
     const isCompleted = status === 'APPROVED';
 
-    if (isCompleted) {
-      approvedCount++;
+    if (isRequiredStep) {
+      mandatoryTotalCount++;
+      if (isCompleted) {
+        approvedCount++;
+      }
     }
     if (status === 'REJECTED') {
       hasRejectedCheck = true;
@@ -189,8 +199,8 @@ export function evaluateVerificationWorkflow(
       }
     }
 
-    const isCurrentActionable = !isCompleted;
-    if (isCurrentActionable && !firstUnapprovedFound) {
+    const isCurrentActionable = isRequiredStep ? !isCompleted : status !== 'APPROVED' && status !== 'NOT_SUBMITTED';
+    if (isCurrentActionable && isRequiredStep && !firstUnapprovedFound) {
       firstUnapprovedFound = true;
       currentActionableType = stepDef.type;
       currentActionableStepNumber = stepDef.stepNumber;
@@ -215,7 +225,7 @@ export function evaluateVerificationWorkflow(
     });
   }
 
-  const allMandatoryChecksApproved = approvedCount === VERIFICATION_CHECK_ORDER.length;
+  const allMandatoryChecksApproved = mandatoryTotalCount > 0 && approvedCount === mandatoryTotalCount;
   const isFullyEligibleForVerification = allMandatoryChecksApproved && otpPreCheckPassed;
 
   return {
@@ -228,7 +238,7 @@ export function evaluateVerificationWorkflow(
     hasRejectedCheck,
     hasRecheckDue,
     approvedCount,
-    totalChecksCount: VERIFICATION_CHECK_ORDER.length,
+    totalChecksCount: mandatoryTotalCount,
     otpPreCheckPassed,
     isFullyEligibleForVerification,
     canAcceptApplication: isFullyEligibleForVerification,
@@ -341,8 +351,14 @@ export function getVerificationProgressStage(dossier?: QueueDossierSummary | nul
     backendRequiredChecks: dossier.requiredChecks,
     category: dossier.category,
   });
+  const requiredOrder = VERIFICATION_CHECK_ORDER.filter(
+    (step) =>
+      effectiveRequired.includes(normalizePolicyCheckType(step.type)) ||
+      getCheckForStep(checks, step.type)?.required === true
+  );
+  const totalStages = requiredOrder.length || 4;
   let approvedCount = 0;
-  for (const step of VERIFICATION_CHECK_ORDER) {
+  for (const step of requiredOrder) {
     const chk = getCheckForStep(checks, step.type);
     if (chk?.status === 'APPROVED') {
       approvedCount++;
@@ -350,47 +366,47 @@ export function getVerificationProgressStage(dossier?: QueueDossierSummary | nul
   }
 
   if (appStatus === 'REJECTED' || (dossier.status === 'REJECTED' && appStatus !== 'ACTION_REQUIRED')) {
-    return { stage: 'Rejected', stageNumber: approvedCount, totalStages: 5, approvedCount, percent: Math.round((approvedCount / 5) * 100), label: 'Application Rejected' };
+    return { stage: 'Rejected', stageNumber: approvedCount, totalStages, approvedCount, percent: Math.round((approvedCount / totalStages) * 100), label: 'Application Rejected' };
   }
   if (dossier.status === 'ACTION_REQUIRED' || appStatus === 'ACTION_REQUIRED') {
-    return { stage: 'Corrections Required', stageNumber: approvedCount, totalStages: 5, approvedCount, percent: Math.round((approvedCount / 5) * 100), label: 'Corrections Needed' };
+    return { stage: 'Corrections Required', stageNumber: approvedCount, totalStages, approvedCount, percent: Math.round((approvedCount / totalStages) * 100), label: 'Corrections Needed' };
   }
   if (dossier.status === 'RECHECK_DUE') {
-    return { stage: 'Re-Check Due', stageNumber: approvedCount, totalStages: 5, approvedCount, percent: Math.round((approvedCount / 5) * 100), label: 'Recheck Due' };
+    return { stage: 'Re-Check Due', stageNumber: approvedCount, totalStages, approvedCount, percent: Math.round((approvedCount / totalStages) * 100), label: 'Recheck Due' };
   }
   if (isFinalSignOffConfirmed(dossier)) {
-    return { stage: 'Approved & Signed Off', stageNumber: 5, totalStages: 5, approvedCount: 5, percent: 100, label: '5/5 Approved' };
+    return { stage: 'Approved & Signed Off', stageNumber: totalStages, totalStages, approvedCount: totalStages, percent: 100, label: `${totalStages}/${totalStages} Approved` };
   }
   if (hasMandatoryChecksCompletedWithoutSignOff(dossier)) {
     return {
       stage: 'Awaiting Final Approval',
-      stageNumber: 5,
-      totalStages: 5,
+      stageNumber: totalStages,
+      totalStages,
       approvedCount,
       percent: 100,
       label: 'KYC Verified • Pending Final Approval',
     };
   }
 
-  // Find first unapproved check
+  // Find first unapproved required check
   for (const step of VERIFICATION_CHECK_ORDER) {
     const chk = getCheckForStep(checks, step.type);
     if (!isStepSatisfiedForFinalApproval(chk, effectiveRequired, step.type)) {
       return {
         stage: step.title,
         stageNumber: step.stepNumber,
-        totalStages: 5,
+        totalStages,
         approvedCount,
-        percent: Math.round((approvedCount / 5) * 100),
-        label: `${approvedCount}/5 • ${step.title}`,
+        percent: Math.round((approvedCount / totalStages) * 100),
+        label: `${approvedCount}/${totalStages} • ${step.title}`,
       };
     }
   }
 
   return {
     stage: 'Awaiting Final Approval',
-    stageNumber: 5,
-    totalStages: 5,
+    stageNumber: totalStages,
+    totalStages,
     approvedCount,
     percent: 100,
     label: 'KYC Verified • Pending Final Approval',

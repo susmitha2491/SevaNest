@@ -181,10 +181,14 @@ describe('Phase 4: Verification Document ID Handling & Safe Link Resolution', ()
       const inspectButton = await screen.findByRole('button', { name: /Open verification dossier for/i });
       await user.click(inspectButton);
 
+      // Navigate to Step 2 where missing digital uploads state is rendered without requesting signed URLs
+      const dialog = await screen.findByRole('dialog');
+      await user.click(within(dialog).getByRole('button', { name: /^Next$/i }));
+
       // Verify clear unavailable state rendered
       const missingDocBadges = await screen.findAllByTestId('verification-doc-missing-id');
       expect(missingDocBadges.length).toBeGreaterThan(0);
-      expect(screen.getAllByText(/No document submitted/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/No digital document uploads submitted by worker yet/i).length).toBeGreaterThan(0);
 
       // Zero signed URL API calls made
       expect(getSignedUrlSpy).not.toHaveBeenCalled();
@@ -572,10 +576,13 @@ describe('Phase 4: Verification Document ID Handling & Safe Link Resolution', ()
       const inspectDossierBtns = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
       await user.click(inspectDossierBtns[0]);
 
-      // Verify clear unavailable state rendered in overview
+      const dialog = await screen.findByRole('dialog');
+      await user.click(within(dialog).getByRole('button', { name: /^Next$/i }));
+
+      // Verify clear unavailable state rendered in Step 2 Documents Review
       const missingDocBadges = await screen.findAllByTestId('verification-doc-missing-id');
       expect(missingDocBadges.length).toBeGreaterThan(0);
-      expect(screen.getAllByText(/No document submitted/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/No digital document uploads submitted by worker yet/i).length).toBeGreaterThan(0);
     });
 
     it('displays error state and retry button when vault returns failure', async () => {
@@ -674,9 +681,12 @@ describe('Phase 4: Verification Document ID Handling & Safe Link Resolution', ()
       const continueBtn = screen.getByRole('button', { name: /Continue Review \(Inspect Dossier\) for Ramesh Yadav/i });
       await user.click(continueBtn);
 
-      // In inspection overview
-      expect((await screen.findAllByText(/Check Status:/i)).length).toBeGreaterThan(0);
-      expect(screen.getAllByText(/Document Attachment:/i).length).toBeGreaterThan(0);
+      const dialog = await screen.findByRole('dialog');
+      await user.click(within(dialog).getByRole('button', { name: /^Next$/i }));
+
+      // In Step 2 Documents Review: document status & attachment action are distinct per uploaded document
+      expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
+      expect((await screen.findAllByRole('button', { name: /View Document/i })).length).toBeGreaterThan(0);
 
       // Ensure no fabricated 'XXXX-XXXX-VALID' string is rendered
       expect(screen.queryByText('XXXX-XXXX-VALID')).not.toBeInTheDocument();

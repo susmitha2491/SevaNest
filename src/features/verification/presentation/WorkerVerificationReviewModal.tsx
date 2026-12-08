@@ -88,7 +88,7 @@ import {
 
 import { RequiredIndicator } from '../../../components/common/RequiredIndicator';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
-import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
+import { formatDateTimeIST, formatRegistrationDateIST } from '../../../shared/formatters/dateTime';
 import { formatExperienceFull } from '../../../shared/formatters/experience';
 import {
   classifyCheckRequirement,
@@ -118,6 +118,7 @@ import {
   isTerminalRejectionCode,
 } from '../domain/types';
 import { verificationRepository, clearWorkerEnrichmentCache } from '../data/verificationRepository';
+import { workerRepository } from '../../workers/data/workerRepository';
 import { WorkerAvatar } from '../../../shared/components/WorkerAvatar';
 import { useWorkerProfilePhoto } from '../../../shared/hooks/useWorkerProfilePhoto';
 import {
@@ -306,6 +307,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
   const [isDocPreviewOpen, setIsDocPreviewOpen] = useState(false);
   const [rejectionDetailsCheckType, setRejectionDetailsCheckType] = useState<VerificationCheckType | null>(null);
+  const [step3DetailCheckType, setStep3DetailCheckType] = useState<VerificationCheckType | null>(null);
   const [reopenCheckToConfirm, setReopenCheckToConfirm] = useState<{
     checkId: string;
     checkType: VerificationCheckType;
@@ -475,6 +477,212 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     enabled: !!dossierId,
   });
 
+  // Authoritative Emergency Contact resolution shared between Step 1 (Application Details)
+  // and Step 3 (KYC & Background Verification). Preserves DEC-09 PII RBAC: only reveals when
+  // the user holds WORKER_REVEAL_EMERGENCY_CONTACT and dossier does not already carry details.
+  const targetContactWorkerId = dossier?.workerId || dossier?.id || dossierId || '';
+  const emergencyContactCheck = dossier?.checks?.EMERGENCY_CONTACT;
+  const preloadedContactName =
+    emergencyContactCheck?.contactDetails?.contactName || dossier?.emergencyContact?.name;
+  const preloadedContactPhone =
+    emergencyContactCheck?.contactDetails?.phoneMasked ||
+    dossier?.emergencyContact?.mobile ||
+    dossier?.emergencyContact?.phone ||
+    dossier?.emergencyContact?.phoneMasked;
+  const preloadedContactRelationship =
+    emergencyContactCheck?.contactDetails?.relationshipOrRole ||
+    dossier?.emergencyContact?.relationship;
+  const preloadedContactAlternatePhone =
+    emergencyContactCheck?.contactDetails?.alternatePhone ||
+    emergencyContactCheck?.contactDetails?.alternateMobile ||
+    dossier?.emergencyContact?.alternatePhone ||
+    dossier?.emergencyContact?.alternateMobile;
+  const preloadedContactNotes =
+    emergencyContactCheck?.contactDetails?.callNotes || dossier?.emergencyContact?.callNotes;
+
+  const hasPreloadedEmergencyContact = Boolean(
+    preloadedContactName ||
+    preloadedContactPhone ||
+    preloadedContactRelationship ||
+    preloadedContactAlternatePhone
+  );
+
+  const shouldRevealEmergencyContact = Boolean(
+    targetContactWorkerId &&
+    dossier &&
+    canRevealEmergencyContact &&
+    dossier.hasEmergencyContact &&
+    !hasPreloadedEmergencyContact
+  );
+
+  const {
+    data: revealedEmergencyContact,
+    isLoading: isEmergencyContactRevealLoading,
+    error: emergencyContactRevealError,
+  } = useQuery({
+    queryKey: ['workers', 'emergency-contact', targetContactWorkerId, user?.id],
+    queryFn: () =>
+      workerRepository.revealEmergencyContact!(
+        targetContactWorkerId,
+        'KYC verification dossier emergency contact review'
+      ),
+    enabled: shouldRevealEmergencyContact,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+
+  const isEmergencyContactRestricted =
+    !canRevealEmergencyContact || emergencyContactRevealError instanceof ForbiddenError;
+
+  const emergencyContactLatestNote = useMemo(() => {
+    const ec = dossier?.checks?.EMERGENCY_CONTACT;
+    if (ec?.notes?.length) {
+      for (let i = ec.notes.length - 1; i >= 0; i--) {
+        const n = ec.notes[i];
+        if (n && String(n).trim()) return String(n).trim();
+      }
+    }
+    if (ec?.history?.length) {
+      for (let i = ec.history.length - 1; i >= 0; i--) {
+        const n = ec.history[i]?.remarks;
+        if (n && String(n).trim()) return String(n).trim();
+      }
+    }
+    return undefined;
+  }, [dossier?.checks]);
+
+  const resolvedEmergencyContact = useMemo(() => {
+    if (isEmergencyContactRestricted) return null;
+    const name = preloadedContactName || revealedEmergencyContact?.name || undefined;
+    const phone = preloadedContactPhone || revealedEmergencyContact?.mobile || undefined;
+    const relationship =
+      preloadedContactRelationship || revealedEmergencyContact?.relationship || undefined;
+    const alternatePhone = preloadedContactAlternatePhone || undefined;
+    const notes = preloadedContactNotes || emergencyContactLatestNote || undefined;
+    if (!name && !phone && !relationship && !alternatePhone && !notes) {
+      return null;
+    }
+    return {
+      name,
+      phone,
+      relationship,
+      alternatePhone,
+      notes,
+    };
+  }, [
+    isEmergencyContactRestricted,
+    preloadedContactName,
+    preloadedContactPhone,
+    preloadedContactRelationship,
+    preloadedContactAlternatePhone,
+    preloadedContactNotes,
+    emergencyContactLatestNote,
+    revealedEmergencyContact,
+  ]);
+
+  const renderEmergencyContactFields = (options?: {
+    testIdPrefix?: string;
+    emptyMessage?: string;
+    overrideNotes?: string;
+  }) => {
+    const prefix = options?.testIdPrefix || 'emergency-contact';
+    if (isEmergencyContactRestricted) {
+      return (
+        <div
+          data-testid={`${prefix}-restricted`}
+          style={{ fontSize: '12.5px', color: 'var(--color-text-secondary)', fontStyle: 'italic' }}
+        >
+          Emergency contact details are restricted (requires contact access permission).
+        </div>
+      );
+    }
+
+    const displayNotes = resolvedEmergencyContact?.notes || options?.overrideNotes;
+
+    if (isEmergencyContactRevealLoading && !resolvedEmergencyContact) {
+      return (
+        <div
+          data-testid={`${prefix}-loading`}
+          style={{ fontSize: '12.5px', color: 'var(--color-text-secondary)' }}
+        >
+          Loading emergency contact details...
+        </div>
+      );
+    }
+
+    if (!resolvedEmergencyContact && !displayNotes) {
+      const unavailableMsg =
+        emergencyContactRevealError && !(emergencyContactRevealError instanceof NotFoundError)
+          ? 'Emergency contact details are temporarily unavailable.'
+          : options?.emptyMessage || 'Emergency contact details were not provided by the worker.';
+      return (
+        <div
+          data-testid={`${prefix}-unavailable`}
+          style={{ fontSize: '12.5px', color: 'var(--color-text-secondary)' }}
+        >
+          {unavailableMsg}
+        </div>
+      );
+    }
+
+    return (
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+          gap: 'var(--space-3)',
+        }}
+      >
+        <div>
+          <span style={{ color: 'var(--color-text-secondary)', display: 'block', fontSize: '11px' }}>
+            Full Name
+          </span>
+          <strong style={{ color: 'var(--color-text-primary)', fontSize: '13px' }}>
+            {resolvedEmergencyContact?.name || 'Not provided'}
+          </strong>
+        </div>
+        <div>
+          <span style={{ color: 'var(--color-text-secondary)', display: 'block', fontSize: '11px' }}>
+            Mobile Number
+          </span>
+          <strong style={{ color: 'var(--color-text-primary)', fontSize: '13px' }}>
+            {resolvedEmergencyContact?.phone
+              ? formatPhoneNumber(resolvedEmergencyContact.phone)
+              : 'Not provided'}
+          </strong>
+        </div>
+        <div>
+          <span style={{ color: 'var(--color-text-secondary)', display: 'block', fontSize: '11px' }}>
+            Relationship
+          </span>
+          <strong style={{ color: 'var(--color-text-primary)', fontSize: '13px' }}>
+            {resolvedEmergencyContact?.relationship || 'Not provided'}
+          </strong>
+        </div>
+        {resolvedEmergencyContact?.alternatePhone && (
+          <div>
+            <span style={{ color: 'var(--color-text-secondary)', display: 'block', fontSize: '11px' }}>
+              Alternate Contact Number
+            </span>
+            <strong style={{ color: 'var(--color-text-primary)', fontSize: '13px' }}>
+              {formatPhoneNumber(resolvedEmergencyContact.alternatePhone)}
+            </strong>
+          </div>
+        )}
+        {displayNotes && (
+          <div style={{ gridColumn: '1 / -1' }}>
+            <span style={{ color: 'var(--color-text-secondary)', display: 'block', fontSize: '11px' }}>
+              Verification Notes
+            </span>
+            <span style={{ color: 'var(--color-text-primary)', fontSize: '12.5px' }}>
+              {displayNotes}
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   // Cross-entity cache invalidation helper
   const invalidateRelated = useCallback(
     (options?: { includeDossier?: boolean }) => {
@@ -594,6 +802,13 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       if (found) return found;
       if (dossier?.checks) {
         for (const chk of Object.values(dossier.checks)) {
+          const checkDocFound = chk.documents?.find(
+            (d) => d.documentId === selectedDocId || d.id === selectedDocId
+          );
+          if (checkDocFound) return { ...checkDocFound, checkType: checkDocFound.checkType || chk.type, checkId: checkDocFound.checkId || chk.id };
+          if (chk.documentMetadata && (chk.documentMetadata.documentId === selectedDocId || chk.documentMetadata.id === selectedDocId)) {
+            return { ...chk.documentMetadata, checkType: chk.documentMetadata.checkType || chk.type, checkId: chk.documentMetadata.checkId || chk.id };
+          }
           const prevFound = chk.previousDocuments?.find(
             (d) => d.documentId === selectedDocId || d.id === selectedDocId
           );
@@ -663,10 +878,13 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     setDocRotation(0);
   }, [activeDocId, isDocPreviewOpen]);
 
-  // Ensure document preview modal is closed when navigating between steps
+  // Ensure document preview modal and Step 3 inline details close when navigating away
   useEffect(() => {
-    if (currentStep !== 2) {
+    if (currentStep !== 2 && currentStep !== 3) {
       setIsDocPreviewOpen(false);
+    }
+    if (currentStep !== 3) {
+      setStep3DetailCheckType(null);
     }
   }, [currentStep]);
 
@@ -849,7 +1067,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     const seenCheckObjects = new Set<VerificationCheck>();
     const seenNormalizedTypes = new Set<string>();
 
-    // 1. Process standard canonical check types in order (always required by policy)
+    // 1. Process standard canonical check types in order (policy determines REQUIRED vs OPTIONAL)
     standardTypes.forEach((st) => {
       const chk =
         checks?.[st.type] ||
@@ -3897,8 +4115,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     </div>
                   </div>
 
-                  {/* Verification Status & Document Attachment Overview */}
+                  {/* Emergency Contact Details (Authoritative registration data, PII-gated) */}
                   <div
+                    data-testid="step1-emergency-contact-section"
                     style={{
                       padding: 'var(--space-4)',
                       backgroundColor: 'var(--color-bg-subtle)',
@@ -3910,205 +4129,28 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       style={{
                         display: 'flex',
                         alignItems: 'center',
-                        justifyContent: 'space-between',
-                        marginBottom: 'var(--space-2)',
-                        flexWrap: 'wrap',
-                        gap: 'var(--space-2)',
+                        gap: '8px',
+                        marginBottom: 'var(--space-3)',
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <ShieldCheck size={16} color="var(--color-primary)" />
-                        <h4
-                          style={{
-                            fontSize: '12px',
-                            fontWeight: 800,
-                            textTransform: 'uppercase',
-                            letterSpacing: '0.04em',
-                            color: 'var(--color-navy)',
-                            margin: 0,
-                          }}
-                        >
-                          Verification Status & Document Overview
-                        </h4>
-                      </div>
-                      <span
+                      <Phone size={15} color="var(--color-primary)" />
+                      <h4
                         style={{
-                          fontSize: '11px',
-                          fontWeight: 600,
-                          color: 'var(--color-primary)',
-                          backgroundColor: 'var(--color-primary-subtle)',
-                          padding: '2px 8px',
-                          borderRadius: 'var(--radius-full)',
-                          border: '1px solid var(--color-brand-100)',
+                          fontSize: '12px',
+                          fontWeight: 800,
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.04em',
+                          color: 'var(--color-navy)',
+                          margin: 0,
                         }}
                       >
-                        {mandatoryChecks.length} Criteria Tracked
-                      </span>
+                        EMERGENCY CONTACT DETAILS
+                      </h4>
                     </div>
-                    <p style={{ fontSize: '11px', color: 'var(--color-text-secondary)', margin: '0 0 var(--space-3) 0' }}>
-                      Pre-inspection summary of verification requirements, current statuses, and supporting document readiness. Verification decisions and detailed reviews are performed in subsequent steps.
-                    </p>
-
-                    <div
-                      style={{
-                        border: '1px solid var(--color-border)',
-                        borderRadius: 'var(--radius-sm)',
-                        overflowX: 'auto',
-                        WebkitOverflowScrolling: 'touch',
-                        backgroundColor: 'var(--color-surface)',
-                      }}
-                    >
-                      <table
-                        style={{
-                          width: '100%',
-                          minWidth: '420px',
-                          borderCollapse: 'collapse',
-                          fontSize: 'var(--font-size-xs)',
-                          textAlign: 'left',
-                        }}
-                      >
-                        <thead>
-                          <tr
-                            style={{
-                              backgroundColor: 'var(--color-bg-subtle)',
-                              borderBottom: '1px solid var(--color-border)',
-                            }}
-                          >
-                            <th style={{ padding: '8px 12px', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
-                              Verification Requirement
-                            </th>
-                            <th style={{ padding: '8px 12px', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
-                              Status
-                            </th>
-                            <th style={{ padding: '8px 12px', fontWeight: 700, color: 'var(--color-text-secondary)', width: '30%' }}>
-                              Document
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {mandatoryChecks.map((chkItem, idx) => {
-                            const docMeta = chkItem.check?.documentMetadata;
-                            const hasDirectDoc = Boolean(
-                              (docMeta?.documentId && docMeta.documentId.trim() !== '') ||
-                              (docMeta?.id && docMeta.id.trim() !== '')
-                            );
-                            const hasCheckDocs = Array.isArray(chkItem.check?.documents) &&
-                              chkItem.check.documents.some((d) => Boolean((d.documentId && d.documentId.trim() !== '') || (d.id && d.id.trim() !== '')));
-                            const hasMatchingSubmittedDoc = submittedDocs.some((d) => {
-                              const normDocType = resolveDocumentPolicyCheckType(d);
-                              return normDocType === chkItem.type && Boolean((d.documentId && d.documentId.trim() !== '') || (d.id && d.id.trim() !== ''));
-                            });
-                            const hasDoc = hasDirectDoc || hasCheckDocs || hasMatchingSubmittedDoc;
-
-                            const isManualCheck =
-                              chkItem.type === 'EMERGENCY_CONTACT' ||
-                              chkItem.check?.evaluationMethod === 'TELEPHONIC_VETTING' ||
-                              (chkItem.type === 'REFERENCE' && chkItem.check?.evaluationMethod !== 'DOCUMENT_INSPECTION');
-
-                            const isBorderBottom = idx < mandatoryChecks.length - 1;
-
-                            return (
-                              <tr
-                                key={chkItem.type + '-' + idx}
-                                style={{
-                                  borderBottom: isBorderBottom ? '1px solid var(--color-border-subtle, #e5e7eb)' : 'none',
-                                }}
-                              >
-                                <td style={{ padding: '9px 12px', verticalAlign: 'middle' }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                    <strong style={{ color: 'var(--color-navy)', fontSize: '12px', fontWeight: 600 }}>
-                                      {chkItem.title}
-                                    </strong>
-                                    {chkItem.isPreCheck ? (
-                                      <span
-                                        style={{
-                                          fontSize: '10px',
-                                          fontWeight: 600,
-                                          color: 'var(--color-text-secondary)',
-                                          backgroundColor: 'var(--color-bg-app)',
-                                          padding: '1px 5px',
-                                          borderRadius: 'var(--radius-sm)',
-                                          border: '1px solid var(--color-border)',
-                                        }}
-                                      >
-                                        Automated Pre-Check
-                                      </span>
-                                    ) : isManualCheck ? (
-                                      <span
-                                        style={{
-                                          fontSize: '10px',
-                                          fontWeight: 600,
-                                          color: 'var(--color-text-secondary)',
-                                          backgroundColor: 'var(--color-bg-app)',
-                                          padding: '1px 5px',
-                                          borderRadius: 'var(--radius-sm)',
-                                          border: '1px solid var(--color-border)',
-                                        }}
-                                      >
-                                        Manual Vetting
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                </td>
-                                <td style={{ padding: '9px 12px', verticalAlign: 'middle' }}>
-                                  <span className="sr-only">Check Status: </span>
-                                  <StatusBadge
-                                    status={
-                                      chkItem.requirementClassification === 'NOT_APPLICABLE'
-                                        ? 'NOT_APPLICABLE'
-                                        : chkItem.status
-                                    }
-                                  />
-                                </td>
-                                <td style={{ padding: '9px 12px', verticalAlign: 'middle' }}>
-                                  <span className="sr-only">Document Attachment: </span>
-                                  {chkItem.requirementClassification === 'NOT_APPLICABLE' ? (
-                                    <span style={{ color: 'var(--color-text-tertiary)', fontSize: '11.5px' }}>
-                                      Not applicable
-                                    </span>
-                                  ) : chkItem.isPreCheck ? (
-                                    <span style={{ color: 'var(--color-text-tertiary)', fontSize: '11.5px' }}>
-                                      Not applicable
-                                    </span>
-                                  ) : isManualCheck && !hasDoc ? (
-                                    <span style={{ color: 'var(--color-text-tertiary)', fontSize: '11.5px' }}>
-                                      Not applicable
-                                    </span>
-                                  ) : hasDoc ? (
-                                    <span
-                                      style={{
-                                        color: 'var(--color-status-success-text)',
-                                        fontWeight: 600,
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: '4px',
-                                        fontSize: '11.5px',
-                                      }}
-                                    >
-                                      <CheckCircle2 size={13} color="var(--color-status-success-text)" />
-                                      Available
-                                    </span>
-                                  ) : (
-                                    <span
-                                      data-testid="verification-doc-missing-id"
-                                      style={{
-                                        color: 'var(--color-text-secondary)',
-                                        fontSize: '11.5px',
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: '4px',
-                                      }}
-                                    >
-                                      No document submitted
-                                    </span>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
+                    {renderEmergencyContactFields({
+                      testIdPrefix: 'step1-emergency-contact',
+                      emptyMessage: 'Emergency contact details were not provided by the worker.',
+                    })}
                   </div>
 
                   {/* Historical Rejection & Reopen Context (kept distinct from active wizard progression) */}
@@ -4689,7 +4731,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                 </div>
               )}
 
-              {/* STEP 3: KYC VERIFICATION (Simplified minimal layout) */}
+              {/* STEP 3: KYC & Background Verification */}
               {!isOnboardedSuccess && currentStep === 3 && (
                 <div
                   data-testid="simplified-kyc-verification-page"
@@ -4744,13 +4786,13 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
 
                   {/* KYC & Background Verification Checks */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
-                    {/* Read-only Mobile OTP Verification card */}
+                    {/* Read-only Mobile OTP Verification row */}
                     <div
                       data-testid="check-card-PHONE_OTP"
                       style={{
                         border: '1px solid var(--color-border)',
                         borderRadius: 'var(--radius-md)',
-                        backgroundColor: 'var(--color-bg-subtle)',
+                        backgroundColor: 'var(--color-surface)',
                         padding: 'var(--space-3) var(--space-4)',
                         display: 'flex',
                         alignItems: 'center',
@@ -4760,48 +4802,36 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       }}
                     >
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, flex: '1 1 auto' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-                          <h4 style={{ fontSize: 'var(--font-size-sm)', fontWeight: 600, color: 'var(--color-text-primary)', margin: 0 }}>
-                            Mobile OTP Verification
-                          </h4>
-                          <span
-                            data-testid="check-requirement-PHONE_OTP"
-                            style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-navy)' }}
-                          >
-                            Mandatory
-                          </span>
-                          <span
-                            style={{
-                              fontSize: '10.5px',
-                              fontWeight: 600,
-                              padding: '1px 6px',
-                              borderRadius: 'var(--radius-sm)',
-                              backgroundColor: 'var(--color-surface)',
-                              border: '1px solid var(--color-border)',
-                              color: 'var(--color-text-secondary)',
-                            }}
-                          >
-                            Automated SMS OTP
-                          </span>
-                        </div>
-                        <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)' }}>
-                          Automated mobile ownership verification at worker registration (read-only).
+                        <h4 style={{ fontSize: 'var(--font-size-sm)', fontWeight: 700, color: 'var(--color-text-primary)', margin: 0 }}>
+                          Mobile OTP Verification
+                        </h4>
+                        <div data-testid="step3-timestamp-PHONE_OTP" style={{ fontSize: '12px', color: 'var(--color-text-secondary)' }}>
+                          {preCheckOtpPassed
+                            ? dossier?.preCheckOtpVerifiedAt
+                              ? `Verified on ${formatRegistrationDateIST(dossier.preCheckOtpVerifiedAt)}`
+                              : 'Verified (timestamp unavailable)'
+                            : 'Awaiting verification'}
                         </div>
                       </div>
-                      <span
-                        data-testid="step3-otp-status"
-                        style={{
-                          padding: '2px 10px',
-                          borderRadius: 'var(--radius-full)',
-                          fontSize: 'var(--font-size-xs)',
-                          fontWeight: 700,
-                          backgroundColor: preCheckOtpPassed ? 'var(--color-status-success-bg)' : '#fffbeb',
-                          color: preCheckOtpPassed ? 'var(--color-status-success-text)' : '#b45309',
-                          border: `1px solid ${preCheckOtpPassed ? 'var(--color-status-success-border)' : '#fde68a'}`,
-                        }}
-                      >
-                        {preCheckOtpPassed ? 'Verified' : 'Pending'}
-                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                        <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', fontWeight: 500 }}>
+                          Status:
+                        </span>
+                        <span
+                          data-testid="step3-otp-status"
+                          style={{
+                            padding: '2px 10px',
+                            borderRadius: 'var(--radius-full)',
+                            fontSize: 'var(--font-size-xs)',
+                            fontWeight: 700,
+                            backgroundColor: preCheckOtpPassed ? 'var(--color-status-success-bg)' : '#fffbeb',
+                            color: preCheckOtpPassed ? 'var(--color-status-success-text)' : '#b45309',
+                            border: `1px solid ${preCheckOtpPassed ? 'var(--color-status-success-border)' : '#fde68a'}`,
+                          }}
+                        >
+                          {preCheckOtpPassed ? 'Verified' : 'Pending'}
+                        </span>
+                      </div>
                     </div>
 
                     {allCheckItems.map((item) => {
@@ -4834,7 +4864,6 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         categories: dossier?.categories,
                         trustExplicitRequiredChecksOnly,
                       });
-                      const requirementLabel = getCheckRequirementLabel(requirementClassification);
 
                       const emergencyCheck = checks?.EMERGENCY_CONTACT;
                       const emergencyRequirement = classifyCheckRequirement('EMERGENCY_CONTACT', {
@@ -4868,15 +4897,88 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         canDecide &&
                         isActionableState;
 
-                      const methodLabel =
-                        isStep2DocumentCheck || check.evaluationMethod === 'DOCUMENT_INSPECTION'
-                          ? 'Document Inspection'
-                          : check.evaluationMethod === 'CERTIFICATE_TRACKING' || isPoliceCheckType(normType)
-                            ? 'Certificate / Offline Tracking'
-                            : 'Telephonic Vetting';
-
                       const rawFirstNote = check.notes && check.notes.length > 0 ? check.notes[0] : undefined;
                       const latestNote = typeof rawFirstNote === 'string' ? rawFirstNote : undefined;
+
+                      // Locate associated reviewable document if one exists for document/certificate checks
+                      const linkedDoc =
+                        submittedDocs.find(
+                          (d) =>
+                            normalizePolicyCheckType(d.checkType) === normType ||
+                            (isPoliceCheckType(d.checkType) && isPoliceCheckType(normType))
+                        ) ||
+                        check.documents?.find((d) => Boolean(d.documentId || d.id) && d.available !== false) ||
+                        (check.documentMetadata && (check.documentMetadata.documentId || check.documentMetadata.id)
+                          ? check.documentMetadata
+                          : null);
+                      const linkedDocId = linkedDoc ? (linkedDoc.documentId || linkedDoc.id || null) : null;
+                      const isDetailsPanelType =
+                        normType === 'EMERGENCY_CONTACT' || isReferenceCheckType(normType);
+
+                      // Authentic backend event timestamp resolution (never fabricated or substituted with current time)
+                      const historyList = Array.isArray(check.history) ? check.history : [];
+                      const latestHistoryEvent = historyList.length > 0 ? historyList[historyList.length - 1] : undefined;
+                      const approvedHistoryEvent = [...historyList].reverse().find(
+                        (ev) => String(ev.toStatus || '').toUpperCase() === 'APPROVED' || String(ev.action || '').toUpperCase().includes('APPROV')
+                      );
+                      const rejectedHistoryEvent = [...historyList].reverse().find(
+                        (ev) => String(ev.toStatus || '').toUpperCase() === 'REJECTED' || String(ev.action || '').toUpperCase().includes('REJECT')
+                      );
+
+                      const timestampLine = (() => {
+                        if (requirementClassification === 'NOT_APPLICABLE') {
+                          return 'Not applicable for this role';
+                        }
+                        if (isNotSubmitted) {
+                          return 'Awaiting submission';
+                        }
+                        if (isTerminal || isRejected) {
+                          const ts = check.decidedAt || check.verifiedAt || rejectedHistoryEvent?.createdAt || check.updatedAt;
+                          return ts
+                            ? `${isTerminal ? 'Disqualified' : 'Rejected'} on ${formatRegistrationDateIST(ts)}`
+                            : `${isTerminal ? 'Disqualified' : 'Rejected'} (timestamp unavailable)`;
+                        }
+                        if (isRecheckDue) {
+                          const ts = check.updatedAt || check.decidedAt || check.verifiedAt || latestHistoryEvent?.createdAt;
+                          return ts
+                            ? `Re-check requested on ${formatRegistrationDateIST(ts)}`
+                            : 'Awaiting re-verification';
+                        }
+                        if (isApproved) {
+                          const ts =
+                            check.verifiedAt ||
+                            check.decidedAt ||
+                            check.approvedAt ||
+                            approvedHistoryEvent?.createdAt ||
+                            check.updatedAt;
+                          const verb =
+                            normType === 'EMERGENCY_CONTACT'
+                              ? 'Verified on'
+                              : isReferenceCheckType(normType)
+                                ? 'Updated on'
+                                : 'Approved on';
+                          if (ts) {
+                            return `${verb} ${formatRegistrationDateIST(ts)}`;
+                          }
+                          return normType === 'EMERGENCY_CONTACT'
+                            ? 'Verified (timestamp unavailable)'
+                            : 'Approved (timestamp unavailable)';
+                        }
+                        const ts =
+                          check.updatedAt ||
+                          check.claimedAt ||
+                          check.submittedAt ||
+                          linkedDoc?.submittedAt ||
+                          linkedDoc?.createdAt ||
+                          check.documentMetadata?.submittedAt ||
+                          check.documentMetadata?.createdAt ||
+                          latestHistoryEvent?.createdAt;
+                        if (ts) {
+                          const verb = isReferenceCheckType(normType) || isInReview ? 'Updated on' : 'Submitted on';
+                          return `${verb} ${formatRegistrationDateIST(ts)}`;
+                        }
+                        return 'Awaiting verification';
+                      })();
 
                       let unavailableLabel = 'Pending';
                       let unavailableTitle: string | undefined;
@@ -4911,6 +5013,26 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         unavailableTitle = 'Verification decisions reserved for authorized Verification Executives.';
                       }
 
+                      const showViewButton = requirementClassification !== 'NOT_APPLICABLE' || Boolean(linkedDocId);
+                      const isDetailsOpen = step3DetailCheckType === check.type;
+
+                      const handleStep3View = () => {
+                        if (!isDetailsPanelType && linkedDocId) {
+                          if (!canViewDocuments) {
+                            setStep3DetailCheckType(isDetailsOpen ? null : check.type);
+                            return;
+                          }
+                          setStep3DetailCheckType(null);
+                          setDocZoom(1);
+                          setDocRotation(0);
+                          setSelectedDocId(linkedDocId);
+                          setActiveDocType(check.type);
+                          setIsDocPreviewOpen(true);
+                          return;
+                        }
+                        setStep3DetailCheckType(isDetailsOpen ? null : check.type);
+                      };
+
                       return (
                         <div
                           key={check.type}
@@ -4921,250 +5043,372 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                             backgroundColor: 'var(--color-surface)',
                             padding: 'var(--space-3) var(--space-4)',
                             display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            flexWrap: 'wrap',
+                            flexDirection: 'column',
                             gap: 'var(--space-3)',
                           }}
                         >
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0, flex: '1 1 auto' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-                              <h4 style={{ fontSize: 'var(--font-size-sm)', fontWeight: 600, color: 'var(--color-text-primary)', margin: 0 }}>
-                                {checkName}
-                              </h4>
-                              <span
-                                data-testid={`check-requirement-${check.type}`}
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              flexWrap: 'wrap',
+                              gap: 'var(--space-3)',
+                            }}
+                          >
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, flex: '1 1 auto' }}>
+                              <h4
                                 style={{
-                                  fontSize: '11px',
-                                  fontWeight: requirementClassification === 'REQUIRED' ? 600 : 500,
-                                  color:
-                                    requirementClassification === 'REQUIRED'
-                                      ? 'var(--color-navy)'
-                                      : requirementClassification === 'OPTIONAL'
-                                        ? 'var(--color-text-secondary)'
-                                        : 'var(--color-text-muted)',
-                                }}
-                              >
-                                {requirementLabel}
-                              </span>
-                              <span
-                                style={{
-                                  fontSize: '10.5px',
-                                  fontWeight: 500,
-                                  padding: '1px 6px',
-                                  borderRadius: 'var(--radius-sm)',
-                                  backgroundColor: 'var(--color-bg-subtle)',
-                                  border: '1px solid var(--color-border)',
-                                  color: 'var(--color-text-secondary)',
-                                }}
-                              >
-                                {methodLabel}
-                              </span>
-                            </div>
-
-                            {/* Contextual metadata per check type respecting RBAC */}
-                            {normType === 'EMERGENCY_CONTACT' && check.contactDetails && (
-                              <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)' }}>
-                                {canRevealEmergencyContact ? (
-                                  <span>
-                                    Contact: <strong style={{ color: 'var(--color-text-primary)' }}>{check.contactDetails.contactName}</strong>
-                                    {check.contactDetails.relationshipOrRole ? ` (${check.contactDetails.relationshipOrRole})` : ''}
-                                    {check.contactDetails.phoneMasked ? ` • ${formatPhoneNumber(check.contactDetails.phoneMasked)}` : ''}
-                                  </span>
-                                ) : (
-                                  <span style={{ fontStyle: 'italic' }}>
-                                    Emergency contact details protected (requires contact access permission)
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                            {(normType === 'REFERENCE' || (normType as string) === 'PREVIOUS_EMPLOYMENT') && (
-                              <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)' }}>
-                                {check.contactDetails?.contactName ? (
-                                  <span>
-                                    Reference: <strong style={{ color: 'var(--color-text-primary)' }}>{check.contactDetails.contactName}</strong>
-                                    {check.contactDetails.relationshipOrRole ? ` (${check.contactDetails.relationshipOrRole})` : ''}
-                                    {check.contactDetails.phoneMasked ? ` • ${formatPhoneNumber(check.contactDetails.phoneMasked)}` : ''}
-                                  </span>
-                                ) : (
-                                  <span>Telephonic reference vetting — call verification note recorded on approval</span>
-                                )}
-                              </div>
-                            )}
-                            {isPoliceCheckType(normType) && (
-                              <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)' }}>
-                                {check.referenceNumber || check.documentMetadata?.docNumberMasked ? (
-                                  <span>
-                                    Certificate Ref:{' '}
-                                    <strong style={{ color: 'var(--color-text-primary)' }}>
-                                      {check.referenceNumber || check.documentMetadata?.docNumberMasked}
-                                    </strong>
-                                    {(check.expiresOn || check.documentMetadata?.expiryDate) &&
-                                      ` • Valid until: ${String(check.expiresOn || check.documentMetadata?.expiryDate).split('T')[0]}`}
-                                  </span>
-                                ) : (
-                                  <span>Manual/offline certificate tracking supported without mandatory file upload</span>
-                                )}
-                              </div>
-                            )}
-                            {isStep2DocumentCheck && check.documentMetadata?.docNumberMasked && (
-                              <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)' }}>
-                                Verified Doc Ref: <strong style={{ color: 'var(--color-text-primary)' }}>{check.documentMetadata.docNumberMasked}</strong>
-                              </div>
-                            )}
-                            {latestNote && !isRejected && (
-                              <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)' }}>
-                                Note: <span style={{ color: 'var(--color-text-primary)' }}>{latestNote}</span>
-                              </div>
-                            )}
-                            {isDependencyLocked && showDecisionButtons && (
-                              <div
-                                data-testid={`step3-dependency-lock-${check.type}`}
-                                style={{
-                                  fontSize: '11.5px',
-                                  color: '#92400e',
+                                  fontSize: 'var(--font-size-sm)',
+                                  fontWeight: 700,
+                                  color: 'var(--color-text-primary)',
+                                  margin: 0,
                                   display: 'inline-flex',
                                   alignItems: 'center',
-                                  gap: '5px',
+                                  gap: '6px',
+                                  flexWrap: 'wrap',
                                 }}
                               >
-                                <Lock size={12} color="#d97706" />
-                                <span>Approve required Emergency Contact first to unlock Employer Reference.</span>
-                              </div>
-                            )}
-                            {isRejected && check.rejectionRemarks && (
-                              <div
-                                data-testid={`step3-check-correction-note-${check.type}`}
-                                style={{
-                                  fontSize: 'var(--font-size-xs)',
-                                  color: 'var(--color-error-dark, #b91c1c)',
-                                  wordBreak: 'break-word',
-                                }}
-                              >
-                                {check.rejectionRemarks}
-                              </div>
-                            )}
-                          </div>
-
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-                            {showDecisionButtons ? (
-                              <>
-                                {(isRecheckDue || isInReview) && (
-                                  <StatusBadge status={isRecheckDue ? 'RECHECK_DUE' : 'IN_REVIEW'} />
-                                )}
-                                <button
-                                  type="button"
-                                  aria-label="Approve Check"
-                                  onClick={() => {
-                                    openApproveCheckDialog(checkId, check.type, item.title, check);
-                                  }}
-                                  disabled={approveCheckMutation.isPending || approveSubmitLockRef.current || isDependencyLocked}
-                                  title={
-                                    isDependencyLocked
-                                      ? 'Locked: Approve Emergency Contact before Employer Reference'
-                                      : 'Approve Check'
-                                  }
-                                  style={{
-                                    padding: '6px 14px',
-                                    borderRadius: 'var(--radius-sm)',
-                                    backgroundColor: isDependencyLocked ? 'var(--color-bg-disabled, #e2e8f0)' : 'var(--color-success)',
-                                    color: isDependencyLocked ? 'var(--color-text-disabled, #64748b)' : '#ffffff',
-                                    border: 'none',
-                                    fontSize: 'var(--font-size-xs)',
-                                    fontWeight: 600,
-                                    cursor: isDependencyLocked ? 'not-allowed' : 'pointer',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: '4px',
-                                  }}
-                                >
-                                  <Check size={13} />
-                                  Approve
-                                </button>
-                              </>
-                            ) : isRejected ? (
-                              <>
-                                {isTerminal ? (
+                                <span>{checkName}</span>
+                                {normType === 'REFERENCE' && requirementClassification === 'OPTIONAL' && (
                                   <span
-                                    role="status"
-                                    aria-label="Status: Disqualified"
+                                    data-testid="step3-optional-tag-REFERENCE"
                                     style={{
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      padding: '2px 8px',
-                                      fontSize: 'var(--font-size-xs)',
-                                      fontWeight: 600,
-                                      borderRadius: 'var(--radius-full)',
-                                      backgroundColor: 'var(--color-status-danger-bg)',
-                                      border: '1px solid var(--color-status-danger-border)',
-                                      color: 'var(--color-status-danger-text)',
+                                      fontSize: '12px',
+                                      fontWeight: 500,
+                                      color: 'var(--color-text-secondary)',
                                     }}
                                   >
-                                    Disqualified
+                                    (Optional)
                                   </span>
-                                ) : (
-                                  <StatusBadge status="REJECTED" />
                                 )}
+                              </h4>
+                              <div data-testid={`step3-timestamp-${check.type}`} style={{ fontSize: '12px', color: 'var(--color-text-secondary)' }}>
+                                {timestampLine}
+                              </div>
+
+                              {isDependencyLocked && showDecisionButtons && (
+                                <div
+                                  data-testid={`step3-dependency-lock-${check.type}`}
+                                  style={{
+                                    fontSize: '11.5px',
+                                    color: '#92400e',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '5px',
+                                    marginTop: '2px',
+                                  }}
+                                >
+                                  <Lock size={12} color="#d97706" />
+                                  <span>Approve required Emergency Contact first to unlock Employer Reference.</span>
+                                </div>
+                              )}
+                              {isRejected && check.rejectionRemarks && (
+                                <div
+                                  data-testid={`step3-check-correction-note-${check.type}`}
+                                  style={{
+                                    fontSize: 'var(--font-size-xs)',
+                                    color: 'var(--color-error-dark, #b91c1c)',
+                                    wordBreak: 'break-word',
+                                    marginTop: '2px',
+                                  }}
+                                >
+                                  {check.rejectionRemarks}
+                                </div>
+                              )}
+                            </div>
+
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                              {showViewButton && (
+                                <>
+                                  <button
+                                    type="button"
+                                    data-testid={`step3-view-btn-${check.type}`}
+                                    aria-label={`View ${checkName}`}
+                                    aria-expanded={isDetailsOpen ? true : undefined}
+                                    onClick={handleStep3View}
+                                    style={{
+                                      padding: '4px 10px',
+                                      borderRadius: 'var(--radius-sm)',
+                                      backgroundColor: isDetailsOpen ? 'var(--color-primary-subtle)' : 'var(--color-bg-subtle)',
+                                      color: 'var(--color-primary)',
+                                      border: '1px solid var(--color-border)',
+                                      fontSize: 'var(--font-size-xs)',
+                                      fontWeight: 600,
+                                      cursor: 'pointer',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                    }}
+                                  >
+                                    <Eye size={13} />
+                                    View
+                                  </button>
+                                  <span aria-hidden="true" style={{ color: 'var(--color-text-muted)', fontSize: 'var(--font-size-xs)' }}>
+                                    —
+                                  </span>
+                                </>
+                              )}
+
+                              {showDecisionButtons ? (
+                                <>
+                                  <StatusBadge
+                                    status={isRecheckDue ? 'RECHECK_DUE' : isInReview ? 'IN_REVIEW' : check.status === 'SUBMITTED' ? 'SUBMITTED' : 'PENDING'}
+                                  />
+                                  <button
+                                    type="button"
+                                    aria-label="Approve Check"
+                                    onClick={() => {
+                                      openApproveCheckDialog(checkId, check.type, item.title, check);
+                                    }}
+                                    disabled={approveCheckMutation.isPending || approveSubmitLockRef.current || isDependencyLocked}
+                                    title={
+                                      isDependencyLocked
+                                        ? 'Locked: Approve Emergency Contact before Employer Reference'
+                                        : 'Approve Check'
+                                    }
+                                    style={{
+                                      padding: '6px 14px',
+                                      borderRadius: 'var(--radius-sm)',
+                                      backgroundColor: isDependencyLocked ? 'var(--color-bg-disabled, #e2e8f0)' : 'var(--color-success)',
+                                      color: isDependencyLocked ? 'var(--color-text-disabled, #64748b)' : '#ffffff',
+                                      border: 'none',
+                                      fontSize: 'var(--font-size-xs)',
+                                      fontWeight: 600,
+                                      cursor: isDependencyLocked ? 'not-allowed' : 'pointer',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                    }}
+                                  >
+                                    <Check size={13} />
+                                    Approve
+                                  </button>
+                                </>
+                              ) : isRejected ? (
+                                <>
+                                  {isTerminal ? (
+                                    <span
+                                      role="status"
+                                      aria-label="Status: Disqualified"
+                                      style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        padding: '2px 8px',
+                                        fontSize: 'var(--font-size-xs)',
+                                        fontWeight: 600,
+                                        borderRadius: 'var(--radius-full)',
+                                        backgroundColor: 'var(--color-status-danger-bg)',
+                                        border: '1px solid var(--color-status-danger-border)',
+                                        color: 'var(--color-status-danger-text)',
+                                      }}
+                                    >
+                                      Disqualified
+                                    </span>
+                                  ) : (
+                                    <StatusBadge status="REJECTED" />
+                                  )}
+                                  <button
+                                    type="button"
+                                    data-testid={`step3-view-rejection-details-btn-${check.type}`}
+                                    onClick={() => setRejectionDetailsCheckType(check.type)}
+                                    style={{
+                                      padding: '4px 10px',
+                                      borderRadius: 'var(--radius-sm)',
+                                      backgroundColor: 'var(--color-error-bg)',
+                                      color: 'var(--color-error-dark)',
+                                      border: '1px solid var(--color-error)',
+                                      fontSize: 'var(--font-size-xs)',
+                                      fontWeight: 600,
+                                      cursor: 'pointer',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                    }}
+                                  >
+                                    <XCircle size={13} />
+                                    View Rejection Details
+                                  </button>
+                                </>
+                              ) : isStep2DocumentCheck && !isApproved && !isReadOnly && !isApplicationRejected && requirementClassification !== 'NOT_APPLICABLE' ? (
                                 <button
                                   type="button"
-                                  data-testid={`step3-view-rejection-details-btn-${check.type}`}
-                                  onClick={() => setRejectionDetailsCheckType(check.type)}
+                                  data-testid={`review-in-step2-${check.type}`}
+                                  onClick={() => {
+                                    setActiveDocType(check.type);
+                                    setCurrentStep(2);
+                                  }}
                                   style={{
                                     padding: '4px 10px',
                                     borderRadius: 'var(--radius-sm)',
-                                    backgroundColor: 'var(--color-error-bg)',
-                                    color: 'var(--color-error-dark)',
-                                    border: '1px solid var(--color-error)',
+                                    backgroundColor: 'var(--color-bg-subtle)',
+                                    color: 'var(--color-primary)',
+                                    border: '1px solid var(--color-border)',
                                     fontSize: 'var(--font-size-xs)',
                                     fontWeight: 600,
                                     cursor: 'pointer',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: '4px',
                                   }}
                                 >
-                                  <XCircle size={13} />
-                                  View Rejection Details
+                                  Review in Step 2
                                 </button>
-                              </>
-                            ) : isStep2DocumentCheck && !isApproved && !isReadOnly && !isApplicationRejected && requirementClassification !== 'NOT_APPLICABLE' ? (
-                              <button
-                                type="button"
-                                data-testid={`review-in-step2-${check.type}`}
-                                onClick={() => {
-                                  setActiveDocType(check.type);
-                                  setCurrentStep(2);
-                                }}
-                                style={{
-                                  padding: '4px 10px',
-                                  borderRadius: 'var(--radius-sm)',
-                                  backgroundColor: 'var(--color-bg-subtle)',
-                                  color: 'var(--color-primary)',
-                                  border: '1px solid var(--color-border)',
-                                  fontSize: 'var(--font-size-xs)',
-                                  fontWeight: 600,
-                                  cursor: 'pointer',
-                                }}
-                              >
-                                Review in Step 2
-                              </button>
-                            ) : (
-                              <span
-                                title={unavailableTitle}
-                                style={{
-                                  fontSize: 'var(--font-size-xs)',
-                                  fontWeight: 600,
-                                  color: isApproved
-                                    ? 'var(--color-status-success-text)'
-                                    : isTerminal
-                                      ? 'var(--color-error-dark)'
-                                      : 'var(--color-text-secondary)',
-                                }}
-                              >
-                                {unavailableLabel}
-                              </span>
-                            )}
+                              ) : isApproved ? (
+                                <StatusBadge status="APPROVED" />
+                              ) : (
+                                <span
+                                  title={unavailableTitle}
+                                  style={{
+                                    fontSize: 'var(--font-size-xs)',
+                                    fontWeight: 600,
+                                    color: isTerminal ? 'var(--color-error-dark)' : 'var(--color-text-secondary)',
+                                  }}
+                                >
+                                  {unavailableLabel}
+                                </span>
+                              )}
+                            </div>
                           </div>
+
+                          {/* Compact inline evidence / details panel for Step 3 View action */}
+                          {isDetailsOpen && (
+                            <div
+                              data-testid={`step3-details-panel-${check.type}`}
+                              style={{
+                                padding: 'var(--space-3)',
+                                borderRadius: 'var(--radius-sm)',
+                                backgroundColor: 'var(--color-bg-subtle)',
+                                border: '1px solid var(--color-border)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 'var(--space-2)',
+                                fontSize: 'var(--font-size-xs)',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-2)' }}>
+                                <strong style={{ color: 'var(--color-navy)' }}>
+                                  {checkName} Details
+                                </strong>
+                                <button
+                                  type="button"
+                                  aria-label={`Close ${checkName} details`}
+                                  onClick={() => setStep3DetailCheckType(null)}
+                                  style={{
+                                    border: 'none',
+                                    background: 'transparent',
+                                    color: 'var(--color-text-secondary)',
+                                    cursor: 'pointer',
+                                    fontSize: '11px',
+                                    fontWeight: 600,
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '2px',
+                                  }}
+                                >
+                                  <X size={12} />
+                                  Close
+                                </button>
+                              </div>
+
+                              {normType === 'EMERGENCY_CONTACT' ? (
+                                renderEmergencyContactFields({
+                                  testIdPrefix: 'step3-emergency-contact',
+                                  emptyMessage: 'Emergency contact details are not available yet.',
+                                  overrideNotes: latestNote,
+                                })
+                              ) : isReferenceCheckType(normType) ? (
+                                (() => {
+                                  const refName = check.contactDetails?.contactName || dossier?.previousEmployer?.name;
+                                  const refPhone =
+                                    check.contactDetails?.phoneMasked ||
+                                    dossier?.previousEmployer?.phone ||
+                                    dossier?.previousEmployer?.phoneMasked;
+                                  const refRole = check.contactDetails?.relationshipOrRole || dossier?.previousEmployer?.role;
+                                  const refPeriod = dossier?.previousEmployer?.period;
+                                  const refNotes = check.contactDetails?.callNotes || dossier?.previousEmployer?.feedback || latestNote;
+                                  if (!refName && !refPhone && !refRole && !refPeriod && !refNotes) {
+                                    return (
+                                      <div style={{ color: 'var(--color-text-secondary)' }}>
+                                        Employer reference details are not available yet.
+                                      </div>
+                                    );
+                                  }
+                                  return (
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--space-2)' }}>
+                                      <div>
+                                        <span style={{ color: 'var(--color-text-secondary)', display: 'block', fontSize: '11px' }}>Employer / Reference Name</span>
+                                        <strong style={{ color: 'var(--color-text-primary)' }}>{refName || 'Not provided'}</strong>
+                                      </div>
+                                      <div>
+                                        <span style={{ color: 'var(--color-text-secondary)', display: 'block', fontSize: '11px' }}>Contact Number</span>
+                                        <strong style={{ color: 'var(--color-text-primary)' }}>{refPhone ? formatPhoneNumber(refPhone) : 'Not provided'}</strong>
+                                      </div>
+                                      <div>
+                                        <span style={{ color: 'var(--color-text-secondary)', display: 'block', fontSize: '11px' }}>Role / Relationship</span>
+                                        <strong style={{ color: 'var(--color-text-primary)' }}>{refRole || 'Not provided'}</strong>
+                                      </div>
+                                      {refPeriod && (
+                                        <div>
+                                          <span style={{ color: 'var(--color-text-secondary)', display: 'block', fontSize: '11px' }}>Tenure / Period</span>
+                                          <strong style={{ color: 'var(--color-text-primary)' }}>{refPeriod}</strong>
+                                        </div>
+                                      )}
+                                      {refNotes && (
+                                        <div style={{ gridColumn: '1 / -1' }}>
+                                          <span style={{ color: 'var(--color-text-secondary)', display: 'block', fontSize: '11px' }}>Call Notes / Feedback</span>
+                                          <span style={{ color: 'var(--color-text-primary)' }}>{refNotes}</span>
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })()
+                              ) : isPoliceCheckType(normType) ? (
+                                (() => {
+                                  const refNum = check.referenceNumber || check.documentMetadata?.docNumberMasked;
+                                  const expDate = check.expiresOn || check.documentMetadata?.expiryDate;
+                                  if (!refNum && !expDate && !latestNote) {
+                                    return (
+                                      <div style={{ color: 'var(--color-text-secondary)' }}>
+                                        No police certificate document or reference details have been submitted yet.
+                                      </div>
+                                    );
+                                  }
+                                  return (
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--space-2)' }}>
+                                      <div>
+                                        <span style={{ color: 'var(--color-text-secondary)', display: 'block', fontSize: '11px' }}>Certificate Reference</span>
+                                        <strong style={{ color: 'var(--color-text-primary)' }}>{refNum || 'Not provided'}</strong>
+                                      </div>
+                                      <div>
+                                        <span style={{ color: 'var(--color-text-secondary)', display: 'block', fontSize: '11px' }}>Valid Until</span>
+                                        <strong style={{ color: 'var(--color-text-primary)' }}>
+                                          {expDate ? String(expDate).split('T')[0] : 'Not provided'}
+                                        </strong>
+                                      </div>
+                                      {latestNote && (
+                                        <div style={{ gridColumn: '1 / -1' }}>
+                                          <span style={{ color: 'var(--color-text-secondary)', display: 'block', fontSize: '11px' }}>Verification Notes</span>
+                                          <span style={{ color: 'var(--color-text-primary)' }}>{latestNote}</span>
+                                        </div>
+                                      )}
+                                      <div style={{ gridColumn: '1 / -1', color: 'var(--color-text-secondary)' }}>
+                                        Certificate file: Not uploaded (verified via manual/offline certificate tracking).
+                                      </div>
+                                    </div>
+                                  );
+                                })()
+                              ) : !canViewDocuments ? (
+                                <div style={{ color: 'var(--color-text-secondary)', fontStyle: 'italic' }}>
+                                  Restricted Personal Document: Document preview requires Verification Document View permission.
+                                </div>
+                              ) : (
+                                <div style={{ color: 'var(--color-text-secondary)' }}>
+                                  No uploaded document is available for this check.
+                                  {check.documentMetadata?.docNumberMasked && (
+                                    <span> Document Ref: <strong>{check.documentMetadata.docNumberMasked}</strong>.</span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -6095,8 +6339,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     </button>
                   )}
 
-                  {/* Gate full-application Reject until document review has completed or a check has been rejected, never premature on Step 1 or unreviewed Step 2 (BUG-047) */}
-                  {((currentStep >= 3 && currentStep < 4 && (docStepReadiness.isComplete || hasRejectedCheck)) || (currentStep === 2 && hasRejectedCheck)) && canShowApplicationRejectAction && (
+                  {/* Allow full-application Reject in footer only on Step 2 when a check has been rejected (never on Step 1 or Step 3; Step 4 uses Reject Application) */}
+                  {currentStep === 2 && hasRejectedCheck && canShowApplicationRejectAction && (
                     <button
                       type="button"
                       data-testid="footer-reject-application-btn"
@@ -7310,7 +7554,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       </button>
                     );
                   })()}
-                  {!isReadOnly && canDecide && (activeDoc.checkType || activeDoc.checkId || resolveDocumentPolicyCheckType(activeDoc, resolveCheckForDocument(activeDoc, dossier?.checks))) && resolveCheckForDocument(activeDoc, dossier?.checks)?.status !== 'APPROVED' && (() => {
+                  {!isReadOnly && currentStep === 2 && canDecide && (activeDoc.checkType || activeDoc.checkId || resolveDocumentPolicyCheckType(activeDoc, resolveCheckForDocument(activeDoc, dossier?.checks))) && resolveCheckForDocument(activeDoc, dossier?.checks)?.status !== 'APPROVED' && (() => {
                     const chk = resolveCheckForDocument(activeDoc, dossier?.checks);
                     const previewPolicyType = resolveDocumentPolicyCheckType(activeDoc, chk);
                     const previewReq = previewPolicyType
@@ -7525,6 +7769,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     const isDocApproved = Boolean(chk?.status === 'APPROVED' || (isHistoricallyVerified && !chk));
                     const canReqRecheckInPreview =
                       !isReadOnly &&
+                      currentStep === 2 &&
                       canDecide &&
                       !isApplicationRejected &&
                       Boolean(targetCheckId) &&

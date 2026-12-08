@@ -100,19 +100,14 @@ describe('KYC Policy Requirements, Completion & Lifecycle Decoupling', () => {
     await user.click(await screen.findByTestId('step-bubble-3'));
     const simplifiedPage = await screen.findByTestId('simplified-kyc-verification-page');
 
-    // Phone OTP + approved IDENTITY + ADDRESS count as 3 of 6 approved
-    expect(within(simplifiedPage).getByText(/3 of 6 Checks Approved/i)).toBeInTheDocument();
+    // Phone OTP + approved IDENTITY + ADDRESS count as 3 of 5 mandatory approved (Employer Reference is optional)
+    expect(within(simplifiedPage).getByText(/3 of 5 Checks Approved/i)).toBeInTheDocument();
 
-    // All 5 core operational checks must show (Required), never (Optional)
-    expect(within(simplifiedPage).getByTestId('check-requirement-IDENTITY')).toHaveTextContent('(Required)');
-    expect(within(simplifiedPage).getByTestId('check-requirement-ADDRESS')).toHaveTextContent('(Required)');
-    expect(within(simplifiedPage).getByTestId('check-requirement-EMERGENCY_CONTACT')).toHaveTextContent('(Required)');
-    expect(within(simplifiedPage).getByTestId('check-requirement-REFERENCE')).toHaveTextContent('(Required)');
-    expect(within(simplifiedPage).getByTestId('check-requirement-POLICE_CLEARANCE')).toHaveTextContent('(Required)');
-
-    // Non-driver with no uploaded Skill Certificate or License shows (Not Applicable)
-    expect(within(simplifiedPage).getByTestId('check-requirement-SKILL_CERTIFICATE')).toHaveTextContent('(Not Applicable)');
-    expect(within(simplifiedPage).getByTestId('check-requirement-LICENSE')).toHaveTextContent('(Not Applicable)');
+    // Employer Reference displays (Optional) while other checks omit (Required)/(Optional) tags
+    expect(within(within(simplifiedPage).getByTestId('check-card-REFERENCE')).getByText('(Optional)')).toBeInTheDocument();
+    expect(within(simplifiedPage).queryByText(/\(Required\)/i)).not.toBeInTheDocument();
+    expect(within(within(simplifiedPage).getByTestId('check-card-SKILL_CERTIFICATE')).getByText('Not Applicable')).toBeInTheDocument();
+    expect(within(within(simplifiedPage).getByTestId('check-card-LICENSE')).getByText('Not Applicable')).toBeInTheDocument();
 
     // Header KYC Level must be In progress (not Verified)
     expect(screen.getByText(/KYC Level:/i).parentElement).toHaveTextContent('In progress');
@@ -152,17 +147,18 @@ describe('KYC Policy Requirements, Completion & Lifecycle Decoupling', () => {
     await user.click(await screen.findByTestId('step-bubble-3'));
     const simplifiedPage = await screen.findByTestId('simplified-kyc-verification-page');
 
-    expect(within(simplifiedPage).getByText(/6 of 6 Checks Approved/i)).toBeInTheDocument();
-    expect(within(simplifiedPage).getByTestId('check-requirement-SKILL_CERTIFICATE')).toHaveTextContent('(Optional)');
-    expect(screen.getByText(/All 6 Mandatory KYC Verification Criteria Satisfied/i)).toBeInTheDocument();
+    expect(within(simplifiedPage).getByText(/5 of 5 Checks Approved/i)).toBeInTheDocument();
+    expect(within(within(simplifiedPage).getByTestId('check-card-REFERENCE')).getByText('(Optional)')).toBeInTheDocument();
+    expect(within(within(simplifiedPage).getByTestId('check-card-SKILL_CERTIFICATE')).queryByText(/\(Optional\)/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/All 5 Mandatory KYC Verification Criteria Satisfied/i)).toBeInTheDocument();
 
     // Decoupling check: KYC Level is Verified, App Status remains In review (not auto-activated)
     expect(screen.getByText(/KYC Level:/i).parentElement).toHaveTextContent('Verified');
     expect(screen.getByText(/App Status:/i).parentElement).toHaveTextContent('In review');
 
-    // Step 4 Final Review & Approval reflects all 6 criteria satisfied and Sign-Off unlocked
+    // Step 4 Final Review & Approval reflects all mandatory criteria satisfied and Sign-Off unlocked
     await user.click(await screen.findByTestId('step-bubble-4'));
-    expect(await screen.findByText(/All 6 Verification Criteria Satisfied/i)).toBeInTheDocument();
+    expect(await screen.findByText(/All mandatory checks passed/i)).toBeInTheDocument();
     expect(await screen.findByTestId('approve-verification-worker-btn')).not.toBeDisabled();
   });
 
@@ -185,9 +181,9 @@ describe('KYC Policy Requirements, Completion & Lifecycle Decoupling', () => {
     await user.click(await screen.findByTestId('step-bubble-3'));
     const simplifiedPage = await screen.findByTestId('simplified-kyc-verification-page');
 
-    expect(within(simplifiedPage).getByText(/5 of 6 Checks Approved/i)).toBeInTheDocument();
+    expect(within(simplifiedPage).getByText(/4 of 5 Checks Approved/i)).toBeInTheDocument();
     expect(screen.getByText(/KYC Level:/i).parentElement).not.toHaveTextContent('Verified');
-    expect(screen.queryByText(/All 6 Verification Criteria Satisfied/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/All 5 Verification Criteria Satisfied/i)).not.toBeInTheDocument();
 
     // Step 4 Final Review & Approval remains blocked while mandatory check is rejected
     const step4Bubble = await screen.findByTestId('step-bubble-4');
@@ -220,8 +216,9 @@ describe('KYC Policy Requirements, Completion & Lifecycle Decoupling', () => {
     await user.click(await screen.findByTestId('step-bubble-3'));
     const simplifiedPage = await screen.findByTestId('simplified-kyc-verification-page');
 
-    expect(within(simplifiedPage).getByTestId('check-requirement-LICENSE')).toHaveTextContent('(Required)');
-    expect(within(simplifiedPage).getByText(/6 of 7 Checks Approved/i)).toBeInTheDocument();
+    expect(within(simplifiedPage).queryByText(/\(Required\)/i)).not.toBeInTheDocument();
+    expect(within(within(simplifiedPage).getByTestId('check-card-REFERENCE')).getByText('(Optional)')).toBeInTheDocument();
+    expect(within(simplifiedPage).getByText(/5 of 6 Checks Approved/i)).toBeInTheDocument();
     expect(screen.getByText(/KYC Level:/i).parentElement).toHaveTextContent('In progress');
 
     expect(screen.getByRole('button', { name: /^Next$/i })).toBeDisabled();
@@ -284,10 +281,11 @@ describe('KYC Policy Requirements, Completion & Lifecycle Decoupling', () => {
     const resolvedDossier = await repo.getDossierById('SEVA00000062');
     expect(resolvedDossier).not.toBeNull();
 
-    // Repository enforces all 5 core operational checks + keeps App Status UNDER_REVIEW -> IN_REVIEW
+    // Repository enforces core mandatory operational checks (excluding optional REFERENCE) + keeps UNDER_REVIEW -> IN_REVIEW
     expect(resolvedDossier!.requiredChecks).toEqual(
-      expect.arrayContaining(['IDENTITY', 'ADDRESS', 'EMERGENCY_CONTACT', 'REFERENCE', 'POLICE_CLEARANCE'])
+      expect.arrayContaining(['IDENTITY', 'ADDRESS', 'EMERGENCY_CONTACT', 'POLICE_CLEARANCE'])
     );
+    expect(resolvedDossier!.requiredChecks).not.toContain('REFERENCE');
     expect(resolvedDossier!.level).toBe('IN_PROGRESS');
 
     // Kabir has IDENTITY approved but ADDRESS NOT_SUBMITTED, so Step 3 & Step 4 remain locked at Step 2

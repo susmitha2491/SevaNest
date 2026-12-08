@@ -253,11 +253,9 @@ describe('Verification Executive Role Completion — All 16 Open/Reopen Issues',
       />
     );
 
-    // Step 1 shows Not Applicable rather than Submitted / Available for Driving License
-    expect(await screen.findByText(/Verification Status & Document Overview/i)).toBeInTheDocument();
-    const licenseRow = screen.getByText(/Driving License/i).closest('tr')!;
-    expect(within(licenseRow).getByText('Not Applicable')).toBeInTheDocument();
-    expect(within(licenseRow).queryByText('Available')).not.toBeInTheDocument();
+    // Step 1: Shows Application Details (including Emergency Contact) without the removed overview table
+    expect(await screen.findByTestId('step1-emergency-contact-section')).toBeInTheDocument();
+    expect(screen.queryByText(/Verification Status & Document Overview/i)).not.toBeInTheDocument();
 
     // Advance to Step 2: Driving License card remains visible read-only with Not Applicable badge
     await user.click(screen.getByRole('button', { name: /^Next$/i }));
@@ -450,7 +448,8 @@ describe('Verification Executive Role Completion — All 16 Open/Reopen Issues',
 
     renderWithProviders(<WorkerVerificationReviewModal dossierId="W-VAISH-47" initialDossier={pendingDossier} onClose={() => {}} />);
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    expect(await screen.findByText(/Verification Status & Document Overview/i)).toBeInTheDocument();
+    expect(await screen.findByTestId('step1-emergency-contact-section')).toBeInTheDocument();
+    expect(screen.queryByText(/Verification Status & Document Overview/i)).not.toBeInTheDocument();
     expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /^Next$/i }));

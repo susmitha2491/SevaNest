@@ -883,7 +883,7 @@ export class MockVerificationRepository implements IVerificationRepository {
       checkId: chk.id || '',
       checkType: chk.type,
       status: chk.status as AdminCheckView['status'],
-      required: true,
+      required: chk.type !== 'REFERENCE' && chk.type !== 'SKILL_CERTIFICATE',
       submittedAt: targetDossier!.submissionTime || null,
       reviewedAt: chk.verifiedAt || null,
       remarks: chk.rejectionRemarks || null,
@@ -895,7 +895,7 @@ export class MockVerificationRepository implements IVerificationRepository {
     return {
       workerId: targetDossier.workerId,
       level: targetDossier.level || 'IN_PROGRESS',
-      requiredChecks: ['IDENTITY', 'ADDRESS', 'EMERGENCY_CONTACT', 'PREVIOUS_EMPLOYMENT', 'POLICE_VERIFICATION'],
+      requiredChecks: ['IDENTITY', 'ADDRESS', 'EMERGENCY_CONTACT', 'POLICE_VERIFICATION'],
       checks: checksArray,
     };
   }
@@ -2209,6 +2209,13 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
       rejectionRemarks: resolvedRejectionRemarks,
       verifiedAt: (item.verifiedAt || item.reviewedAt || item.decidedAt) ? String(item.verifiedAt || item.reviewedAt || item.decidedAt) : undefined,
       decidedAt: (item.decidedAt || item.reviewedAt || item.verifiedAt) ? String(item.decidedAt || item.reviewedAt || item.verifiedAt) : undefined,
+      submittedAt: item.submittedAt
+        ? String(item.submittedAt)
+        : item.createdAt
+          ? String(item.createdAt)
+          : docMeta?.submittedAt,
+      updatedAt: item.updatedAt ? String(item.updatedAt) : undefined,
+      approvedAt: item.approvedAt ? String(item.approvedAt) : undefined,
       verifiedBy: (item.verifiedBy || item.reviewerUserId) ? String(item.verifiedBy || item.reviewerUserId) : undefined,
       reviewerUserId: item.reviewerUserId ? String(item.reviewerUserId) : undefined,
       claimedAt: item.claimedAt ? String(item.claimedAt) : undefined,
@@ -3404,7 +3411,34 @@ export class RealVerificationRepository implements IVerificationRepository {
       );
       const expectedSalary = workerData?.expectedSalary || workerData?.expectedCompensation ? String(workerData.expectedSalary || workerData.expectedCompensation) : raw.expectedSalary ? String(raw.expectedSalary) : undefined;
 
-      const emergencyContact = (workerData?.emergencyContact || raw.emergencyContact) as VerificationDossier['emergencyContact'];
+      const rawEmergencyContact = (workerData?.emergencyContact || raw.emergencyContact) as Record<string, unknown> | null | undefined;
+      const emergencyContact: VerificationDossier['emergencyContact'] = rawEmergencyContact
+        ? {
+            name: rawEmergencyContact.name ? String(rawEmergencyContact.name) : undefined,
+            relationship: rawEmergencyContact.relationship ? String(rawEmergencyContact.relationship) : undefined,
+            mobile: rawEmergencyContact.mobile ? String(rawEmergencyContact.mobile) : undefined,
+            phone:
+              rawEmergencyContact.phone || rawEmergencyContact.mobile
+                ? String(rawEmergencyContact.phone || rawEmergencyContact.mobile)
+                : undefined,
+            phoneMasked: rawEmergencyContact.phoneMasked ? String(rawEmergencyContact.phoneMasked) : undefined,
+            alternatePhone:
+              rawEmergencyContact.alternatePhone || rawEmergencyContact.alternateMobile
+                ? String(rawEmergencyContact.alternatePhone || rawEmergencyContact.alternateMobile)
+                : undefined,
+            alternateMobile:
+              rawEmergencyContact.alternateMobile || rawEmergencyContact.alternatePhone
+                ? String(rawEmergencyContact.alternateMobile || rawEmergencyContact.alternatePhone)
+                : undefined,
+            callNotes: rawEmergencyContact.callNotes ? String(rawEmergencyContact.callNotes) : undefined,
+          }
+        : undefined;
+      const hasEmergencyContact =
+        typeof workerData?.hasEmergencyContact === 'boolean'
+          ? workerData.hasEmergencyContact
+          : typeof raw.hasEmergencyContact === 'boolean'
+            ? raw.hasEmergencyContact
+            : Boolean(emergencyContact?.name || emergencyContact?.mobile || emergencyContact?.phone || emergencyContact?.phoneMasked);
       const previousEmployer = (workerData?.previousEmployer || workerData?.employerReference || raw.previousEmployer) as VerificationDossier['previousEmployer'];
       const resolvedDemographics = extractWorkerDemographics([
         workerData,
@@ -3532,6 +3566,16 @@ export class RealVerificationRepository implements IVerificationRepository {
       }
 
       const preCheckOtpVerified = Boolean(raw.preCheckOtpVerified ?? true);
+      const rawOtpTimestamp =
+        raw.preCheckOtpVerifiedAt ||
+        raw.phoneOtpVerifiedAt ||
+        raw.otpVerifiedAt ||
+        raw.phoneVerifiedAt ||
+        workerData?.phoneOtpVerifiedAt ||
+        workerData?.otpVerifiedAt ||
+        workerData?.phoneVerifiedAt ||
+        worker?.phoneVerifiedAt;
+      const preCheckOtpVerifiedAt = rawOtpTimestamp ? String(rawOtpTimestamp) : undefined;
       const approvedOpsCount = checksToValidate.filter((k) => isCheckTypeApproved(k)).length;
       const isRejectedApplication =
         rawAppStatus === 'REJECTED' ||
@@ -3663,6 +3707,7 @@ export class RealVerificationRepository implements IVerificationRepository {
         claimedAt,
         level: effectiveLevel,
         preCheckOtpVerified,
+        preCheckOtpVerifiedAt,
         checks: mappedChecks,
         submittedDocuments: dedupedSubmittedDocuments,
         overallRemarks: resolvedOverallRemarks,
@@ -3673,6 +3718,7 @@ export class RealVerificationRepository implements IVerificationRepository {
         availability,
         availabilitySchedule,
         expectedSalary,
+        hasEmergencyContact,
         emergencyContact,
         previousEmployer,
         accountStatus: (workerData?.status as 'ACTIVE' | 'SUSPENDED') || 'ACTIVE',

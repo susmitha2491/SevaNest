@@ -269,7 +269,8 @@ describe('Simplified KYC Verification Page & Document Re-verification', () => {
       expect(within(simplifiedPage).getByRole('heading', { name: 'Identity Proof' })).toBeInTheDocument();
       expect(within(simplifiedPage).getByRole('heading', { name: 'Address Proof' })).toBeInTheDocument();
       expect(within(simplifiedPage).getByRole('heading', { name: 'Emergency Contact' })).toBeInTheDocument();
-      expect(within(simplifiedPage).getByRole('heading', { name: 'Employer Reference' })).toBeInTheDocument();
+      expect(within(simplifiedPage).getByRole('heading', { name: /Employer Reference/i })).toBeInTheDocument();
+      expect(within(within(simplifiedPage).getByTestId('check-card-REFERENCE')).getByText('(Optional)')).toBeInTheDocument();
       expect(within(simplifiedPage).getByRole('heading', { name: 'Police Certificate' })).toBeInTheDocument();
 
       // Step 2 doc checks do NOT duplicate Approve/Reject in Step 3
@@ -664,26 +665,24 @@ describe('Simplified KYC Verification Page & Document Re-verification', () => {
       await user.click(await screen.findByTestId('step-bubble-3'));
       const simplifiedPage = await screen.findByTestId('simplified-kyc-verification-page');
 
-      // Core policy requires Phone OTP + 5 Operations Checks = 6 mandatory criteria
-      expect(within(simplifiedPage).getByText(/5 of 6 Checks Approved/i)).toBeInTheDocument();
-      expect(screen.queryByText(/Mandatory KYC Verification Criteria Satisfied/i)).not.toBeInTheDocument();
+      // Core policy requires Phone OTP + 4 Mandatory Operations Checks = 5 mandatory criteria (Employer Reference is optional)
+      expect(within(simplifiedPage).getByText(/5 of 5 Checks Approved/i)).toBeInTheDocument();
+      expect(screen.getByText(/All 5 Mandatory KYC Verification Criteria Satisfied/i)).toBeInTheDocument();
 
-      // Mandatory vs Optional vs Not Applicable clearly distinguished
-      expect(within(simplifiedPage).getByTestId('check-requirement-IDENTITY')).toHaveTextContent('(Required)');
-      expect(within(simplifiedPage).getByTestId('check-requirement-ADDRESS')).toHaveTextContent('(Required)');
-      expect(within(simplifiedPage).getByTestId('check-requirement-EMERGENCY_CONTACT')).toHaveTextContent('(Required)');
-      expect(within(simplifiedPage).getByTestId('check-requirement-REFERENCE')).toHaveTextContent('(Required)');
-      expect(within(simplifiedPage).getByTestId('check-requirement-POLICE_CLEARANCE')).toHaveTextContent('(Required)');
-      expect(within(simplifiedPage).getByTestId('check-requirement-SKILL_CERTIFICATE')).toHaveTextContent('(Optional)');
-      expect(within(simplifiedPage).getByTestId('check-requirement-LICENSE')).toHaveTextContent('(Not Applicable)');
+      // (Optional) displayed beside Employer Reference; non-driver License remains Not Applicable
+      expect(within(simplifiedPage).queryByText(/\(Required\)/i)).not.toBeInTheDocument();
+      expect(within(within(simplifiedPage).getByTestId('check-card-REFERENCE')).getByText('(Optional)')).toBeInTheDocument();
+      expect(within(within(simplifiedPage).getByTestId('check-card-SKILL_CERTIFICATE')).queryByText(/\(Optional\)/i)).not.toBeInTheDocument();
 
-      // Employer Reference is required & awaiting submission; non-driver License is Not Applicable
+      // Unsubmitted optional Employer Reference does not block Step 3 Next; non-driver License is Not Applicable
       const refCard = within(simplifiedPage).getByTestId('check-card-REFERENCE');
       const licCard = within(simplifiedPage).getByTestId('check-card-LICENSE');
-      expect(within(refCard).getByText('Awaiting Submission')).toBeInTheDocument();
+      expect(within(refCard).getByText('Not Required')).toBeInTheDocument();
+      expect(within(refCard).getByTestId('step3-timestamp-REFERENCE')).toHaveTextContent('Awaiting submission');
       expect(within(licCard).getByText('Not Applicable')).toBeInTheDocument();
       expect(within(refCard).queryByRole('button', { name: /Approve Check|Reject Check/i })).not.toBeInTheDocument();
       expect(within(licCard).queryByRole('button', { name: /Approve Check|Reject Check/i })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Next$/i })).toBeEnabled();
     });
 
     it('renders Awaiting Submission without disabled buttons when a required check is NOT_SUBMITTED without checkId', async () => {
@@ -724,7 +723,7 @@ describe('Simplified KYC Verification Page & Document Re-verification', () => {
       const simplifiedPage = await screen.findByTestId('simplified-kyc-verification-page');
       const licCard = within(simplifiedPage).getByTestId('check-card-LICENSE');
 
-      expect(within(licCard).getByTestId('check-requirement-LICENSE')).toHaveTextContent('(Required)');
+      expect(within(licCard).queryByText(/\(Required\)|\(Optional\)/i)).not.toBeInTheDocument();
       expect(within(licCard).getByText('Awaiting Submission')).toBeInTheDocument();
       expect(within(licCard).queryByRole('button', { name: /Approve Check|Reject Check/i })).not.toBeInTheDocument();
     });
@@ -935,7 +934,7 @@ describe('Simplified KYC Verification Page & Document Re-verification', () => {
       expect(within(polCard).getByRole('button', { name: /Approve Check/i })).toBeEnabled();
 
       const skillCard = within(simplifiedPage).getByTestId('check-card-SKILL_CERTIFICATE');
-      expect(within(skillCard).getByTestId('check-requirement-SKILL_CERTIFICATE')).toHaveTextContent('(Optional)');
+      expect(within(skillCard).queryByText(/\(Optional\)/i)).not.toBeInTheDocument();
       expect(within(skillCard).getByRole('button', { name: /Approve Check/i })).toBeEnabled();
 
       // 6. Non-driver conditional check retains Not Applicable
@@ -943,15 +942,24 @@ describe('Simplified KYC Verification Page & Document Re-verification', () => {
       expect(within(licCard).getByText('Not Applicable')).toBeInTheDocument();
       expect(within(licCard).queryByRole('button', { name: /Approve Check/i })).not.toBeInTheDocument();
 
-      // 7. Footer Reject Application remains available to authorized executive with worker.reject
-      expect(screen.getByTestId('footer-reject-application-btn')).toBeInTheDocument();
+      // 7. Footer Reject button is not rendered in Step 3
+      expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
     });
 
-    it('preserves footer Reject Application for authorized users and hides it when worker.reject permission is absent', async () => {
+    it('preserves Step 4 Reject Application for authorized users and hides it when worker.reject permission is absent', async () => {
       const user = userEvent.setup();
+      const baseDossier = createTestDossier();
       const dossier = createTestDossier({
-        status: 'PENDING_REVIEW',
+        status: 'IN_REVIEW',
         applicationStatus: 'SUBMITTED',
+        checks: {
+          ...baseDossier.checks,
+          IDENTITY: { ...baseDossier.checks.IDENTITY, status: 'APPROVED' },
+          ADDRESS: { ...baseDossier.checks.ADDRESS, status: 'APPROVED' },
+          EMERGENCY_CONTACT: { ...baseDossier.checks.EMERGENCY_CONTACT, status: 'APPROVED' },
+          REFERENCE: { ...baseDossier.checks.REFERENCE, status: 'APPROVED' },
+          POLICE_CLEARANCE: { ...baseDossier.checks.POLICE_CLEARANCE, status: 'APPROVED' },
+        },
       });
       vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(dossier);
       const rejectWorkerSpy = vi.spyOn(verificationRepository, 'rejectWorker').mockResolvedValue();
@@ -987,8 +995,10 @@ describe('Simplified KYC Verification Page & Document Re-verification', () => {
 
       await user.click(await screen.findByTestId('step-bubble-3'));
       expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
+      await user.click(screen.getByTestId('step-bubble-4'));
+      expect(screen.queryByTestId('reject-application-btn')).not.toBeInTheDocument();
 
-      // Authorized user with worker.reject sees footer Reject button and submits application rejection
+      // Authorized user with worker.reject sees Step 4 Reject Application button and submits application rejection
       useAuthStore.setState({
         user: {
           id: 'verif-with-reject',
@@ -1012,8 +1022,9 @@ describe('Simplified KYC Verification Page & Document Re-verification', () => {
             <WorkerVerificationReviewModal
               dossierId={dossier.workerId}
               initialDossier={createTestDossier({
-                status: 'PENDING_REVIEW',
+                status: 'IN_REVIEW',
                 applicationStatus: 'SUBMITTED',
+                checks: dossier.checks,
               })}
               onClose={vi.fn()}
             />
@@ -1021,7 +1032,10 @@ describe('Simplified KYC Verification Page & Document Re-verification', () => {
         </QueryClientProvider>
       );
 
-      const appRejectBtn = await screen.findByTestId('footer-reject-application-btn');
+      await user.click(await screen.findByTestId('step-bubble-3'));
+      expect(screen.queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
+      await user.click(screen.getByTestId('step-bubble-4'));
+      const appRejectBtn = await screen.findByTestId('reject-application-btn');
       await user.click(appRejectBtn);
       await user.selectOptions(await screen.findByTestId('reject-app-reason-category-select'), 'BLURRY_IMAGE');
       await user.type(
