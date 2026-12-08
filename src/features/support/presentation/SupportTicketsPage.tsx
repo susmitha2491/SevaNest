@@ -76,6 +76,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
   const lastSyncedSearchRef = useRef<string>(searchTerm);
 
   const [selectedStatus, setSelectedStatus] = useState<string>(() => searchParams.get('status') || initialDefaultStatus);
+  const [selectedSlaStatus, setSelectedSlaStatus] = useState<string>(() => searchParams.get('slaStatus') || 'ALL');
   const [selectedPriority, setSelectedPriority] = useState('ALL');
   const [selectedComplainantRole, setSelectedComplainantRole] = useState('ALL');
   const [currentPage, setCurrentPage] = useState(1);
@@ -113,6 +114,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
 
   useEffect(() => {
     const statusParam = searchParams.get('status');
+    const slaStatusParam = searchParams.get('slaStatus');
     if (statusParam) {
       setSelectedStatus(statusParam);
     } else {
@@ -124,6 +126,9 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
           ? 'RESOLVED'
           : 'ALL')
       );
+    }
+    if (slaStatusParam) {
+      setSelectedSlaStatus(slaStatusParam);
     }
   }, [searchParams, effectiveViewMode, propDefaultStatus]);
 
@@ -137,13 +142,14 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
   const canManage = hasPermission(user?.permissions, PERMISSIONS.SUPPORT_MANAGE);
 
   // Query tickets with debounced queryKey and keepPreviousData
-  const { data: supportData, isLoading, isFetching, isError, refetch } = useQuery({
+  const { data: supportData, isLoading, isFetching, isError, error, isPlaceholderData, refetch } = useQuery({
     queryKey: [
       'support',
       'tickets',
       effectiveViewMode,
       debouncedSearchTerm,
       selectedStatus,
+      selectedSlaStatus,
       selectedPriority,
       selectedComplainantRole,
       currentPage,
@@ -152,6 +158,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
       supportRepository.getTickets({
         searchTerm: debouncedSearchTerm,
         status: selectedStatus,
+        slaStatus: selectedSlaStatus,
         priority: selectedPriority,
         complainantType: selectedComplainantRole,
         page: currentPage,
@@ -165,8 +172,9 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
         prevKey[2] === effectiveViewMode &&
         prevKey[3] === debouncedSearchTerm &&
         prevKey[4] === selectedStatus &&
-        prevKey[5] === selectedPriority &&
-        prevKey[6] === selectedComplainantRole;
+        prevKey[5] === selectedSlaStatus &&
+        prevKey[6] === selectedPriority &&
+        prevKey[7] === selectedComplainantRole;
       return sameFilters ? previousData : undefined;
     },
   });
@@ -397,13 +405,23 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
 
   const metrics = useMemo(() => {
     const rawItems = supportData?.items || [];
+    type SupportMetricCard = {
+      label: string;
+      value: number;
+      icon: typeof Clock;
+      color: string;
+      bg: string;
+      isActive?: boolean;
+      ariaLabel?: string;
+      onSelect?: () => void;
+    };
     if (effectiveViewMode === 'escalated') {
       return [
         { label: 'Escalated to Operations', value: supportData?.escalatedCount ?? rawItems.filter((t) => t.status === 'ESCALATED').length, icon: ShieldAlert, color: 'var(--color-error-dark)', bg: 'var(--color-error-bg)' },
         { label: 'Replacement Handoffs', value: supportData?.escalatedBreakdown?.replacementHandoffs ?? rawItems.filter((t) => t.status === 'REPLACEMENT_INITIATED').length, icon: ArrowUpRight, color: 'var(--color-brand-700)', bg: 'var(--color-brand-50)' },
         { label: 'Critical Escalations', value: supportData?.escalatedBreakdown?.criticalEscalations ?? rawItems.filter((t) => (t.status === 'ESCALATED' || t.status === 'REPLACEMENT_INITIATED') && t.priority === 'CRITICAL').length, icon: AlertTriangle, color: 'var(--color-error-dark)', bg: 'var(--color-error-bg)' },
         { label: 'Resolved Escalations', value: supportData?.escalatedBreakdown?.resolvedEscalations ?? rawItems.filter((t) => t.status === 'RESOLVED' && t.caseNotes.some((n) => n.noteType === 'ESCALATION_SUMMARY')).length, icon: CheckCircle, color: 'var(--color-success-dark)', bg: 'var(--color-success-bg)' },
-      ];
+      ] as SupportMetricCard[];
     }
     if (effectiveViewMode === 'resolved') {
       const resolved = rawItems.filter((t) => t.status === 'RESOLVED' || t.status === 'CLOSED');
@@ -412,16 +430,114 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
         { label: 'Customer Settlements', value: supportData?.resolvedBreakdown?.customerSettlements ?? resolved.filter((t) => t.complainantType === 'CUSTOMER').length, icon: Users, color: 'var(--color-brand-700)', bg: 'var(--color-brand-50)' },
         { label: 'Worker Inquiries Closed', value: supportData?.resolvedBreakdown?.workerInquiriesClosed ?? resolved.filter((t) => t.complainantType === 'WORKER').length, icon: Briefcase, color: 'var(--color-navy)', bg: 'var(--color-bg-subtle)' },
         { label: 'SLA Compliant Mediations', value: supportData?.resolvedBreakdown?.slaCompliantMediations ?? resolved.filter((t) => t.slaStatus === 'NORMAL').length, icon: Clock, color: 'var(--color-success-dark)', bg: 'var(--color-success-bg)' },
-      ];
+      ] as SupportMetricCard[];
     }
     // Default 'all' view (and collective support queue)
     return [
-      { label: 'SLA Impending Breach', value: supportData?.slaAtRiskCount || 0, icon: Clock, color: 'var(--color-warning-dark)', bg: 'var(--color-warning-bg)' },
-      { label: 'Open Inquiries', value: supportData?.unassignedCount || 0, icon: Inbox, color: 'var(--color-brand-600)', bg: 'var(--color-brand-50)' },
-      { label: 'Escalated to Operations', value: supportData?.escalatedCount || 0, icon: ShieldAlert, color: 'var(--color-error-dark)', bg: 'var(--color-error-bg)' },
-      { label: 'Resolved Cases', value: supportData?.resolvedTodayCount || 0, icon: CheckCircle, color: 'var(--color-success-dark)', bg: 'var(--color-success-bg)' },
-    ];
-  }, [supportData, effectiveViewMode]);
+      {
+        label: 'SLA Impending Breach',
+        value: supportData?.slaAtRiskCount || 0,
+        icon: Clock,
+        color: 'var(--color-warning-dark)',
+        bg: 'var(--color-warning-bg)',
+        isActive: selectedSlaStatus === 'AT_RISK_OR_BREACHED',
+        ariaLabel: 'Filter queue: SLA Impending Breach',
+        onSelect: () => {
+          setSelectedStatus('ALL');
+          setSelectedSlaStatus('AT_RISK_OR_BREACHED');
+          setCurrentPage(1);
+        },
+      },
+      {
+        label: 'Open Inquiries',
+        value: supportData?.unassignedCount || 0,
+        icon: Inbox,
+        color: 'var(--color-brand-600)',
+        bg: 'var(--color-brand-50)',
+        isActive: selectedStatus === 'CREATED' && selectedSlaStatus === 'ALL',
+        ariaLabel: 'Filter queue: Open Inquiries',
+        onSelect: () => {
+          setSelectedStatus('CREATED');
+          setSelectedSlaStatus('ALL');
+          setCurrentPage(1);
+        },
+      },
+      {
+        label: 'Escalated to Operations',
+        value: supportData?.escalatedCount || 0,
+        icon: ShieldAlert,
+        color: 'var(--color-error-dark)',
+        bg: 'var(--color-error-bg)',
+        isActive: selectedStatus === 'ESCALATED' && selectedSlaStatus === 'ALL',
+        ariaLabel: 'Filter queue: Escalated to Operations',
+        onSelect: () => {
+          setSelectedStatus('ESCALATED');
+          setSelectedSlaStatus('ALL');
+          setCurrentPage(1);
+        },
+      },
+      {
+        label: 'Resolved Cases',
+        value: supportData?.resolvedTodayCount || 0,
+        icon: CheckCircle,
+        color: 'var(--color-success-dark)',
+        bg: 'var(--color-success-bg)',
+        isActive: (selectedStatus === 'RESOLVED' || selectedStatus === 'CLOSED') && selectedSlaStatus === 'ALL',
+        ariaLabel: 'Filter queue: Resolved Cases',
+        onSelect: () => {
+          setSelectedStatus('RESOLVED');
+          setSelectedSlaStatus('ALL');
+          setCurrentPage(1);
+        },
+      },
+    ] as SupportMetricCard[];
+  }, [supportData, effectiveViewMode, selectedStatus, selectedSlaStatus]);
+
+  const lastPaginationMetaRef = useRef<{ filterKey: string; totalPages: number; totalCount: number } | null>(null);
+  const activeFilterKey = `${effectiveViewMode}|${debouncedSearchTerm}|${selectedStatus}|${selectedSlaStatus}|${selectedPriority}|${selectedComplainantRole}`;
+  if (supportData && !isPlaceholderData) {
+    lastPaginationMetaRef.current = {
+      filterKey: activeFilterKey,
+      totalPages: supportData.totalPages,
+      totalCount: supportData.totalCount,
+    };
+  }
+  const paginationMeta = supportData
+    ? { totalPages: supportData.totalPages, totalCount: supportData.totalCount }
+    : lastPaginationMetaRef.current?.filterKey === activeFilterKey
+      ? { totalPages: lastPaginationMetaRef.current.totalPages, totalCount: lastPaginationMetaRef.current.totalCount }
+      : null;
+
+  const totalPages = paginationMeta?.totalPages ?? 1;
+  const effectivePage = !isPlaceholderData && !isError && supportData ? supportData.page : currentPage;
+
+  const renderLoadErrorState = () => (
+    <div style={{ color: 'var(--color-error-dark)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', padding: 'var(--space-4)' }}>
+      <AlertTriangle size={36} color="var(--color-error-dark)" />
+      <div style={{ fontWeight: 600 }}>Failed to load support tickets</div>
+      <p style={{ color: 'var(--color-text-secondary)', margin: 0, fontSize: 'var(--font-size-xs)' }}>
+        {error instanceof Error && error.message
+          ? error.message
+          : 'An error occurred while fetching support grievances.'}
+      </p>
+      <button
+        type="button"
+        onClick={() => refetch()}
+        style={{
+          marginTop: 'var(--space-2)',
+          padding: '6px 16px',
+          backgroundColor: 'var(--color-brand-600)',
+          color: '#fff',
+          borderRadius: 'var(--radius-md)',
+          border: 'none',
+          fontWeight: 600,
+          cursor: 'pointer',
+        }}
+      >
+        Retry
+      </button>
+    </div>
+  );
 
   if (!canView) {
     return <NoAccessView moduleName="Support & Dispute Resolution Console" requiredPermission={PERMISSIONS.SUPPORT_VIEW} />;
@@ -556,32 +672,55 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))', gap: 'var(--space-4)' }}>
         {metrics.map((m, idx) => {
           const Icon = m.icon;
-          return (
-            <div
-              key={idx}
-              style={{
-                backgroundColor: 'var(--color-surface)',
-                padding: 'var(--space-4)',
-                borderRadius: 'var(--radius-lg)',
-                border: '1px solid var(--color-border)',
-                boxShadow: 'var(--shadow-sm)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 'var(--space-3)',
-              }}
-            >
+          const cardStyle: React.CSSProperties = {
+            backgroundColor: m.isActive ? 'var(--color-brand-50, #f0fdfa)' : 'var(--color-surface)',
+            padding: 'var(--space-4)',
+            borderRadius: 'var(--radius-lg)',
+            border: m.isActive ? '1.5px solid var(--color-brand-600, #0d9488)' : '1px solid var(--color-border)',
+            boxShadow: m.isActive ? '0 0 0 1px var(--color-brand-600, #0d9488), var(--shadow-sm)' : 'var(--shadow-sm)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 'var(--space-3)',
+          };
+          const content = (
+            <>
               <div style={{ padding: 'var(--space-3)', backgroundColor: m.bg, borderRadius: 'var(--radius-md)', color: m.color }}>
                 <Icon size={24} />
               </div>
               <div>
-                <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', fontWeight: 600 }}>
+                <div style={{ fontSize: 'var(--font-size-xs)', color: m.isActive ? 'var(--color-brand-700, #0f766e)' : 'var(--color-text-secondary)', fontWeight: 600 }}>
                   {m.label}
                 </div>
                 <div style={{ fontSize: 'var(--font-size-xl)', fontWeight: 800, color: 'var(--color-text-primary)' }}>
                   {m.value}
                 </div>
               </div>
-            </div>
+            </>
+          );
+
+          if (!m.onSelect) {
+            return (
+              <div key={idx} style={cardStyle}>
+                {content}
+              </div>
+            );
+          }
+
+          return (
+            <button
+              key={idx}
+              type="button"
+              className="support-kpi-card-btn"
+              onClick={m.onSelect}
+              aria-pressed={Boolean(m.isActive)}
+              aria-label={m.ariaLabel || m.label}
+              style={{
+                ...cardStyle,
+                cursor: 'pointer',
+              }}
+            >
+              {content}
+            </button>
           );
         })}
       </div>
@@ -652,6 +791,24 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
               ariaLabel="Filter by priority"
               minWidth="130px"
             />
+
+            {/* SLA Status Filter */}
+            <CustomSelect
+              value={selectedSlaStatus}
+              onChange={(val) => {
+                setSelectedSlaStatus(val);
+                setCurrentPage(1);
+              }}
+              options={[
+                { value: 'ALL', label: 'All SLA States' },
+                { value: 'AT_RISK_OR_BREACHED', label: 'At Risk & Breached' },
+                { value: 'AT_RISK', label: 'At Risk SLA' },
+                { value: 'BREACHED', label: 'Breached SLA' },
+                { value: 'NORMAL', label: 'Within SLA' },
+              ]}
+              ariaLabel="Filter by SLA status"
+              minWidth="150px"
+            />
           </div>
         </div>
 
@@ -666,29 +823,35 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
             scrollbarWidth: 'thin',
           }}
         >
-          {viewConfig.tabs.map((tab) => (
-            <button
-              key={tab.key}
-              onClick={() => {
-                setSelectedStatus(tab.key);
-                setCurrentPage(1);
-              }}
-              style={{
-                padding: '6px 14px',
-                borderRadius: 'var(--radius-full, 9999px)',
-                border: selectedStatus === tab.key ? '1px solid var(--color-brand-600)' : '1px solid var(--color-border, #cbd5e1)',
-                backgroundColor: selectedStatus === tab.key ? 'var(--color-brand-600)' : 'var(--color-surface, #ffffff)',
-                color: selectedStatus === tab.key ? '#ffffff' : 'var(--color-text-secondary, #475569)',
-                fontSize: 'var(--font-size-xs, 12px)',
-                fontWeight: 600,
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-                transition: 'all 150ms ease',
-              }}
-            >
-              {tab.label}
-            </button>
-          ))}
+          {viewConfig.tabs.map((tab) => {
+            const isTabActive = selectedStatus === tab.key && (tab.key !== 'ALL' || selectedSlaStatus === 'ALL');
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                aria-pressed={isTabActive}
+                onClick={() => {
+                  setSelectedStatus(tab.key);
+                  setSelectedSlaStatus('ALL');
+                  setCurrentPage(1);
+                }}
+                style={{
+                  padding: '6px 14px',
+                  borderRadius: 'var(--radius-full, 9999px)',
+                  border: isTabActive ? '1px solid var(--color-brand-600)' : '1px solid var(--color-border, #cbd5e1)',
+                  backgroundColor: isTabActive ? 'var(--color-brand-600)' : 'var(--color-surface, #ffffff)',
+                  color: isTabActive ? '#ffffff' : 'var(--color-text-secondary, #475569)',
+                  fontSize: 'var(--font-size-xs, 12px)',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  transition: 'all 150ms ease',
+                }}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -707,9 +870,9 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
             <div style={{ padding: 'var(--space-8)', textAlign: 'center' }}>
               <LoadingSpinner message="Loading customer & worker grievance queue..." />
             </div>
-          ) : isError && !supportData ? (
-            <div style={{ padding: 'var(--space-8)', textAlign: 'center', color: 'var(--color-error-dark)' }}>
-              <div style={{ fontWeight: 600 }}>Failed to load support tickets</div>
+          ) : isError ? (
+            <div style={{ padding: 'var(--space-6)', textAlign: 'center' }}>
+              {renderLoadErrorState()}
             </div>
           ) : displayItems.length === 0 ? (
             <div style={{ padding: 'var(--space-8)', textAlign: 'center', color: 'var(--color-text-secondary)' }}>
@@ -890,32 +1053,10 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
                     <LoadingSpinner message="Loading customer & worker grievance queue..." />
                   </td>
                 </tr>
-              ) : isError && !supportData ? (
+              ) : isError ? (
                 <tr>
                   <td colSpan={7} style={{ padding: 'var(--space-8)', textAlign: 'center' }}>
-                    <div style={{ color: 'var(--color-error-dark)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
-                      <AlertTriangle size={36} color="var(--color-error-dark)" />
-                      <div style={{ fontWeight: 600 }}>Failed to load support tickets</div>
-                      <p style={{ color: 'var(--color-text-secondary)', margin: 0, fontSize: 'var(--font-size-xs)' }}>
-                        An error occurred while fetching support grievances.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => refetch()}
-                        style={{
-                          marginTop: 'var(--space-2)',
-                          padding: '6px 16px',
-                          backgroundColor: 'var(--color-brand-600)',
-                          color: '#fff',
-                          borderRadius: 'var(--radius-md)',
-                          border: 'none',
-                          fontWeight: 600,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        Retry
-                      </button>
-                    </div>
+                    {renderLoadErrorState()}
                   </td>
                 </tr>
               ) : displayItems.length === 0 ? (
@@ -1140,7 +1281,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
         )}
 
         {/* Pagination Bar */}
-        {supportData && supportData.totalPages > 1 && (
+        {paginationMeta && totalPages > 1 && (
           <div
             style={{
               padding: 'var(--space-3) var(--space-4)',
@@ -1152,18 +1293,18 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
             }}
           >
             <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-              Page {supportData.page} of {supportData.totalPages} ({supportData.totalCount} grievance cases)
+              Page {effectivePage} of {totalPages} ({paginationMeta.totalCount} grievance cases)
             </span>
             <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
               <button
-                disabled={supportData.page <= 1}
+                disabled={isFetching || effectivePage <= 1}
                 onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
                 style={{
                   padding: '4px 8px',
                   borderRadius: 'var(--radius-md)',
                   border: '1px solid var(--color-border)',
                   backgroundColor: 'var(--color-surface)',
-                  cursor: supportData.page <= 1 ? 'not-allowed' : 'pointer',
+                  cursor: isFetching || effectivePage <= 1 ? 'not-allowed' : 'pointer',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '4px',
@@ -1173,14 +1314,14 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
                 <ChevronLeft size={14} /> Prev
               </button>
               <button
-                disabled={supportData.page >= supportData.totalPages}
-                onClick={() => setCurrentPage((p) => Math.min(p + 1, supportData.totalPages))}
+                disabled={isFetching || isError || effectivePage >= totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(p + 1, totalPages))}
                 style={{
                   padding: '4px 8px',
                   borderRadius: 'var(--radius-md)',
                   border: '1px solid var(--color-border)',
                   backgroundColor: 'var(--color-surface)',
-                  cursor: supportData.page >= supportData.totalPages ? 'not-allowed' : 'pointer',
+                  cursor: isFetching || isError || effectivePage >= totalPages ? 'not-allowed' : 'pointer',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '4px',

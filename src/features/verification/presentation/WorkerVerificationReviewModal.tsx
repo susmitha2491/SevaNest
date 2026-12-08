@@ -90,6 +90,7 @@ import { RequiredIndicator } from '../../../components/common/RequiredIndicator'
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import { formatDateTimeIST, formatRegistrationDateIST } from '../../../shared/formatters/dateTime';
 import { formatExperienceFull } from '../../../shared/formatters/experience';
+import { formatLanguageList } from '../../../shared/formatters/languages';
 import {
   classifyCheckRequirement,
   getCheckRequirementLabel,
@@ -3882,17 +3883,22 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                             Languages Spoken
                           </span>
                         </div>
-                        <div
-                          data-testid="dossier-languages-value"
-                          style={{
-                            fontSize: '13.5px',
-                            fontWeight: dossier.languages && dossier.languages.length > 0 ? 700 : 500,
-                            color: dossier.languages && dossier.languages.length > 0 ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
-                            fontStyle: dossier.languages && dossier.languages.length > 0 ? 'normal' : 'italic',
-                          }}
-                        >
-                          {dossier.languages && dossier.languages.length > 0 ? dossier.languages.join(', ') : 'Unavailable'}
-                        </div>
+                        {(() => {
+                          const formattedLanguages = formatLanguageList(dossier.languages);
+                          return (
+                            <div
+                              data-testid="dossier-languages-value"
+                              style={{
+                                fontSize: '13.5px',
+                                fontWeight: formattedLanguages ? 700 : 500,
+                                color: formattedLanguages ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
+                                fontStyle: formattedLanguages ? 'normal' : 'italic',
+                              }}
+                            >
+                              {formattedLanguages || 'Unavailable'}
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       {/* Skills & Experience */}

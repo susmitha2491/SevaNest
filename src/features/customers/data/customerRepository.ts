@@ -260,14 +260,35 @@ export function mapBackendCustomerToCustomer(item: Record<string, unknown>): Cus
   const isSuspended = rawStatus === 'SUSPENDED' || rawStatus === 'INACTIVE' || rawStatus === 'BLOCKED';
   const status: Customer['status'] = isSuspended ? 'SUSPENDED' : 'ACTIVE';
 
+  const rawAddresses = Array.isArray(item.addresses) ? (item.addresses as Array<Record<string, unknown>>) : [];
+  const defaultAddr = rawAddresses.find((a) => Boolean(a?.isDefault)) || rawAddresses[0];
+  const addrLocality = defaultAddr
+    ? [defaultAddr.area, defaultAddr.city].filter(Boolean).map(String).join(', ')
+    : '';
+  const addrFull = defaultAddr
+    ? [defaultAddr.line, defaultAddr.line2, defaultAddr.area, defaultAddr.city, defaultAddr.pincode]
+        .filter(Boolean)
+        .map(String)
+        .join(', ')
+    : '';
+
   const locality = String(
     item.locality ||
     item.city ||
     profileObj.locality ||
     profileObj.city ||
     item.area ||
+    addrLocality ||
     'Hyderabad'
   );
+  const fullAddressRaw = String(
+    item.fullAddress ||
+    addrFull ||
+    item.address ||
+    profileObj.fullAddress ||
+    profileObj.address ||
+    ''
+  ).trim();
 
   const totalBookings = Number(
     item.totalBookings ??
@@ -309,6 +330,7 @@ export function mapBackendCustomerToCustomer(item: Record<string, unknown>): Cus
     maskedPhone,
     maskedEmail,
     locality,
+    ...(fullAddressRaw ? { fullAddress: fullAddressRaw } : {}),
     status,
     verificationStatus,
     totalBookings,
@@ -541,7 +563,179 @@ function isUuidOrCustomerId(str: string): boolean {
   return false;
 }
 
+function parseCustomerListPayload(rawPayload: unknown): {
+  list: Record<string, unknown>[];
+  meta?: Record<string, unknown>;
+} {
+  if (Array.isArray(rawPayload)) {
+    return { list: rawPayload as Record<string, unknown>[] };
+  }
+  if (!rawPayload || typeof rawPayload !== 'object') {
+    return { list: [] };
+  }
+  const rawData = rawPayload as Record<string, unknown>;
+  let list: Record<string, unknown>[] = [];
+  let meta: Record<string, unknown> | undefined;
+
+  if (rawData.meta && typeof rawData.meta === 'object') {
+    meta = rawData.meta as Record<string, unknown>;
+  }
+  if (Array.isArray(rawData.items)) {
+    list = rawData.items as Record<string, unknown>[];
+  } else if (Array.isArray(rawData.customers)) {
+    list = rawData.customers as Record<string, unknown>[];
+  } else if (Array.isArray(rawData.data)) {
+    list = rawData.data as Record<string, unknown>[];
+  } else if (rawData.data && typeof rawData.data === 'object') {
+    const nested = rawData.data as Record<string, unknown>;
+    if (nested.meta && typeof nested.meta === 'object') {
+      meta = nested.meta as Record<string, unknown>;
+    }
+    if (Array.isArray(nested.items)) {
+      list = nested.items as Record<string, unknown>[];
+    } else if (Array.isArray(nested.customers)) {
+      list = nested.customers as Record<string, unknown>[];
+    } else if (Array.isArray(nested.data)) {
+      list = nested.data as Record<string, unknown>[];
+    }
+  }
+  return { list, meta };
+}
+
+function matchesCustomerFilter(customer: Customer, filter?: CustomerFilterCriteria): boolean {
+  if (filter?.status && filter.status !== 'ALL' && customer.status !== filter.status) {
+    return false;
+  }
+  if (
+    filter?.verificationStatus &&
+    filter.verificationStatus !== 'ALL' &&
+    customer.verificationStatus !== filter.verificationStatus
+  ) {
+    return false;
+  }
+  if (filter?.locality && filter.locality !== 'ALL') {
+    const targetLoc = filter.locality.toLowerCase().trim();
+    const custLoc = customer.locality.toLowerCase();
+    const custAddr = (customer.fullAddress || '').toLowerCase();
+    if (!custLoc.includes(targetLoc) && !custAddr.includes(targetLoc)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function matchesRawCustomerKeyword(raw: Record<string, unknown>, termLower: string): boolean {
+  const mapped = mapBackendCustomerToCustomer(raw);
+  const textCandidates = [
+    mapped.name,
+    mapped.id,
+    mapped.userId,
+    mapped.locality,
+    mapped.fullAddress,
+    mapped.email,
+    mapped.unmaskedEmail,
+    raw.city,
+    raw.area,
+    raw.locality,
+    raw.address,
+    raw.fullAddress,
+  ];
+  if (Array.isArray(raw.addresses)) {
+    for (const addr of raw.addresses as Array<Record<string, unknown>>) {
+      if (addr && typeof addr === 'object') {
+        textCandidates.push(addr.area, addr.city, addr.line, addr.line2, addr.pincode, addr.label);
+      }
+    }
+  }
+  for (const cand of textCandidates) {
+    if (cand && String(cand).toLowerCase().includes(termLower)) {
+      return true;
+    }
+  }
+  const mobileDigits = extractSearchMobileDigits(termLower);
+  if (mobileDigits && mobileDigits.length >= 2) {
+    const phoneCandidates = [
+      mapped.unmaskedPhone,
+      mapped.phone,
+      mapped.mobile,
+      getCustomerPhone(mapped.id),
+      mapped.userId ? getCustomerPhone(mapped.userId) : undefined,
+      mapped.maskedPhone,
+    ].filter(Boolean) as string[];
+    for (const p of phoneCandidates) {
+      if (matchesPhoneDigits(p, mobileDigits)) return true;
+    }
+  }
+  return false;
+}
+
 export class RealCustomerRepository implements ICustomerRepository {
+  private async enrichUnmaskedPhonesForItems(list: Record<string, unknown>[]): Promise<void> {
+    const uncachedItems = list.filter((item) => {
+      const id = String(item.id || item.customerId || '');
+      const phone = getCustomerPhone(id);
+      return id && (!phone || phone.includes('*'));
+    });
+    if (uncachedItems.length === 0) return;
+
+    const batchSize = 5;
+    for (let i = 0; i < uncachedItems.length; i += batchSize) {
+      const batch = uncachedItems.slice(i, i + batchSize);
+      await Promise.all(
+        batch.map(async (item) => {
+          const id = String(item.id || item.customerId || '');
+          try {
+            await fetchCustomerUnmaskedPhone(id);
+          } catch {
+            // Ignore individual failure
+          }
+        })
+      );
+    }
+  }
+
+  private async scanCustomersWithFilters(
+    termLower: string,
+    filter?: CustomerFilterCriteria
+  ): Promise<Record<string, unknown>[]> {
+    const baseParams: Record<string, unknown> = { limit: 100 };
+    if (filter?.status && filter.status !== 'ALL') {
+      baseParams.accountStatus = filter.status;
+    }
+    if (filter?.verificationStatus && filter.verificationStatus !== 'ALL') {
+      baseParams.verificationStatus = filter.verificationStatus;
+    }
+
+    const firstRes = await httpClient
+      .get<unknown>('/admin/customers', { params: { ...baseParams, page: 1 } })
+      .catch(() => null);
+    if (!firstRes?.data) return [];
+
+    const firstParsed = parseCustomerListPayload(firstRes.data);
+    const collected = [...firstParsed.list];
+
+    const total = Number(firstParsed.meta?.total ?? firstParsed.meta?.totalItems ?? collected.length);
+    const totalPages = Math.min(
+      Number(firstParsed.meta?.totalPages) || (total > 0 ? Math.ceil(total / 100) : 1),
+      25
+    );
+    for (let p = 2; p <= totalPages; p++) {
+      const nextRes = await httpClient
+        .get<unknown>('/admin/customers', { params: { ...baseParams, page: p } })
+        .catch(() => null);
+      if (!nextRes?.data) break;
+      const parsed = parseCustomerListPayload(nextRes.data);
+      if (parsed.list.length === 0) break;
+      collected.push(...parsed.list);
+    }
+
+    return collected.filter((raw) => {
+      const mapped = mapBackendCustomerToCustomer(raw);
+      if (!matchesCustomerFilter(mapped, filter)) return false;
+      return !termLower || matchesRawCustomerKeyword(raw, termLower);
+    });
+  }
+
   private async searchCustomersByPartialMobile(
     searchDigits: string,
     filter?: CustomerFilterCriteria
@@ -557,32 +751,36 @@ export class RealCustomerRepository implements ICustomerRepository {
       params.verificationStatus = filter.verificationStatus;
     }
 
-    const response = await httpClient.get<{
-      items?: Array<Record<string, unknown>>;
-      customers?: Array<Record<string, unknown>>;
-      data?: unknown;
-      meta?: Record<string, unknown>;
-    } | Array<Record<string, unknown>>>('/admin/customers', { params });
+    const response = await httpClient
+      .get<unknown>('/admin/customers', { params })
+      .catch(() => null);
+    if (!response?.data) return [];
 
-    const rawData = response.data as Record<string, unknown>;
-    let list: Record<string, unknown>[] = [];
-    if (Array.isArray(response.data)) {
-      list = response.data;
-    } else if (rawData && typeof rawData === 'object') {
-      if (Array.isArray(rawData.items)) list = rawData.items as Record<string, unknown>[];
-      else if (Array.isArray(rawData.customers)) list = rawData.customers as Record<string, unknown>[];
-      else if (Array.isArray(rawData.data)) list = rawData.data as Record<string, unknown>[];
-      else if (rawData.data && typeof rawData.data === 'object') {
-        const inner = rawData.data as Record<string, unknown>;
-        if (Array.isArray(inner.items)) list = inner.items as Record<string, unknown>[];
-        else if (Array.isArray(inner.customers)) list = inner.customers as Record<string, unknown>[];
-      }
+    const { list, meta } = parseCustomerListPayload(response.data);
+    const allRaw = [...list];
+    const total = Number(meta?.total ?? meta?.totalItems ?? allRaw.length);
+    const totalPages = Math.min(
+      Number(meta?.totalPages) || (total > 0 ? Math.ceil(total / 100) : 1),
+      25
+    );
+    for (let p = 2; p <= totalPages; p++) {
+      const nextRes = await httpClient
+        .get<unknown>('/admin/customers', { params: { ...params, page: p } })
+        .catch(() => null);
+      if (!nextRes?.data) break;
+      const parsed = parseCustomerListPayload(nextRes.data);
+      if (parsed.list.length === 0) break;
+      allRaw.push(...parsed.list);
     }
 
     const matchedList = (
       await Promise.all(
-        list.map(async (item) => {
+        allRaw.map(async (item) => {
           const id = String(item.id || item.customerId || '');
+          const userId = String(item.userId || '');
+          if (id.toLowerCase().includes(searchDigits) || userId.toLowerCase().includes(searchDigits)) {
+            return item;
+          }
           let phone = getCustomerPhone(id);
           if (!phone || phone.includes('*')) {
             phone = await fetchCustomerUnmaskedPhone(id);
@@ -596,11 +794,8 @@ export class RealCustomerRepository implements ICustomerRepository {
       )
     ).filter(Boolean) as Record<string, unknown>[];
 
-    let result = matchedList.map(mapBackendCustomerToCustomer);
-    if (filter?.locality && filter.locality !== 'ALL') {
-      result = result.filter((c) => c.locality.toLowerCase().includes(filter.locality!.toLowerCase()));
-    }
-    return result;
+    const result = matchedList.map(mapBackendCustomerToCustomer);
+    return result.filter((c) => matchesCustomerFilter(c, filter));
   }
 
   async getCustomers(filter?: CustomerFilterCriteria): Promise<Customer[]> {
@@ -609,7 +804,8 @@ export class RealCustomerRepository implements ICustomerRepository {
       if (term && isUuidOrCustomerId(term)) {
         try {
           const detail = await this.getCustomerById(term);
-          if (detail) return [detail];
+          if (detail && matchesCustomerFilter(detail, filter)) return [detail];
+          return [];
         } catch {
           return [];
         }
@@ -633,67 +829,32 @@ export class RealCustomerRepository implements ICustomerRepository {
           return this.searchCustomersByPartialMobile(partialMobile, filter);
         } else if (term.length >= 2) {
           params.name = term;
+        } else {
+          const matchedRaw = await this.scanCustomersWithFilters(term.toLowerCase(), filter);
+          await this.enrichUnmaskedPhonesForItems(matchedRaw.slice(0, 20));
+          return matchedRaw.map(mapBackendCustomerToCustomer);
         }
       }
 
-      const response = await httpClient.get<
-        { items?: Array<Record<string, unknown>>; customers?: Array<Record<string, unknown>>; data?: unknown } | Array<Record<string, unknown>>
-      >(
-        '/admin/customers',
-        {
-          params,
-        }
-      );
+      const response = await httpClient.get<unknown>('/admin/customers', { params });
+      let { list } = parseCustomerListPayload(response?.data);
 
-      const rawData = response.data as Record<string, unknown>;
-      let list: Record<string, unknown>[] = [];
-      if (Array.isArray(response.data)) {
-        list = response.data;
-      } else if (rawData && typeof rawData === 'object') {
-        if (Array.isArray(rawData.items)) {
-          list = rawData.items as Record<string, unknown>[];
-        } else if (Array.isArray(rawData.customers)) {
-          list = rawData.customers as Record<string, unknown>[];
-        } else if (Array.isArray(rawData.data)) {
-          list = rawData.data as Record<string, unknown>[];
-        } else if (rawData.data && typeof rawData.data === 'object') {
-          const nested = rawData.data as Record<string, unknown>;
-          if (Array.isArray(nested.items)) {
-            list = nested.items as Record<string, unknown>[];
-          } else if (Array.isArray(nested.customers)) {
-            list = nested.customers as Record<string, unknown>[];
-          }
+      if (term && params.name && list.length === 0) {
+        const cityParams: Record<string, unknown> = { ...params, city: term };
+        delete cityParams.name;
+        const cityRes = await httpClient
+          .get<unknown>('/admin/customers', { params: cityParams })
+          .catch(() => null);
+        const cityList = cityRes?.data ? parseCustomerListPayload(cityRes.data).list : [];
+        if (cityList.length > 0) {
+          list = cityList;
+        } else {
+          list = await this.scanCustomersWithFilters(term.toLowerCase(), filter);
         }
       }
 
-      const uncachedIds = list
-        .map((item) => String(item.id || item.customerId || ''))
-        .filter((id) => id && !getCustomerPhone(id));
-      if (uncachedIds.length > 0) {
-        await Promise.all(
-          uncachedIds.map(async (id) => {
-            try {
-              const detailRes = await httpClient.get<Record<string, unknown>>(`/admin/customers/${id}`);
-              const detail = (detailRes.data?.data || detailRes.data) as Record<string, unknown>;
-              const mobile = String(detail?.mobile || detail?.phone || '');
-              if (mobile && !mobile.includes('*')) {
-                const formatted = formatPhoneNumber(mobile);
-                setCustomerPhone(id, formatted);
-                if (detail.userId) setCustomerPhone(String(detail.userId), formatted);
-              }
-              const email = String(detail?.email || detail?.unmaskedEmail || '');
-              if (email && !email.includes('*')) {
-                setCustomerEmail(id, email.trim());
-                if (detail.userId) setCustomerEmail(String(detail.userId), email.trim());
-              }
-            } catch {
-              // Ignore individual failure
-            }
-          })
-        );
-      }
-
-      return list.map(mapBackendCustomerToCustomer);
+      await this.enrichUnmaskedPhonesForItems(list);
+      return list.map(mapBackendCustomerToCustomer).filter((c) => matchesCustomerFilter(c, filter));
     } catch (err: unknown) {
       const isValidationError =
         (err as { name?: string })?.name === 'ValidationError' ||
@@ -719,7 +880,7 @@ export class RealCustomerRepository implements ICustomerRepository {
       if (term && isUuidOrCustomerId(term)) {
         try {
           const detail = await this.getCustomerById(term);
-          if (detail) {
+          if (detail && matchesCustomerFilter(detail, filter)) {
             return {
               items: [detail],
               total: 1,
@@ -728,6 +889,13 @@ export class RealCustomerRepository implements ICustomerRepository {
               hasMore: false,
             };
           }
+          return {
+            items: [],
+            total: 0,
+            page: 1,
+            limit,
+            hasMore: false,
+          };
         } catch {
           return {
             items: [],
@@ -770,46 +938,54 @@ export class RealCustomerRepository implements ICustomerRepository {
           };
         } else if (term.length >= 2) {
           params.name = term;
+        } else {
+          const allMatchedRaw = await this.scanCustomersWithFilters(term.toLowerCase(), filter);
+          const total = allMatchedRaw.length;
+          const startIndex = (page - 1) * limit;
+          const pageSlice = allMatchedRaw.slice(startIndex, startIndex + limit);
+          await this.enrichUnmaskedPhonesForItems(pageSlice);
+          return {
+            items: pageSlice.map(mapBackendCustomerToCustomer),
+            total,
+            page,
+            limit,
+            hasMore: startIndex + limit < total,
+          };
         }
       }
 
-      const response = await httpClient.get<
-        { items?: Array<Record<string, unknown>>; customers?: Array<Record<string, unknown>>; data?: unknown; meta?: Record<string, unknown> } | Array<Record<string, unknown>>
-      >(
-        '/admin/customers',
-        {
-          params,
-        }
-      );
+      const response = await httpClient.get<unknown>('/admin/customers', { params });
+      let { list, meta } = parseCustomerListPayload(response?.data);
 
-      const rawData = response.data as Record<string, unknown>;
-      let list: Record<string, unknown>[] = [];
-      let meta: Record<string, unknown> | undefined;
+      let matchedCityContext: string | undefined;
 
-      if (Array.isArray(response.data)) {
-        list = response.data;
-      } else if (rawData && typeof rawData === 'object') {
-        if (rawData.meta && typeof rawData.meta === 'object') {
-          meta = rawData.meta as Record<string, unknown>;
-        }
-        if (Array.isArray(rawData.items)) {
-          list = rawData.items as Record<string, unknown>[];
-        } else if (Array.isArray(rawData.customers)) {
-          list = rawData.customers as Record<string, unknown>[];
-        } else if (Array.isArray(rawData.data)) {
-          list = rawData.data as Record<string, unknown>[];
-        } else if (rawData.data && typeof rawData.data === 'object') {
-          const nested = rawData.data as Record<string, unknown>;
-          if (nested.meta && typeof nested.meta === 'object') {
-            meta = nested.meta as Record<string, unknown>;
-          }
-          if (Array.isArray(nested.items)) {
-            list = nested.items as Record<string, unknown>[];
-          } else if (Array.isArray(nested.customers)) {
-            list = nested.customers as Record<string, unknown>[];
-          } else if (Array.isArray(nested.data)) {
-            list = nested.data as Record<string, unknown>[];
-          }
+      // When name search yields no records, query the documented city filter (e.g. "Hyderabad")
+      // and then fall back to client-side scanning across ID, email, and address fields.
+      if (term && params.name && list.length === 0) {
+        const cityParams: Record<string, unknown> = { ...params, city: term };
+        delete cityParams.name;
+        const cityRes = await httpClient
+          .get<unknown>('/admin/customers', { params: cityParams })
+          .catch(() => null);
+        const parsedCity = cityRes?.data ? parseCustomerListPayload(cityRes.data) : { list: [] };
+
+        if (parsedCity.list.length > 0) {
+          list = parsedCity.list;
+          meta = parsedCity.meta;
+          matchedCityContext = term;
+        } else {
+          const allMatchedRaw = await this.scanCustomersWithFilters(term.toLowerCase(), filter);
+          const total = allMatchedRaw.length;
+          const startIndex = (page - 1) * limit;
+          const pageSlice = allMatchedRaw.slice(startIndex, startIndex + limit);
+          await this.enrichUnmaskedPhonesForItems(pageSlice);
+          return {
+            items: pageSlice.map(mapBackendCustomerToCustomer),
+            total,
+            page,
+            limit,
+            hasMore: startIndex + limit < total,
+          };
         }
       }
 
@@ -824,32 +1000,25 @@ export class RealCustomerRepository implements ICustomerRepository {
       const totalPages = meta?.totalPages ? Number(meta.totalPages) : (total > 0 ? Math.ceil(total / currentLimit) : 1);
       const hasMore = currentPage < totalPages && list.length > 0;
 
-      // Enrich any customers on the current page that don't have an unmasked phone cached yet
-      const uncachedItems = list.filter((item) => {
-        const id = String(item.id || item.customerId || '');
-        const phone = getCustomerPhone(id);
-        return id && (!phone || phone.includes('*'));
+      await this.enrichUnmaskedPhonesForItems(list);
+
+      const mappedItems = list.map((raw) => {
+        const mapped = mapBackendCustomerToCustomer(raw);
+        if (
+          matchedCityContext &&
+          !mapped.locality.toLowerCase().includes(matchedCityContext.toLowerCase()) &&
+          !(mapped.fullAddress || '').toLowerCase().includes(matchedCityContext.toLowerCase())
+        ) {
+          return {
+            ...mapped,
+            fullAddress: mapped.fullAddress ? `${mapped.fullAddress}, ${matchedCityContext}` : matchedCityContext,
+          };
+        }
+        return mapped;
       });
 
-      if (uncachedItems.length > 0) {
-        const batchSize = 5;
-        for (let i = 0; i < uncachedItems.length; i += batchSize) {
-          const batch = uncachedItems.slice(i, i + batchSize);
-          await Promise.all(
-            batch.map(async (item) => {
-              const id = String(item.id || item.customerId || '');
-              try {
-                await fetchCustomerUnmaskedPhone(id);
-              } catch {
-                // Ignore individual failure
-              }
-            })
-          );
-        }
-      }
-
       return {
-        items: list.map(mapBackendCustomerToCustomer),
+        items: mappedItems.filter((c) => matchesCustomerFilter(c, filter)),
         total,
         page: currentPage,
         limit: currentLimit,
@@ -1126,18 +1295,20 @@ export class MockCustomerRepository implements ICustomerRepository {
     if (filter?.searchTerm) {
       const term = filter.searchTerm.toLowerCase().trim();
       const mobileDigits = extractSearchMobileDigits(term);
-      const cleanDigits = term.replace(/\D/g, '');
 
       result = result.filter((c) => {
         if (
           c.name.toLowerCase().includes(term) ||
           c.id.toLowerCase().includes(term) ||
-          c.locality.toLowerCase().includes(term)
+          (c.userId && c.userId.toLowerCase().includes(term)) ||
+          c.locality.toLowerCase().includes(term) ||
+          (c.fullAddress && c.fullAddress.toLowerCase().includes(term)) ||
+          (c.email && c.email.toLowerCase().includes(term)) ||
+          (c.unmaskedEmail && c.unmaskedEmail.toLowerCase().includes(term))
         ) {
           return true;
         }
-        const target = mobileDigits || cleanDigits;
-        if (target.length >= 2) {
+        if (mobileDigits && mobileDigits.length >= 2) {
           const phoneCandidates = [
             c.unmaskedPhone,
             c.phone,
@@ -1146,7 +1317,7 @@ export class MockCustomerRepository implements ICustomerRepository {
           ].filter(Boolean) as string[];
 
           for (const p of phoneCandidates) {
-            if (matchesPhoneDigits(p, target)) {
+            if (matchesPhoneDigits(p, mobileDigits)) {
               return true;
             }
           }
@@ -1167,7 +1338,7 @@ export class MockCustomerRepository implements ICustomerRepository {
       result = result.filter((c) => c.locality === filter.locality);
     }
 
-    return result.map(({ bookings: _b, notes: _n, fullAddress: _fa, totalSpendINR: _ts, activeBookings: _ab, openGrievances: _og, complaints: _c, ...summary }) => ({
+    return result.map(({ bookings: _b, notes: _n, totalSpendINR: _ts, activeBookings: _ab, openGrievances: _og, complaints: _c, ...summary }) => ({
       ...summary,
       phone: summary.phone || summary.unmaskedPhone,
       unmaskedPhone: summary.unmaskedPhone || summary.phone,

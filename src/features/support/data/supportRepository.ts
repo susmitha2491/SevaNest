@@ -189,7 +189,13 @@ export class MockSupportRepository implements ISupportRepository {
     }
 
     if (filter?.slaStatus && filter.slaStatus !== 'ALL') {
-      result = result.filter((t) => t.slaStatus === filter.slaStatus);
+      if (filter.slaStatus === 'AT_RISK_OR_BREACHED') {
+        result = result.filter(
+          (t) => (t.slaStatus === 'AT_RISK' || t.slaStatus === 'BREACHED') && t.status !== 'RESOLVED' && t.status !== 'CLOSED'
+        );
+      } else {
+        result = result.filter((t) => t.slaStatus === filter.slaStatus);
+      }
     }
 
     if (filter?.priority && filter.priority !== 'ALL') {
@@ -681,12 +687,29 @@ function matchesTicketSearch(mapped: SupportTicketDetail, queryLower: string): b
 }
 
 export class RealSupportRepository implements ISupportRepository {
+  private lastPhonePreloadAt = 0;
+  private fullPopulationCache: {
+    filterKey: string;
+    rawTickets: Record<string, unknown>[];
+    fetchedAt: number;
+  } | null = null;
+
+  private invalidateCache(): void {
+    this.fullPopulationCache = null;
+  }
+
   async getTickets(filter?: SupportFilterCriteria): Promise<PaginatedSupportTickets> {
     try {
-      preloadCustomerPhones().catch(() => { });
-      preloadWorkerPhones().catch(() => { });
-      const page = filter?.page || 1;
-      const pageSize = filter?.pageSize || 10;
+      const nowMs = Date.now();
+      if (nowMs - this.lastPhonePreloadAt > 60_000) {
+        this.lastPhonePreloadAt = nowMs;
+        preloadCustomerPhones().catch(() => { });
+        preloadWorkerPhones().catch(() => { });
+      }
+      const parsedPage = Number(filter?.page);
+      const parsedPageSize = Number(filter?.pageSize);
+      const page = Number.isFinite(parsedPage) && parsedPage >= 1 ? Math.floor(parsedPage) : 1;
+      const pageSize = Number.isFinite(parsedPageSize) && parsedPageSize >= 1 ? Math.floor(parsedPageSize) : 10;
       const params: Record<string, unknown> = {
         page,
         limit: pageSize,
@@ -730,39 +753,64 @@ export class RealSupportRepository implements ISupportRepository {
         Boolean(filter?.complainantType && filter.complainantType !== 'ALL') ||
         Boolean(filter?.assignedToUserId) ||
         Boolean(filter?.searchTerm?.trim());
+      const hasSlaFilter = Boolean(filter?.slaStatus && filter.slaStatus !== 'ALL');
       const isFilteredOrPaged =
         Boolean(filter?.status && filter.status !== 'ALL') ||
+        hasSlaFilter ||
         hasSubFilters ||
         pageSize < 100;
+      const filterKey = JSON.stringify({
+        status: filter?.status || 'ALL',
+        slaStatus: filter?.slaStatus || 'ALL',
+        priority: filter?.priority || 'ALL',
+        complainantType: filter?.complainantType || 'ALL',
+        assignedToUserId: filter?.assignedToUserId || '',
+        searchTerm: filter?.searchTerm?.trim() || '',
+      });
 
       if (isFilteredOrPaged) {
-        try {
-          const summaryRes = await httpClient.get<{
-            success: boolean;
-            data: Record<string, unknown>[];
-            meta?: { total?: number; totalItems?: number };
-          }>('/admin/support/tickets', { params: { limit: 100 } });
-          if (Array.isArray(summaryRes.data?.data)) {
-            allRawTickets = [...summaryRes.data.data];
-            const summaryTotal = summaryRes.data.meta?.total ?? summaryRes.data.meta?.totalItems ?? allRawTickets.length;
-            if (summaryTotal > allRawTickets.length) {
-              const totalSummaryPages = Math.ceil(summaryTotal / 100);
-              for (let p = 2; p <= totalSummaryPages; p++) {
-                const nextRes = await httpClient.get<{ data: Record<string, unknown>[] }>('/admin/support/tickets', {
-                  params: { limit: 100, page: p },
-                }).catch(() => null);
-                if (Array.isArray(nextRes?.data?.data) && nextRes.data.data.length > 0) {
-                  allRawTickets.push(...nextRes.data.data);
-                } else {
-                  break;
+        if (
+          page > 1 &&
+          this.fullPopulationCache &&
+          this.fullPopulationCache.filterKey === filterKey &&
+          nowMs - this.fullPopulationCache.fetchedAt < 30_000
+        ) {
+          allRawTickets = this.fullPopulationCache.rawTickets;
+          hasFullPopulation = true;
+        } else {
+          try {
+            const summaryRes = await httpClient.get<{
+              success: boolean;
+              data: Record<string, unknown>[];
+              meta?: { total?: number; totalItems?: number };
+            }>('/admin/support/tickets', { params: { limit: 100 } });
+            if (Array.isArray(summaryRes.data?.data)) {
+              allRawTickets = [...summaryRes.data.data];
+              const summaryTotal = Number(summaryRes.data.meta?.total ?? summaryRes.data.meta?.totalItems ?? allRawTickets.length);
+              if (Number.isFinite(summaryTotal) && summaryTotal > allRawTickets.length) {
+                const totalSummaryPages = Math.ceil(summaryTotal / 100);
+                for (let p = 2; p <= totalSummaryPages; p++) {
+                  const nextRes = await httpClient.get<{ data: Record<string, unknown>[] }>('/admin/support/tickets', {
+                    params: { limit: 100, page: p },
+                  }).catch(() => null);
+                  if (Array.isArray(nextRes?.data?.data) && nextRes.data.data.length > 0) {
+                    allRawTickets.push(...nextRes.data.data);
+                  } else {
+                    break;
+                  }
                 }
               }
+              hasFullPopulation = true;
+              this.fullPopulationCache = {
+                filterKey,
+                rawTickets: allRawTickets,
+                fetchedAt: Date.now(),
+              };
             }
-            hasFullPopulation = true;
+          } catch {
+            allRawTickets = items;
+            hasFullPopulation = false;
           }
-        } catch {
-          allRawTickets = items;
-          hasFullPopulation = false;
         }
       }
 
@@ -818,12 +866,27 @@ export class RealSupportRepository implements ISupportRepository {
         return String(raw.status || '').toUpperCase() === statusFilter.toUpperCase();
       };
 
+      const matchesSlaFilter = (raw: Record<string, unknown>, slaFilter?: string): boolean => {
+        if (!slaFilter || slaFilter === 'ALL') return true;
+        if (slaFilter === 'AT_RISK_OR_BREACHED') {
+          return isSlaAtRiskRawTicket(raw, now);
+        }
+        const domain = getMapped(raw);
+        if (slaFilter === 'AT_RISK' || slaFilter === 'BREACHED') {
+          return !isResolvedRawTicket(raw) && domain.slaStatus === slaFilter;
+        }
+        return domain.slaStatus === slaFilter;
+      };
+
       let mapped: SupportTicketDetail[];
       let totalCount: number;
-      let resolvedPage = payload.meta?.page ?? payload.meta?.currentPage ?? page;
+      const metaPage = Number(payload.meta?.page ?? payload.meta?.currentPage);
+      let resolvedPage = Number.isFinite(metaPage) && metaPage >= 1 ? Math.floor(metaPage) : page;
 
-      if (hasFullPopulation && ((filter?.status && filter.status !== 'ALL') || hasSubFilters)) {
-        const filteredRaw = kpiPopulation.filter((raw) => matchesStatusFilter(raw, filter?.status));
+      if (hasFullPopulation && ((filter?.status && filter.status !== 'ALL') || hasSlaFilter || hasSubFilters)) {
+        const filteredRaw = kpiPopulation.filter(
+          (raw) => matchesStatusFilter(raw, filter?.status) && matchesSlaFilter(raw, filter?.slaStatus)
+        );
         totalCount = filteredRaw.length;
         const maxPages = Math.max(1, Math.ceil(totalCount / pageSize));
         resolvedPage = Math.min(page, maxPages);
@@ -842,20 +905,30 @@ export class RealSupportRepository implements ISupportRepository {
               t.status !== 'REPLACEMENT_INITIATED'
           );
         }
+        if (hasSlaFilter) {
+          mapped = mapped.filter((t) => {
+            if (filter?.slaStatus === 'AT_RISK_OR_BREACHED') {
+              return (t.slaStatus === 'AT_RISK' || t.slaStatus === 'BREACHED') && t.status !== 'RESOLVED' && t.status !== 'CLOSED';
+            }
+            return t.slaStatus === filter?.slaStatus;
+          });
+        }
         if (searchLower) {
           mapped = mapped.filter((t) => matchesTicketSearch(t, searchLower));
         }
-        const rawTotalCount = payload.meta?.total ?? payload.meta?.totalItems ?? items.length;
+        const metaTotal = Number(payload.meta?.total ?? payload.meta?.totalItems);
+        const rawTotalCount = Number.isFinite(metaTotal) && metaTotal >= 0 ? metaTotal : items.length;
         const isUnassignedFilter = filter?.status === 'CREATED' || filter?.status === 'UNASSIGNED';
         totalCount =
-          isUnassignedFilter && !hasSubFilters
+          isUnassignedFilter && !hasSlaFilter && !hasSubFilters
             ? unassignedCount
-            : (isUnassignedFilter || Boolean(searchLower)) && mapped.length < items.length
+            : (isUnassignedFilter || hasSlaFilter || Boolean(searchLower)) && mapped.length < items.length
               ? mapped.length
               : rawTotalCount;
       }
 
-      const resolvedPageSize = payload.meta?.limit ?? payload.meta?.itemsPerPage ?? pageSize;
+      const metaLimit = Number(payload.meta?.limit ?? payload.meta?.itemsPerPage);
+      const resolvedPageSize = Number.isFinite(metaLimit) && metaLimit >= 1 ? Math.floor(metaLimit) : pageSize;
       const totalPages = Math.max(1, Math.ceil(totalCount / resolvedPageSize));
 
       return {
@@ -954,6 +1027,7 @@ export class RealSupportRepository implements ISupportRepository {
       } else {
         await httpClient.post(`/admin/support/tickets/${ticketId}/assign`, body);
       }
+      this.invalidateCache();
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
     }
@@ -970,6 +1044,7 @@ export class RealSupportRepository implements ISupportRepository {
       } else {
         await httpClient.post(`/admin/support/tickets/${ticketId}/priority`, { priority });
       }
+      this.invalidateCache();
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
     }
@@ -1031,6 +1106,7 @@ export class RealSupportRepository implements ISupportRepository {
       const m = res.data && typeof res.data === 'object' && 'data' in res.data
         ? (res.data as { data: Record<string, unknown> }).data
         : (res.data as Record<string, unknown>);
+      this.invalidateCache();
 
       return {
         id: String(m?.id || `msg-${Date.now()}`),
@@ -1066,6 +1142,7 @@ export class RealSupportRepository implements ISupportRepository {
       } else {
         await httpClient.post(`/admin/support/tickets/${ticketId}/close`, { resolution: resolutionSummary });
       }
+      this.invalidateCache();
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
     }
@@ -1082,6 +1159,7 @@ export class RealSupportRepository implements ISupportRepository {
       } else {
         await httpClient.post(`/admin/support/tickets/${ticketId}/escalate`, { reason: rationale });
       }
+      this.invalidateCache();
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
     }
@@ -1100,6 +1178,7 @@ export class RealSupportRepository implements ISupportRepository {
           reason: `Replacement handoff: ${remarks}`,
         });
       }
+      this.invalidateCache();
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
     }

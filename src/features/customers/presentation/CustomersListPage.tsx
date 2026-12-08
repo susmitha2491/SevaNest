@@ -157,6 +157,7 @@ export const CustomersListPage: React.FC = () => {
   }, [debouncedSearchTerm, statusFilter, localityFilter]);
 
   const pageSize = 20;
+  const trimmedSearch = debouncedSearchTerm.trim();
 
   // Server-backed paginated query using documented pagination contract
   const {
@@ -167,12 +168,12 @@ export const CustomersListPage: React.FC = () => {
     refetch,
     isFetching,
   } = useQuery({
-    queryKey: ['customers', 'paged', page, debouncedSearchTerm, statusFilter, localityFilter],
+    queryKey: ['customers', 'paged', page, trimmedSearch, statusFilter, localityFilter],
     queryFn: async () => {
       if (typeof customerRepository.getCustomersPage === 'function') {
         return customerRepository.getCustomersPage(
           {
-            searchTerm: debouncedSearchTerm,
+            searchTerm: trimmedSearch,
             status: statusFilter,
             locality: localityFilter,
           },
@@ -181,7 +182,7 @@ export const CustomersListPage: React.FC = () => {
         );
       }
       const all = await customerRepository.getCustomers({
-        searchTerm: debouncedSearchTerm,
+        searchTerm: trimmedSearch,
         status: statusFilter,
         locality: localityFilter,
       });
@@ -335,21 +336,23 @@ export const CustomersListPage: React.FC = () => {
     if (searchTerm.trim()) {
       const term = searchTerm.toLowerCase().trim();
       const mobileSearch = extractSearchMobileDigits(term);
-      const cleanDigits = term.replace(/\D/g, '');
 
       result = result.filter((c) => {
-        // Name, ID, or locality match
+        // Name, ID, locality, address, or email match
         if (
           c.name.toLowerCase().includes(term) ||
           c.id.toLowerCase().includes(term) ||
-          c.locality.toLowerCase().includes(term)
+          (c.userId && c.userId.toLowerCase().includes(term)) ||
+          c.locality.toLowerCase().includes(term) ||
+          (c.fullAddress && c.fullAddress.toLowerCase().includes(term)) ||
+          (c.email && c.email.toLowerCase().includes(term)) ||
+          (c.unmaskedEmail && c.unmaskedEmail.toLowerCase().includes(term))
         ) {
           return true;
         }
 
         // Phone search match: support +91, spaces, hyphens, and exact national digits
-        const targetDigits = mobileSearch || cleanDigits;
-        if (targetDigits.length >= 2) {
+        if (mobileSearch && mobileSearch.length >= 2) {
           const phoneCandidates = [
             c.unmaskedPhone,
             c.phone,
@@ -359,13 +362,13 @@ export const CustomersListPage: React.FC = () => {
           ].filter(Boolean) as string[];
 
           for (const rawPhone of phoneCandidates) {
-            if (matchesPhoneDigits(rawPhone, targetDigits)) {
+            if (matchesPhoneDigits(rawPhone, mobileSearch)) {
               return true;
             }
           }
 
           // Retain records returned from server-side query when searching by phone
-          if (allCustomers.length > 0 && mobileSearch) {
+          if (allCustomers.length > 0) {
             return true;
           }
         }
@@ -743,7 +746,10 @@ export const CustomersListPage: React.FC = () => {
         {/* Search */}
         <SearchInput
           value={searchTerm}
-          onChange={(val) => setSearchTerm(val)}
+          onChange={(val) => {
+            setSearchTerm(val);
+            setPage(1);
+          }}
           placeholder="Search by customer name, ID, mobile number, or locality..."
           ariaLabel="Search customers"
           containerStyle={{ flex: '1 1 280px', minWidth: 'min(100%, 240px)' }}
@@ -755,6 +761,7 @@ export const CustomersListPage: React.FC = () => {
           onChange={(val) => {
             const nextVal = val as 'ALL' | 'ACTIVE' | 'SUSPENDED';
             setStatusFilter(nextVal);
+            setPage(1);
             setSearchParams((prev) => {
               const next = new window.URLSearchParams(prev);
               if (nextVal !== 'ALL') {
@@ -779,6 +786,7 @@ export const CustomersListPage: React.FC = () => {
           value={localityFilter}
           onChange={(val) => {
             setLocalityFilter(val);
+            setPage(1);
             setSearchParams((prev) => {
               const next = new window.URLSearchParams(prev);
               if (val !== 'ALL') {

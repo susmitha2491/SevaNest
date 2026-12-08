@@ -19,11 +19,45 @@ const LANGUAGE_NAME_TO_CODE: Record<string, string> = Object.fromEntries(
 
 /**
  * Formats an ISO 639-1 language code (or display name) into its human-readable name.
+ * Falls back safely to the trimmed input for unsupported codes and '' for empty/non-string values.
  */
-export function formatLanguageName(lang: string): string {
-  const trimmed = String(lang || '').trim();
+export function formatLanguageName(lang?: string | null): string {
+  if (typeof lang !== 'string') return '';
+  const trimmed = lang.trim();
   if (!trimmed) return '';
-  return LANGUAGE_CODE_TO_NAME[trimmed.toLowerCase()] || trimmed;
+  const lower = trimmed.toLowerCase();
+  if (LANGUAGE_CODE_TO_NAME[lower]) return LANGUAGE_CODE_TO_NAME[lower];
+  const knownCode = LANGUAGE_NAME_TO_CODE[lower];
+  if (knownCode) return LANGUAGE_CODE_TO_NAME[knownCode];
+  return trimmed;
+}
+
+/**
+ * Formats a list (or comma-separated string) of language codes/names into a deduplicated,
+ * comma-separated readable display string preserving the original order.
+ */
+export function formatLanguageList(
+  languages?: ReadonlyArray<string | null | undefined> | string | null
+): string {
+  const items = Array.isArray(languages)
+    ? languages
+    : typeof languages === 'string'
+      ? languages.split(',')
+      : [];
+
+  const seen = new Set<string>();
+  const formatted: string[] = [];
+
+  for (const item of items) {
+    const label = formatLanguageName(item);
+    if (!label) continue;
+    const dedupeKey = label.toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    formatted.push(label);
+  }
+
+  return formatted.join(', ');
 }
 
 /**

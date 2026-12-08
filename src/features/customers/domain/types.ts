@@ -44,6 +44,7 @@ export interface Customer {
   maskedPhone: string;
   maskedEmail: string;
   locality: string;
+  fullAddress?: string;
   status: 'ACTIVE' | 'SUSPENDED';
   verificationStatus?: 'VERIFIED' | 'PENDING' | 'REJECTED';
   totalBookings: number;
