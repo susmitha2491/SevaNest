@@ -447,10 +447,8 @@ export const PaymentsListPage: React.FC = () => {
           <button
             type="button"
             onClick={async () => {
-              await Promise.all([
-                refetch(),
-                queryClient.invalidateQueries({ queryKey: ['payments'] }),
-              ]);
+              if (isFetching) return;
+              await queryClient.invalidateQueries({ queryKey: ['payments'] });
             }}
             disabled={isFetching}
             style={{

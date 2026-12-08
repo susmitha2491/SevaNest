@@ -51,7 +51,6 @@ describe('Operations Admin Role — End-to-End Workflow & Boundary Suite', () =>
           PERMISSIONS.WORKERS_MANAGE_STATUS,
           PERMISSIONS.WORKER_ACTIVATE,
           'verification.reassign',
-          PERMISSIONS.VERIFICATION_SIGNOFF,
           PERMISSIONS.BOOKINGS_VIEW,
           PERMISSIONS.BOOKINGS_MANAGE,
           PERMISSIONS.ATTENDANCE_VIEW,

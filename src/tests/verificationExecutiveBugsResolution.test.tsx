@@ -166,7 +166,7 @@ describe('Verification Executive Open & Reopen Bugs Resolution', () => {
     expect(screen.getByTestId('matched-secondary-skill-note')).toHaveTextContent('(Primary: Babysitter)');
   });
 
-  it('BUG-030: shows KYC Level Rejected and hides Reject Application button when all reviewed checks are rejected and no actionable checks remain (Shiv)', async () => {
+  it('BUG-030: preserves KYC Level IN_PROGRESS (ACTION_REQUIRED) and keeps Reject Application available when all reviewed checks are non-terminally rejected (Shiv)', async () => {
     const user = userEvent.setup();
     const repo = new RealVerificationRepository();
 
@@ -192,7 +192,8 @@ describe('Verification Executive Open & Reopen Bugs Resolution', () => {
     });
 
     const shivDossier = await repo.getDossierById('01a23524-a8c9-771d-86ef-3c080a711a8e');
-    expect(shivDossier?.level).toBe('REJECTED');
+    expect(shivDossier?.applicationStatus).toBe('ACTION_REQUIRED');
+    expect(shivDossier?.level).toBe('IN_PROGRESS');
 
     renderWithQuery(
       <WorkerVerificationReviewModal
@@ -203,12 +204,11 @@ describe('Verification Executive Open & Reopen Bugs Resolution', () => {
     );
 
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(/KYC Level:/i).parentElement).toHaveTextContent('Rejected');
+    expect(within(dialog).getByText(/KYC Level:/i).parentElement).toHaveTextContent('In progress');
 
-    // Rejected KYC level still permits viewing Step 4 Final Review & Approval, while hiding Reject Application when no actionable checks remain
-    await user.click(within(dialog).getByTestId('step-bubble-4'));
-    expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
-    expect(screen.queryByTestId('reject-application-btn')).not.toBeInTheDocument();
+    // Authorized reviewers can still trigger final worker-level Reject Application on Step 2 footer
+    await user.click(within(dialog).getByTestId('step-bubble-2'));
+    expect(await screen.findByTestId('footer-reject-application-btn')).toBeInTheDocument();
   });
 
   it('BUG-031: distinguishes Skill Certificate from Driving License in Step 2 Documents Review (New)', async () => {

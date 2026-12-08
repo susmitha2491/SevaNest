@@ -23,23 +23,25 @@ export const VerificationInsightsPage: React.FC = () => {
   const { data, isLoading, isFetching, isError, refetch } = useQuery({
     queryKey: ['verification', 'insights-data'],
     queryFn: async () => {
-      const [pendingRes, inReviewRes, recheckRes, rejectedRes, approvedRes] = await Promise.all([
+      const [pendingRes, inReviewRes, recheckRes, correctionsRes, rejectedRes, approvedRes] = await Promise.all([
         verificationRepository.getVerificationQueue({ status: 'PENDING_REVIEW', page: 1, pageSize: 50 }),
         verificationRepository.getVerificationQueue({ status: 'IN_REVIEW', page: 1, pageSize: 50 }),
         verificationRepository.getVerificationQueue({ status: 'RECHECK_DUE', page: 1, pageSize: 50 }),
         verificationRepository.getVerificationQueue({ status: 'CORRECTIONS', page: 1, pageSize: 50 }),
+        verificationRepository.getVerificationQueue({ status: 'REJECTED', page: 1, pageSize: 50 }),
         verificationRepository.getVerificationQueue({ status: 'APPROVED', page: 1, pageSize: 50 }),
       ]);
 
       const pendingCount = pendingRes.totalCount;
       const inReviewCount = inReviewRes.totalCount;
       const recheckCount = recheckRes.totalCount;
+      const correctionsCount = correctionsRes.totalCount;
       const rejectedCount = rejectedRes.totalCount;
       const approvedCount = approvedRes.totalCount;
 
       const totalActiveBacklog = pendingCount + inReviewCount + recheckCount;
       const totalDecided = approvedCount + rejectedCount;
-      const totalTracked = totalActiveBacklog + totalDecided;
+      const totalTracked = totalActiveBacklog + correctionsCount + totalDecided;
 
       // Category breakdown from loaded items
       const categoryCounts: Record<string, number> = {};
@@ -47,6 +49,7 @@ export const VerificationInsightsPage: React.FC = () => {
         ...pendingRes.items,
         ...inReviewRes.items,
         ...recheckRes.items,
+        ...correctionsRes.items,
         ...rejectedRes.items,
         ...approvedRes.items,
       ];
@@ -56,12 +59,17 @@ export const VerificationInsightsPage: React.FC = () => {
         categoryCounts[cat] = (categoryCounts[cat] || 0) + 1;
       });
 
-      // Rejection categories from rejected items
+      // Rejection categories strictly from finally rejected applications (not CORRECTIONS)
       const rejectionReasonCounts: Record<string, number> = {};
       rejectedRes.items.forEach((item) => {
+        const appReason = item.applicationRejection?.reasonCode || item.applicationRejection?.category;
+        if (appReason) {
+          rejectionReasonCounts[appReason] = (rejectionReasonCounts[appReason] || 0) + 1;
+          return;
+        }
         Object.values(item.checks || {}).forEach((chk) => {
           if (chk.status === 'REJECTED') {
-            const reason = chk.rejectionCategory || 'DOCUMENT_DEFECT';
+            const reason = chk.rejectionCategory || chk.rejectionCode || 'APPLICATION_REJECTED';
             rejectionReasonCounts[reason] = (rejectionReasonCounts[reason] || 0) + 1;
           }
         });
@@ -71,6 +79,7 @@ export const VerificationInsightsPage: React.FC = () => {
         pendingCount,
         inReviewCount,
         recheckCount,
+        correctionsCount,
         rejectedCount,
         approvedCount,
         totalActiveBacklog,
@@ -198,10 +207,17 @@ export const VerificationInsightsPage: React.FC = () => {
         />
         <KPICard
           title="Corrections Workload"
-          value={data.rejectedCount}
-          subtitle="Rejected or rectifying cases"
+          value={data.correctionsCount}
+          subtitle="Awaiting worker corrections"
           icon={AlertCircle}
           onClick={() => navigate('/verification/corrections')}
+        />
+        <KPICard
+          title="Rejected Applications"
+          value={data.rejectedCount}
+          subtitle="Finally rejected dossiers"
+          icon={AlertCircle}
+          onClick={() => navigate('/verification?status=REJECTED')}
         />
         <KPICard
           title="Re-Check Due"
@@ -245,7 +261,8 @@ export const VerificationInsightsPage: React.FC = () => {
               { label: 'Pending Review', count: data.pendingCount, color: 'var(--color-brand-600)', path: '/verification?status=PENDING_REVIEW' },
               { label: 'Active In-Review', count: data.inReviewCount, color: '#0284c7', path: '/verification/my-reviews' },
               { label: 'Re-Check Due', count: data.recheckCount, color: '#f59e0b', path: '/verification/rechecks' },
-              { label: 'Corrections Required', count: data.rejectedCount, color: '#ef4444', path: '/verification/corrections' },
+              { label: 'Corrections Required', count: data.correctionsCount, color: '#ea580c', path: '/verification/corrections' },
+              { label: 'Rejected', count: data.rejectedCount, color: '#ef4444', path: '/verification?status=REJECTED' },
               { label: 'Fully Approved', count: data.approvedCount, color: '#10b981', path: '/verification/history' },
             ].map((st) => {
               const pct = data.totalTracked > 0 ? Math.round((st.count / data.totalTracked) * 100) : 0;

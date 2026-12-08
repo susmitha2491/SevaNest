@@ -3404,7 +3404,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
               </div>
 
               {/* Authoritative Verification Level Unavailable / Dossier Error Banner (only for roles authorized to fetch dossiers) */}
-              {canFetchDossier && (isDossierError || (!dossier?.level && !worker?.verification?.level)) && (
+              {canFetchDossier && !isDossierLoading && (isDossierError || (!dossier?.level && !worker?.verification?.level)) && (
                 <div
                   style={{
                     padding: 'var(--space-3) var(--space-4)',

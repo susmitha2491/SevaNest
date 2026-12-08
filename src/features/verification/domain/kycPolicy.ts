@@ -285,9 +285,8 @@ export function deriveEffectiveKycLevel(params: {
   }
 
   if (params.hasRejectedCheck) {
-    if (params.allSubmittedChecksRejected && !params.hasInReviewOrSubmitted) {
-      return 'REJECTED';
-    }
+    // Non-terminal check rejections place the application in ACTION_REQUIRED while keeping KYC level IN_PROGRESS;
+    // final application rejection is governed strictly by isApplicationRejected / backendLevel === 'REJECTED'.
     return upperBackend === 'NOT_STARTED' ? 'NOT_STARTED' : 'IN_PROGRESS';
   }
 

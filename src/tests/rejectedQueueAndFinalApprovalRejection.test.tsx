@@ -339,10 +339,10 @@ describe('Rejected Verification Queue & Step 5 Final Approval State', () => {
       ).toBe('IN_PROGRESS');
     });
 
-    it('throws NO_ACTIONABLE_CHECKS in RealVerificationRepository.rejectWorker when backend 404s and checks are already non-terminal REJECTED (Shiv scenario)', async () => {
+    it('throws WORKER_REJECTION_NOT_IMPLEMENTED in RealVerificationRepository.rejectWorker when backend 404s instead of substituting check-level rejection (Shiv scenario)', async () => {
       const repo = new RealVerificationRepository();
 
-      vi.spyOn(httpClient, 'post').mockImplementation(async (url: string) => {
+      const postSpy = vi.spyOn(httpClient, 'post').mockImplementation(async (url: string) => {
         if (url.includes('/admin/workers/w-shiv/reject')) {
           const err = new Error('Not found') as Error & { response?: { status: number } };
           err.response = { status: 404 };
@@ -351,21 +351,13 @@ describe('Rejected Verification Queue & Step 5 Final Approval State', () => {
         return { data: {} } as never;
       });
 
-      vi.spyOn(httpClient, 'get').mockResolvedValue({
-        data: {
-          workerId: 'w-shiv',
-          applicationStatus: 'ACTION_REQUIRED',
-          level: 'IN_PROGRESS',
-          checks: [
-            { checkId: 'chk-1', checkType: 'IDENTITY', status: 'REJECTED', terminal: false, rejectionCode: 'BLURRY_IMAGE' },
-            { checkId: '', checkType: 'POLICE_VERIFICATION', status: 'NOT_SUBMITTED' },
-          ],
-        },
-      } as never);
+      const getSpy = vi.spyOn(httpClient, 'get');
 
       await expect(
         repo.rejectWorker('w-shiv', 'OTHER', 'All checks are unreadable')
-      ).rejects.toThrow(/No verification record or actionable checks exist/i);
+      ).rejects.toThrow(/Individual verification check rejection cannot be substituted/i);
+      expect(getSpy).not.toHaveBeenCalled();
+      expect(postSpy).toHaveBeenCalledTimes(1);
     });
 
     it('updates Step 5 UI, App Status badge, KYC Level badge to Rejected and removes Reject Application action after confirmed rejection, persisting on reopen', async () => {

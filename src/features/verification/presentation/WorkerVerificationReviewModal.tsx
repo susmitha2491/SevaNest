@@ -46,7 +46,6 @@ import {
 } from '../../../core/errors/DomainError';
 import {
   evaluateVerificationWorkflow,
-  evaluateWorkerRejectionAvailability,
   evaluateDocumentStepReadiness,
   formatWorkerRejectionError,
   VerificationStepDefinition,
@@ -969,16 +968,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     );
   }, [hasRejectedCheck, hasPendingOrInReviewChecks, approvedOperationalChecksCount]);
 
-  const rejectionAvailability = useMemo(
-    () => evaluateWorkerRejectionAvailability({ isLoading, isError, dossier }),
-    [isLoading, isError, dossier]
-  );
-
-  const isActionRequiredExhaustedRejection = Boolean(
-    hasRejectedCheck &&
-    !hasPendingOrInReviewChecks &&
-    rejectionAvailability.status === 'NO_ACTIONABLE_CHECKS'
-  );
+  // Final Reject Application applies across eligible non-draft, non-approved, non-rejected states (including ACTION_REQUIRED)
 
   const allMandatoryPassed = useMemo(() => {
     if (hasRejectedCheck) return false;
@@ -1120,8 +1110,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     dossier &&
     String(dossier.applicationStatus || '').toUpperCase() !== 'DRAFT' &&
     !isApplicationRejected &&
-    !isWorkerApprovedOrActivated &&
-    !isActionRequiredExhaustedRejection
+    !isWorkerApprovedOrActivated
   );
 
   const originalRejectionSummary = useMemo(() => {
@@ -2001,7 +1990,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       } else {
         showFeedback(
           'warning',
-          'Checks were moved to REJECTED (ACTION_REQUIRED). Terminal application rejection requires worker-level backend rejection support.'
+          'Worker application remained in ACTION_REQUIRED. Backend confirmation is required to mark the application as REJECTED.'
         );
       }
     },

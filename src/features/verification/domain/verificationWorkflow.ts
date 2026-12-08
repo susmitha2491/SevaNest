@@ -349,7 +349,10 @@ export function getVerificationProgressStage(dossier?: QueueDossierSummary | nul
     }
   }
 
-  if (dossier.status === 'REJECTED' || appStatus === 'REJECTED' || appStatus === 'ACTION_REQUIRED') {
+  if (appStatus === 'REJECTED' || (dossier.status === 'REJECTED' && appStatus !== 'ACTION_REQUIRED')) {
+    return { stage: 'Rejected', stageNumber: approvedCount, totalStages: 5, approvedCount, percent: Math.round((approvedCount / 5) * 100), label: 'Application Rejected' };
+  }
+  if (dossier.status === 'ACTION_REQUIRED' || appStatus === 'ACTION_REQUIRED') {
     return { stage: 'Corrections Required', stageNumber: approvedCount, totalStages: 5, approvedCount, percent: Math.round((approvedCount / 5) * 100), label: 'Corrections Needed' };
   }
   if (dossier.status === 'RECHECK_DUE') {
@@ -400,7 +403,10 @@ export function getVerificationProgressStage(dossier?: QueueDossierSummary | nul
 export function getNextActionDescription(dossier?: QueueDossierSummary | null): string {
   if (!dossier) return 'Open Dossier';
   const appStatus = dossier.applicationStatus?.toUpperCase();
-  if (dossier.status === 'REJECTED' || appStatus === 'REJECTED' || appStatus === 'ACTION_REQUIRED') {
+  if (appStatus === 'REJECTED' || (dossier.status === 'REJECTED' && appStatus !== 'ACTION_REQUIRED')) {
+    return 'Application Rejected';
+  }
+  if (dossier.status === 'ACTION_REQUIRED' || appStatus === 'ACTION_REQUIRED') {
     return 'Review Corrections';
   }
   if (dossier.status === 'RECHECK_DUE') return 'Review Expired Credentials';

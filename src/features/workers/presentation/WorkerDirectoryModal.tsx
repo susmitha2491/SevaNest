@@ -43,6 +43,9 @@ export const WorkerDirectoryModal: React.FC<WorkerDirectoryModalProps> = ({ work
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const canAccessVerification = hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_REVIEW);
+  const canViewDocuments =
+    hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_DOCUMENT_VIEW) ||
+    hasPermission(user?.permissions, PERMISSIONS.DOCUMENTS_VIEW_RESTRICTED);
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<'details' | 'work' | 'documents'>(() => {
     const tab = searchParams.get('workerTab');
@@ -75,15 +78,16 @@ export const WorkerDirectoryModal: React.FC<WorkerDirectoryModalProps> = ({ work
     staleTime: 30 * 1000,
   });
 
-  // 2. Fetch dossier to get any additional KYC documents
+  // 2. Fetch dossier to get any additional KYC documents (strictly gated by VERIFICATION_REVIEW)
   const { data: dossier } = useQuery({
     queryKey: ['verification', 'dossier', workerId],
     queryFn: () => verificationRepository.getDossierById(workerId),
+    enabled: Boolean(workerId && canAccessVerification),
     staleTime: 30 * 1000,
     retry: false,
   });
 
-  // 3. Document inspection signed link query
+  // 3. Document inspection signed link query (strictly gated by VERIFICATION_DOCUMENT_VIEW)
   const {
     data: docLinkData,
     isLoading: isDocLoading,
@@ -95,7 +99,7 @@ export const WorkerDirectoryModal: React.FC<WorkerDirectoryModalProps> = ({ work
       inspectingDoc
         ? verificationRepository.getSignedDocumentUrl(workerId, inspectingDoc.checkType, inspectingDoc.id)
         : null,
-    enabled: !!inspectingDoc && !!inspectingDoc.id,
+    enabled: Boolean(inspectingDoc && inspectingDoc.id && canViewDocuments),
     staleTime: 60 * 1000,
     retry: false,
   });
@@ -1236,7 +1240,9 @@ export const WorkerDirectoryModal: React.FC<WorkerDirectoryModalProps> = ({ work
                           />
                         ) : (
                           <div style={{ textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '13px' }}>
-                            Document preview is not available.
+                            {!canViewDocuments
+                              ? 'Document preview is restricted: Verification Document View permission is required.'
+                              : 'Document preview is not available.'}
                           </div>
                         )}
                       </div>

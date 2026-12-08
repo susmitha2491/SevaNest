@@ -554,12 +554,11 @@ describe('Operations Admin Sheet Bugs (BUG-10 to BUG-19)', () => {
 
   // BUG-14: Worker Rejection for Nissy
   describe('BUG-14: Worker Rejection for Applicant Nissy', () => {
-    it('accurately enforces backend verification state-machine without creating synthetic records when checks are uninitialized', async () => {
+    it('blocks worker rejection with WORKER_REJECTION_NOT_IMPLEMENTED without checking/substituting checks when endpoint 404s', async () => {
       const workerId = '01a1c9c5-8e0d-72ee-b415-7ce4432d70a1';
       const realRepo = new VerificationRepositoryImpl();
 
-      // Mock 404 for worker-level rejection endpoint, empty checks for verification endpoint
-      vi.spyOn(httpClient, 'post').mockImplementation(async (url: string) => {
+      const postSpy = vi.spyOn(httpClient, 'post').mockImplementation(async (url: string) => {
         if (url.includes(`/admin/workers/${workerId}/reject`)) {
           const err = new Error('Not found') as Error & { response?: { status: number } };
           err.response = { status: 404 };
@@ -568,70 +567,49 @@ describe('Operations Admin Sheet Bugs (BUG-10 to BUG-19)', () => {
         return { data: { success: true } };
       });
 
-      vi.spyOn(httpClient, 'get').mockImplementation(async (url: string) => {
-        if (url.includes(`/admin/workers/${workerId}/verification`)) {
-          return { data: { workerId, checks: [] } };
-        }
-        return { data: {} };
-      });
+      const getSpy = vi.spyOn(httpClient, 'get');
 
-      // Must not fabricate a synthetic rejection; must report NO_ACTIONABLE_CHECKS
+      // Must not substitute check-level rejection or fabricate a rejection
       await expect(
         realRepo.rejectWorker(
           workerId,
           'BLURRY_IMAGE',
           'Document image is unreadable, please re-upload'
         )
-      ).rejects.toThrow(/No verification record or actionable checks exist/i);
+      ).rejects.toThrow(/Individual verification check rejection cannot be substituted/i);
+      expect(getSpy).not.toHaveBeenCalled();
+      expect(postSpy).toHaveBeenCalledTimes(1);
     });
 
-    it('successfully confirms rejection via check-level endpoint when actionable checks exist', async () => {
+    it('never falls back to check-level rejection even when actionable checks exist if worker-level endpoint returns 404', async () => {
       const workerId = 'W-10482';
       const realRepo = new VerificationRepositoryImpl();
 
-      vi.spyOn(httpClient, 'post').mockImplementation(async (url: string) => {
+      const postSpy = vi.spyOn(httpClient, 'post').mockImplementation(async (url: string) => {
         if (url.includes('/admin/workers/W-10482/reject')) {
           const err = new Error('Not found') as Error & { response?: { status: number } };
           err.response = { status: 404 };
           throw err;
         }
-        if (url.includes('/admin/verification/checks/chk-identity/reject')) {
-          return {
-            data: {
-              data: {
-                workerId: 'W-10482',
-                status: 'REJECTED',
-                applicationStatus: 'REJECTED',
-                level: 'NOT_STARTED',
-                checks: [{ checkId: 'chk-identity', checkType: 'IDENTITY', status: 'REJECTED' }],
-              },
-            },
-          };
-        }
         return { data: { success: true } };
       });
 
-      vi.spyOn(httpClient, 'get').mockImplementation(async (url: string) => {
-        if (url.includes('/admin/workers/W-10482/verification')) {
-          return {
-            data: {
-              workerId: 'W-10482',
-              checks: [{ checkId: 'chk-identity', status: 'IN_REVIEW', required: true }],
-            },
-          };
-        }
-        return { data: {} };
-      });
+      const getSpy = vi.spyOn(httpClient, 'get');
 
-      const res = await realRepo.rejectWorker(
-        workerId,
-        'NAME_MISMATCH',
-        'Identity name does not match worker registration'
+      await expect(
+        realRepo.rejectWorker(
+          workerId,
+          'NAME_MISMATCH',
+          'Identity name does not match worker registration'
+        )
+      ).rejects.toThrow(/WORKER_REJECTION_NOT_IMPLEMENTED|Individual verification check rejection cannot be substituted/i);
+
+      expect(getSpy).not.toHaveBeenCalled();
+      expect(postSpy).toHaveBeenCalledTimes(1);
+      expect(postSpy).toHaveBeenCalledWith(
+        '/admin/workers/W-10482/reject',
+        expect.objectContaining({ category: 'NAME_MISMATCH' })
       );
-
-      expect(res).toBeDefined();
-      expect(res?.status).toBe('REJECTED');
-      expect(res?.applicationStatus).toBe('REJECTED');
     });
 
     it('supports authoritative worker-level rejection when backend endpoint returns 200 OK', async () => {

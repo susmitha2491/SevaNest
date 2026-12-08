@@ -677,13 +677,13 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                 updateUrlParams({ status: nextStatus, page: 1 });
               }}
               options={[
-                { value: 'ALL', label: 'Verification: All' },
-                { value: 'PENDING_REVIEW', label: 'Verification: Pending' },
-                { value: 'IN_REVIEW', label: 'Verification: In Review' },
-                { value: 'RECHECK_DUE', label: 'Verification: Re-Check Due' },
-                { value: 'CORRECTIONS', label: 'Verification: Corrections Required' },
-                { value: 'REJECTED', label: 'Verification: Rejected' },
-                { value: 'APPROVED', label: 'Verification: Approved' },
+                { value: 'ALL', label: 'All' },
+                { value: 'PENDING_REVIEW', label: 'Pending' },
+                { value: 'IN_REVIEW', label: 'In Review' },
+                { value: 'RECHECK_DUE', label: 'Re-Check Due' },
+                { value: 'CORRECTIONS', label: 'Corrections Required' },
+                { value: 'REJECTED', label: 'Rejected' },
+                { value: 'APPROVED', label: 'Approved' },
               ]}
               ariaLabel="Filter by verification status"
               data-testid="verification-status-filter"

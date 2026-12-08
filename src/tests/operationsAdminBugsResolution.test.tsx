@@ -274,12 +274,9 @@ describe('Operations Admin Bugs Resolution Suite', () => {
     expect(screen.queryByRole('button', { name: /^Reject$/i })).not.toBeInTheDocument();
   });
 
-  it('BUG-14: RealVerificationRepository.rejectWorker surfaces ForbiddenError instead of swallowing 403 as missing verification record', async () => {
+  it('BUG-14: RealVerificationRepository.rejectWorker surfaces ForbiddenError directly from worker reject endpoint', async () => {
     const repo = new RealVerificationRepository();
     vi.spyOn(httpClient, 'post').mockRejectedValueOnce({
-      response: { status: 404 },
-    });
-    vi.spyOn(httpClient, 'get').mockRejectedValueOnce({
       response: { status: 403 },
     });
 

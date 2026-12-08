@@ -371,7 +371,6 @@ export class MockConfigurationRepository implements IConfigurationRepository {
         'support.view',
         'user.view',
         'verification.reassign',
-        'verification.signoff',
         'worker.activate',
         'worker.manage',
         'worker.view',

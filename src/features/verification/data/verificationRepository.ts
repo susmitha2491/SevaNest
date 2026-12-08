@@ -3139,9 +3139,16 @@ export class RealVerificationRepository implements IVerificationRepository {
         ? `Reviewer (${reviewerUserId})`
         : undefined;
 
-      // Overall verification result from level field
-      const rawLevel = (raw.level ?? (raw.verification as Record<string, unknown>)?.level) as string | undefined;
-      const level = rawLevel !== undefined ? String(rawLevel) : undefined;
+      // Overall verification result from level / verificationLevel field
+      const rawLevel =
+        raw.level ??
+        raw.verificationLevel ??
+        (raw.verification as Record<string, unknown> | undefined)?.level ??
+        (raw.verification as Record<string, unknown> | undefined)?.verificationLevel;
+      const level =
+        rawLevel !== undefined && rawLevel !== null && String(rawLevel).trim() !== ''
+          ? String(rawLevel)
+          : undefined;
 
       // Map checks first to verify individual check completeness
       const mappedChecks = mapChecks(raw.checks);
@@ -4178,140 +4185,35 @@ export class RealVerificationRepository implements IVerificationRepository {
       // Only a bare route-not-found (HTTP 404 WITHOUT a structured application error code)
       // means the backend lacks the worker-level rejection endpoint. A structured 404
       // (e.g. NOT_FOUND / WORKER_NOT_FOUND) is an authoritative response and must be
-      // surfaced to the caller instead of being swallowed by the check-level fallback.
+      // surfaced directly.
       const isRouteMissing404 = is404 && !errCode;
 
       if (!isRouteMissing404) {
         if (err instanceof DomainError) {
           throw err;
         }
+        const errStatus =
+          (err as { response?: { status?: number } })?.response?.status ||
+          (err as { status?: number })?.status ||
+          (err as { statusCode?: number })?.statusCode;
+        if ((err as { isAxiosError?: boolean })?.isAxiosError !== true) {
+          if (errStatus === 401) {
+            throw new UnauthorizedError(responseData?.message || 'Session expired or unauthenticated.');
+          }
+          if (errStatus === 403) {
+            throw new ForbiddenError(responseData?.message || 'You do not have permission to perform this action.');
+          }
+        }
         throw mapHttpErrorToDomainError(err);
       }
     }
 
-    // 2. Canonical Check Architecture:
-    // If worker-level endpoint is absent (404), execute rejection via the worker's verification checks.
-    // This calls POST /admin/verification/checks/{checkId}/reject, which triggers the backend's
-    // VERIFICATION_REJECTED notification event to the worker app and updates worker application status.
-    let verifResponse: AdminWorkerVerificationResponse | null = null;
-    let verifFetchError: unknown = null;
-    try {
-      const vRes = await httpClient.get<unknown>(
-        `/admin/workers/${encodeURIComponent(cleanWorkerId)}/verification`
-      );
-      const vRaw = vRes.data as Record<string, unknown> | null | undefined;
-      verifResponse = (vRaw && 'data' in vRaw && vRaw.data
-        ? vRaw.data
-        : vRaw) as AdminWorkerVerificationResponse;
-    } catch (fetchErr: unknown) {
-      verifFetchError = fetchErr;
-    }
-
-    if (verifFetchError) {
-      const fetchStatus =
-        (verifFetchError as { response?: { status?: number } })?.response?.status ||
-        (verifFetchError as { status?: number; statusCode?: number })?.status ||
-        (verifFetchError as { statusCode?: number })?.statusCode;
-      if (fetchStatus === 401 || verifFetchError instanceof UnauthorizedError) {
-        throw new UnauthorizedError(
-          'Session expired or unauthenticated while verifying worker checks.'
-        );
-      }
-      if (fetchStatus === 403 || verifFetchError instanceof ForbiddenError) {
-        throw new ForbiddenError(
-          'Worker rejection requires Verification Executive check access (verification.review) because the worker-level rejection endpoint is unavailable on the backend.'
-        );
-      }
-    }
-
-    if (verifResponse && Array.isArray(verifResponse.checks) && verifResponse.checks.length > 0) {
-      const actionableChecks = verifResponse.checks.filter(
-        (c) => c.checkId && typeof c.checkId === 'string' && c.checkId.trim() !== '' && c.status !== 'REJECTED'
-      );
-
-      if (actionableChecks.length > 0) {
-        // Prioritize checks currently submitted or in review, or required checks (like IDENTITY)
-        const priorityChecks = actionableChecks.filter(
-          (c) => c.status === 'SUBMITTED' || c.status === 'IN_REVIEW' || c.required
-        );
-        const targetChecks = priorityChecks.length > 0 ? priorityChecks : actionableChecks;
-
-        let latestVerif: AdminWorkerVerificationResponse | null = null;
-        let lastError: unknown = null;
-        for (const check of targetChecks) {
-          try {
-            if (check.status === 'SUBMITTED') {
-              try {
-                await httpClient.post(`/admin/verification/checks/${encodeURIComponent(check.checkId)}/start-review`, {});
-              } catch {
-                // Ignore conflict if already in review
-              }
-            } else if (check.status === 'APPROVED') {
-              // A check that is APPROVED cannot move directly to REJECTED.
-              // Backend requires /recheck first (which transitions status to IN_REVIEW)
-              try {
-                await httpClient.post(`/admin/verification/checks/${encodeURIComponent(check.checkId)}/recheck`, {
-                  remarks: cleanRemarks,
-                });
-              } catch (recheckErr) {
-                console.warn(`Failed to recheck approved check ${check.checkId}:`, recheckErr);
-              }
-            }
-
-            const rejRes = await httpClient.post<unknown>(
-              `/admin/verification/checks/${encodeURIComponent(check.checkId)}/reject`,
-              {
-                reasonCode,
-                remarks: cleanRemarks,
-              }
-            );
-            const rejRaw = rejRes.data as Record<string, unknown> | null | undefined;
-            const rejData = (rejRaw && 'data' in rejRaw && rejRaw.data
-              ? rejRaw.data
-              : rejRaw) as AdminWorkerVerificationResponse;
-            latestVerif = rejData;
-          } catch (chkErr) {
-            console.warn(`Failed to reject check ${check.checkId}:`, chkErr);
-            lastError = chkErr;
-          }
-        }
-
-        if (latestVerif) {
-          clearWorkerEnrichmentCache();
-          syncMockWorkerVerification(cleanWorkerId, false, true);
-          return latestVerif;
-        }
-        if (lastError) {
-          throw mapHttpErrorToDomainError(lastError);
-        }
-      } else {
-        // Checks exist with no remaining actionable checks; only treat as succeeded if backend already confirms REJECTED
-        const alreadyAppRejected =
-          String(verifResponse.applicationStatus || '').toUpperCase() === 'REJECTED' ||
-          String(verifResponse.status || '').toUpperCase() === 'REJECTED' ||
-          String(verifResponse.level || '').toUpperCase() === 'REJECTED' ||
-          verifResponse.checks.some(
-            (c) =>
-              c.status === 'REJECTED' &&
-              ((c as { terminal?: boolean }).terminal === true || isTerminalRejectionCode(c.rejectionCode))
-          );
-
-        if (alreadyAppRejected) {
-          clearWorkerEnrichmentCache();
-          syncMockWorkerVerification(cleanWorkerId, false, true);
-          return verifResponse;
-        }
-      }
-    }
-
-    // If worker has no verification record or actionable checks on the backend,
-    // rejection cannot be executed without authentic backend confirmation.
-    // Do not bypass verification state-machine rules or create synthetic records.
-    throw new ValidationError(
-      'Worker rejection cannot be completed: No verification record or actionable checks exist for this worker on the backend (GET /admin/workers/{workerId}/verification returned no actionable checks). The backend state-machine requires initialized verification checks (POST /admin/verification/checks/{checkId}/reject) or an authoritative worker-level rejection endpoint (POST /admin/workers/{workerId}/reject).',
+    // Do not substitute individual verification check rejection (/admin/verification/checks/{checkId}/reject)
+    // for a final worker-level application rejection when POST /admin/workers/{workerId}/reject returns 404.
+    throw new NotFoundError(
+      'Worker rejection is blocked: The backend does not support worker-level rejection (POST /api/v1/admin/workers/{workerId}/reject returned 404 Not Found). Individual verification check rejection cannot be substituted for worker-level rejection.',
       undefined,
-      undefined,
-      'NO_ACTIONABLE_CHECKS'
+      'WORKER_REJECTION_NOT_IMPLEMENTED'
     );
   }
 

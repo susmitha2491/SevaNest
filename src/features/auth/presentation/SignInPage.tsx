@@ -11,6 +11,7 @@ import { useSessionSecurityStore } from '../../../core/auth/sessionSecurityStore
 import { getStoredRefreshToken } from '../../../core/auth/tokenStorage';
 import { clearPopStateNavigation, isPopStateNavigation } from '../../../app/router/popstateTracker';
 import { normalizeAuthError } from '../../../core/errors/authErrorNormalizer';
+import { parseRetryAfterSeconds } from '../../../core/errors/errorMapper';
 import { getDefaultLandingRoute } from '../../../core/rbac/permissions';
 import { isQuickLoginEnabled, env } from '../../../core/config/env';
 import { QuickLoginSection } from './QuickLoginSection';
@@ -23,11 +24,71 @@ const signInSchema = z.object({
 
 type SignInFormValues = z.infer<typeof signInSchema>;
 
-let lastAppConfigPrewarmAt = 0;
-let appConfigCooldownUntil = 0;
+const APP_CONFIG_PREWARM_AT_KEY = 'sevanest_app_config_prewarm_at';
+const APP_CONFIG_COOLDOWN_UNTIL_KEY = 'sevanest_app_config_cooldown_until';
+const AUTH_LOGIN_COOLDOWN_UNTIL_KEY = 'sevanest_auth_login_cooldown_until';
+const APP_CONFIG_PREWARM_TTL_MS = 5 * 60_000;
+const APP_CONFIG_429_FALLBACK_COOLDOWN_MS = 120_000;
+const MAX_APP_CONFIG_COOLDOWN_MS = 15 * 60_000;
+const MAX_LOGIN_COOLDOWN_MS = 3600_000;
+
+let inFlightAppConfigPrewarm: Promise<void> | null = null;
+
+function readValidatedTimestamp(key: string, maxOffsetFromNowMs: number): number {
+  if (typeof window === 'undefined' || !window.sessionStorage) return 0;
+  try {
+    const raw = window.sessionStorage.getItem(key);
+    if (!raw) return 0;
+    const parsed = Number(raw);
+    const now = Date.now();
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > now + maxOffsetFromNowMs) {
+      window.sessionStorage.removeItem(key);
+      return 0;
+    }
+    return parsed;
+  } catch {
+    return 0;
+  }
+}
+
+function writeValidatedTimestamp(key: string, timestampMs: number): void {
+  if (typeof window === 'undefined' || !window.sessionStorage) return;
+  try {
+    if (!Number.isFinite(timestampMs) || timestampMs <= 0) {
+      window.sessionStorage.removeItem(key);
+      return;
+    }
+    window.sessionStorage.setItem(key, String(Math.floor(timestampMs)));
+  } catch {
+    // Ignore storage quota / restricted context errors
+  }
+}
+
+function clearStoredTimestamp(key: string): void {
+  if (typeof window === 'undefined' || !window.sessionStorage) return;
+  try {
+    window.sessionStorage.removeItem(key);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function getInitialLoginCooldownSeconds(): number {
+  const cooldownUntil = readValidatedTimestamp(AUTH_LOGIN_COOLDOWN_UNTIL_KEY, MAX_LOGIN_COOLDOWN_MS);
+  if (cooldownUntil <= Date.now()) {
+    clearStoredTimestamp(AUTH_LOGIN_COOLDOWN_UNTIL_KEY);
+    return 0;
+  }
+  return Math.ceil((cooldownUntil - Date.now()) / 1000);
+}
 
 export const SignInPage: React.FC = () => {
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [initialLoginCooldown] = useState<number>(getInitialLoginCooldownSeconds);
+  const [authError, setAuthError] = useState<string | null>(() =>
+    initialLoginCooldown > 0
+      ? `Too many login attempts. Authentication service is temporarily unavailable. Try again in ${initialLoginCooldown}s.`
+      : null
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isSubmittingRef = useRef(false);
   const activeSubmissionIdRef = useRef(0);
@@ -35,8 +96,8 @@ export const SignInPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [selectedRoleId, setSelectedRoleId] = useState<string | null>(null);
   const [wakeUpStatus, setWakeUpStatus] = useState<{ attempt: number; maxRetries: number } | null>(null);
-  const [isRetryableError, setIsRetryableError] = useState(false);
-  const [retryCooldown, setRetryCooldown] = useState(0);
+  const [isRetryableError, setIsRetryableError] = useState(initialLoginCooldown > 0);
+  const [retryCooldown, setRetryCooldown] = useState(initialLoginCooldown);
   const showQuickLogin = isQuickLoginEnabled();
   const setSession = useAuthStore((state) => state.setSession);
   const navigate = useNavigate();
@@ -54,38 +115,75 @@ export const SignInPage: React.FC = () => {
   // Cooldown countdown timer for backend rate-limit / Cloudflare security challenges
   const hasActiveCooldown = retryCooldown > 0;
   useEffect(() => {
-    if (!hasActiveCooldown) return;
+    if (!hasActiveCooldown) {
+      clearStoredTimestamp(AUTH_LOGIN_COOLDOWN_UNTIL_KEY);
+      return;
+    }
     const timer = setInterval(() => {
-      setRetryCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+      setRetryCooldown((prev) => {
+        if (prev <= 1) {
+          clearStoredTimestamp(AUTH_LOGIN_COOLDOWN_UNTIL_KEY);
+          return 0;
+        }
+        return prev - 1;
+      });
     }, 1000);
     return () => clearInterval(timer);
   }, [hasActiveCooldown]);
 
-  // Pre-warm the backend on Render when user visits the sign-in page (online only, throttled to prevent 429 bursts)
+  // Pre-warm the backend on Render when needed (online only, persisted cooldown/TTL across reloads, no retries on 429)
   useEffect(() => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-    const isTestEnv = import.meta.env?.MODE === 'test';
+    if (useAuthStore.getState().isAuthenticated) return;
+
     const now = Date.now();
-    if (!isTestEnv && (now < appConfigCooldownUntil || now - lastAppConfigPrewarmAt < 60_000)) {
+    const cooldownUntil = readValidatedTimestamp(APP_CONFIG_COOLDOWN_UNTIL_KEY, MAX_APP_CONFIG_COOLDOWN_MS);
+    if (cooldownUntil > 0 && now < cooldownUntil) {
       return;
     }
-    lastAppConfigPrewarmAt = now;
+    if (cooldownUntil > 0 && now >= cooldownUntil) {
+      clearStoredTimestamp(APP_CONFIG_COOLDOWN_UNTIL_KEY);
+    }
+
+    const lastPrewarmAt = readValidatedTimestamp(APP_CONFIG_PREWARM_AT_KEY, 0);
+    if (lastPrewarmAt > 0 && now - lastPrewarmAt < APP_CONFIG_PREWARM_TTL_MS) {
+      return;
+    }
+
+    if (inFlightAppConfigPrewarm) {
+      return;
+    }
+
     const controller = typeof window !== 'undefined' && window.AbortController
       ? new window.AbortController()
       : null;
     const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
     const probeUrl = `${(env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '')}/app-config`;
-    fetch(probeUrl, { method: 'GET', cache: 'no-store', signal: controller?.signal })
+
+    inFlightAppConfigPrewarm = Promise.resolve(
+      fetch(probeUrl, { method: 'GET', signal: controller?.signal })
+    )
       .then((res) => {
-        if (res && res.status === 429) {
-          appConfigCooldownUntil = Date.now() + 120_000;
+        if (!res) return;
+        if (res.status === 429) {
+          const parsedSeconds = parseRetryAfterSeconds(res.headers);
+          const cooldownMs = parsedSeconds && parsedSeconds > 0
+            ? Math.min(parsedSeconds * 1000, MAX_APP_CONFIG_COOLDOWN_MS)
+            : APP_CONFIG_429_FALLBACK_COOLDOWN_MS;
+          writeValidatedTimestamp(APP_CONFIG_COOLDOWN_UNTIL_KEY, Date.now() + cooldownMs);
+          clearStoredTimestamp(APP_CONFIG_PREWARM_AT_KEY);
+          return;
+        }
+        if (res.ok) {
+          writeValidatedTimestamp(APP_CONFIG_PREWARM_AT_KEY, Date.now());
+          clearStoredTimestamp(APP_CONFIG_COOLDOWN_UNTIL_KEY);
         }
       })
-      .catch(() => {});
-    return () => {
-      if (timeoutId) clearTimeout(timeoutId);
-      if (controller) controller.abort();
-    };
+      .catch(() => {})
+      .finally(() => {
+        if (timeoutId) clearTimeout(timeoutId);
+        inFlightAppConfigPrewarm = null;
+      });
   }, []);
 
   // Listen for browser online / offline connectivity changes
@@ -232,6 +330,7 @@ export const SignInPage: React.FC = () => {
         return;
       }
 
+      clearStoredTimestamp(AUTH_LOGIN_COOLDOWN_UNTIL_KEY);
       clearPopStateNavigation();
       useSessionSecurityStore.getState().recordActivity();
       setSession(loggedInUser, accessToken, refreshToken);
@@ -245,6 +344,12 @@ export const SignInPage: React.FC = () => {
       }
 
       const normalized = normalizeAuthError(err);
+      if (normalized.cooldownSeconds > 0) {
+        writeValidatedTimestamp(
+          AUTH_LOGIN_COOLDOWN_UNTIL_KEY,
+          Date.now() + Math.min(normalized.cooldownSeconds * 1000, MAX_LOGIN_COOLDOWN_MS)
+        );
+      }
       setWakeUpStatus(null);
       setAuthError(normalized.userMessage);
       setIsRetryableError(normalized.isRetryable);

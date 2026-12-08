@@ -18,6 +18,9 @@ export const AUTH_ERROR_MESSAGES = {
   RATE_LIMIT_EXCEEDED: 'Too many login attempts. Please wait before trying again.',
 } as const;
 
+const FALLBACK_RATE_LIMIT_COOLDOWN_SECONDS = 30;
+const MAX_RATE_LIMIT_COOLDOWN_SECONDS = 3600;
+
 export interface NormalizedAuthError {
   userMessage: string;
   isRetryable: boolean;
@@ -91,9 +94,14 @@ export function normalizeAuthError(error: unknown): NormalizedAuthError {
   let code: string | undefined;
   let rawMessage = '';
 
-  if (axios.isAxiosError(error)) {
-    status = error.response?.status;
-    const data = error.response?.data;
+  const responseObj =
+    error && typeof error === 'object' && 'response' in error
+      ? (error as { response?: { status?: number; headers?: unknown; data?: unknown } }).response
+      : undefined;
+
+  if (axios.isAxiosError(error) || responseObj) {
+    status = axios.isAxiosError(error) ? error.response?.status : responseObj?.status;
+    const data = axios.isAxiosError(error) ? error.response?.data : responseObj?.data;
     if (data && typeof data === 'object') {
       code = (data as { code?: string; errorCode?: string }).code || (data as { code?: string; errorCode?: string }).errorCode;
       rawMessage = String((data as { message?: string }).message || '');
@@ -199,8 +207,8 @@ export function normalizeAuthError(error: unknown): NormalizedAuthError {
         ? error.retryAfterSeconds
         : undefined;
 
-    if (!parsedCooldown && axios.isAxiosError(error)) {
-      parsedCooldown = parseRetryAfterSeconds(error.response?.headers, error.response?.data) ?? undefined;
+    if (!parsedCooldown && responseObj) {
+      parsedCooldown = parseRetryAfterSeconds(responseObj.headers, responseObj.data) ?? undefined;
     }
 
     if (!parsedCooldown) {
@@ -210,8 +218,16 @@ export function normalizeAuthError(error: unknown): NormalizedAuthError {
       }
     }
 
-    const effectiveCooldown = parsedCooldown && parsedCooldown > 0 ? parsedCooldown : 0;
+    const hasExplicitCooldown = Boolean(parsedCooldown && Number.isFinite(parsedCooldown) && parsedCooldown > 0);
     const isAccountLockout = rawLower.includes('account locked');
+    // General IP/gateway 429s without Retry-After/X-RateLimit-Reset get a conservative fallback cooldown;
+    // account-specific lockouts without retry headers keep submit usable for switching admin accounts.
+    const effectiveCooldown = hasExplicitCooldown
+      ? Math.min(Math.ceil(parsedCooldown as number), MAX_RATE_LIMIT_COOLDOWN_SECONDS)
+      : isAccountLockout
+      ? 0
+      : FALLBACK_RATE_LIMIT_COOLDOWN_SECONDS;
+
     const rateLimitMessage =
       isAccountLockout
         ? rawMessage

@@ -144,7 +144,7 @@ describe('SevaNest Verification Dashboard Filter Audit and Correction Suite', ()
   });
 
   describe('1. Filter Bar Layout & Ordering', () => {
-    it('renders exactly the six specified filter buttons in the required order with "Rejected" (not "Corrections / Rejected")', async () => {
+    it('renders all seven verification status options cleanly without the "Verification:" prefix in logical workflow order', async () => {
       vi.spyOn(verificationRepository, 'getVerificationQueue').mockResolvedValue({
         items: mockTestApplications,
         totalCount: mockTestApplications.length,
@@ -156,19 +156,21 @@ describe('SevaNest Verification Dashboard Filter Audit and Correction Suite', ()
       renderWithProviders('/verification');
       const statusSelect = await screen.findByTestId('verification-status-filter');
 
-      // Check dropdown options in exact order: Verification: All, Pending, In Review, Re-Check Due, Rejected, Approved
-      const expectedLabels = [
-        'Verification: All',
-        'Verification: Pending',
-        'Verification: In Review',
-        'Verification: Re-Check Due',
-        'Verification: Rejected',
-        'Verification: Approved',
+      // Check dropdown options in exact workflow order without "Verification:" prefix
+      const expectedOptions = [
+        { value: 'ALL', label: 'All' },
+        { value: 'PENDING_REVIEW', label: 'Pending' },
+        { value: 'IN_REVIEW', label: 'In Review' },
+        { value: 'RECHECK_DUE', label: 'Re-Check Due' },
+        { value: 'CORRECTIONS', label: 'Corrections Required' },
+        { value: 'REJECTED', label: 'Rejected' },
+        { value: 'APPROVED', label: 'Approved' },
       ];
-      const optionLabels = Array.from(statusSelect.querySelectorAll('option')).map((opt) =>
-        opt.textContent?.trim()
-      );
-      expect(optionLabels).toEqual(expectedLabels);
+      const optionEntries = Array.from(statusSelect.querySelectorAll('option')).map((opt) => ({
+        value: opt.value,
+        label: opt.textContent?.trim(),
+      }));
+      expect(optionEntries).toEqual(expectedOptions);
 
       // Verify old status pill buttons are replaced by the inline dropdown
       expect(screen.queryByRole('button', { name: /Corrections \/ Rejected/i })).not.toBeInTheDocument();
@@ -584,6 +586,38 @@ describe('SevaNest Verification Dashboard Filter Audit and Correction Suite', ()
 
       expect(await screen.findByText('Ramesh Terminal')).toBeInTheDocument();
       expect(screen.queryByText('Pooja Verma')).not.toBeInTheDocument();
+    });
+
+    it('14. Selecting each of the seven verification status options applies its corresponding backend filter value', async () => {
+      const user = userEvent.setup();
+      const queueSpy = vi.spyOn(verificationRepository, 'getVerificationQueue').mockResolvedValue({
+        items: mockTestApplications,
+        totalCount: mockTestApplications.length,
+        page: 1,
+        pageSize: 10,
+        totalPages: 1,
+      });
+
+      renderWithProviders('/verification');
+      const statusSelect = await screen.findByTestId('verification-status-filter');
+
+      const orderedValues = [
+        'PENDING_REVIEW',
+        'IN_REVIEW',
+        'RECHECK_DUE',
+        'CORRECTIONS',
+        'REJECTED',
+        'APPROVED',
+        'ALL',
+      ];
+
+      for (const statusValue of orderedValues) {
+        await user.selectOptions(statusSelect, statusValue);
+        await waitFor(() => {
+          expect(statusSelect).toHaveValue(statusValue);
+          expect(queueSpy).toHaveBeenCalledWith(expect.objectContaining({ status: statusValue }));
+        });
+      }
     });
   });
 });
