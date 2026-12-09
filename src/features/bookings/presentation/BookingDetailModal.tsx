@@ -30,6 +30,7 @@ import {
   BookingCommunicationEvent,
   REPLACEMENT_REASONS,
 } from '../domain/types';
+import { canProcessReplacement } from '../domain/replacementStatus';
 import { bookingRepository } from '../data/bookingRepository';
 import { customerRepository } from '../../customers/data/customerRepository';
 import { workerRepository } from '../../workers/data/workerRepository';
@@ -708,7 +709,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
 
             {onOpenReplacement &&
               (canManageBooking || hasPermission(user?.permissions, PERMISSIONS.REPLACEMENT_MANAGE)) &&
-              booking.status === 'REPLACEMENT_REQUESTED' && (
+              canProcessReplacement(booking) && (
                 <button
                   onClick={() => onOpenReplacement(booking)}
                   data-testid="quick-action-replacement"

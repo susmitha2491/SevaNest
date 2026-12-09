@@ -111,6 +111,69 @@ export function hasExperienceValue(input?: ExperienceFields | null): boolean {
   return resolveExperienceMonths(input) !== null;
 }
 
+export interface MinExperienceValidationResult {
+  isValid: boolean;
+  months?: number;
+  error: string | null;
+}
+
+/**
+ * Validates optional Min Experience (Months) filter input against backend contract
+ * (blank allowed; otherwise positive whole integer >= 1 month).
+ */
+export function validateMinExperienceMonthsInput(
+  rawValue: string,
+  hasBadInput = false
+): MinExperienceValidationResult {
+  if (hasBadInput) {
+    return {
+      isValid: false,
+      error: 'Minimum experience must be a whole number of months (at least 1).',
+    };
+  }
+
+  const trimmed = rawValue.trim();
+  if (!trimmed) {
+    return { isValid: true, months: undefined, error: null };
+  }
+
+  if (/^-\d+$/.test(trimmed)) {
+    return {
+      isValid: false,
+      error: 'Minimum experience must be at least 1 month.',
+    };
+  }
+
+  if (!/^\d+$/.test(trimmed)) {
+    return {
+      isValid: false,
+      error: 'Minimum experience must be a whole number of months (at least 1).',
+    };
+  }
+
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    return {
+      isValid: false,
+      error: 'Minimum experience must be at least 1 month.',
+    };
+  }
+
+  return { isValid: true, months: parsed, error: null };
+}
+
+/**
+ * Returns true when a candidate meets or exceeds the specified minimum experience in months.
+ */
+export function matchesMinExperience(
+  candidate: ExperienceFields | null | undefined,
+  minMonths?: number
+): boolean {
+  if (minMonths === undefined) return true;
+  const candidateMonths = resolveExperienceMonths(candidate);
+  return candidateMonths !== null && candidateMonths >= minMonths;
+}
+
 /**
  * Short table format: "5 yrs", "1 yr 6 mos", "6 mos", "0 yrs", or "Not provided".
  */

@@ -32,9 +32,23 @@ import {
 } from '../../../core/utils/phoneDirectory';
 import { env } from '../../../core/config/env';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
-import { ConflictError } from '../../../core/errors/DomainError';
-import { extractWorkerExperience } from '../../../shared/formatters/experience';
+import { ConflictError, ValidationError } from '../../../core/errors/DomainError';
+import {
+  extractWorkerExperience,
+  matchesMinExperience,
+  validateMinExperienceMonthsInput,
+} from '../../../shared/formatters/experience';
 import { languagesMatchFilter } from '../../../shared/formatters/languages';
+import {
+  normalizeBookingStatus,
+  normalizeReplacementStatus,
+  isReplacementTerminalStatus,
+  isReplacementCancelled,
+} from '../domain/replacementStatus';
+import {
+  normalizeLocalityKey,
+  matchesBookingSearch,
+} from '../domain/localitySearch';
 
 export class MockBookingRepository implements IBookingRepository {
   private bookings: BookingDetail[] = [
@@ -269,18 +283,12 @@ export class MockBookingRepository implements IBookingRepository {
     }
 
     if (filter?.locality && filter.locality !== 'ALL') {
-      result = result.filter((b) => b.customerLocality === filter.locality);
+      const normLoc = normalizeLocalityKey(filter.locality);
+      result = result.filter((b) => normalizeLocalityKey(b.customerLocality) === normLoc);
     }
 
-    if (filter?.searchTerm) {
-      const q = filter.searchTerm.toLowerCase();
-      result = result.filter(
-        (b) =>
-          b.id.toLowerCase().includes(q) ||
-          b.customerName.toLowerCase().includes(q) ||
-          (b.assignedWorkerName && b.assignedWorkerName.toLowerCase().includes(q)) ||
-          b.customerLocality.toLowerCase().includes(q)
-      );
+    if (filter?.searchTerm?.trim()) {
+      result = result.filter((b) => matchesBookingSearch(b, filter.searchTerm));
     }
 
     const page = filter?.page || 1;
@@ -314,6 +322,12 @@ export class MockBookingRepository implements IBookingRepository {
   }
 
   async matchCandidates(requirement: MatchRequirement): Promise<CandidateMatch[]> {
+    if (requirement.minExperienceMonths !== undefined) {
+      const check = validateMinExperienceMonthsInput(String(requirement.minExperienceMonths));
+      if (!check.isValid) {
+        throw new ValidationError(check.error || 'Minimum experience must be at least 1 month.');
+      }
+    }
     let list = this.candidatesPool.filter(
       (c) =>
         c.isFullyVerified &&
@@ -323,13 +337,9 @@ export class MockBookingRepository implements IBookingRepository {
     if (requirement.language && requirement.language.trim()) {
       list = list.filter((c) => languagesMatchFilter(c.languages, requirement.language!));
     }
-    if (requirement.minExperienceMonths && requirement.minExperienceMonths > 0) {
+    if (requirement.minExperienceMonths !== undefined) {
       const minM = requirement.minExperienceMonths;
-      list = list.filter((c) =>
-        c.experienceMonths !== undefined && c.experienceMonths !== null
-          ? c.experienceMonths >= minM
-          : c.experienceYears !== undefined && c.experienceYears * 12 >= minM
-      );
+      list = list.filter((c) => matchesMinExperience(c, minM));
     }
     return list;
   }
@@ -546,6 +556,9 @@ export class MockBookingRepository implements IBookingRepository {
 
   async processReplacement(bookingId: string, replacementWorkerId: string, remarks: string): Promise<void> {
     const booking = this.bookings.find((b) => b.id === bookingId);
+    if (booking && (isReplacementCancelled(booking) || isReplacementTerminalStatus(booking.replacement?.status))) {
+      throw new ConflictError('Cannot process a replacement request that is already cancelled or finalized.');
+    }
     const replacementCandidate = this.candidatesPool.find((c) => c.workerId === replacementWorkerId);
     if (booking && replacementCandidate) {
       const successorId = `B-${Math.floor(10000 + Math.random() * 90000)}`;
@@ -573,6 +586,9 @@ export class MockBookingRepository implements IBookingRepository {
     const booking = this.bookings.find(
       (b) => b.replacement?.id === requestId || b.id === requestId
     );
+    if (booking && (isReplacementCancelled(booking) || isReplacementTerminalStatus(booking.replacement?.status))) {
+      throw new ConflictError('Cannot approve a replacement request that is cancelled or finalized.');
+    }
     if (booking?.replacement) {
       booking.replacement.status = 'APPROVED';
       booking.replacement.decisionRemarks = remarks || 'Approved by Operations Admin';
@@ -586,6 +602,9 @@ export class MockBookingRepository implements IBookingRepository {
     const booking = this.bookings.find(
       (b) => b.replacement?.id === requestId || b.id === requestId
     );
+    if (booking && (isReplacementCancelled(booking) || isReplacementTerminalStatus(booking.replacement?.status))) {
+      throw new ConflictError('Cannot reject a replacement request that is cancelled or finalized.');
+    }
     if (booking?.replacement) {
       booking.replacement.status = 'REJECTED';
       booking.replacement.decisionRemarks = remarks;
@@ -596,6 +615,10 @@ export class MockBookingRepository implements IBookingRepository {
     }
   }
 
+  async getReplacementRequest(_requestId?: string, _bookingId?: string): Promise<ReplacementDetail | null> {
+    return null;
+  }
+
   async getReplacementCandidates(_requestId: string): Promise<CandidateMatch[]> {
     return this.candidatesPool.filter((c) => c.isFullyVerified);
   }
@@ -604,6 +627,9 @@ export class MockBookingRepository implements IBookingRepository {
     const booking = this.bookings.find(
       (b) => b.replacement?.id === requestId || b.id === requestId
     );
+    if (booking && (isReplacementCancelled(booking) || isReplacementTerminalStatus(booking.replacement?.status))) {
+      throw new ConflictError('Cannot assign a worker to a replacement request that is cancelled or finalized.');
+    }
     const candidate = this.candidatesPool.find((c) => c.workerId === workerId);
     if (booking && candidate) {
       const successorId = `B-${Math.floor(10000 + Math.random() * 90000)}`;
@@ -772,10 +798,6 @@ export function clearBookingRegistryCaches(): void {
   lastWorkerFetch = 0;
   serviceAreaRegistryCache = null;
   lastServiceAreaFetch = 0;
-}
-
-function normalizeLocalityKey(value: string): string {
-  return value.trim().toLowerCase().replace(/\s+/g, ' ').replace(/\bhitech\b/g, 'hitec');
 }
 
 const isUnusablePersonName = (str: string): boolean => {
@@ -983,7 +1005,7 @@ function mapBackendBookingToDomain(
       ? String(category.name || category.code || 'General')
       : String(category || raw.serviceCategory || 'General');
 
-  const localityName =
+  const localityName = (
     (typeof area === 'object' && area !== null && area.name ? String(area.name) : '') ||
     (typeof area === 'string' && area ? area : '') ||
     (rawAreaId ? areaMap?.get(rawAreaId) || '' : '') ||
@@ -995,7 +1017,8 @@ function mapBackendBookingToDomain(
       addressObj?.locality ||
       (typeof area === 'object' && area !== null ? area.city : '') ||
       'Hyderabad'
-    );
+    )
+  ).trim() || 'Hyderabad';
 
   const salaryBudgetMax =
     raw.budgetMaxMinor !== undefined && raw.budgetMaxMinor !== null
@@ -1048,11 +1071,19 @@ function mapBackendBookingToDomain(
     assignedWorkerName = (wrkObj?.name && !isIdLike(wrkObj.name)) ? wrkObj.name : '';
   }
 
-  const rawStatus = String(raw.status || 'REQUESTED');
+  const rawStatus = normalizeBookingStatus(raw.status ? String(raw.status) : 'REQUESTED');
   let domainStatus: BookingDetail['status'] = rawStatus as BookingDetail['status'];
   if (rawStatus === 'ACTIVE') domainStatus = 'SERVICE_ACTIVE';
   else if (rawStatus === 'NEW_REQUEST') domainStatus = 'REQUESTED';
   else if (rawStatus === 'INTERVIEW_TRIAL_SCHEDULED') domainStatus = 'INTERVIEW_SCHEDULED';
+
+  const rawReplacement = raw.replacement as BookingDetail['replacement'] | undefined;
+  const normalizedReplacement = rawReplacement
+    ? {
+        ...rawReplacement,
+        status: normalizeReplacementStatus(rawReplacement.status || 'REQUESTED') as ReplacementStatus,
+      }
+    : undefined;
 
   return {
     id: String(raw.id || raw.bookingId || ''),
@@ -1077,7 +1108,7 @@ function mapBackendBookingToDomain(
     internalNotes: Array.isArray(raw.internalNotes) ? (raw.internalNotes as string[]) : [],
     trial: raw.trial as BookingDetail['trial'],
     trialOutcome: raw.trialOutcome as BookingDetail['trialOutcome'],
-    replacement: raw.replacement as BookingDetail['replacement'],
+    replacement: normalizedReplacement,
     customerUserId: raw.customerUserId ? String(raw.customerUserId) : (custId || undefined),
     customerPhone: cleanCustPhone || (rawCustPhone ? String(rawCustPhone) : undefined),
     customerEmail: (custObj?.email && !custObj.email.includes('*')) ? custObj.email : (raw.customerEmail ? String(raw.customerEmail) : undefined),
@@ -1125,46 +1156,150 @@ function mapBackendBookingToDomain(
   };
 }
 
+const BOOKING_STATUS_QUERY_MAP: Record<string, string> = {
+  REQUESTED: 'NEW_REQUEST',
+  NEW_REQUEST: 'NEW_REQUEST',
+  INTERVIEW_SCHEDULED: 'INTERVIEW_TRIAL_SCHEDULED',
+  INTERVIEW_TRIAL_SCHEDULED: 'INTERVIEW_TRIAL_SCHEDULED',
+  CONFIRMED: 'CONFIRMED',
+  SERVICE_ACTIVE: 'ACTIVE',
+  ACTIVE: 'ACTIVE',
+  REPLACEMENT_REQUESTED: 'REPLACEMENT_REQUESTED',
+  CANCELLED: 'CANCELLED',
+};
+
+function extractBookingsListAndMeta(payload: unknown): {
+  list: Record<string, unknown>[];
+  metaTotal?: number;
+  metaTotalPages?: number;
+  metaLimit?: number;
+} {
+  if (Array.isArray(payload)) {
+    return { list: payload as Record<string, unknown>[] };
+  }
+  const obj = payload as {
+    data?: unknown;
+    meta?: { total?: unknown; totalPages?: unknown; limit?: unknown };
+  } | null;
+  if (!obj || typeof obj !== 'object') {
+    return { list: [] };
+  }
+  const nestedObj = obj.data && typeof obj.data === 'object' && !Array.isArray(obj.data)
+    ? (obj.data as { data?: unknown; meta?: { total?: unknown; totalPages?: unknown; limit?: unknown } })
+    : undefined;
+  const list = Array.isArray(nestedObj?.data)
+    ? (nestedObj.data as Record<string, unknown>[])
+    : Array.isArray(obj.data)
+      ? (obj.data as Record<string, unknown>[])
+      : [];
+  const meta = nestedObj?.meta || obj.meta;
+  return {
+    list,
+    metaTotal: typeof meta?.total === 'number' ? meta.total : undefined,
+    metaTotalPages: typeof meta?.totalPages === 'number' ? meta.totalPages : undefined,
+    metaLimit: typeof meta?.limit === 'number' && meta.limit > 0 ? meta.limit : undefined,
+  };
+}
+
 async function fetchRawBookings(filterStatus?: string): Promise<Record<string, unknown>[]> {
-  if (!filterStatus || filterStatus === 'ALL') {
-    const res = await httpClient.get<{
-      data?: { data?: Record<string, unknown>[]; meta?: Record<string, unknown> } | Record<string, unknown>[];
-    }>('/admin/bookings', { params: { limit: 100 } });
-    const payload = res.data;
-    return Array.isArray((payload as { data?: { data?: Record<string, unknown>[] } })?.data?.data)
-      ? (payload as { data: { data: Record<string, unknown>[] } }).data.data
-      : Array.isArray((payload as { data?: Record<string, unknown>[] })?.data)
-        ? (payload as { data: Record<string, unknown>[] }).data
-        : Array.isArray(payload)
-          ? (payload as Record<string, unknown>[])
-          : [];
+  const isAll = !filterStatus || filterStatus === 'ALL';
+  const backendStatus = isAll ? undefined : (BOOKING_STATUS_QUERY_MAP[filterStatus] || filterStatus);
+  const limit = 100;
+  const MAX_PAGES = 25;
+  const allItems: Record<string, unknown>[] = [];
+  let page = 1;
+
+  while (page <= MAX_PAGES) {
+    const params: Record<string, unknown> = { limit };
+    if (backendStatus) params.status = backendStatus;
+    if (page > 1) params.page = page;
+
+    const reqPromise = httpClient.get('/admin/bookings', { params });
+    const res = isAll && page === 1 ? await reqPromise : await reqPromise.catch(() => null);
+    if (!res) break;
+
+    const { list, metaTotal, metaTotalPages, metaLimit } = extractBookingsListAndMeta(res.data);
+    allItems.push(...list);
+
+    const effectiveLimit = metaLimit || limit;
+    if (
+      list.length === 0 ||
+      (metaTotalPages !== undefined
+        ? page >= metaTotalPages
+        : metaTotal !== undefined
+          ? page * effectiveLimit >= metaTotal
+          : list.length < effectiveLimit)
+    ) {
+      break;
+    }
+    page++;
   }
-  if (filterStatus === 'REQUESTED' || filterStatus === 'NEW_REQUEST') {
-    const res = await httpClient.get<{ data?: Record<string, unknown>[] }>('/admin/bookings', { params: { status: 'NEW_REQUEST', limit: 100 } }).catch(() => null);
-    return Array.isArray(res?.data?.data) ? res.data.data : Array.isArray(res?.data) ? (res.data as Record<string, unknown>[]) : [];
+
+  return allItems;
+}
+
+function parseTimestampMs(value: unknown): number {
+  if (!value) return 0;
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function pickMostRecentReplacementRecord(
+  records?: Array<Record<string, unknown>> | null
+): Record<string, unknown> | undefined {
+  if (!Array.isArray(records) || records.length === 0) return undefined;
+  let best = records[0];
+  let bestTime = parseTimestampMs(best.createdAt);
+  for (let i = 1; i < records.length; i++) {
+    const candidate = records[i];
+    const candidateTime = parseTimestampMs(candidate.createdAt);
+    if (candidateTime > bestTime) {
+      best = candidate;
+      bestTime = candidateTime;
+    }
   }
-  if (filterStatus === 'INTERVIEW_SCHEDULED' || filterStatus === 'INTERVIEW_TRIAL_SCHEDULED') {
-    const res = await httpClient.get<{ data?: Record<string, unknown>[] }>('/admin/bookings', { params: { status: 'INTERVIEW_TRIAL_SCHEDULED', limit: 100 } }).catch(() => null);
-    return Array.isArray(res?.data?.data) ? res.data.data : Array.isArray(res?.data) ? (res.data as Record<string, unknown>[]) : [];
-  }
-  if (filterStatus === 'CONFIRMED') {
-    const res = await httpClient.get<{ data?: Record<string, unknown>[] }>('/admin/bookings', { params: { status: 'CONFIRMED', limit: 100 } }).catch(() => null);
-    return Array.isArray(res?.data?.data) ? res.data.data : Array.isArray(res?.data) ? (res.data as Record<string, unknown>[]) : [];
-  }
-  if (filterStatus === 'SERVICE_ACTIVE' || filterStatus === 'ACTIVE') {
-    const res = await httpClient.get<{ data?: Record<string, unknown>[] }>('/admin/bookings', { params: { status: 'ACTIVE', limit: 100 } }).catch(() => null);
-    return Array.isArray(res?.data?.data) ? res.data.data : Array.isArray(res?.data) ? (res.data as Record<string, unknown>[]) : [];
-  }
-  if (filterStatus === 'REPLACEMENT_REQUESTED') {
-    const res = await httpClient.get<{ data?: Record<string, unknown>[] }>('/admin/bookings', { params: { status: 'REPLACEMENT_REQUESTED', limit: 100 } }).catch(() => null);
-    return Array.isArray(res?.data?.data) ? res.data.data : Array.isArray(res?.data) ? (res.data as Record<string, unknown>[]) : [];
-  }
-  if (filterStatus === 'CANCELLED') {
-    const res = await httpClient.get<{ data?: Record<string, unknown>[] }>('/admin/bookings', { params: { status: 'CANCELLED', limit: 100 } }).catch(() => null);
-    return Array.isArray(res?.data?.data) ? res.data.data : Array.isArray(res?.data) ? (res.data as Record<string, unknown>[]) : [];
-  }
-  const res = await httpClient.get<{ data?: Record<string, unknown>[] }>('/admin/bookings', { params: { status: filterStatus, limit: 100 } }).catch(() => null);
-  return Array.isArray(res?.data?.data) ? res.data.data : Array.isArray(res?.data) ? (res.data as Record<string, unknown>[]) : [];
+  return best;
+}
+
+function buildReplacementRecord(
+  r: Record<string, unknown>,
+  bookingContext: { id?: unknown; workerId?: unknown },
+  workerMap?: Map<string, CachedWorker>
+): ReplacementDetail {
+  const reasonCodeVal = (r.reasonCode || 'OTHER') as ReplacementReasonCode;
+  const reasonLabel = REPLACEMENT_REASONS[reasonCodeVal] || String(r.reasonCode || 'Other reason');
+  const reasonText = String(r.reason || reasonLabel);
+  const notesText = r.notes !== undefined && r.notes !== null ? String(r.notes) : undefined;
+  const normalizedStatus = normalizeReplacementStatus(String(r.status || 'REQUESTED')) as ReplacementStatus;
+  const workerId = String(r.currentWorkerId || bookingContext.workerId || '');
+  return {
+    id: String(r.id || ''),
+    bookingId: String(r.bookingId || bookingContext.id || ''),
+    status: normalizedStatus,
+    reasonCode: reasonCodeVal,
+    reason: reasonText,
+    notes: notesText,
+    neededFrom: r.neededFrom ? String(r.neededFrom) : undefined,
+    decisionMessage: r.decisionMessage ? String(r.decisionMessage) : undefined,
+    decisionRemarks: r.decisionRemarks ? String(r.decisionRemarks) : undefined,
+    replacementBookingId: r.replacementBookingId ? String(r.replacementBookingId) : undefined,
+    currentWorkerId: workerId,
+    requestedByUserId: r.requestedByUserId ? String(r.requestedByUserId) : undefined,
+    decidedByUserId: r.decidedByUserId ? String(r.decidedByUserId) : undefined,
+    createdAt: String(r.createdAt || ''),
+    decidedAt: r.decidedAt ? String(r.decidedAt) : undefined,
+    completedAt: r.completedAt ? String(r.completedAt) : undefined,
+
+    // Legacy and convenience fields:
+    requestedAt: String(r.createdAt || 'Recent Request'),
+    reasonCategory: reasonLabel,
+    customerExplanation: notesText ? `${reasonText} — ${notesText}` : reasonText,
+    eligibleUnderPolicy: true,
+    coveragePlanName: '30-Day Free Replacement Guarantee',
+    priorWorkerId: workerId,
+    priorWorkerName: String(workerMap?.get(workerId)?.name || 'Prior Worker'),
+    replacementWorkerId: r.replacementBookingId ? String(r.replacementBookingId) : undefined,
+  };
 }
 
 export class RealBookingRepository implements IBookingRepository {
@@ -1192,7 +1327,12 @@ export class RealBookingRepository implements IBookingRepository {
           : [];
       const replMap = new Map<string, Record<string, unknown>>();
       for (const r of replList) {
-        if (r.bookingId) replMap.set(String(r.bookingId), r);
+        if (!r.bookingId) continue;
+        const bId = String(r.bookingId);
+        const existing = replMap.get(bId);
+        if (!existing || parseTimestampMs(r.createdAt) > parseTimestampMs(existing.createdAt)) {
+          replMap.set(bId, r);
+        }
       }
 
       const rawItems = [...rawBookingsList];
@@ -1219,48 +1359,16 @@ export class RealBookingRepository implements IBookingRepository {
         }
       }
 
-      const buildReplacement = (r: Record<string, unknown>, merged: Record<string, unknown>): ReplacementDetail => {
-        const reasonCodeVal = (r.reasonCode || 'OTHER') as ReplacementReasonCode;
-        const reasonLabel = REPLACEMENT_REASONS[reasonCodeVal] || String(r.reasonCode || 'Other reason');
-        const reasonText = String(r.reason || reasonLabel);
-        const notesText = r.notes !== undefined && r.notes !== null ? String(r.notes) : undefined;
-        return {
-          id: String(r.id || ''),
-          bookingId: String(r.bookingId || merged.id),
-          status: (String(r.status || 'REQUESTED') as ReplacementStatus),
-          reasonCode: reasonCodeVal,
-          reason: reasonText,
-          notes: notesText,
-          neededFrom: r.neededFrom ? String(r.neededFrom) : undefined,
-          decisionMessage: r.decisionMessage ? String(r.decisionMessage) : undefined,
-          decisionRemarks: r.decisionRemarks ? String(r.decisionRemarks) : undefined,
-          replacementBookingId: r.replacementBookingId ? String(r.replacementBookingId) : undefined,
-          currentWorkerId: String(r.currentWorkerId || merged.workerId || ''),
-          requestedByUserId: r.requestedByUserId ? String(r.requestedByUserId) : undefined,
-          decidedByUserId: r.decidedByUserId ? String(r.decidedByUserId) : undefined,
-          createdAt: String(r.createdAt || ''),
-          decidedAt: r.decidedAt ? String(r.decidedAt) : undefined,
-          completedAt: r.completedAt ? String(r.completedAt) : undefined,
+      const buildReplacement = (r: Record<string, unknown>, merged: Record<string, unknown>): ReplacementDetail =>
+        buildReplacementRecord(r, merged, workerMap);
 
-          // Legacy and convenience fields:
-          requestedAt: String(r.createdAt || 'Recent Request'),
-          reasonCategory: reasonLabel,
-          customerExplanation: notesText ? `${reasonText} — ${notesText}` : reasonText,
-          eligibleUnderPolicy: true,
-          coveragePlanName: '30-Day Free Replacement Guarantee',
-          priorWorkerId: String(r.currentWorkerId || merged.workerId || ''),
-          priorWorkerName: String(workerMap.get(String(r.currentWorkerId || merged.workerId))?.name || 'Prior Worker'),
-          replacementWorkerId: r.replacementBookingId ? String(r.replacementBookingId) : undefined,
-        };
-      };
-
-      // Quick merge for cached items & replacements
+      // Quick merge for cached items & replacements (authoritative replacement list overrides cached replacement)
       const mergedItems = rawItems.map((item) => {
         const id = String(item.id || item.bookingId || '');
         const cached = bookingDetailCache.get(id);
-        let merged = cached ? { ...cached, ...item } : { ...item };
+        const merged = cached ? { ...cached, ...item } : { ...item };
         const r = replMap.get(id);
-        if (r && !merged.replacement) {
+        if (r) {
           merged.replacement = buildReplacement(r, merged);
         }
         return merged;
@@ -1269,18 +1377,8 @@ export class RealBookingRepository implements IBookingRepository {
       let mapped = mergedItems.map((item) => mapBackendBookingToDomain(item, customerMap, workerMap, areaMap));
 
       // Client-side search and filters
-      if (filter?.searchTerm) {
-        const term = filter.searchTerm.toLowerCase().trim();
-        const normLocalityTerm = normalizeLocalityKey(filter.searchTerm);
-        mapped = mapped.filter(
-          (b) =>
-            b.id.toLowerCase().includes(term) ||
-            b.customerName.toLowerCase().includes(term) ||
-            b.serviceCategory.toLowerCase().includes(term) ||
-            b.customerLocality.toLowerCase().includes(term) ||
-            normalizeLocalityKey(b.customerLocality).includes(normLocalityTerm) ||
-            (b.assignedWorkerName && b.assignedWorkerName.toLowerCase().includes(term))
-        );
+      if (filter?.searchTerm?.trim()) {
+        mapped = mapped.filter((b) => matchesBookingSearch(b, filter.searchTerm));
       }
 
       if (filter?.category && filter.category !== 'ALL') {
@@ -1311,7 +1409,7 @@ export class RealBookingRepository implements IBookingRepository {
             const rawItem = rawItems.find((r) => String(r.id) === b.id) || {};
             const merged = { ...cached, ...rawItem };
             const r = replMap.get(b.id);
-            if (r && !merged.replacement) {
+            if (r) {
               merged.replacement = buildReplacement(r, merged);
             }
             return mapBackendBookingToDomain(merged, customerMap, workerMap, areaMap);
@@ -1325,7 +1423,7 @@ export class RealBookingRepository implements IBookingRepository {
               const rawItem = rawItems.find((r) => String(r.id) === b.id) || {};
               const merged = { ...rawItem, ...detail };
               const r = replMap.get(b.id);
-              if (r && !merged.replacement) {
+              if (r) {
                 merged.replacement = buildReplacement(r, merged);
               }
               return mapBackendBookingToDomain(merged, customerMap, workerMap, areaMap);
@@ -1371,42 +1469,11 @@ export class RealBookingRepository implements IBookingRepository {
       bookingDetailCache.set(id, raw);
 
       const replRes = await httpClient.get<{ data?: Array<Record<string, unknown>> }>('/admin/replacement-requests', {
-        params: { bookingId: id, limit: 1 },
+        params: { bookingId: id, limit: 20 },
       }).catch(() => null);
-      const activeRepl = replRes?.data?.data?.[0];
+      const activeRepl = pickMostRecentReplacementRecord(replRes?.data?.data);
       if (activeRepl) {
-        const reasonCodeVal = (activeRepl.reasonCode || 'OTHER') as ReplacementReasonCode;
-        const reasonLabel = REPLACEMENT_REASONS[reasonCodeVal] || String(activeRepl.reasonCode || 'Other reason');
-        const reasonText = String(activeRepl.reason || reasonLabel);
-        const notesText = activeRepl.notes !== undefined && activeRepl.notes !== null ? String(activeRepl.notes) : undefined;
-        raw.replacement = {
-          id: String(activeRepl.id || ''),
-          bookingId: String(activeRepl.bookingId || id),
-          status: (String(activeRepl.status || 'REQUESTED') as ReplacementStatus),
-          reasonCode: reasonCodeVal,
-          reason: reasonText,
-          notes: notesText,
-          neededFrom: activeRepl.neededFrom ? String(activeRepl.neededFrom) : undefined,
-          decisionMessage: activeRepl.decisionMessage ? String(activeRepl.decisionMessage) : undefined,
-          decisionRemarks: activeRepl.decisionRemarks ? String(activeRepl.decisionRemarks) : undefined,
-          replacementBookingId: activeRepl.replacementBookingId ? String(activeRepl.replacementBookingId) : undefined,
-          currentWorkerId: String(activeRepl.currentWorkerId || raw.workerId || ''),
-          requestedByUserId: activeRepl.requestedByUserId ? String(activeRepl.requestedByUserId) : undefined,
-          decidedByUserId: activeRepl.decidedByUserId ? String(activeRepl.decidedByUserId) : undefined,
-          createdAt: String(activeRepl.createdAt || ''),
-          decidedAt: activeRepl.decidedAt ? String(activeRepl.decidedAt) : undefined,
-          completedAt: activeRepl.completedAt ? String(activeRepl.completedAt) : undefined,
-
-          // Legacy and convenience fields:
-          requestedAt: String(activeRepl.createdAt || 'Recent Request'),
-          reasonCategory: reasonLabel,
-          customerExplanation: notesText ? `${reasonText} — ${notesText}` : reasonText,
-          eligibleUnderPolicy: true,
-          coveragePlanName: '30-Day Free Replacement Guarantee',
-          priorWorkerId: String(activeRepl.currentWorkerId || raw.workerId || ''),
-          priorWorkerName: String(workerMap.get(String(activeRepl.currentWorkerId || raw.workerId))?.name || 'Prior Worker'),
-          replacementWorkerId: activeRepl.replacementBookingId ? String(activeRepl.replacementBookingId) : undefined,
-        };
+        raw.replacement = buildReplacementRecord(activeRepl, raw, workerMap);
       }
 
       return mapBackendBookingToDomain(raw, customerMap, workerMap);
@@ -1438,38 +1505,86 @@ export class RealBookingRepository implements IBookingRepository {
 
   async matchCandidates(requirement: MatchRequirement): Promise<CandidateMatch[]> {
     try {
+      if (requirement.minExperienceMonths !== undefined) {
+        if (
+          typeof requirement.minExperienceMonths !== 'number' ||
+          !Number.isFinite(requirement.minExperienceMonths) ||
+          !Number.isInteger(requirement.minExperienceMonths) ||
+          requirement.minExperienceMonths < 1
+        ) {
+          throw new ValidationError(
+            typeof requirement.minExperienceMonths === 'number' && requirement.minExperienceMonths < 1
+              ? 'Minimum experience must be at least 1 month.'
+              : 'Minimum experience must be a whole number of months (at least 1).'
+          );
+        }
+      }
+
       const resolvedAreaId = await this.resolveServiceAreaId(requirement.areaId, requirement.locality);
       if (!resolvedAreaId) {
         return [];
       }
 
-      const payload: Record<string, unknown> = {
-        category: requirement.category,
-        areaId: resolvedAreaId,
-        engagement: requirement.engagement,
-        availableFrom: requirement.availableFrom,
-        availableTo: requirement.availableTo,
+      type RawCandidate = {
+        workerId: string;
+        userId: string;
+        name: string;
+        experienceMonths?: number | null;
+        categories: Array<{ id: string; name?: string }>;
+        languages: string[];
+        serviceAreas: Array<{ id: string; name?: string }>;
+        engagementPreference?: string | null;
       };
-      if (requirement.page) payload.page = requirement.page;
-      if (requirement.limit) payload.limit = requirement.limit;
+
+      const buildPayload = (pageOverride?: number): Record<string, unknown> => {
+        const p: Record<string, unknown> = {
+          category: requirement.category,
+          areaId: resolvedAreaId,
+          engagement: requirement.engagement,
+          availableFrom: requirement.availableFrom,
+          availableTo: requirement.availableTo,
+        };
+        if (requirement.minExperienceMonths !== undefined) {
+          p.minExperienceMonths = requirement.minExperienceMonths;
+        }
+        if (pageOverride !== undefined) {
+          p.page = pageOverride;
+        } else if (requirement.page) {
+          p.page = requirement.page;
+        }
+        if (requirement.limit) {
+          p.limit = requirement.limit;
+        }
+        return p;
+      };
 
       const res = await httpClient.post<{
-        data: Array<{
-          workerId: string;
-          userId: string;
-          name: string;
-          experienceMonths?: number | null;
-          categories: Array<{ id: string; name?: string }>;
-          languages: string[];
-          serviceAreas: Array<{ id: string; name?: string }>;
-          engagementPreference?: string | null;
-        }>;
-        meta?: { page: number; limit: number; total: number; totalPages: number };
+        data: RawCandidate[];
+        meta?: { page: number; limit: number; total: number; totalPages?: number };
         ordering?: string;
         ranked?: boolean;
-      }>('/admin/matching/candidates', payload);
+      }>('/admin/matching/candidates', buildPayload());
 
-      const items = Array.isArray(res.data?.data) ? res.data.data : [];
+      const items: RawCandidate[] = Array.isArray(res.data?.data) ? [...res.data.data] : [];
+
+      if (!requirement.page && res.data?.meta) {
+        const metaTotal = typeof res.data.meta.total === 'number' ? res.data.meta.total : items.length;
+        const metaLimit = typeof res.data.meta.limit === 'number' && res.data.meta.limit > 0 ? res.data.meta.limit : 20;
+        const totalPages = typeof res.data.meta.totalPages === 'number'
+          ? res.data.meta.totalPages
+          : Math.ceil(metaTotal / metaLimit);
+        const maxPages = Math.min(totalPages, 25);
+        for (let page = 2; page <= maxPages; page++) {
+          const nextRes = await httpClient.post<{ data?: RawCandidate[] }>(
+            '/admin/matching/candidates',
+            buildPayload(page)
+          );
+          const nextItems = Array.isArray(nextRes.data?.data) ? nextRes.data.data : [];
+          if (nextItems.length === 0) break;
+          items.push(...nextItems);
+        }
+      }
+
       let mapped = items.map((raw) => {
         const exp = extractWorkerExperience([raw as unknown as Record<string, unknown>]);
         return {
@@ -1496,13 +1611,9 @@ export class RealBookingRepository implements IBookingRepository {
       }
 
       // Strictly filter by minimum experience without fallback loosening
-      if (requirement.minExperienceMonths && requirement.minExperienceMonths > 0) {
+      if (requirement.minExperienceMonths !== undefined) {
         const minM = requirement.minExperienceMonths;
-        mapped = mapped.filter((c) =>
-          c.experienceMonths !== undefined && c.experienceMonths !== null
-            ? c.experienceMonths >= minM
-            : c.experienceYears !== undefined && c.experienceYears * 12 >= minM
-        );
+        mapped = mapped.filter((c) => matchesMinExperience(c, minM));
       }
 
       return mapped;
@@ -2144,30 +2255,153 @@ export class RealBookingRepository implements IBookingRepository {
     }
   }
 
+  private async assertReplacementActionAllowed(
+    requestId: string,
+    allowedStatuses: ReplacementStatus[],
+    actionLabel: string
+  ): Promise<void> {
+    if (!requestId) {
+      throw new ConflictError(`Cannot ${actionLabel}: missing replacement request ID.`);
+    }
+    const res = await httpClient
+      .get<{ data?: Record<string, unknown> } | Record<string, unknown>>(
+        `/admin/replacement-requests/${encodeURIComponent(requestId)}`
+      )
+      .catch(() => null);
+    const raw = (
+      res?.data && typeof res.data === 'object' && 'data' in res.data
+        ? (res.data as { data?: Record<string, unknown> }).data
+        : res?.data
+    ) as Record<string, unknown> | undefined;
+    if (!raw || typeof raw !== 'object' || !raw.status) {
+      return;
+    }
+    const status = normalizeReplacementStatus(String(raw.status));
+    if (status === 'CANCELLED' || isReplacementTerminalStatus(status) || !allowedStatuses.includes(status as ReplacementStatus)) {
+      throw new ConflictError(
+        `Cannot ${actionLabel}: replacement request is ${status.toLowerCase()}.`
+      );
+    }
+  }
+
+  async getReplacementRequest(requestId?: string, bookingId?: string): Promise<ReplacementDetail | null> {
+    try {
+      const workerMap = await getWorkerRegistry().catch(() => undefined);
+      let rawRecord: Record<string, unknown> | undefined;
+
+      if (requestId && requestId !== bookingId) {
+        const res = await httpClient
+          .get<{ data?: Record<string, unknown> } | Record<string, unknown>>(
+            `/admin/replacement-requests/${encodeURIComponent(requestId)}`
+          )
+          .catch(() => null);
+        const candidate = (
+          res?.data && typeof res.data === 'object' && 'data' in res.data
+            ? (res.data as { data?: Record<string, unknown> }).data
+            : res?.data
+        ) as Record<string, unknown> | undefined;
+        if (candidate && typeof candidate === 'object' && (candidate.id || candidate.status)) {
+          rawRecord = candidate;
+        }
+      }
+
+      if (!rawRecord && bookingId) {
+        const listRes = await httpClient
+          .get<{ data?: Array<Record<string, unknown>> }>('/admin/replacement-requests', {
+            params: { bookingId, limit: 20 },
+          })
+          .catch(() => null);
+        const list = Array.isArray(listRes?.data?.data) ? listRes.data.data : [];
+        if (requestId && requestId !== bookingId) {
+          rawRecord = list.find((item) => String(item.id || '') === requestId);
+        }
+        if (!rawRecord) {
+          rawRecord = pickMostRecentReplacementRecord(list);
+        }
+      }
+
+      const resolvedBookingId = String(rawRecord?.bookingId || bookingId || '');
+      let bookingCancelled = false;
+      if (resolvedBookingId && normalizeReplacementStatus(rawRecord?.status ? String(rawRecord.status) : '') !== 'CANCELLED') {
+        const bookingRes = await httpClient
+          .get<{ data?: Record<string, unknown> } | Record<string, unknown>>(
+            `/admin/bookings/${encodeURIComponent(resolvedBookingId)}`
+          )
+          .catch(() => null);
+        const rawBooking = (
+          bookingRes?.data && typeof bookingRes.data === 'object' && 'data' in bookingRes.data
+            ? (bookingRes.data as { data?: Record<string, unknown> }).data
+            : bookingRes?.data
+        ) as Record<string, unknown> | undefined;
+        if (rawBooking && normalizeBookingStatus(rawBooking.status ? String(rawBooking.status) : '') === 'CANCELLED') {
+          bookingCancelled = true;
+        }
+      }
+
+      if (rawRecord) {
+        const mapped = buildReplacementRecord(rawRecord, { id: resolvedBookingId }, workerMap);
+        if (bookingCancelled) {
+          mapped.status = 'CANCELLED';
+        }
+        return mapped;
+      }
+
+      if (bookingCancelled && resolvedBookingId) {
+        return {
+          id: requestId || resolvedBookingId,
+          bookingId: resolvedBookingId,
+          status: 'CANCELLED',
+        };
+      }
+
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
   async processReplacement(bookingId: string, replacementWorkerId: string, remarks: string): Promise<void> {
     try {
       bookingDetailCache.delete(bookingId);
-      try {
-        const replRes = await httpClient.get<{
-          data?: Array<{ id: string; status: string }>;
+      const replRes = await httpClient
+        .get<{
+          data?: Array<Record<string, unknown>>;
         }>('/admin/replacement-requests', {
-          params: { bookingId, limit: 1 },
-        });
-        const activeReq = replRes.data?.data?.[0];
-        if (activeReq?.id) {
-          if (activeReq.status === 'REQUESTED') {
-            await httpClient.post(`/admin/replacement-requests/${activeReq.id}/approve`, {
-              remarks: remarks || 'Eligibility approved by Operations Admin',
-            }).catch(() => { });
-          }
-          await httpClient.post(`/admin/replacement-requests/${activeReq.id}/select`, {
-            workerId: replacementWorkerId,
-          });
-          // Replacement selection complete: backend transitions original booking to REPLACED and creates successor booking.
-          return;
+          params: { bookingId, limit: 20 },
+        })
+        .catch(() => null);
+      const activeReq = pickMostRecentReplacementRecord(replRes?.data?.data);
+      if (activeReq?.id) {
+        const reqStatus = normalizeReplacementStatus(String(activeReq.status || ''));
+        if (reqStatus === 'CANCELLED' || isReplacementTerminalStatus(reqStatus)) {
+          throw new ConflictError(
+            `Cannot process replacement: replacement request is ${reqStatus.toLowerCase()}.`
+          );
         }
-      } catch {
-        // Fall back to booking-level match if replacement requests endpoint throws
+        if (reqStatus === 'REQUESTED') {
+          await httpClient.post(`/admin/replacement-requests/${activeReq.id}/approve`, {
+            remarks: remarks || 'Eligibility approved by Operations Admin',
+          });
+        }
+        await httpClient.post(`/admin/replacement-requests/${activeReq.id}/select`, {
+          workerId: replacementWorkerId,
+        });
+        // Replacement selection complete: backend transitions original booking to REPLACED and creates successor booking.
+        return;
+      }
+
+      const bookingRes = await httpClient
+        .get<{ data?: Record<string, unknown> } | Record<string, unknown>>(
+          `/admin/bookings/${encodeURIComponent(bookingId)}`
+        )
+        .catch(() => null);
+      const rawBooking = (
+        bookingRes?.data && typeof bookingRes.data === 'object' && 'data' in bookingRes.data
+          ? (bookingRes.data as { data?: Record<string, unknown> }).data
+          : bookingRes?.data
+      ) as Record<string, unknown> | undefined;
+      if (rawBooking && normalizeBookingStatus(String(rawBooking.status || '')) === 'CANCELLED') {
+        throw new ConflictError('Cannot process replacement: booking is cancelled.');
       }
 
       const key = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `idem_match_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -2206,6 +2440,7 @@ export class RealBookingRepository implements IBookingRepository {
 
   async approveReplacement(requestId: string, remarks?: string, message?: string): Promise<void> {
     try {
+      await this.assertReplacementActionAllowed(requestId, ['REQUESTED'], 'approve replacement request');
       bookingDetailCache.clear();
       await httpClient.post(`/admin/replacement-requests/${requestId}/approve`, {
         remarks: remarks || undefined,
@@ -2218,6 +2453,7 @@ export class RealBookingRepository implements IBookingRepository {
 
   async rejectReplacement(requestId: string, remarks: string, message?: string): Promise<void> {
     try {
+      await this.assertReplacementActionAllowed(requestId, ['REQUESTED'], 'reject replacement request');
       bookingDetailCache.clear();
       await httpClient.post(`/admin/replacement-requests/${requestId}/reject`, {
         remarks,
@@ -2270,6 +2506,7 @@ export class RealBookingRepository implements IBookingRepository {
 
   async selectReplacementWorker(requestId: string, workerId: string): Promise<void> {
     try {
+      await this.assertReplacementActionAllowed(requestId, ['APPROVED'], 'select replacement worker');
       bookingDetailCache.clear();
       await httpClient.post(`/admin/replacement-requests/${requestId}/select`, {
         workerId,

@@ -1,5 +1,7 @@
 export * from './data/bookingRepository';
 export * from './domain/types';
+export * from './domain/replacementStatus';
+export * from './domain/localitySearch';
 export * from './presentation/BookingsListPage';
 export * from './presentation/BookingDetailModal';
 export * from './presentation/CandidateMatchingModal';

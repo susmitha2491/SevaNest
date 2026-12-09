@@ -413,6 +413,7 @@ export interface IBookingRepository {
   cancelBooking(bookingId: string, remarks: string, reasonCategory: string): Promise<void>;
   approveReplacement(requestId: string, remarks?: string, message?: string): Promise<void>;
   rejectReplacement(requestId: string, remarks: string, message?: string): Promise<void>;
+  getReplacementRequest?(requestId?: string, bookingId?: string): Promise<ReplacementDetail | null>;
   getReplacementCandidates(requestId: string): Promise<CandidateMatch[]>;
   selectReplacementWorker(requestId: string, workerId: string): Promise<void>;
   getBookingHistory(bookingId: string): Promise<BookingHistoryData>;

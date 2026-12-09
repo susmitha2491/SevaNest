@@ -13,7 +13,11 @@ import {
 import { BookingDetail, CandidateMatch, MatchRequirement, TrialSchedule } from '../domain/types';
 import { bookingRepository } from '../data/bookingRepository';
 import { formatCurrencyINR } from '../../../shared/formatters/currency';
-import { formatExperienceBadge } from '../../../shared/formatters/experience';
+import {
+  formatExperienceBadge,
+  matchesMinExperience,
+  validateMinExperienceMonthsInput,
+} from '../../../shared/formatters/experience';
 import { formatLanguageName, languagesMatchFilter } from '../../../shared/formatters/languages';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
 
@@ -57,13 +61,22 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
   // Optional candidate matching filters
   const [languageFilter, setLanguageFilter] = useState('');
   const [minExperienceMonths, setMinExperienceMonths] = useState('');
+  const [hasBadMinExpInput, setHasBadMinExpInput] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  // Reset transient filters and selection when opening for a booking
+  React.useEffect(() => {
+    setSelectedCandidate(null);
+    setLanguageFilter('');
+    setMinExperienceMonths('');
+    setHasBadMinExpInput(false);
+    setActionError(null);
+  }, [isOpen, booking?.id]);
+
   const trimmedMinExp = minExperienceMonths.trim();
-  const minExpValidationError =
-    trimmedMinExp !== '' && (!/^\d+$/.test(trimmedMinExp) || Number(trimmedMinExp) < 1)
-      ? 'Minimum experience must be at least 1 month.'
-      : null;
+  const minExpValidation = validateMinExperienceMonthsInput(minExperienceMonths, hasBadMinExpInput);
+  const minExpValidationError = minExpValidation.error;
+  const validMinExp = minExpValidation.months;
 
   const canDirectAssignOnly =
     booking?.status === 'REQUESTED' || booking?.status === 'NEW_REQUEST';
@@ -76,7 +89,13 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
     error: candidatesError,
     refetch: refetchCandidates,
   } = useQuery({
-    queryKey: ['bookings', 'candidates', booking?.id, languageFilter.trim(), trimmedMinExp],
+    queryKey: [
+      'bookings',
+      'candidates',
+      booking?.id,
+      languageFilter.trim(),
+      hasBadMinExpInput ? '__invalid__' : trimmedMinExp,
+    ],
     queryFn: async () => {
       if (!booking) return [];
       if (minExpValidationError) return [];
@@ -98,33 +117,21 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
                 ? 'ONE_TIME'
                 : 'FULL_TIME';
 
-      const validMinExp = trimmedMinExp !== '' && !minExpValidationError ? Number(trimmedMinExp) : undefined;
-      const hasCustomFilter = Boolean(languageFilter.trim() || validMinExp);
+      const hasCustomFilter = Boolean(languageFilter.trim() || validMinExp !== undefined);
       let list: CandidateMatch[] = [];
       if (!hasCustomFilter && bookingRepository.getCandidateSuggestions) {
         list = await bookingRepository.getCandidateSuggestions(booking.id);
       } else if (bookingRepository.matchCandidates) {
-        try {
-          list = await bookingRepository.matchCandidates({
-            category: booking.categoryCode || booking.serviceCategory.toUpperCase().replace(/\s+/g, '_'),
-            areaId: booking.areaId || '',
-            locality: booking.customerLocality,
-            engagement,
-            availableFrom: booking.availableFrom || '09:00',
-            availableTo: booking.availableTo || '17:00',
-            ...(languageFilter.trim() ? { language: languageFilter.trim() } : {}),
-            ...(validMinExp ? { minExperienceMonths: validMinExp } : {}),
-          });
-        } catch (err) {
-          if (bookingRepository.getCandidateSuggestions) {
-            list = await bookingRepository.getCandidateSuggestions(booking.id);
-          } else {
-            throw err;
-          }
-        }
-        if (list.length === 0 && !booking.areaId && bookingRepository.getCandidateSuggestions) {
-          list = await bookingRepository.getCandidateSuggestions(booking.id);
-        }
+        list = await bookingRepository.matchCandidates({
+          category: booking.categoryCode || booking.serviceCategory.toUpperCase().replace(/\s+/g, '_'),
+          areaId: booking.areaId || '',
+          locality: booking.customerLocality,
+          engagement,
+          availableFrom: booking.availableFrom || '09:00',
+          availableTo: booking.availableTo || '17:00',
+          ...(languageFilter.trim() ? { language: languageFilter.trim() } : {}),
+          ...(validMinExp !== undefined ? { minExperienceMonths: validMinExp } : {}),
+        });
       } else if (bookingRepository.getCandidateSuggestions) {
         list = await bookingRepository.getCandidateSuggestions(booking.id);
       }
@@ -134,12 +141,8 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
         if (languageFilter.trim()) {
           list = list.filter((c) => languagesMatchFilter(c.languages, languageFilter));
         }
-        if (validMinExp) {
-          list = list.filter((c) =>
-            c.experienceMonths !== undefined && c.experienceMonths !== null
-              ? c.experienceMonths >= validMinExp
-              : c.experienceYears !== undefined && c.experienceYears * 12 >= validMinExp
-          );
+        if (validMinExp !== undefined) {
+          list = list.filter((c) => matchesMinExperience(c, validMinExp));
         }
       }
 
@@ -147,6 +150,18 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
     },
     enabled: !!booking && isOpen && !minExpValidationError,
   });
+
+  // Clear stale selection if filter becomes invalid or selected candidate no longer qualifies
+  React.useEffect(() => {
+    if (!selectedCandidate) return;
+    if (minExpValidationError || !matchesMinExperience(selectedCandidate, validMinExp)) {
+      setSelectedCandidate(null);
+      return;
+    }
+    if (candidates && !candidates.some((c) => c.workerId === selectedCandidate.workerId)) {
+      setSelectedCandidate(null);
+    }
+  }, [candidates, minExpValidationError, selectedCandidate, validMinExp]);
 
   const computedIsoSchedule = useMemo(() => {
     if (!scheduledDateInput || !scheduledTimeInput) return null;
@@ -159,6 +174,11 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
   const assignMatchMutation = useMutation({
     mutationFn: async () => {
       if (!booking || !selectedCandidate || !bookingRepository.assignMatchedWorker) return;
+      if (minExpValidationError || !matchesMinExperience(selectedCandidate, validMinExp)) {
+        throw new Error(
+          minExpValidationError || 'Selected candidate does not meet the minimum experience requirement.'
+        );
+      }
       setActionError(null);
       await bookingRepository.assignMatchedWorker(
         booking.id,
@@ -180,6 +200,11 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
   const scheduleMutation = useMutation({
     mutationFn: async () => {
       if (!booking || !selectedCandidate) return;
+      if (minExpValidationError || !matchesMinExperience(selectedCandidate, validMinExp)) {
+        throw new Error(
+          minExpValidationError || 'Selected candidate does not meet the minimum experience requirement.'
+        );
+      }
       setActionError(null);
       if (!computedIsoSchedule) {
         throw new Error('Please choose a valid future date and time.');
@@ -361,7 +386,10 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
                 min={1}
                 step={1}
                 value={minExperienceMonths}
-                onChange={(e) => setMinExperienceMonths(e.target.value)}
+                onChange={(e) => {
+                  setHasBadMinExpInput(Boolean(e.target.validity?.badInput));
+                  setMinExperienceMonths(e.target.value);
+                }}
                 placeholder="e.g. 12"
                 aria-invalid={Boolean(minExpValidationError)}
                 style={{
@@ -425,7 +453,20 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
               Available Verified Candidate Matches ({candidates?.length || 0})
             </h3>
 
-            {isLoading ? (
+            {minExpValidationError ? (
+              <div
+                style={{
+                  padding: 'var(--space-5)',
+                  textAlign: 'center',
+                  backgroundColor: 'var(--color-bg-subtle)',
+                  borderRadius: 'var(--radius-md)',
+                  fontSize: 'var(--font-size-xs)',
+                  color: 'var(--color-text-secondary)',
+                }}
+              >
+                Enter a valid whole number of months (minimum 1) or clear the field to load matching candidates.
+              </div>
+            ) : isLoading ? (
               <div style={{ padding: 'var(--space-6)', textAlign: 'center' }}>Loading verified candidates...</div>
             ) : isCandidatesError ? (
               <div
@@ -480,10 +521,10 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
                   No Available Verified Candidates Found
                 </p>
                 <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                  {languageFilter.trim() || minExperienceMonths.trim()
+                  {languageFilter.trim() || validMinExp !== undefined
                     ? `No verified candidates meet all specified criteria (${[
                         languageFilter.trim() ? `Language: ${languageFilter.trim()}` : null,
-                        minExperienceMonths.trim() ? `Min Exp: ${minExperienceMonths.trim()}m` : null,
+                        validMinExp !== undefined ? `Min Exp: ${validMinExp}m` : null,
                       ]
                         .filter(Boolean)
                         .join(', ')}). Try adjusting filters or broaden requirements.`
@@ -793,17 +834,17 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
             {canDirectAssignOnly && (
               <button
                 type="button"
-                disabled={!selectedCandidate || isBusy}
+                disabled={!selectedCandidate || Boolean(minExpValidationError) || isBusy}
                 onClick={() => assignMatchMutation.mutate()}
                 style={{
                   padding: 'var(--space-2) var(--space-4)',
                   borderRadius: 'var(--radius-md)',
                   border: '1px solid var(--color-brand-600)',
                   backgroundColor: 'var(--color-surface)',
-                  color: !selectedCandidate ? 'var(--color-text-tertiary)' : 'var(--color-brand-700)',
+                  color: !selectedCandidate || Boolean(minExpValidationError) ? 'var(--color-text-tertiary)' : 'var(--color-brand-700)',
                   fontSize: 'var(--font-size-sm)',
                   fontWeight: 700,
-                  cursor: !selectedCandidate || isBusy ? 'not-allowed' : 'pointer',
+                  cursor: !selectedCandidate || Boolean(minExpValidationError) || isBusy ? 'not-allowed' : 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '6px',
@@ -816,17 +857,17 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
 
             <button
               type="button"
-              disabled={!selectedCandidate || isBusy}
+              disabled={!selectedCandidate || Boolean(minExpValidationError) || isBusy}
               onClick={() => scheduleMutation.mutate()}
               style={{
                 padding: 'var(--space-2) var(--space-5)',
                 borderRadius: 'var(--radius-md)',
                 border: 'none',
-                backgroundColor: !selectedCandidate ? 'var(--color-text-tertiary)' : 'var(--color-brand-600)',
+                backgroundColor: !selectedCandidate || Boolean(minExpValidationError) ? 'var(--color-text-tertiary)' : 'var(--color-brand-600)',
                 color: '#ffffff',
                 fontSize: 'var(--font-size-sm)',
                 fontWeight: 700,
-                cursor: !selectedCandidate || isBusy ? 'not-allowed' : 'pointer',
+                cursor: !selectedCandidate || Boolean(minExpValidationError) || isBusy ? 'not-allowed' : 'pointer',
               }}
             >
               {scheduleMutation.isPending

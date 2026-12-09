@@ -16,14 +16,22 @@ import {
   BookingDetail,
   CandidateMatch,
   REPLACEMENT_REASONS,
-  ReplacementReasonCode,
+  ReplacementDetail,
+  ReplacementStatus,
 } from '../domain/types';
+import {
+  normalizeBookingStatus,
+  normalizeReplacementStatus,
+  isReplacementCancelled,
+  isReplacementTerminalStatus,
+} from '../domain/replacementStatus';
+import { ConflictError } from '../../../core/errors/DomainError';
 import { bookingRepository } from '../data/bookingRepository';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { RequiredIndicator } from '../../../components/common/RequiredIndicator';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
-import { formatRegistrationDateIST } from '../../../shared/formatters/dateTime';
+import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { formatExperienceBadge } from '../../../shared/formatters/experience';
 
 
@@ -56,47 +64,178 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
   const [trialNotes, setTrialNotes] = useState('');
 
   const [decisionMessage, setDecisionMessage] = useState('');
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [mutationOverride, setMutationOverride] = useState<{
+    requestKey: string;
+    status: ReplacementStatus;
+  } | null>(null);
 
-  const effectiveReplacement = booking?.replacement || (booking?.status === 'REPLACEMENT_REQUESTED' ? {
-    id: booking?.id || '',
-    bookingId: booking?.id || '',
-    status: 'REQUESTED' as const,
-    reasonCode: 'OTHER' as ReplacementReasonCode,
-    reason: 'Customer requested replacement',
-    notes: null,
-    requestedAt: booking?.createdAt || '',
-    priorWorkerId: booking?.assignedWorkerId || '',
-    priorWorkerName: booking?.assignedWorkerName || 'Prior Worker',
-    currentWorkerId: booking?.assignedWorkerId || '',
-  } : undefined);
+  const rawReplacementId = booking?.replacement?.id;
 
-  const [currentStatus, setCurrentStatus] = useState<string>(() => effectiveReplacement?.status || 'REQUESTED');
+  // Query authoritative replacement request state from backend when workstation opens
+  const { data: authoritativeReplacement } = useQuery({
+    queryKey: ['bookings', 'replacement-request', booking?.id, rawReplacementId],
+    queryFn: async () => {
+      if (!booking) return null;
+      if (bookingRepository.getReplacementRequest) {
+        return bookingRepository.getReplacementRequest(rawReplacementId, booking.id);
+      }
+      return null;
+    },
+    enabled: isOpen && Boolean(booking?.id),
+    staleTime: 0,
+  });
 
-  React.useEffect(() => {
-    if (effectiveReplacement?.status) {
-      setCurrentStatus(effectiveReplacement.status);
+  const normalizedBookingStatus = normalizeBookingStatus(booking?.status);
+
+  const effectiveReplacement: ReplacementDetail | undefined = (() => {
+    if (!booking) return undefined;
+    if (authoritativeReplacement) {
+      return {
+        ...(booking.replacement || {}),
+        ...authoritativeReplacement,
+        status: normalizeReplacementStatus(authoritativeReplacement.status) as ReplacementStatus,
+        priorWorkerId:
+          authoritativeReplacement.priorWorkerId ||
+          booking.replacement?.priorWorkerId ||
+          booking.assignedWorkerId ||
+          '',
+        priorWorkerName:
+          (authoritativeReplacement.priorWorkerName && authoritativeReplacement.priorWorkerName !== 'Prior Worker'
+            ? authoritativeReplacement.priorWorkerName
+            : undefined) ||
+          booking.replacement?.priorWorkerName ||
+          booking.assignedWorkerName ||
+          'Prior Worker',
+      };
     }
-  }, [effectiveReplacement?.status]);
+    if (booking.replacement) {
+      return {
+        ...booking.replacement,
+        status: normalizeReplacementStatus(booking.replacement.status || 'REQUESTED') as ReplacementStatus,
+      };
+    }
+    if (normalizedBookingStatus === 'CANCELLED') {
+      return {
+        id: booking.id,
+        bookingId: booking.id,
+        status: 'CANCELLED',
+        reasonCode: 'OTHER',
+        reason: booking.cancelReason || 'Booking cancelled',
+        notes: null,
+        requestedAt: booking.createdAt || '',
+        priorWorkerId: booking.assignedWorkerId || '',
+        priorWorkerName: booking.assignedWorkerName || 'Prior Worker',
+        currentWorkerId: booking.assignedWorkerId || '',
+      };
+    }
+    if (normalizedBookingStatus === 'REPLACEMENT_REQUESTED') {
+      return {
+        id: booking.id,
+        bookingId: booking.id,
+        status: 'REQUESTED',
+        reasonCode: 'OTHER',
+        reason: 'Customer requested replacement',
+        notes: null,
+        requestedAt: booking.createdAt || '',
+        priorWorkerId: booking.assignedWorkerId || '',
+        priorWorkerName: booking.assignedWorkerName || 'Prior Worker',
+        currentWorkerId: booking.assignedWorkerId || '',
+      };
+    }
+    return undefined;
+  })();
 
   const replacementId = effectiveReplacement?.id || booking?.id || '';
+  const requestKey = `${booking?.id || ''}:${replacementId}`;
 
-  // Query candidate matches when request is approved or review active
+  // Reset transient workstation inputs and status overrides whenever modal opens or target request changes
+  React.useEffect(() => {
+    setSelectedCandidate(null);
+    setRemarks('');
+    setConfirmedPolicy(false);
+    setRejectRemarks('');
+    setIsRejecting(false);
+    setIsSchedulingTrial(false);
+    setDecisionMessage('');
+    setActionError(null);
+    setMutationOverride(null);
+  }, [isOpen, requestKey]);
+
+  const overrideStatus =
+    mutationOverride && mutationOverride.requestKey === requestKey
+      ? mutationOverride.status
+      : undefined;
+
+  const currentStatus = normalizeReplacementStatus(
+    overrideStatus ||
+      authoritativeReplacement?.status ||
+      effectiveReplacement?.status ||
+      'REQUESTED'
+  );
+
+  const isCancelled = isReplacementCancelled(
+    booking,
+    overrideStatus
+      ? { status: overrideStatus }
+      : authoritativeReplacement || effectiveReplacement
+  );
+  const isRejected = !isCancelled && currentStatus === 'REJECTED';
+  const isFulfilled = !isCancelled && currentStatus === 'COMPLETED';
+  const isApprovedStage = !isCancelled && currentStatus === 'APPROVED';
+  const isPendingReview = !isCancelled && !isApprovedStage && !isFulfilled && !isRejected;
+  const isTerminal = isCancelled || isReplacementTerminalStatus(currentStatus);
+
+  // Re-verify authoritative backend status immediately prior to executing any mutation
+  const assertCanMutate = async (
+    allowedStatuses: ReplacementStatus[],
+    actionLabel: string
+  ): Promise<void> => {
+    if (!booking || isCancelled || isTerminal || !allowedStatuses.includes(currentStatus as ReplacementStatus)) {
+      throw new ConflictError(
+        `Cannot ${actionLabel}: replacement request is ${isCancelled ? 'cancelled' : currentStatus.toLowerCase()}.`
+      );
+    }
+    if (bookingRepository.getReplacementRequest) {
+      const latest = await bookingRepository.getReplacementRequest(
+        effectiveReplacement?.id,
+        booking.id
+      );
+      const latestStatus = normalizeReplacementStatus(latest?.status);
+      if (
+        latestStatus &&
+        (latestStatus === 'CANCELLED' ||
+          isReplacementTerminalStatus(latestStatus) ||
+          !allowedStatuses.includes(latestStatus as ReplacementStatus))
+      ) {
+        setMutationOverride({ requestKey, status: latestStatus as ReplacementStatus });
+        queryClient.invalidateQueries({ queryKey: ['bookings'] });
+        throw new ConflictError(
+          `Cannot ${actionLabel}: replacement request is ${latestStatus.toLowerCase()}.`
+        );
+      }
+    }
+  };
+
+  // Query candidate matches only when request is in an active, non-terminal review/approved stage
   const { data: candidates, isLoading: isCandidatesLoading } = useQuery({
     queryKey: ['bookings', 'replacement-candidates', replacementId],
     queryFn: async () => {
-      if (!replacementId) return [];
+      if (!replacementId || isCancelled || isTerminal) return [];
       if (bookingRepository.getReplacementCandidates) {
         return bookingRepository.getReplacementCandidates(replacementId);
       }
       return bookingRepository.getCandidateSuggestions(booking?.id || '');
     },
-    enabled: !!booking && isOpen && (currentStatus === 'APPROVED' || currentStatus === 'REQUESTED'),
+    enabled: !!booking && isOpen && !isTerminal && (isApprovedStage || isPendingReview),
   });
 
   // Approve eligibility mutation (REQUESTED -> APPROVED)
   const approveMutation = useMutation({
     mutationFn: async () => {
+      await assertCanMutate(['REQUESTED'], 'approve replacement request');
       if (!booking) return;
+      setActionError(null);
       if (bookingRepository.approveReplacement) {
         const approvalRemarks = remarks.trim() || 'Replacement eligibility verified and approved by Operations Admin';
         if (decisionMessage.trim()) {
@@ -115,17 +254,22 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['bookings'] });
-      setCurrentStatus('APPROVED');
+      setMutationOverride({ requestKey, status: 'APPROVED' });
       if (booking && booking.replacement) {
         booking.replacement.status = 'APPROVED';
       }
+    },
+    onError: (err: unknown) => {
+      setActionError(err instanceof Error ? err.message : 'Unable to approve replacement request.');
     },
   });
 
   // Reject replacement mutation (REQUESTED -> REJECTED, reverts booking to ACTIVE)
   const rejectMutation = useMutation({
     mutationFn: async () => {
+      await assertCanMutate(['REQUESTED'], 'reject replacement request');
       if (!booking || !rejectRemarks.trim()) return;
+      setActionError(null);
       if (bookingRepository.rejectReplacement) {
         if (decisionMessage.trim()) {
           await bookingRepository.rejectReplacement(
@@ -143,19 +287,24 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['bookings'] });
-      setCurrentStatus('REJECTED');
+      setMutationOverride({ requestKey, status: 'REJECTED' });
       if (booking && booking.replacement) {
         booking.replacement.status = 'REJECTED';
       }
       if (onReplacementProcessed) onReplacementProcessed();
       onClose();
     },
+    onError: (err: unknown) => {
+      setActionError(err instanceof Error ? err.message : 'Unable to reject replacement request.');
+    },
   });
 
   // Schedule Replacement Trial mutation
   const scheduleTrialMutation = useMutation({
     mutationFn: async () => {
+      await assertCanMutate(['APPROVED'], 'schedule replacement trial');
       if (!booking || !selectedCandidate) return;
+      setActionError(null);
       await bookingRepository.scheduleTrial(booking.id, selectedCandidate.workerId, {
         scheduledDate: trialDate,
         timeSlot: trialSlot,
@@ -172,12 +321,17 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
       if (onReplacementProcessed) onReplacementProcessed();
       onClose();
     },
+    onError: (err: unknown) => {
+      setActionError(err instanceof Error ? err.message : 'Unable to schedule replacement trial.');
+    },
   });
 
   // Assign candidate worker mutation
   const assignMutation = useMutation({
     mutationFn: async () => {
+      await assertCanMutate(['APPROVED'], 'assign replacement worker');
       if (!booking || !selectedCandidate) return;
+      setActionError(null);
       if (bookingRepository.selectReplacementWorker) {
         await bookingRepository.selectReplacementWorker(
           replacementId,
@@ -193,7 +347,7 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['bookings'] });
-      setCurrentStatus('COMPLETED');
+      setMutationOverride({ requestKey, status: 'COMPLETED' });
       if (booking && booking.replacement) {
         booking.replacement.status = 'COMPLETED';
         booking.replacement.replacementWorkerId = selectedCandidate?.workerId;
@@ -202,14 +356,38 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
       if (onReplacementProcessed) onReplacementProcessed();
       onClose();
     },
+    onError: (err: unknown) => {
+      setActionError(err instanceof Error ? err.message : 'Unable to assign replacement worker.');
+    },
   });
 
-  if (!isOpen || !booking || !effectiveReplacement) return null;
+  const handleOpenReject = () => {
+    if (isCancelled || isTerminal || !isPendingReview) return;
+    setActionError(null);
+    setIsRejecting(true);
+  };
 
-  const isApprovedStage = currentStatus === 'APPROVED';
-  const isFulfilled = currentStatus === 'COMPLETED';
-  const isRejected = currentStatus === 'REJECTED';
-  const isCancelled = currentStatus === 'CANCELLED' || booking.status === 'CANCELLED';
+  const handleApproveDecision = () => {
+    if (isCancelled || isTerminal || !isPendingReview || approveMutation.isPending) return;
+    approveMutation.mutate();
+  };
+
+  const handleConfirmRejection = () => {
+    if (isCancelled || isTerminal || !isPendingReview || !rejectRemarks.trim() || rejectMutation.isPending) return;
+    rejectMutation.mutate();
+  };
+
+  const handleScheduleTrial = () => {
+    if (isCancelled || isTerminal || !isApprovedStage || !selectedCandidate || !confirmedPolicy || scheduleTrialMutation.isPending) return;
+    scheduleTrialMutation.mutate();
+  };
+
+  const handleAssignWorker = () => {
+    if (isCancelled || isTerminal || !isApprovedStage || !selectedCandidate || !confirmedPolicy || assignMutation.isPending) return;
+    assignMutation.mutate();
+  };
+
+  if (!isOpen || !booking || !effectiveReplacement) return null;
 
   return (
     <div
@@ -296,7 +474,7 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
                 }}
               >
                 {isCancelled
-                  ? 'Request Cancelled'
+                  ? 'Cancelled'
                   : isApprovedStage
                   ? 'Eligibility Approved • Rematch Pending'
                   : isFulfilled
@@ -373,7 +551,10 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
                 <strong>Prior Domestic Worker:</strong> {effectiveReplacement.priorWorkerName || effectiveReplacement.priorWorkerId || 'Unassigned'} {effectiveReplacement.priorWorkerId ? `(${effectiveReplacement.priorWorkerId})` : ''}
               </div>
               <div>
-                <strong>Request Date:</strong> {formatRegistrationDateIST(effectiveReplacement.createdAt || effectiveReplacement.requestedAt || 'Recent')}
+                <strong>Request Date:</strong>{' '}
+                <span data-testid="replacement-request-date">
+                  {formatDateTimeIST(effectiveReplacement.createdAt || effectiveReplacement.requestedAt || booking.createdAt)}
+                </span>
               </div>
               <div>
                 <strong>Reason Category:</strong> {(effectiveReplacement.reasonCode && REPLACEMENT_REASONS[effectiveReplacement.reasonCode]) || effectiveReplacement.reasonCode || effectiveReplacement.reasonCategory || 'Dispute'}
@@ -404,8 +585,25 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
             )}
           </div>
 
+          {actionError && (
+            <div
+              role="alert"
+              style={{
+                padding: 'var(--space-3)',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid #fca5a5',
+                backgroundColor: '#fef2f2',
+                color: '#b91c1c',
+                fontSize: 'var(--font-size-xs)',
+                fontWeight: 600,
+              }}
+            >
+              {actionError}
+            </div>
+          )}
+
           {/* STAGE 1: Pending Review (Accept / Reject) */}
-          {!isApprovedStage && !isFulfilled && !isRejected && !isCancelled && (
+          {isPendingReview && (
             <div
               style={{
                 padding: 'var(--space-4)',
@@ -471,7 +669,7 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
 
                   <div style={{ display: 'flex', gap: 'var(--space-3)', justifyContent: 'flex-end', marginTop: 'var(--space-1)' }}>
                     <button
-                      onClick={() => setIsRejecting(true)}
+                      onClick={handleOpenReject}
                       style={{
                         padding: '6px 12px',
                         borderRadius: 'var(--radius-md)',
@@ -491,7 +689,7 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
 
                     <button
                       disabled={approveMutation.isPending}
-                      onClick={() => approveMutation.mutate()}
+                      onClick={handleApproveDecision}
                       style={{
                         padding: '6px 16px',
                         borderRadius: 'var(--radius-md)',
@@ -576,7 +774,7 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
                     </button>
                     <button
                       disabled={!rejectRemarks.trim() || rejectMutation.isPending}
-                      onClick={() => rejectMutation.mutate()}
+                      onClick={handleConfirmRejection}
                       style={{
                         padding: '4px 12px',
                         borderRadius: 'var(--radius-md)',
@@ -868,7 +1066,7 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
               {isSchedulingTrial ? (
                 <button
                   disabled={!selectedCandidate || !confirmedPolicy || scheduleTrialMutation.isPending}
-                  onClick={() => scheduleTrialMutation.mutate()}
+                  onClick={handleScheduleTrial}
                   style={{
                     padding: 'var(--space-2) var(--space-5)',
                     borderRadius: 'var(--radius-md)',
@@ -888,7 +1086,7 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
               ) : (
                 <button
                   disabled={!selectedCandidate || !confirmedPolicy || assignMutation.isPending}
-                  onClick={() => assignMutation.mutate()}
+                  onClick={handleAssignWorker}
                   style={{
                     padding: 'var(--space-2) var(--space-5)',
                     borderRadius: 'var(--radius-md)',

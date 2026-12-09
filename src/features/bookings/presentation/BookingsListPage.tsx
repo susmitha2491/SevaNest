@@ -18,6 +18,8 @@ import { ConfirmDialog } from '../../../shared/components/ConfirmDialog/ConfirmD
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { BookingDetail, REPLACEMENT_REASONS } from '../domain/types';
+import { canProcessReplacement } from '../domain/replacementStatus';
+import { deduplicateLocalityOptions } from '../domain/localitySearch';
 import { bookingRepository } from '../data/bookingRepository';
 import { workerRepository } from '../../workers/data/workerRepository';
 import { useAuthStore } from '../../../core/auth/authStore';
@@ -403,7 +405,10 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', width: '100%' }}>
           <SearchInput
             value={searchTerm}
-            onChange={(val) => setSearchTerm(val)}
+            onChange={(val) => {
+              setSearchTerm(val);
+              setCurrentPage(1);
+            }}
             placeholder="Search by customer, worker, booking ID, locality..."
             ariaLabel="Search bookings"
             isLoading={isFetching && debouncedSearchTerm.trim().length > 0}
@@ -479,26 +484,7 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
               }}
               options={[
                 { value: 'ALL', label: 'All Localities' },
-                ...Array.from(
-                  (() => {
-                    const deduped = new Map<string, string>();
-                    const candidates = [
-                      ...(areasCatalog.length > 0
-                        ? areasCatalog.map((a) => a.name)
-                        : ['Kondapur', 'Gachibowli', 'Madhapur', 'HITEC City', 'Jubilee Hills', 'Banjara Hills']),
-                      ...(bookingsData?.items || []).map((b) => b.customerLocality).filter(Boolean),
-                    ];
-                    for (const rawLoc of candidates) {
-                      const trimmed = String(rawLoc).trim();
-                      if (!trimmed) continue;
-                      const key = trimmed.toLowerCase().replace(/\s+/g, ' ').replace(/\bhitech\b/g, 'hitec');
-                      if (!deduped.has(key)) {
-                        deduped.set(key, trimmed);
-                      }
-                    }
-                    return deduped.values();
-                  })()
-                ).map((loc) => ({ value: loc, label: loc })),
+                ...deduplicateLocalityOptions(areasCatalog, bookingsData?.items || []),
               ]}
               ariaLabel="Filter by locality cluster"
               minWidth="130px"
@@ -675,12 +661,7 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
                           <UserPlus size={13} /> {booking.status === 'MATCHED' ? 'Schedule Trial' : 'Match Workers'}
                         </button>
                       )}
-                      {canManageReplacement &&
-                        booking.status !== 'CANCELLED' &&
-                        booking.replacement?.status !== 'CANCELLED' &&
-                        booking.replacement?.status !== 'REJECTED' &&
-                        booking.replacement?.status !== 'COMPLETED' &&
-                        (booking.status === 'REPLACEMENT_REQUESTED' || Boolean(booking.replacement)) && (
+                      {canManageReplacement && canProcessReplacement(booking) && (
                           <button
                             type="button"
                             onClick={() => {
@@ -1072,12 +1053,7 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
                         )}
 
                         {/* Process Replacement (only when booking and replacement are active, never when CANCELLED/REJECTED/COMPLETED) */}
-                        {canManageReplacement &&
-                          booking.status !== 'CANCELLED' &&
-                          booking.replacement?.status !== 'CANCELLED' &&
-                          booking.replacement?.status !== 'REJECTED' &&
-                          booking.replacement?.status !== 'COMPLETED' &&
-                          (booking.status === 'REPLACEMENT_REQUESTED' || Boolean(booking.replacement)) && (
+                        {canManageReplacement && canProcessReplacement(booking) && (
                           <button
                             onClick={() => {
                               setSelectedBooking(booking);
@@ -1216,7 +1192,7 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
           setIsTrialOutcomeOpen(true);
           clearBookingIdParam();
         } : undefined}
-        onOpenReplacement={canManage ? (b) => {
+        onOpenReplacement={canManageReplacement ? (b) => {
           setIsDetailOpen(false);
           setSelectedBooking(b);
           setIsReplacementOpen(true);
