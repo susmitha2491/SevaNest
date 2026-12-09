@@ -67,7 +67,7 @@ export const STATUS_MAPPINGS: Record<string, StatusDescriptor> = {
   ESCALATED: { label: 'Escalated', variant: 'danger' },
   SLA_BREACHED: { label: 'SLA breached', variant: 'danger' },
   RESOLVED: { label: 'Resolved', variant: 'success' },
-  CLOSED: { label: 'Closed', variant: 'neutral' },
+  CLOSED: { label: 'Resolved', variant: 'success' },
 };
 
 export function getStatusDescriptor(statusKey: string): StatusDescriptor {

@@ -112,25 +112,30 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
     }
   }, [searchParams]);
 
+  const lastUrlStatusParamRef = useRef<string | null>(searchParams.get('status'));
+  const lastUrlSlaParamRef = useRef<string | null>(searchParams.get('slaStatus'));
+  const lastViewModeRef = useRef<string>(`${effectiveViewMode}|${propDefaultStatus || ''}`);
+
   useEffect(() => {
+    const viewKey = `${effectiveViewMode}|${propDefaultStatus || ''}`;
+    const viewChanged = viewKey !== lastViewModeRef.current;
     const statusParam = searchParams.get('status');
     const slaStatusParam = searchParams.get('slaStatus');
-    if (statusParam) {
-      setSelectedStatus(statusParam);
-    } else {
-      setSelectedStatus(
-        propDefaultStatus ||
-        (effectiveViewMode === 'escalated'
-          ? 'ESCALATED'
-          : effectiveViewMode === 'resolved'
-          ? 'RESOLVED'
-          : 'ALL')
-      );
+
+    if (viewChanged || statusParam !== lastUrlStatusParamRef.current) {
+      lastViewModeRef.current = viewKey;
+      lastUrlStatusParamRef.current = statusParam;
+      setSelectedStatus(statusParam || initialDefaultStatus);
     }
-    if (slaStatusParam) {
-      setSelectedSlaStatus(slaStatusParam);
+    if (slaStatusParam !== lastUrlSlaParamRef.current) {
+      lastUrlSlaParamRef.current = slaStatusParam;
+      if (slaStatusParam) {
+        setSelectedSlaStatus(slaStatusParam);
+      } else if (!statusParam) {
+        setSelectedSlaStatus('ALL');
+      }
     }
-  }, [searchParams, effectiveViewMode, propDefaultStatus]);
+  }, [searchParams, effectiveViewMode, propDefaultStatus, initialDefaultStatus]);
 
   // Modal states
   const [selectedTicket, setSelectedTicket] = useState<SupportTicketDetail | null>(null);
@@ -307,6 +312,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
           'Ticket version was missing or stale. Latest ticket version has been refreshed—please retry.';
         setStaleError(msg);
         setResolveError(msg);
+        (supportRepository as { invalidateCache?: () => void }).invalidateCache?.();
         queryClient.invalidateQueries({ queryKey: ['support'] });
         queryClient.invalidateQueries({ queryKey: ['support', 'ticket', variables.ticketId] });
       } else {
@@ -379,7 +385,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
           subtitle: 'Historical archive of mediated grievances, closed customer inquiries, and dispute settlements.',
           tabs: [
             { key: 'RESOLVED', label: 'All Resolved' },
-            { key: 'CLOSED', label: 'Closed Records' },
+            { key: 'CLOSED', label: 'Resolved Records' },
             { key: 'ALL', label: 'Full Historical Audit' },
           ],
         };
@@ -602,7 +608,10 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
 
         <button
           type="button"
-          onClick={() => refetch()}
+          onClick={() => {
+            (supportRepository as { invalidateCache?: () => void }).invalidateCache?.();
+            refetch();
+          }}
           disabled={isFetching}
           aria-label="Refresh"
           style={{
@@ -899,7 +908,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
                         {tkt.complainantName}
                       </div>
                     </div>
-                    <StatusBadge status={tkt.status === 'CLOSED' ? 'RESOLVED' : tkt.status} />
+                    <StatusBadge status={tkt.status} />
                   </div>
 
                   <div className="mobile-record-meta-grid">
@@ -1186,7 +1195,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
 
                     {/* Ticket Status */}
                     <td style={{ padding: 'var(--space-4)' }}>
-                      <StatusBadge status={tkt.status === 'CLOSED' ? 'RESOLVED' : tkt.status} />
+                      <StatusBadge status={tkt.status} />
                     </td>
 
                     {/* Ticket Owner */}

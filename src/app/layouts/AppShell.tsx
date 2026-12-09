@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../../core/auth/authStore';
 import { authRepository } from '../../features/auth/data/authRepository';
-import { getRoleLabel } from '../../core/rbac/permissions';
+import { getRoleLabel, getDefaultLandingRoute } from '../../core/rbac/permissions';
 import { getAccessibleNavigation } from '../../core/rbac/navigationRegistry';
 import { SessionInactivityGuard } from '../../core/auth/SessionInactivityGuard';
 import { NotificationBell } from '../../features/notifications/presentation/NotificationBell';
@@ -23,6 +23,7 @@ export const AppShell: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalToast, setGlobalToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const mainViewportRef = useRef<React.ComponentRef<'main'>>(null);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const user = useAuthStore((state) => state.user);
   const clearSession = useAuthStore((state) => state.clearSession);
   const navigate = useNavigate();
@@ -30,6 +31,10 @@ export const AppShell: React.FC = () => {
 
   const accessibleModules = getAccessibleNavigation(user);
   const isDrawerExpanded = sidebarOpen || mobileMenuOpen;
+  const dashboardRoute =
+    isAuthenticated && user
+      ? accessibleModules.find((mod) => mod.id === 'dashboard')?.path || getDefaultLandingRoute(user)
+      : '/auth/login';
 
   // Reset main content scroll position to top on route navigation
   useEffect(() => {
@@ -136,53 +141,61 @@ export const AppShell: React.FC = () => {
             boxSizing: 'border-box',
           }}
         >
-          {isDrawerExpanded ? (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                minWidth: 0,
-                flex: '0 1 auto',
-                overflow: 'hidden',
-              }}
-            >
-              <img
-                src="/SevaNest_logo-removebg-preview.png"
-                alt="SevaNest logo"
-                style={{
-                  height: '36px',
-                  maxWidth: '132px',
-                  width: 'auto',
-                  objectFit: 'contain',
-                  display: 'block',
-                }}
-              />
-            </div>
-          ) : (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                height: '32px',
-                width: '28px',
-                flexShrink: 0,
-                overflow: 'hidden',
-              }}
-            >
-              <img
-                src="/SevaNest_logo-removebg-preview.png"
-                alt="SevaNest logo"
-                style={{
-                  height: '28px',
-                  maxWidth: '28px',
-                  width: 'auto',
-                  objectFit: 'contain',
-                  display: 'block',
-                }}
-              />
-            </div>
-          )}
+          <Link
+            to={dashboardRoute}
+            onClick={() => setMobileMenuOpen(false)}
+            className="sidebar-brand-logo-link"
+            data-testid="sidebar-brand-logo-link"
+            aria-label="Go to Dashboard"
+            title="Go to Dashboard"
+            style={
+              isDrawerExpanded
+                ? {
+                    display: 'flex',
+                    alignItems: 'center',
+                    minWidth: 0,
+                    flex: '0 1 auto',
+                    overflow: 'hidden',
+                    cursor: 'pointer',
+                    borderRadius: 'var(--radius-sm)',
+                    textDecoration: 'none',
+                  }
+                : {
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    height: '32px',
+                    width: '28px',
+                    flexShrink: 0,
+                    overflow: 'hidden',
+                    cursor: 'pointer',
+                    borderRadius: 'var(--radius-sm)',
+                    textDecoration: 'none',
+                  }
+            }
+          >
+            <img
+              src="/SevaNest_logo-removebg-preview.png"
+              alt="SevaNest logo"
+              style={
+                isDrawerExpanded
+                  ? {
+                      height: '36px',
+                      maxWidth: '132px',
+                      width: 'auto',
+                      objectFit: 'contain',
+                      display: 'block',
+                    }
+                  : {
+                      height: '28px',
+                      maxWidth: '28px',
+                      width: 'auto',
+                      objectFit: 'contain',
+                      display: 'block',
+                    }
+              }
+            />
+          </Link>
 
           <button
             type="button"

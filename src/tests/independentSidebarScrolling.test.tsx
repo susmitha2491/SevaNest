@@ -286,12 +286,13 @@ describe('Independent Sidebar & Main Content Scrolling Layout Architecture', () 
       expect(collapsedIcon).toHaveAttribute('width', '20');
       expect(collapsedIcon).toHaveAttribute('height', '20');
 
-      expect(within(brandHeader).queryByRole('button', { name: 'Go to Dashboard' })).not.toBeInTheDocument();
+      const logoLink = within(brandHeader).getByRole('link', { name: 'Go to Dashboard' });
+      expect(logoLink).toHaveAttribute('href', '/dashboard');
       const logoWrapper = within(brandHeader).getByAltText('SevaNest logo').parentElement as {
         tagName: string;
         style: { width: string; flexShrink: string };
       };
-      expect(logoWrapper.tagName).toBe('DIV');
+      expect(logoWrapper.tagName).toBe('A');
       expect(logoWrapper.style.width).toBe('28px');
       expect(logoWrapper.style.flexShrink).toBe('0');
 

@@ -851,6 +851,20 @@ aside.portal-sidebar {
   outline-offset: 2px;
 }
 
+.sidebar-brand-logo-link {
+  cursor: pointer;
+  transition: opacity var(--transition-fast);
+}
+
+.sidebar-brand-logo-link:hover {
+  opacity: 0.88;
+}
+
+.sidebar-brand-logo-link:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
 /* Dedicated Independent Sidebar Navigation Scroll Container */
 .sidebar-nav-scroll {
   flex: 1;

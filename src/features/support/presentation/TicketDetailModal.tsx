@@ -525,7 +525,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
 
           {/* Quick Actions Row below: Status, Priority, SLA & Modal Action Controls */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', width: '100%' }}>
-            <StatusBadge status={ticket.status === 'CLOSED' ? 'RESOLVED' : ticket.status} />
+            <StatusBadge status={ticket.status} />
 
             {/* Editable Priority if Open/In-Progress */}
             {!isClosed && canManage ? (
