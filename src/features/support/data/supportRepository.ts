@@ -266,6 +266,8 @@ export class MockSupportRepository implements ISupportRepository {
         result = result.filter(
           (t) => (t.slaStatus === 'AT_RISK' || t.slaStatus === 'BREACHED') && !this.isResolvedTicket(t)
         );
+      } else if (filter.slaStatus === 'AT_RISK' || filter.slaStatus === 'BREACHED') {
+        result = result.filter((t) => t.slaStatus === filter.slaStatus && !this.isResolvedTicket(t));
       } else {
         result = result.filter((t) => t.slaStatus === filter.slaStatus);
       }
@@ -670,6 +672,7 @@ function mapBackendSupportTicketToDomain(raw: Record<string, unknown>, etag?: st
     subjectWorkerName: raw.subjectWorkerName ? String(raw.subjectWorkerName) : undefined,
     serviceCategory: categoryLabel,
     disputeCategory: (raw.disputeCategory as DisputeCategory) || 'OTHER',
+    subject: typeof raw.subject === 'string' && raw.subject.trim() ? raw.subject.trim() : undefined,
     description: String(raw.description || raw.subject || 'Support Ticket'),
     bookingRef: raw.bookingId ? String(raw.bookingId) : raw.bookingRef ? String(raw.bookingRef) : undefined,
     priority: (raw.priority as SupportTicketDetail['priority']) || 'MEDIUM',
@@ -745,7 +748,6 @@ function matchesTicketSearch(mapped: SupportTicketDetail, queryLower: string): b
 export class RealSupportRepository implements ISupportRepository {
   private lastPhonePreloadAt = 0;
   private fullPopulationCache: {
-    filterKey: string;
     rawTickets: Record<string, unknown>[];
     fetchedAt: number;
   } | null = null;
@@ -819,20 +821,10 @@ export class RealSupportRepository implements ISupportRepository {
         hasSlaFilter ||
         hasSubFilters ||
         pageSize < 100;
-      const filterKey = JSON.stringify({
-        status: filter?.status || 'ALL',
-        slaStatus: filter?.slaStatus || 'ALL',
-        priority: filter?.priority || 'ALL',
-        complainantType: filter?.complainantType || 'ALL',
-        assignedToUserId: filter?.assignedToUserId || '',
-        searchTerm: filter?.searchTerm?.trim() || '',
-      });
 
       if (isFilteredOrPaged) {
         if (
-          page > 1 &&
           this.fullPopulationCache &&
-          this.fullPopulationCache.filterKey === filterKey &&
           nowMs - this.fullPopulationCache.fetchedAt < 30_000
         ) {
           allRawTickets = this.fullPopulationCache.rawTickets;
@@ -862,7 +854,6 @@ export class RealSupportRepository implements ISupportRepository {
               }
               hasFullPopulation = true;
               this.fullPopulationCache = {
-                filterKey,
                 rawTickets: allRawTickets,
                 fetchedAt: Date.now(),
               };

@@ -11,22 +11,64 @@ const LANGUAGE_CODE_TO_NAME: Record<string, string> = {
   pa: 'Punjabi',
   ur: 'Urdu',
   or: 'Odia',
+  as: 'Assamese',
+  ko: 'Korean',
+  ja: 'Japanese',
+  zh: 'Chinese',
+  fr: 'French',
+  de: 'German',
+  es: 'Spanish',
+  ar: 'Arabic',
+  pt: 'Portuguese',
+  ru: 'Russian',
+  ne: 'Nepali',
+  sa: 'Sanskrit',
+  sd: 'Sindhi',
+  ks: 'Kashmiri',
+  kok: 'Konkani',
+  mai: 'Maithili',
+  mni: 'Manipuri',
+  doi: 'Dogri',
+  sat: 'Santali',
+  bho: 'Bhojpuri',
 };
 
 const LANGUAGE_NAME_TO_CODE: Record<string, string> = Object.fromEntries(
   Object.entries(LANGUAGE_CODE_TO_NAME).map(([code, name]) => [name.toLowerCase(), code])
 );
 
+const ISO_TWO_LETTER_PATTERN = /^[a-z]{2}$/;
+const intlLanguageDisplay =
+  typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function'
+    ? new Intl.DisplayNames(['en'], { type: 'language' })
+    : null;
+
+function resolveIsoLanguageCode(lower: string): string | undefined {
+  if (LANGUAGE_CODE_TO_NAME[lower]) return LANGUAGE_CODE_TO_NAME[lower];
+  if (intlLanguageDisplay && ISO_TWO_LETTER_PATTERN.test(lower)) {
+    try {
+      const display = intlLanguageDisplay.of(lower);
+      if (display && display.toLowerCase() !== lower) {
+        return display;
+      }
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Formats an ISO 639-1 language code (or display name) into its human-readable name.
- * Falls back safely to the trimmed input for unsupported codes and '' for empty/non-string values.
+ * Falls back safely to the trimmed input for custom language names or unsupported values and '' for empty/non-string values.
  */
 export function formatLanguageName(lang?: string | null): string {
   if (typeof lang !== 'string') return '';
   const trimmed = lang.trim();
   if (!trimmed) return '';
   const lower = trimmed.toLowerCase();
-  if (LANGUAGE_CODE_TO_NAME[lower]) return LANGUAGE_CODE_TO_NAME[lower];
+  const mappedName = resolveIsoLanguageCode(lower);
+  if (mappedName) return mappedName;
   const knownCode = LANGUAGE_NAME_TO_CODE[lower];
   if (knownCode) return LANGUAGE_CODE_TO_NAME[knownCode];
   return trimmed;

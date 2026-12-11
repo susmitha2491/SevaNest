@@ -3,7 +3,6 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   User,
   ArrowLeft,
-  LogOut,
   Edit3,
   Save,
   X,
@@ -26,7 +25,6 @@ export const MyAccountPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const user = useAuthStore((s) => s.user);
-  const clearSession = useAuthStore((s) => s.clearSession);
   const setUser = useAuthStore((s) => s.setUser);
 
   const isProfileEditSupported = Boolean(authRepository.supportsProfileUpdate);
@@ -89,17 +87,6 @@ export const MyAccountPage: React.FC = () => {
   useEffect(() => {
     setIsEditing(modeParam === 'edit' && isProfileEditSupported);
   }, [modeParam, isProfileEditSupported]);
-
-  const handleLogout = async () => {
-    try {
-      await authRepository.logout();
-    } catch (err: unknown) {
-      console.warn('Logout notification error encountered:', err);
-    } finally {
-      clearSession();
-      navigate('/auth/login', { replace: true, state: null });
-    }
-  };
 
   const handleBackToWorkstation = () => {
     const target = getDefaultLandingRoute(user);
@@ -390,28 +377,6 @@ export const MyAccountPage: React.FC = () => {
           >
             <ArrowLeft size={16} />
             <span>Return to Workstation</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleLogout}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 'var(--space-2)',
-              padding: '8px 16px',
-              borderRadius: 'var(--radius-md)',
-              backgroundColor: '#fee2e2',
-              color: '#b91c1c',
-              fontSize: 'var(--font-size-sm)',
-              fontWeight: 600,
-              border: '1px solid #fca5a5',
-              cursor: 'pointer',
-              transition: 'all var(--transition-fast)',
-            }}
-          >
-            <LogOut size={16} />
-            <span>Sign Out</span>
           </button>
         </div>
       </div>

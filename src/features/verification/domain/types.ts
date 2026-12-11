@@ -229,6 +229,7 @@ export interface VerificationDossier {
   emergencyContact?: {
     name?: string;
     relationship?: string;
+    relationshipOrRole?: string;
     mobile?: string;
     phoneMasked?: string;
     phone?: string;
@@ -238,12 +239,21 @@ export interface VerificationDossier {
   };
   previousEmployer?: {
     name?: string;
+    mobile?: string;
     phoneMasked?: string;
     phone?: string;
     role?: string;
+    relationship?: string;
+    relationshipOrRole?: string;
     period?: string;
     feedback?: string;
   };
+  references?: Array<{
+    id?: string;
+    name: string;
+    mobile: string;
+    relationship?: string | null;
+  }>;
   accountStatus?: 'ACTIVE' | 'SUSPENDED';
   applicationStatus?: 'SUBMITTED' | 'UNDER_REVIEW' | 'VERIFIED' | 'ACTIVE' | 'REJECTED' | string;
   activatedAt?: string;

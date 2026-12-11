@@ -23,6 +23,7 @@ export const PERMISSIONS = {
   WORKER_REJECT: 'worker.reject',
   WORKER_RECONSIDER: 'worker.reconsider',
   WORKER_REVEAL_EMERGENCY_CONTACT: 'worker.reveal_emergency_contact',
+  WORKER_EMERGENCY_CONTACT_UPDATE: 'worker.emergency_contact.update',
   WORKER_BLACKLIST: 'worker.blacklist',
   WORKER_BLACKLIST_LIFT: 'worker.blacklist.lift',
   VERIFICATION_REVIEW: 'verification.review',

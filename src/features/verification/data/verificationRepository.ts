@@ -33,6 +33,7 @@ import { getDocumentTypeDisplayName, deduplicateSubmittedDocuments } from '../do
 import { extractWorkerProfilePhoto } from '../domain/profilePhoto';
 import { isRejectionHistoryEvent } from '../domain/rejectionDetails';
 import {
+  classifyCheckRequirement,
   resolveEffectiveRequiredCheckKeys,
   deriveEffectiveKycLevel,
   resolveDocumentPolicyCheckType,
@@ -3071,14 +3072,18 @@ export class RealVerificationRepository implements IVerificationRepository {
           httpClient.get<{ success?: boolean; data?: Record<string, unknown> } | Record<string, unknown>>(
             `/admin/workers/${encodeURIComponent(targetId)}/availability`
           ).catch(() => ({ data: undefined })),
+          httpClient.get<Array<Record<string, unknown>> | { data?: Array<Record<string, unknown>> }>(
+            `/admin/workers/${encodeURIComponent(targetId)}/references`
+          ).catch(() => ({ data: [] })),
         ]);
 
       let verifRes: { data: { success?: boolean; data?: Record<string, unknown> } | Record<string, unknown> };
       let workerRes: { data: { success?: boolean; data?: Record<string, unknown> } | Record<string, unknown> | undefined };
       let availRes: { data: { success?: boolean; data?: Record<string, unknown> } | Record<string, unknown> | undefined };
+      let refsRes: { data: Array<Record<string, unknown>> | { data?: Array<Record<string, unknown>> } | undefined };
 
       try {
-        [verifRes, workerRes, availRes] = await fetchVerificationAndWorker(resolvedWorkerId);
+        [verifRes, workerRes, availRes, refsRes] = await fetchVerificationAndWorker(resolvedWorkerId);
       } catch (lookupErr) {
         const domainErr = mapHttpErrorToDomainError(lookupErr);
         // Notification payloads for WORKER_REGISTERED may pass userId instead of workerId.
@@ -3089,7 +3094,7 @@ export class RealVerificationRepository implements IVerificationRepository {
           if (mappedId && mappedId !== cleanWorkerId) {
             cachedUserIdToWorkerId.set(cleanWorkerId, mappedId);
             resolvedWorkerId = mappedId;
-            [verifRes, workerRes, availRes] = await fetchVerificationAndWorker(resolvedWorkerId);
+            [verifRes, workerRes, availRes, refsRes] = await fetchVerificationAndWorker(resolvedWorkerId);
           } else {
             throw domainErr;
           }
@@ -3251,15 +3256,25 @@ export class RealVerificationRepository implements IVerificationRepository {
       const allRequiredChecksApproved = incompleteRequiredChecks.length === 0;
 
       const checksList = Object.values(mappedChecks);
+      const relevantChecksList = checksList.filter((c) => {
+        const reqClass = classifyCheckRequirement(c.type, {
+          check: c,
+          backendRequiredChecks: rawRequiredChecks,
+          category: extractedCatSkills.category || rawCategory,
+          categories: categories && categories.length > 0 ? categories : fallbackRawCategories,
+          trustExplicitRequiredChecksOnly: hasFinalSignOff && rawRequiredChecks.length > 0,
+        });
+        return reqClass !== 'NOT_APPLICABLE';
+      });
       const hasTerminalRejection = checksList.some(
         (c) => c.status === 'REJECTED' && (c.terminal === true || isTerminalRejectionCode(c.rejectionCode || c.rejectionCategory))
       );
       const hasNonTerminalRejection = checksList.some(
         (c) => c.status === 'REJECTED' && !c.terminal && !isTerminalRejectionCode(c.rejectionCode || c.rejectionCategory)
       );
-      const hasInReview = checksList.some((c) => c.status === 'IN_REVIEW');
-      const hasSubmitted = checksList.some((c) => c.status === 'SUBMITTED');
-      const hasRecheck = checksList.some((c) => c.status === 'RECHECK_DUE');
+      const hasInReview = relevantChecksList.some((c) => c.status === 'IN_REVIEW');
+      const hasSubmitted = relevantChecksList.some((c) => c.status === 'SUBMITTED');
+      const hasRecheck = relevantChecksList.some((c) => c.status === 'RECHECK_DUE');
 
       let status: VerificationDossier['status'] = 'PENDING_REVIEW';
       let contractInconsistency: string | undefined = undefined;
@@ -3302,6 +3317,14 @@ export class RealVerificationRepository implements IVerificationRepository {
           hasContractInconsistency = true;
           contractInconsistency = `Contract Inconsistency: Backend reports application as ${level || raw.applicationStatus || 'VERIFIED'} / signed-off, but required KYC checks (${trulyIncompleteRequiredChecks.join(', ')}) remain incomplete. In compliance with SevaNest verification rules, full approval is withheld until all required checks are verified.`;
           status = hasNonTerminalRejection ? 'PENDING_REVIEW' : hasInReview ? 'IN_REVIEW' : hasRecheck ? 'RECHECK_DUE' : 'PENDING_REVIEW';
+        } else if (allRequiredChecksApproved && hasFinalSignOff && !isInProgressAppStatus && !hasNonTerminalRejection) {
+          if (isWorkerOnboardingDraft) {
+            hasContractInconsistency = true;
+            contractInconsistency = `Contract Inconsistency: Worker onboarding status is DRAFT, but verification level is reported as ${level || raw.applicationStatus || 'VERIFIED'}. Full approval requires completed onboarding.`;
+            status = 'PENDING_REVIEW';
+          } else {
+            status = 'APPROVED';
+          }
         } else if (hasInReview || upperStatus === 'IN_REVIEW' || upperLevel === 'IN_REVIEW' || rawAppStatus === 'UNDER_REVIEW') {
           status = 'IN_REVIEW';
         } else if (hasSubmitted) {
@@ -3310,14 +3333,6 @@ export class RealVerificationRepository implements IVerificationRepository {
           status = 'RECHECK_DUE';
         } else if (hasNonTerminalRejection || rawAppStatus === 'ACTION_REQUIRED' || rawAppStatus === 'CORRECTIONS_REQUIRED') {
           status = 'ACTION_REQUIRED';
-        } else if (allRequiredChecksApproved && hasFinalSignOff) {
-          if (isWorkerOnboardingDraft) {
-            hasContractInconsistency = true;
-            contractInconsistency = `Contract Inconsistency: Worker onboarding status is DRAFT, but verification level is reported as ${level || raw.applicationStatus || 'VERIFIED'}. Full approval requires completed onboarding.`;
-            status = 'PENDING_REVIEW';
-          } else {
-            status = 'APPROVED';
-          }
         } else if (allRequiredChecksApproved) {
           // Mandatory checks passed, but supervisor sign-off has not been completed on backend
           status = 'IN_REVIEW';
@@ -3412,10 +3427,19 @@ export class RealVerificationRepository implements IVerificationRepository {
       const expectedSalary = workerData?.expectedSalary || workerData?.expectedCompensation ? String(workerData.expectedSalary || workerData.expectedCompensation) : raw.expectedSalary ? String(raw.expectedSalary) : undefined;
 
       const rawEmergencyContact = (workerData?.emergencyContact || raw.emergencyContact) as Record<string, unknown> | null | undefined;
+      const emergencyContactRel =
+        rawEmergencyContact?.relationship ||
+        rawEmergencyContact?.relationshipOrRole ||
+        rawEmergencyContact?.relation;
       const emergencyContact: VerificationDossier['emergencyContact'] = rawEmergencyContact
         ? {
             name: rawEmergencyContact.name ? String(rawEmergencyContact.name) : undefined,
-            relationship: rawEmergencyContact.relationship ? String(rawEmergencyContact.relationship) : undefined,
+            relationship: emergencyContactRel ? String(emergencyContactRel) : undefined,
+            relationshipOrRole: rawEmergencyContact.relationshipOrRole
+              ? String(rawEmergencyContact.relationshipOrRole)
+              : emergencyContactRel
+                ? String(emergencyContactRel)
+                : undefined,
             mobile: rawEmergencyContact.mobile ? String(rawEmergencyContact.mobile) : undefined,
             phone:
               rawEmergencyContact.phone || rawEmergencyContact.mobile
@@ -3439,7 +3463,48 @@ export class RealVerificationRepository implements IVerificationRepository {
           : typeof raw.hasEmergencyContact === 'boolean'
             ? raw.hasEmergencyContact
             : Boolean(emergencyContact?.name || emergencyContact?.mobile || emergencyContact?.phone || emergencyContact?.phoneMasked);
-      const previousEmployer = (workerData?.previousEmployer || workerData?.employerReference || raw.previousEmployer) as VerificationDossier['previousEmployer'];
+
+      const rawRefsCandidate = Array.isArray(refsRes?.data)
+        ? refsRes.data
+        : refsRes?.data && typeof refsRes.data === 'object' && Array.isArray((refsRes.data as { data?: unknown[] }).data)
+          ? (refsRes.data as { data: Record<string, unknown>[] }).data
+          : Array.isArray(workerData?.references)
+            ? (workerData.references as Record<string, unknown>[])
+            : Array.isArray(raw.references)
+              ? (raw.references as Record<string, unknown>[])
+              : [];
+      const parsedReferences: NonNullable<VerificationDossier['references']> = rawRefsCandidate
+        .filter((r) => r && typeof r === 'object' && (r.name || r.mobile))
+        .map((r) => ({
+          id: r.id ? String(r.id) : undefined,
+          name: String(r.name || ''),
+          mobile: String(r.mobile || ''),
+          relationship: r.relationship ? String(r.relationship) : null,
+        }));
+
+      const rawPrevEmp = (workerData?.previousEmployer || workerData?.employerReference || raw.previousEmployer || raw.employerReference) as Record<string, unknown> | null | undefined;
+      const prevEmpMobile = rawPrevEmp?.mobile ? String(rawPrevEmp.mobile) : undefined;
+      const prevEmpPhone = rawPrevEmp?.phone ? String(rawPrevEmp.phone) : undefined;
+      const prevEmpRole =
+        rawPrevEmp?.role || rawPrevEmp?.relationship || rawPrevEmp?.relationshipOrRole
+          ? String(rawPrevEmp.role || rawPrevEmp.relationship || rawPrevEmp.relationshipOrRole)
+          : undefined;
+      const previousEmployer: VerificationDossier['previousEmployer'] =
+        rawPrevEmp && typeof rawPrevEmp === 'object'
+          ? {
+              name: rawPrevEmp.name ? String(rawPrevEmp.name) : undefined,
+              mobile: prevEmpMobile,
+              phone: prevEmpPhone || prevEmpMobile,
+              phoneMasked: rawPrevEmp.phoneMasked ? String(rawPrevEmp.phoneMasked) : undefined,
+              role: prevEmpRole,
+              relationship: rawPrevEmp.relationship ? String(rawPrevEmp.relationship) : prevEmpRole,
+              relationshipOrRole: rawPrevEmp.relationshipOrRole
+                ? String(rawPrevEmp.relationshipOrRole)
+                : prevEmpRole,
+              period: rawPrevEmp.period ? String(rawPrevEmp.period) : undefined,
+              feedback: rawPrevEmp.feedback ? String(rawPrevEmp.feedback) : undefined,
+            }
+          : undefined;
       const resolvedDemographics = extractWorkerDemographics([
         workerData,
         workerData?.profile as Record<string, unknown> | undefined,
@@ -3721,6 +3786,7 @@ export class RealVerificationRepository implements IVerificationRepository {
         hasEmergencyContact,
         emergencyContact,
         previousEmployer,
+        references: parsedReferences.length > 0 ? parsedReferences : undefined,
         accountStatus: (workerData?.status as 'ACTIVE' | 'SUSPENDED') || 'ACTIVE',
         applicationStatus: derivedApplicationStatus as VerificationDossier['applicationStatus'],
         activatedAt: raw.activatedAt ? String(raw.activatedAt) : undefined,

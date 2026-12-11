@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useSearchParams, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -409,6 +409,42 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
     return items;
   }, [supportData?.items, effectiveViewMode, selectedStatus]);
 
+  const applyQueueFilter = useCallback(
+    (nextStatus: string, nextSlaStatus: string) => {
+      if (selectedStatus === nextStatus && selectedSlaStatus === nextSlaStatus && currentPage === 1) {
+        return;
+      }
+      setSelectedStatus(nextStatus);
+      setSelectedSlaStatus(nextSlaStatus);
+      setCurrentPage(1);
+
+      if (searchParams.has('status') || searchParams.has('slaStatus')) {
+        const nextUrlStatus = nextStatus && nextStatus !== initialDefaultStatus ? nextStatus : null;
+        const nextUrlSla = nextSlaStatus && nextSlaStatus !== 'ALL' ? nextSlaStatus : null;
+        lastUrlStatusParamRef.current = nextUrlStatus;
+        lastUrlSlaParamRef.current = nextUrlSla;
+        setSearchParams(
+          (prev) => {
+            const next = new window.URLSearchParams(prev);
+            if (nextUrlStatus) {
+              next.set('status', nextUrlStatus);
+            } else {
+              next.delete('status');
+            }
+            if (nextUrlSla) {
+              next.set('slaStatus', nextUrlSla);
+            } else {
+              next.delete('slaStatus');
+            }
+            return next;
+          },
+          { replace: true }
+        );
+      }
+    },
+    [selectedStatus, selectedSlaStatus, currentPage, initialDefaultStatus, searchParams, setSearchParams]
+  );
+
   const metrics = useMemo(() => {
     const rawItems = supportData?.items || [];
     type SupportMetricCard = {
@@ -448,11 +484,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
         bg: 'var(--color-warning-bg)',
         isActive: selectedSlaStatus === 'AT_RISK_OR_BREACHED',
         ariaLabel: 'Filter queue: SLA Impending Breach',
-        onSelect: () => {
-          setSelectedStatus('ALL');
-          setSelectedSlaStatus('AT_RISK_OR_BREACHED');
-          setCurrentPage(1);
-        },
+        onSelect: () => applyQueueFilter('ALL', 'AT_RISK_OR_BREACHED'),
       },
       {
         label: 'Open Inquiries',
@@ -462,11 +494,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
         bg: 'var(--color-brand-50)',
         isActive: selectedStatus === 'CREATED' && selectedSlaStatus === 'ALL',
         ariaLabel: 'Filter queue: Open Inquiries',
-        onSelect: () => {
-          setSelectedStatus('CREATED');
-          setSelectedSlaStatus('ALL');
-          setCurrentPage(1);
-        },
+        onSelect: () => applyQueueFilter('CREATED', 'ALL'),
       },
       {
         label: 'Escalated to Operations',
@@ -476,11 +504,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
         bg: 'var(--color-error-bg)',
         isActive: selectedStatus === 'ESCALATED' && selectedSlaStatus === 'ALL',
         ariaLabel: 'Filter queue: Escalated to Operations',
-        onSelect: () => {
-          setSelectedStatus('ESCALATED');
-          setSelectedSlaStatus('ALL');
-          setCurrentPage(1);
-        },
+        onSelect: () => applyQueueFilter('ESCALATED', 'ALL'),
       },
       {
         label: 'Resolved Cases',
@@ -490,14 +514,10 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
         bg: 'var(--color-success-bg)',
         isActive: (selectedStatus === 'RESOLVED' || selectedStatus === 'CLOSED') && selectedSlaStatus === 'ALL',
         ariaLabel: 'Filter queue: Resolved Cases',
-        onSelect: () => {
-          setSelectedStatus('RESOLVED');
-          setSelectedSlaStatus('ALL');
-          setCurrentPage(1);
-        },
+        onSelect: () => applyQueueFilter('RESOLVED', 'ALL'),
       },
     ] as SupportMetricCard[];
-  }, [supportData, effectiveViewMode, selectedStatus, selectedSlaStatus]);
+  }, [supportData, effectiveViewMode, selectedStatus, selectedSlaStatus, applyQueueFilter]);
 
   const lastPaginationMetaRef = useRef<{ filterKey: string; totalPages: number; totalCount: number } | null>(null);
   const activeFilterKey = `${effectiveViewMode}|${debouncedSearchTerm}|${selectedStatus}|${selectedSlaStatus}|${selectedPriority}|${selectedComplainantRole}`;
@@ -839,11 +859,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
                 key={tab.key}
                 type="button"
                 aria-pressed={isTabActive}
-                onClick={() => {
-                  setSelectedStatus(tab.key);
-                  setSelectedSlaStatus('ALL');
-                  setCurrentPage(1);
-                }}
+                onClick={() => applyQueueFilter(tab.key, 'ALL')}
                 style={{
                   padding: '6px 14px',
                   borderRadius: 'var(--radius-full, 9999px)',

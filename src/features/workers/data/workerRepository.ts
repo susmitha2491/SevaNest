@@ -14,6 +14,7 @@ import {
   AdminWorkerRatingItem,
   WorkerCatalogOption,
   UpdateWorkerAvailabilityPayload,
+  UpdateEmergencyContactPayload,
 } from '../domain/types';
 import { httpClient } from '../../../core/api/httpClient';
 import { findRecordInPaginatedList } from '../../../core/api/entityResolution';
@@ -28,7 +29,7 @@ import {
 import { env } from '../../../core/config/env';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { hasPermission, PERMISSIONS } from '../../../core/rbac/permissions';
-import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
+import { mapHttpErrorToDomainError, readHeaderValue } from '../../../core/errors/errorMapper';
 import { DomainError, ValidationError, NotFoundError, ConcurrencyConflictError } from '../../../core/errors/DomainError';
 import { mapToBackendReasonCode } from '../../verification/data/verificationRepository';
 import { deriveWorkerDisplayState, deriveWorkerLifecycleStatus } from '../../verification/domain/statusDerivation';
@@ -1107,7 +1108,8 @@ export function mapBackendWorkerDetailToWorkerDetail(
   data: Record<string, unknown>,
   verifData?: Record<string, unknown>,
   refData?: unknown,
-  availData?: unknown
+  availData?: unknown,
+  etag?: string
 ): WorkerDetail {
   const unwrappedData = (data?.data && typeof data.data === 'object' && !Array.isArray(data.data) ? data.data : data) as Record<string, unknown>;
   const unwrappedVerif = (verifData?.data && typeof verifData.data === 'object' && !Array.isArray(verifData.data) ? verifData.data : verifData) as Record<string, unknown> | undefined;
@@ -1523,6 +1525,7 @@ export function mapBackendWorkerDetailToWorkerDetail(
       (summary.status === 'ACTIVE' ? 'Available for Allocation' : 'Unavailable'),
     registeredAt: summary.registeredAt || (unwrappedData.createdAt ? String(unwrappedData.createdAt) : undefined),
     updatedAt: unwrappedData.updatedAt ? String(unwrappedData.updatedAt) : undefined,
+    etag: etag || (unwrappedData.etag ? String(unwrappedData.etag) : undefined),
     applicationReference: unwrappedData.applicationReference ? String(unwrappedData.applicationReference) : null,
     submittedAt: unwrappedData.submittedAt ? String(unwrappedData.submittedAt) : null,
     hasProfilePhoto:
@@ -2766,9 +2769,11 @@ export class RealWorkerRepository implements IWorkerRepository {
     try {
       let rawWorker: Record<string, unknown> | null = null;
       let effectiveId = id;
+      let workerEtag: string | undefined;
 
       try {
         const workerRes = await httpClient.get<Record<string, unknown>>(`/admin/workers/${encodeURIComponent(id)}`);
+        workerEtag = readHeaderValue(workerRes.headers, 'etag');
         const body = workerRes.data as Record<string, unknown>;
         rawWorker = (body?.data && typeof body.data === 'object' && !Array.isArray(body.data)
           ? body.data
@@ -2786,6 +2791,7 @@ export class RealWorkerRepository implements IWorkerRepository {
               const retryRes = await httpClient.get<Record<string, unknown>>(
                 `/admin/workers/${encodeURIComponent(effectiveId)}`
               );
+              workerEtag = readHeaderValue(retryRes.headers, 'etag');
               const retryBody = retryRes.data as Record<string, unknown>;
               rawWorker = (retryBody?.data && typeof retryBody.data === 'object' && !Array.isArray(retryBody.data)
                 ? retryBody.data
@@ -2865,7 +2871,7 @@ export class RealWorkerRepository implements IWorkerRepository {
       const rawRefs = refRes.data as unknown;
       const rawAvail = availRes.data as unknown;
 
-      return mapBackendWorkerDetailToWorkerDetail(unwrappedWorker, unwrappedVerif, rawRefs, rawAvail);
+      return mapBackendWorkerDetailToWorkerDetail(unwrappedWorker, unwrappedVerif, rawRefs, rawAvail, workerEtag);
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
     }
@@ -2887,6 +2893,87 @@ export class RealWorkerRepository implements IWorkerRepository {
         ? (response.data as { data: { name: string; mobile: string; relationship?: string | null } }).data
         : response.data) as { name: string; mobile: string; relationship?: string | null };
       return resData;
+    } catch (err) {
+      throw mapHttpErrorToDomainError(err);
+    }
+  }
+
+  async updateEmergencyContact(
+    workerId: string,
+    payload: UpdateEmergencyContactPayload,
+    etag?: string
+  ): Promise<WorkerDetail> {
+    try {
+      let effectiveId = workerId;
+      let resolvedEtag = etag?.trim() || undefined;
+
+      if (!resolvedEtag) {
+        try {
+          const workerRes = await httpClient.get<Record<string, unknown>>(
+            `/admin/workers/${encodeURIComponent(effectiveId)}`
+          );
+          resolvedEtag = readHeaderValue(workerRes.headers, 'etag');
+          const raw = (workerRes.data?.data && typeof workerRes.data.data === 'object' && !Array.isArray(workerRes.data.data)
+            ? workerRes.data.data
+            : workerRes.data) as Record<string, unknown> | undefined;
+          if (!resolvedEtag && raw?.updatedAt) {
+            const ms = Date.parse(String(raw.updatedAt));
+            if (Number.isFinite(ms)) resolvedEtag = `"${ms}"`;
+          }
+        } catch (err: unknown) {
+          const status =
+            (err as { statusCode?: number; response?: { status?: number } })?.response?.status ||
+            (err as { statusCode?: number })?.statusCode;
+          if (status === 404) {
+            const match = await findRecordInPaginatedList('/admin/workers', workerId).catch(() => null);
+            if (match?.id) {
+              effectiveId = String(match.id);
+              const retryRes = await httpClient.get<Record<string, unknown>>(
+                `/admin/workers/${encodeURIComponent(effectiveId)}`
+              );
+              resolvedEtag = readHeaderValue(retryRes.headers, 'etag');
+            }
+          } else {
+            throw err;
+          }
+        }
+      }
+
+      const rawDigits = payload.mobile.replace(/\D/g, '');
+      const normalizedMobile =
+        rawDigits.length === 12 && rawDigits.startsWith('91')
+          ? rawDigits.slice(2)
+          : rawDigits.length === 11 && rawDigits.startsWith('0')
+            ? rawDigits.slice(1)
+            : rawDigits.length === 10
+              ? rawDigits
+              : (extractCanonicalMobileDigits(payload.mobile) || payload.mobile.trim());
+
+      const body: Record<string, unknown> = {
+        name: payload.name.trim(),
+        mobile: normalizedMobile,
+      };
+      if (payload.supportTicketId?.trim()) {
+        body.supportTicketId = payload.supportTicketId.trim();
+      }
+
+      const patchRes = await httpClient.patch<Record<string, unknown>>(
+        `/admin/workers/${encodeURIComponent(effectiveId)}/emergency-contact`,
+        body,
+        {
+          headers: {
+            'If-Match': resolvedEtag || '*',
+          },
+        }
+      );
+
+      clearWorkerSummaryCache();
+      const updatedEtag = readHeaderValue(patchRes.headers, 'etag');
+      const rawUpdated = (patchRes.data?.data && typeof patchRes.data.data === 'object' && !Array.isArray(patchRes.data.data)
+        ? patchRes.data.data
+        : patchRes.data) as Record<string, unknown>;
+
+      return mapBackendWorkerDetailToWorkerDetail(rawUpdated, undefined, undefined, undefined, updatedEtag);
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
     }
@@ -3426,7 +3513,7 @@ export class MockWorkerRepository implements IWorkerRepository {
     workerId: string,
     _reason: string
   ): Promise<{ name: string; mobile: string; relationship?: string | null }> {
-    const worker = MOCK_WORKERS.find((w) => w.id === workerId);
+    const worker = MOCK_WORKERS.find((w) => w.id === workerId || w.userId === workerId);
     if (worker?.emergencyContact) {
       return {
         name: worker.emergencyContact.name,
@@ -3435,6 +3522,36 @@ export class MockWorkerRepository implements IWorkerRepository {
       };
     }
     throw new NotFoundError('This worker has no emergency contact on file');
+  }
+
+  async updateEmergencyContact(
+    workerId: string,
+    payload: UpdateEmergencyContactPayload,
+    _etag?: string
+  ): Promise<WorkerDetail> {
+    const worker = MOCK_WORKERS.find((w) => w.id === workerId || w.userId === workerId);
+    if (!worker) {
+      throw new NotFoundError('Worker not found');
+    }
+    const rawDigits = payload.mobile.replace(/\D/g, '');
+    const normalizedDigits =
+      rawDigits.length === 12 && rawDigits.startsWith('91')
+        ? rawDigits.slice(2)
+        : rawDigits.length === 11 && rawDigits.startsWith('0')
+          ? rawDigits.slice(1)
+          : rawDigits.length === 10
+            ? rawDigits
+            : extractCanonicalMobileDigits(payload.mobile);
+    const formatted = normalizedDigits ? formatPhoneNumber(normalizedDigits) : payload.mobile.trim();
+    worker.hasEmergencyContact = true;
+    worker.emergencyContact = {
+      name: payload.name.trim(),
+      mobile: formatted,
+      relationship: worker.emergencyContact?.relationship ?? null,
+    };
+    worker.updatedAt = new Date().toISOString();
+    worker.etag = `"mock-${Date.now()}"`;
+    return { ...worker };
   }
 
   async updateWorkerAvailability(

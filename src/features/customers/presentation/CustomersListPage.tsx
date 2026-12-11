@@ -1,9 +1,14 @@
 /* global HTMLDivElement */
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
-import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ban, RefreshCw, CheckCircle, X, ChevronLeft, ChevronRight, Eye } from 'lucide-react';
-import { customerRepository, clearCustomerBookingCountCache, fetchCustomerBookingCount } from '../data/customerRepository';
+import {
+  customerRepository,
+  clearCustomerBookingCountCache,
+  clearCustomerDetailAddressCache,
+  fetchCustomerBookingCount,
+} from '../data/customerRepository';
 import { Customer } from '../domain/types';
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
 import { ConfirmDialog } from '../../../shared/components/ConfirmDialog/ConfirmDialog';
@@ -196,7 +201,16 @@ export const CustomersListPage: React.FC = () => {
         hasMore: start + pageSize < all.length,
       };
     },
-    placeholderData: keepPreviousData,
+    placeholderData: (previousData, previousQuery) => {
+      const prevKey = previousQuery?.queryKey as unknown[] | undefined;
+      if (!prevKey) return undefined;
+      const sameFilters =
+        prevKey[2] !== page &&
+        prevKey[3] === trimmedSearch &&
+        prevKey[4] === statusFilter &&
+        prevKey[5] === localityFilter;
+      return sameFilters ? previousData : undefined;
+    },
     enabled: canView,
   });
 
@@ -366,11 +380,6 @@ export const CustomersListPage: React.FC = () => {
               return true;
             }
           }
-
-          // Retain records returned from server-side query when searching by phone
-          if (allCustomers.length > 0) {
-            return true;
-          }
         }
 
         return false;
@@ -382,7 +391,12 @@ export const CustomersListPage: React.FC = () => {
     }
 
     if (localityFilter !== 'ALL') {
-      result = result.filter((c) => c.locality === localityFilter);
+      const targetLoc = localityFilter.toLowerCase().trim();
+      result = result.filter(
+        (c) =>
+          c.locality.toLowerCase().includes(targetLoc) ||
+          (c.fullAddress || '').toLowerCase().includes(targetLoc)
+      );
     }
 
     result.sort((a, b) => {
@@ -582,9 +596,29 @@ export const CustomersListPage: React.FC = () => {
   };
 
   const localities = useMemo(() => {
-    const set = new Set(allCustomers.map((c) => c.locality));
-    return ['ALL', ...Array.from(set)];
-  }, [allCustomers]);
+    const byKey = new Map<string, string>();
+    const addLabel = (rawLabel?: string) => {
+      const cleaned = String(rawLabel || '').trim();
+      if (!cleaned) return;
+      const key = cleaned.toLowerCase();
+      const existing = byKey.get(key);
+      if (!existing) {
+        byKey.set(key, cleaned);
+        return;
+      }
+      // Prefer canonical label with more uppercase initials (e.g. "HITEC City, Hyderabad" over "hitech City, Hyderabad")
+      const upperScore = (s: string) => (s.match(/[A-Z]/g) || []).length;
+      if (upperScore(cleaned) > upperScore(existing)) {
+        byKey.set(key, cleaned);
+      }
+    };
+
+    allCustomers.forEach((c) => addLabel(c.locality));
+    if (localityFilter !== 'ALL') {
+      addLabel(localityFilter);
+    }
+    return ['ALL', ...Array.from(byKey.values())];
+  }, [allCustomers, localityFilter]);
 
   if (!canView) {
     return <NoAccessView moduleName="Customer Accounts & Households" requiredPermission={PERMISSIONS.CUSTOMER_VIEW} />;
@@ -657,6 +691,7 @@ export const CustomersListPage: React.FC = () => {
           onClick={async () => {
             inFlightBookingCountsRef.current.clear();
             clearCustomerBookingCountCache();
+            clearCustomerDetailAddressCache();
             bookingCountsRef.current = {};
             setBookingCounts({});
             setBookingCountsTrigger((prev) => prev + 1);

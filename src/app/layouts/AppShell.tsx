@@ -579,58 +579,81 @@ export const AppShell: React.FC = () => {
           {/* Header Utilities */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', marginLeft: 'auto' }}>
             {user && <NotificationBell />}
-            {user && (
-              <Link
-                to="/account"
-                data-testid="header-profile-button"
-                aria-label={`My Account (${user.name}, ${getRoleLabel(user.role)})`}
-                title="My Account"
-                className="header-profile-trigger"
-              >
-                <div
-                  style={{
-                    width: '28px',
-                    height: '28px',
-                    borderRadius: 'var(--radius-full)',
-                    backgroundColor: 'var(--color-primary-subtle)',
-                    border: '1px solid var(--color-primary)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: 'var(--color-primary)',
-                    fontWeight: 700,
-                    fontSize: 'var(--font-size-xs)',
-                    flexShrink: 0,
-                  }}
+            {user && (() => {
+              const isOnAccountPage = location.pathname === '/account';
+              const profileAvatarAndText = (
+                <>
+                  <div
+                    style={{
+                      width: '28px',
+                      height: '28px',
+                      borderRadius: 'var(--radius-full)',
+                      backgroundColor: 'var(--color-primary-subtle)',
+                      border: '1px solid var(--color-primary)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: 'var(--color-primary)',
+                      fontWeight: 700,
+                      fontSize: 'var(--font-size-xs)',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {user.avatarUrl ? (
+                      <img
+                        src={user.avatarUrl}
+                        alt={user.name}
+                        style={{ width: '100%', height: '100%', borderRadius: 'var(--radius-full)', objectFit: 'cover' }}
+                      />
+                    ) : user.name ? (
+                      user.name.charAt(0).toUpperCase()
+                    ) : (
+                      <User size={14} />
+                    )}
+                  </div>
+                  <div className="header-user-info-text" style={{ display: 'flex', flexDirection: 'column', textAlign: 'right' }}>
+                    <span
+                      data-testid="header-user-name"
+                      style={{ fontSize: 'var(--font-size-sm)', fontWeight: 600, color: 'var(--color-text-primary)', lineHeight: 1.2 }}
+                    >
+                      {user.name}
+                    </span>
+                    <span
+                      data-testid="header-user-role"
+                      style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)', lineHeight: 1.2 }}
+                    >
+                      {getRoleLabel(user.role)}
+                    </span>
+                  </div>
+                </>
+              );
+
+              if (isOnAccountPage) {
+                return (
+                  <div
+                    data-testid="header-profile-button"
+                    aria-label={`Current Account (${user.name}, ${getRoleLabel(user.role)})`}
+                    aria-current="page"
+                    title="My Account (Current Page)"
+                    className="header-profile-trigger header-profile-trigger--current"
+                  >
+                    {profileAvatarAndText}
+                  </div>
+                );
+              }
+
+              return (
+                <Link
+                  to="/account"
+                  data-testid="header-profile-button"
+                  aria-label={`My Account (${user.name}, ${getRoleLabel(user.role)})`}
+                  title="My Account"
+                  className="header-profile-trigger"
                 >
-                  {user.avatarUrl ? (
-                    <img
-                      src={user.avatarUrl}
-                      alt={user.name}
-                      style={{ width: '100%', height: '100%', borderRadius: 'var(--radius-full)', objectFit: 'cover' }}
-                    />
-                  ) : user.name ? (
-                    user.name.charAt(0).toUpperCase()
-                  ) : (
-                    <User size={14} />
-                  )}
-                </div>
-                <div className="header-user-info-text" style={{ display: 'flex', flexDirection: 'column', textAlign: 'right' }}>
-                  <span
-                    data-testid="header-user-name"
-                    style={{ fontSize: 'var(--font-size-sm)', fontWeight: 600, color: 'var(--color-text-primary)', lineHeight: 1.2 }}
-                  >
-                    {user.name}
-                  </span>
-                  <span
-                    data-testid="header-user-role"
-                    style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)', lineHeight: 1.2 }}
-                  >
-                    {getRoleLabel(user.role)}
-                  </span>
-                </div>
-              </Link>
-            )}
+                  {profileAvatarAndText}
+                </Link>
+              );
+            })()}
           </div>
         </header>
 

@@ -742,8 +742,8 @@ export function evaluateDocumentStepReadiness(params: {
     }
   });
 
-  // Also block if any uploaded applicable document (including optional/certificate-tracked checks like Police Clearance
-  // or optional Skill Certificate) is currently REJECTED or awaiting re-verification. Never block for NOT_APPLICABLE uploads (BUG-042).
+  // Also block if any uploaded required certificate-tracked / document-backed check is currently REJECTED
+  // or awaiting re-verification. Never block for OPTIONAL or NOT_APPLICABLE uploads (BUG-042).
   submittedDocs.forEach((doc) => {
     const chk = resolveDocAssociatedCheck(doc, checks);
     const normType = resolveDocumentPolicyCheckType(doc, chk);
@@ -755,7 +755,7 @@ export function evaluateDocumentStepReadiness(params: {
       categories: params.categories,
       trustExplicitRequiredChecksOnly: params.trustExplicitRequiredChecksOnly,
     });
-    if (docReq === 'NOT_APPLICABLE') return;
+    if (docReq !== 'REQUIRED') return;
     const upperDocStatus = String(doc.status || '').toUpperCase();
     if ((chk?.status === 'REJECTED' || upperDocStatus === 'REJECTED') && !rejectedDocumentTypes.includes(normType)) {
       rejectedDocumentTypes.push(normType);

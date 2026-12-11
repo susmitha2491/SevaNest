@@ -106,21 +106,57 @@ export const OperationalAlertsDrawer: React.FC<OperationalAlertsDrawerProps> = (
   if (!isOpen) return null;
 
   const getEntityRoute = (alert: OperationalAlertItem): { label: string; path: string } | null => {
-    const entityType = (alert.entityType || '').toLowerCase();
-    const alertType = (alert.type || '').toUpperCase();
-    const id = alert.entityId || '';
-    if ((entityType.includes('payment') || entityType.includes('refund') || alertType.includes('REFUND')) && canViewPayments) {
-      return { label: 'Open Payment', path: id ? `/payments?search=${encodeURIComponent(id)}` : '/payments?tab=refunds' };
+    const entityType = (alert.entityType || '').trim().toLowerCase();
+    const alertType = (alert.type || '').trim().toUpperCase();
+    const detail = alert.detail && typeof alert.detail === 'object' ? alert.detail : undefined;
+    const isValidId = (value: unknown): value is string =>
+      typeof value === 'string' &&
+      value.trim().length > 0 &&
+      !/^(null|undefined|nan|n\/a|none)$/i.test(value.trim());
+
+    const rawDetailPaymentId = detail?.paymentId;
+    const entityId = isValidId(alert.entityId) ? alert.entityId.trim() : '';
+    const detailPaymentId = isValidId(rawDetailPaymentId) ? rawDetailPaymentId.trim() : '';
+    const detailKind = typeof detail?.kind === 'string' ? detail.kind.trim().toUpperCase() : '';
+
+    const isPaymentException =
+      entityType === 'payment_exception' ||
+      entityType.includes('payment_exception') ||
+      alertType === 'PAYMENT_EXCEPTION' ||
+      alertType.includes('PAYMENT_EXCEPTION') ||
+      alertType.includes('REFUND_STUCK') ||
+      detailKind === 'REFUND_STUCK';
+
+    if (
+      isPaymentException ||
+      entityType.includes('payment') ||
+      entityType.includes('refund') ||
+      alertType.includes('REFUND')
+    ) {
+      if (!canViewPayments) return null;
+      const hasExplicitInvalidDetailPaymentId = Boolean(
+        detail && Object.prototype.hasOwnProperty.call(detail, 'paymentId') && !detailPaymentId
+      );
+      if (isPaymentException || hasExplicitInvalidDetailPaymentId) {
+        return detailPaymentId
+          ? { label: 'Open Payment', path: `/payments?search=${encodeURIComponent(detailPaymentId)}` }
+          : null;
+      }
+      const targetPaymentId = detailPaymentId || entityId;
+      return targetPaymentId
+        ? { label: 'Open Payment', path: `/payments?search=${encodeURIComponent(targetPaymentId)}` }
+        : null;
     }
-    if (!id) return null;
+
+    if (!entityId) return null;
     if (entityType.includes('booking') && canViewBookings) {
-      return { label: 'Open Booking', path: `/bookings?search=${encodeURIComponent(id)}` };
+      return { label: 'Open Booking', path: `/bookings?search=${encodeURIComponent(entityId)}` };
     }
     if (entityType.includes('ticket') && canViewSupport) {
-      return { label: 'Open Ticket', path: `/support?ticketId=${encodeURIComponent(id)}` };
+      return { label: 'Open Ticket', path: `/support?ticketId=${encodeURIComponent(entityId)}` };
     }
     if (entityType.includes('worker') && canViewWorkers) {
-      return { label: 'Open Worker', path: `/workers?workerId=${encodeURIComponent(id)}` };
+      return { label: 'Open Worker', path: `/workers?workerId=${encodeURIComponent(entityId)}` };
     }
     return null;
   };

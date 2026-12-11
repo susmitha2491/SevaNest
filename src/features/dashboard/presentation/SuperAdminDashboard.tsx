@@ -941,6 +941,23 @@ export const SuperAdminDashboard: React.FC = () => {
               </div>
               <div style={{ display: 'flex', gap: 'var(--space-2)', marginTop: 'var(--space-4)' }}>
                 <button
+                  type="button"
+                  onClick={() => navigate('/alerts')}
+                  aria-label="Operational Alerts"
+                  style={{
+                    flex: 1,
+                    padding: '6px 10px',
+                    borderRadius: 'var(--radius-md)',
+                    backgroundColor: 'var(--color-bg-app)',
+                    border: '1px solid var(--color-border)',
+                    fontSize: 'var(--font-size-xs)',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Operational Alerts
+                </button>
+                <button
                   onClick={() => navigate('/audit')}
                   style={{
                     flex: 1,

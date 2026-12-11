@@ -39,6 +39,8 @@ import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
+import { isEmergencyContactUpdateTicket } from '../domain/emergencyContactSupport';
+import { UpdateEmergencyContactModal } from './UpdateEmergencyContactModal';
 
 
 interface TicketDetailModalProps {
@@ -62,11 +64,14 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
   const canManage = hasPermission(user?.permissions, PERMISSIONS.SUPPORT_MANAGE);
   const canViewSupport = hasPermission(user?.permissions, PERMISSIONS.SUPPORT_VIEW) || canManage;
   const canViewBookings = hasPermission(user?.permissions, PERMISSIONS.BOOKINGS_VIEW);
+  const canUpdateEmergencyContact = hasPermission(user?.permissions, PERMISSIONS.WORKER_EMERGENCY_CONTACT_UPDATE);
 
   const [messageText, setMessageText] = useState('');
   const [isInternalNote, setIsInternalNote] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [staleWarning, setStaleWarning] = useState<string | null>(null);
+  const [isEmergencyUpdateOpen, setIsEmergencyUpdateOpen] = useState(false);
+  const [emergencyUpdateSuccess, setEmergencyUpdateSuccess] = useState<string | null>(null);
 
   // Global reference-counted modal scroll lock
   useBodyScrollLock(isOpen);
@@ -287,22 +292,31 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
     },
   });
 
+  // Reset local emergency-update state when switching tickets or closing modal
+  useEffect(() => {
+    if (!isOpen) {
+      setIsEmergencyUpdateOpen(false);
+      setEmergencyUpdateSuccess(null);
+    }
+  }, [isOpen, ticket?.id]);
+
   // Handle ESC key to dismiss modal
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !isEmergencyUpdateOpen) {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, isEmergencyUpdateOpen, onClose]);
 
   if (!isOpen || !ticket) return null;
 
   const isClosed = ticket.status === 'RESOLVED' || ticket.status === 'CLOSED';
   const isEscalated = ticket.status === 'ESCALATED' || ticket.status === 'REPLACEMENT_INITIATED';
+  const isEmergencyContactRequest = isEmergencyContactUpdateTicket(ticket, messages);
 
   // SLA visual tokens
   const slaTheme =
@@ -557,6 +571,37 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
               </span>
             )}
 
+            {/* Update Emergency Contact Action for Worker Emergency Contact Update Requests */}
+            {!isClosed && canUpdateEmergencyContact && isEmergencyContactRequest && (
+              <button
+                type="button"
+                data-testid="open-update-emergency-contact-btn"
+                aria-label="Update Emergency Contact"
+                onClick={() => {
+                  setEmergencyUpdateSuccess(null);
+                  setIsEmergencyUpdateOpen(true);
+                }}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: '8px',
+                  border: '1px solid #0f766e',
+                  backgroundColor: '#f0fdfa',
+                  color: '#0f766e',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)',
+                }}
+                title="Update this worker's emergency contact number on profile"
+              >
+                <Phone size={13} />
+                <span>Update Emergency Contact</span>
+              </button>
+            )}
+
             {/* Resolve Conversation Button */}
             {!isClosed && !isEscalated && canManage && onOpenResolve && (
               <button
@@ -729,6 +774,33 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Emergency Contact Update Success Banner */}
+        {emergencyUpdateSuccess && (
+          <div
+            role="status"
+            data-testid="emergency-contact-update-banner"
+            style={{
+              padding: '8px 20px',
+              backgroundColor: '#f0fdf4',
+              borderBottom: '1px solid #bbf7d0',
+              color: '#166534',
+              fontSize: '12px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+          >
+            <span>{emergencyUpdateSuccess}</span>
+            <button
+              type="button"
+              onClick={() => setEmergencyUpdateSuccess(null)}
+              style={{ background: 'none', border: 'none', color: '#166534', cursor: 'pointer', fontWeight: 700 }}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {/* Stale Warning Banner */}
         {staleWarning && (
@@ -1258,6 +1330,17 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
           )}
         </div>
       </div>
+
+      <UpdateEmergencyContactModal
+        ticket={ticket}
+        messages={messages}
+        isOpen={isEmergencyUpdateOpen}
+        onClose={() => setIsEmergencyUpdateOpen(false)}
+        onSuccess={(msg) => {
+          setEmergencyUpdateSuccess(msg);
+          setIsEmergencyUpdateOpen(false);
+        }}
+      />
     </div>
   );
 };

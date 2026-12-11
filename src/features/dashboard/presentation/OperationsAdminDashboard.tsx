@@ -245,16 +245,48 @@ export const OperationsAdminDashboard: React.FC = () => {
   ).sort((a, b) => a.order - b.order);
 
   const getAlertDeepLink = (alert: OperationalAlertItem): string | null => {
-    const t = (alert.entityType || '').toLowerCase();
-    const alertType = (alert.type || '').toUpperCase();
-    const id = alert.entityId || '';
-    if ((t.includes('payment') || t.includes('refund') || alertType.includes('REFUND')) && canViewPayments) {
-      return id ? `/payments?search=${encodeURIComponent(id)}` : '/payments?tab=refunds';
+    const t = (alert.entityType || '').trim().toLowerCase();
+    const alertType = (alert.type || '').trim().toUpperCase();
+    const detail = alert.detail && typeof alert.detail === 'object' ? alert.detail : undefined;
+    const isValidId = (value: unknown): value is string =>
+      typeof value === 'string' &&
+      value.trim().length > 0 &&
+      !/^(null|undefined|nan|n\/a|none)$/i.test(value.trim());
+
+    const rawDetailPaymentId = detail?.paymentId;
+    const entityId = isValidId(alert.entityId) ? alert.entityId.trim() : '';
+    const detailPaymentId = isValidId(rawDetailPaymentId) ? rawDetailPaymentId.trim() : '';
+    const detailKind = typeof detail?.kind === 'string' ? detail.kind.trim().toUpperCase() : '';
+
+    const isPaymentException =
+      t === 'payment_exception' ||
+      t.includes('payment_exception') ||
+      alertType === 'PAYMENT_EXCEPTION' ||
+      alertType.includes('PAYMENT_EXCEPTION') ||
+      alertType.includes('REFUND_STUCK') ||
+      detailKind === 'REFUND_STUCK';
+
+    if (
+      isPaymentException ||
+      t.includes('payment') ||
+      t.includes('refund') ||
+      alertType.includes('REFUND')
+    ) {
+      if (!canViewPayments) return null;
+      const hasExplicitInvalidDetailPaymentId = Boolean(
+        detail && Object.prototype.hasOwnProperty.call(detail, 'paymentId') && !detailPaymentId
+      );
+      if (isPaymentException || hasExplicitInvalidDetailPaymentId) {
+        return detailPaymentId ? `/payments?search=${encodeURIComponent(detailPaymentId)}` : null;
+      }
+      const targetPaymentId = detailPaymentId || entityId;
+      return targetPaymentId ? `/payments?search=${encodeURIComponent(targetPaymentId)}` : null;
     }
-    if (!id) return null;
-    if (t.includes('booking') && canViewBookings) return `/bookings?search=${encodeURIComponent(id)}`;
-    if (t.includes('ticket') && canViewSupport) return `/support?ticketId=${encodeURIComponent(id)}`;
-    if (t.includes('worker') && canViewWorkers) return `/workers?workerId=${encodeURIComponent(id)}`;
+
+    if (!entityId) return null;
+    if (t.includes('booking') && canViewBookings) return `/bookings?search=${encodeURIComponent(entityId)}`;
+    if (t.includes('ticket') && canViewSupport) return `/support?ticketId=${encodeURIComponent(entityId)}`;
+    if (t.includes('worker') && canViewWorkers) return `/workers?workerId=${encodeURIComponent(entityId)}`;
     return null;
   };
 

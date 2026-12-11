@@ -1127,6 +1127,15 @@ main.app-main-viewport {
   outline-offset: 2px;
 }
 
+.header-profile-trigger--current {
+  cursor: default;
+}
+
+.header-profile-trigger--current:hover {
+  background-color: transparent;
+  border-color: transparent;
+}
+
 /* Global Notification Dropdown and Items */
 .notification-item-card:hover,
 .notification-item-card:focus-visible {

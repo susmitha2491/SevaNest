@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -74,7 +74,7 @@ function buildRawBackendDataset(): Record<string, unknown>[] {
   return list;
 }
 
-function renderSupportPage(viewMode: 'all' | 'escalated' | 'resolved' = 'all') {
+function renderSupportPage(viewMode: 'all' | 'escalated' | 'resolved' = 'all', initialRoute = '/support') {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0 },
@@ -83,7 +83,7 @@ function renderSupportPage(viewMode: 'all' | 'escalated' | 'resolved' = 'all') {
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={['/support']}>
+      <MemoryRouter initialEntries={[initialRoute]}>
         <SupportTicketsPage viewMode={viewMode} />
       </MemoryRouter>
     </QueryClientProvider>
@@ -261,6 +261,16 @@ describe('Support KPI Summary Cards Interactions', () => {
       expect(screen.queryByText('TKT-OPEN-1')).not.toBeInTheDocument();
     });
 
+    const resolvedCardBtn = screen.getByRole('button', { name: 'Filter queue: Resolved Cases' });
+
+    // Keyboard Enter to Resolved
+    resolvedCardBtn.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(resolvedCardBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByText('TKT-RES-13')).toBeInTheDocument();
+    });
+
     unmount();
 
     // Non-actionable cards in sub-views must not render as buttons
@@ -271,5 +281,152 @@ describe('Support KPI Summary Cards Interactions', () => {
     // Only the status tab is a button; the KPI card itself is non-interactive
     expect(screen.getAllByRole('button', { name: /Replacement Handoffs/i })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: /Critical Escalations/i })).not.toBeInTheDocument();
+  });
+
+  it('preserves search and priority filters across KPI card clicks, keeps KPI counts stable, and excludes resolved breached tickets from SLA card', async () => {
+    const user = userEvent.setup();
+    const rawDataset = [
+      ...buildRawBackendDataset(),
+      {
+        id: 'TKT-RES-BREACH-16',
+        status: 'CLOSED',
+        assignedToUserId: 'staff-1',
+        priority: 'HIGH',
+        slaStatus: 'BREACHED',
+        slaBreachedAt: '2026-12-08T10:30:00.000Z',
+        creatorKind: 'CUSTOMER',
+        complainantName: 'Closed Previously Breached',
+        description: 'Resolved after prior breach',
+        createdAt: '2026-12-08T11:30:00.000Z',
+        closedAt: '2026-12-08T12:30:00.000Z',
+        category: { name: 'Cook', code: 'COOK' },
+      },
+      {
+        id: 'TKT-OPEN-HIGH-17',
+        status: 'OPEN',
+        priority: 'HIGH',
+        slaStatus: 'AT_RISK',
+        creatorKind: 'CUSTOMER',
+        complainantName: 'Priority Open Customer',
+        description: 'Urgent priority match',
+        createdAt: '2026-12-08T12:00:00.000Z',
+        category: { name: 'Cook', code: 'COOK' },
+      },
+    ];
+    const realRepo = new RealSupportRepository();
+
+    const httpGetSpy = vi.spyOn(httpClient, 'get').mockImplementation(async (url, config) => {
+      if (url === '/admin/customers' || url === '/admin/workers') {
+        return { data: { data: [] } } as never;
+      }
+      if (url === '/admin/support/tickets') {
+        const params = (config?.params || {}) as { page?: number; limit?: number };
+        const limit = params.limit ?? 10;
+        if (limit === 100) {
+          return {
+            data: { success: true, data: rawDataset, meta: { page: 1, limit: 100, total: rawDataset.length } },
+          } as never;
+        }
+        const page = params.page ?? 1;
+        return {
+          data: {
+            success: true,
+            data: rawDataset.slice((page - 1) * limit, page * limit),
+            meta: { page, limit, total: rawDataset.length },
+          },
+        } as never;
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+    const repoSpy = vi.spyOn(supportRepository, 'getTickets').mockImplementation((f) => realRepo.getTickets(f));
+
+    renderSupportPage('all');
+    expect(await screen.findByText('TKT-OPEN-1')).toBeInTheDocument();
+
+    // Closed previously-breached ticket is included in Resolved Cases (4) and EXCLUDED from SLA Impending Breach (4 from OPEN-1, OPEN-2, INV-7, ESC-11 + 1 from OPEN-HIGH-17 = 5)
+    const slaCardBtn = screen.getByRole('button', { name: 'Filter queue: SLA Impending Breach' });
+    const openCardBtn = screen.getByRole('button', { name: 'Filter queue: Open Inquiries' });
+    const resolvedCardBtn = screen.getByRole('button', { name: 'Filter queue: Resolved Cases' });
+    expect(slaCardBtn).toHaveTextContent('5');
+    expect(resolvedCardBtn).toHaveTextContent('4');
+
+    // Click SLA Impending Breach and confirm CLOSED breached ticket is excluded
+    await user.click(slaCardBtn);
+    await waitFor(() => {
+      expect(screen.getByText('TKT-OPEN-HIGH-17')).toBeInTheDocument();
+      expect(screen.queryByText('TKT-RES-BREACH-16')).not.toBeInTheDocument();
+    });
+
+    // Apply Priority = HIGH -> KPI counts reflect HIGH subset (SLA=2: INV-7 & OPEN-HIGH-17; Open=1; Escalated=0; Resolved=1)
+    fireEvent.change(screen.getByLabelText('Filter by priority'), { target: { value: 'HIGH' } });
+    await waitFor(() => {
+      expect(slaCardBtn).toHaveTextContent('2');
+      expect(openCardBtn).toHaveTextContent('1');
+      expect(resolvedCardBtn).toHaveTextContent('1');
+      expect(screen.getByText('TKT-INV-7')).toBeInTheDocument();
+      expect(screen.getByText('TKT-OPEN-HIGH-17')).toBeInTheDocument();
+    });
+
+    // Switch to Open Inquiries while Priority = HIGH -> Priority filter remains, only TKT-OPEN-HIGH-17 matches, KPI counts stay identical
+    const fullPopCallsBefore = httpGetSpy.mock.calls.filter(
+      (c) => c[0] === '/admin/support/tickets' && (c[1] as { params?: { limit?: number } })?.params?.limit === 100
+    ).length;
+
+    await user.click(openCardBtn);
+    await waitFor(() => {
+      expect(openCardBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByText('TKT-OPEN-HIGH-17')).toBeInTheDocument();
+      expect(screen.queryByText('TKT-INV-7')).not.toBeInTheDocument();
+    });
+    // Support Executive actions remain functional
+    expect(screen.getByRole('button', { name: /^Resolve$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Escalate$/i })).toBeInTheDocument();
+    expect(slaCardBtn).toHaveTextContent('2');
+    expect(openCardBtn).toHaveTextContent('1');
+    expect(resolvedCardBtn).toHaveTextContent('1');
+
+    // Reuses cached population on KPI card clicks instead of re-fetching limit=100
+    const fullPopCallsAfter = httpGetSpy.mock.calls.filter(
+      (c) => c[0] === '/admin/support/tickets' && (c[1] as { params?: { limit?: number } })?.params?.limit === 100
+    ).length;
+    expect(fullPopCallsAfter).toBe(fullPopCallsBefore);
+
+    // Clicking already-active Open Inquiries card on page 1 triggers no redundant repo query
+    const repoCallCount = repoSpy.mock.calls.length;
+    await user.click(openCardBtn);
+    expect(repoSpy.mock.calls.length).toBe(repoCallCount);
+
+    // Combining with Search filter updates results cleanly under active KPI filter
+    const searchInput = screen.getByLabelText('Search support tickets');
+    await user.type(searchInput, 'Urgent priority');
+    await waitFor(() => {
+      expect(screen.getByText('TKT-OPEN-HIGH-17')).toBeInTheDocument();
+    });
+  });
+
+  it('transitions cleanly from deep-linked ?status=CREATED route when clicking another KPI card and typing search', async () => {
+    const user = userEvent.setup();
+    setupRealRepoSpy();
+    renderSupportPage('all', '/support?status=CREATED');
+
+    expect(await screen.findByText('TKT-OPEN-1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Filter queue: Open Inquiries' })).toHaveAttribute('aria-pressed', 'true');
+
+    const resolvedCardBtn = screen.getByRole('button', { name: 'Filter queue: Resolved Cases' });
+    await user.click(resolvedCardBtn);
+
+    await waitFor(() => {
+      expect(resolvedCardBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByText('TKT-RES-13')).toBeInTheDocument();
+      expect(screen.queryByText('TKT-OPEN-1')).not.toBeInTheDocument();
+    });
+
+    // Typing search must keep the Resolved Cases KPI view instead of reverting to ?status=CREATED
+    await user.type(screen.getByLabelText('Search support tickets'), 'Resolved Customer 14');
+    await waitFor(() => {
+      expect(screen.getByText('TKT-RES-14')).toBeInTheDocument();
+      expect(screen.queryByText('TKT-RES-13')).not.toBeInTheDocument();
+      expect(resolvedCardBtn).toHaveAttribute('aria-pressed', 'true');
+    });
   });
 });

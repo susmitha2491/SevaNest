@@ -492,7 +492,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     dossier?.emergencyContact?.phoneMasked;
   const preloadedContactRelationship =
     emergencyContactCheck?.contactDetails?.relationshipOrRole ||
-    dossier?.emergencyContact?.relationship;
+    dossier?.emergencyContact?.relationship ||
+    dossier?.emergencyContact?.relationshipOrRole;
   const preloadedContactAlternatePhone =
     emergencyContactCheck?.contactDetails?.alternatePhone ||
     emergencyContactCheck?.contactDetails?.alternateMobile ||
@@ -556,8 +557,11 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     if (isEmergencyContactRestricted) return null;
     const name = preloadedContactName || revealedEmergencyContact?.name || undefined;
     const phone = preloadedContactPhone || revealedEmergencyContact?.mobile || undefined;
+    const revealedRel =
+      revealedEmergencyContact?.relationship ||
+      (revealedEmergencyContact as { relationshipOrRole?: string } | undefined)?.relationshipOrRole;
     const relationship =
-      preloadedContactRelationship || revealedEmergencyContact?.relationship || undefined;
+      preloadedContactRelationship || revealedRel || undefined;
     const alternatePhone = preloadedContactAlternatePhone || undefined;
     const notes = preloadedContactNotes || emergencyContactLatestNote || undefined;
     if (!name && !phone && !relationship && !alternatePhone && !notes) {
@@ -969,7 +973,6 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       dossier.status !== 'APPROVED' ||
       dossier.contractInconsistency ||
       hasPendingOrInReviewChecks ||
-      hasRejectedCheck ||
       isApplicationRejected
     ) {
       return false;
@@ -999,7 +1002,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
         (normKey === 'POLICE_CLEARANCE' ? dossier.checks?.['POLICE_VERIFICATION'] : undefined);
       return chk?.status === 'APPROVED';
     });
-  }, [dossier, hasPendingOrInReviewChecks, hasRejectedCheck, isApplicationRejected]);
+  }, [dossier, hasPendingOrInReviewChecks, isApplicationRejected]);
 
   const trustExplicitRequiredChecksOnly = useMemo(() => {
     const hasAuthoritativeSignOff = Boolean(
@@ -1187,15 +1190,41 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     );
   }, [hasRejectedCheck, hasPendingOrInReviewChecks, approvedOperationalChecksCount]);
 
+  const hasRejectedMandatoryCheck = useMemo(() => {
+    return Boolean(
+      isApplicationRejected ||
+      dossier?.status === 'REJECTED' ||
+      dossier?.applicationStatus === 'REJECTED' ||
+      mandatoryChecks.some((c) => c.required && c.status === 'REJECTED')
+    );
+  }, [isApplicationRejected, dossier?.status, dossier?.applicationStatus, mandatoryChecks]);
+
   // Final Reject Application applies across eligible non-draft, non-approved, non-rejected states (including ACTION_REQUIRED)
 
   const allMandatoryPassed = useMemo(() => {
-    if (hasRejectedCheck) return false;
-    if (dossier?.status === 'REJECTED' || dossier?.applicationStatus === 'REJECTED' || dossier?.applicationStatus === 'ACTION_REQUIRED') {
+    if (hasRejectedMandatoryCheck) return false;
+    const upperStatus = String(dossier?.status || '').trim().toUpperCase();
+    const upperAppStatus = String(dossier?.applicationStatus || '').trim().toUpperCase();
+    if (
+      upperStatus === 'REJECTED' ||
+      upperStatus === 'ACTION_REQUIRED' ||
+      upperStatus === 'CORRECTIONS_REQUIRED' ||
+      upperAppStatus === 'REJECTED' ||
+      upperAppStatus === 'ACTION_REQUIRED' ||
+      upperAppStatus === 'CORRECTIONS_REQUIRED' ||
+      dossier?.contractInconsistency
+    ) {
       return false;
     }
     return totalMandatoryCount > 0 && approvedChecksCount === totalMandatoryCount;
-  }, [hasRejectedCheck, dossier?.status, dossier?.applicationStatus, totalMandatoryCount, approvedChecksCount]);
+  }, [
+    hasRejectedMandatoryCheck,
+    dossier?.status,
+    dossier?.applicationStatus,
+    dossier?.contractInconsistency,
+    totalMandatoryCount,
+    approvedChecksCount,
+  ]);
 
   // Dynamic list of checks for Step 3, ensuring backend-driven checks are not restricted to a fixed 5-item list
   const allCheckItems = useMemo(() => {
@@ -1255,7 +1284,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
   const isApprovedDossier = useMemo(() => {
     if (isApplicationRejected || dossier?.contractInconsistency) return false;
     if (isPostApprovalActiveLifecycle) return true;
-    if (hasRejectedCheck || hasPendingOrInReviewChecks || !allMandatoryPassed) return false;
+    if (hasRejectedMandatoryCheck || hasPendingOrInReviewChecks || !allMandatoryPassed) return false;
     return Boolean(
       dossier?.status === 'APPROVED' ||
       dossier?.applicationStatus === 'APPROVED' ||
@@ -1270,7 +1299,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     isApplicationRejected,
     dossier?.contractInconsistency,
     isPostApprovalActiveLifecycle,
-    hasRejectedCheck,
+    hasRejectedMandatoryCheck,
     hasPendingOrInReviewChecks,
     allMandatoryPassed,
     dossier?.status,
@@ -1288,7 +1317,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
         allMandatoryPassed: Boolean(
           allMandatoryPassed || isHistoricallyVerified || isPostApprovalActiveLifecycle || isOnboardedSuccess
         ),
-        hasRejectedCheck,
+        hasRejectedCheck: hasRejectedMandatoryCheck,
         isApplicationRejected,
         allSubmittedChecksRejected,
         approvedChecksCount,
@@ -1301,7 +1330,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       isHistoricallyVerified,
       isPostApprovalActiveLifecycle,
       isOnboardedSuccess,
-      hasRejectedCheck,
+      hasRejectedMandatoryCheck,
       isApplicationRejected,
       allSubmittedChecksRejected,
       approvedChecksCount,
@@ -1314,7 +1343,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     isPostApprovalActiveLifecycle ||
     (!dossier?.contractInconsistency &&
       !hasPendingOrInReviewChecks &&
-      !hasRejectedCheck &&
+      !hasRejectedMandatoryCheck &&
       (Boolean(dossier?.activatedAt) ||
         String(dossier?.applicationStatus || '').toUpperCase() === 'ACTIVE'))
   );
@@ -1428,7 +1457,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
   const isFinalApprovalStepCompleted = useMemo(() => {
     if (isApplicationRejected) return false;
     if (isPostApprovalActiveLifecycle || isApprovedDossier || isHistoricallyVerified || isOnboardedSuccess) return true;
-    if (hasRejectedCheck) return false;
+    if (hasRejectedMandatoryCheck) return false;
     return Boolean(dossier?.status === 'APPROVED');
   }, [
     isApplicationRejected,
@@ -1436,7 +1465,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     isApprovedDossier,
     isHistoricallyVerified,
     isOnboardedSuccess,
-    hasRejectedCheck,
+    hasRejectedMandatoryCheck,
     dossier?.status,
   ]);
 
@@ -2047,6 +2076,17 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       if (isReadOnly) {
         throw new ValidationError('Mutations are prohibited in Review History. Historical records are strictly read-only.');
       }
+      if (
+        isApplicationRejected ||
+        hasRejectedMandatoryCheck ||
+        !allMandatoryPassed ||
+        Boolean(dossier?.contractInconsistency) ||
+        !canApproveWorker
+      ) {
+        throw new ValidationError(
+          'Final approval is blocked until all mandatory verification checks pass without blocking rejections.'
+        );
+      }
       return await verificationRepository.approveApplicationAndOnboardWorker(workerId, notes);
     },
     onSuccess: (data) => {
@@ -2542,18 +2582,21 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     startCheckReviewMutation.isPending
   );
 
-  // Prevent landing/remaining on Step 3+ if required Step 2 documents become incomplete on refresh/recheck
+  // Prevent landing/remaining on Step 3+ if required Step 2 documents become incomplete on refresh/recheck,
+  // or remaining on Step 4 when mandatory verification criteria are blocked/rejected (stale UI protection).
   useEffect(() => {
     if (
       !isLoading &&
       !isReadOnly &&
       !isHistoricallyVerified &&
       !isApplicationRejected &&
-      !isApprovedDossier &&
-      currentStep >= 3 &&
-      !docStepReadiness.isComplete
+      !isApprovedDossier
     ) {
-      setCurrentStep(2);
+      if (currentStep >= 3 && !docStepReadiness.isComplete) {
+        setCurrentStep(2);
+      } else if (currentStep === 4 && (!allMandatoryPassed || hasRejectedMandatoryCheck)) {
+        setCurrentStep(3);
+      }
     }
   }, [
     isLoading,
@@ -2563,6 +2606,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     isApprovedDossier,
     currentStep,
     docStepReadiness.isComplete,
+    allMandatoryPassed,
+    hasRejectedMandatoryCheck,
   ]);
 
   // Safe navigation handlers (strict 4-step workflow progression)
@@ -2570,7 +2615,14 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     if (isReadOnly || isHistoricallyVerified || isApplicationRejected || isApprovedDossier) return true;
     if (step === 1) return isApplicationValid;
     if (step === 2) return docStepReadiness.isComplete && !isDocDecisionInFlight;
-    if (step === 3) return docStepReadiness.isComplete && allMandatoryPassed && !isDocDecisionInFlight;
+    if (step === 3) {
+      return (
+        docStepReadiness.isComplete &&
+        allMandatoryPassed &&
+        !hasRejectedMandatoryCheck &&
+        !isDocDecisionInFlight
+      );
+    }
     return false;
   };
 
@@ -2598,6 +2650,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       isApplicationValid &&
       docStepReadiness.isComplete &&
       allMandatoryPassed &&
+      !hasRejectedMandatoryCheck &&
       !isDocDecisionInFlight
     ) {
       setCurrentStep(4);
@@ -2607,6 +2660,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
   const handleNext = () => {
     if (currentStep < 4 && canAdvanceFromStep(currentStep)) {
       const nextStep = (currentStep + 1) as WizardStep;
+      if (nextStep === 4 && !isReadOnly && !isHistoricallyVerified && !isApplicationRejected && !isApprovedDossier && (!allMandatoryPassed || hasRejectedMandatoryCheck)) {
+        return;
+      }
       setCurrentStep(nextStep);
     }
   };
@@ -2898,7 +2954,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
               )}
 
               {/* All Criteria Satisfied Authoritative Acceptance Banner */}
-              {allMandatoryPassed && !dossier.contractInconsistency && !isApplicationRejected && !hasRejectedCheck && (
+              {allMandatoryPassed && !dossier.contractInconsistency && !isApplicationRejected && !hasRejectedMandatoryCheck && (
                 <div
                   style={{
                     backgroundColor: 'var(--color-status-success-bg)',
@@ -3122,7 +3178,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     const isBlocked = !isReadOnly && !isHistoricallyVerified && !isApplicationRejected && !isApprovedDossier && (
                       (stepNum === 2 && !isApplicationValid) ||
                       (stepNum === 3 && (!isApplicationValid || !docStepReadiness.isComplete || isDocDecisionInFlight)) ||
-                      (stepNum === 4 && (!isApplicationValid || !docStepReadiness.isComplete || !allMandatoryPassed || isDocDecisionInFlight))
+                      (stepNum === 4 && (!isApplicationValid || !docStepReadiness.isComplete || !allMandatoryPassed || hasRejectedMandatoryCheck || isDocDecisionInFlight))
                     );
 
                     const canClick =
@@ -3512,7 +3568,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                   {/* Hero Applicant Identity & Status Banner */}
                   <div
                     style={{
-                      padding: 'var(--space-4) var(--space-5)',
+                      padding: 'var(--space-4)',
                       backgroundColor: 'var(--color-bg-subtle)',
                       borderRadius: 'var(--radius-lg)',
                       border: '1px solid var(--color-border)',
@@ -3520,11 +3576,11 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       flexWrap: 'wrap',
                       alignItems: 'center',
                       justifyContent: 'space-between',
-                      gap: 'var(--space-4)',
+                      gap: 'var(--space-3)',
                     }}
                   >
                     {/* Left: Avatar & Applicant Identity */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', minWidth: 0, flex: '1 1 240px', maxWidth: '100%' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', minWidth: 0, flex: '1 1 420px', maxWidth: '100%' }}>
                       <WorkerAvatar
                         workerId={dossier.workerId || dossierId}
                         name={dossier.workerName}
@@ -3577,15 +3633,32 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         >
                           {dossier.workerName}
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '4px' }}>
+                        <div
+                          data-testid="step1-identity-pills"
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'flex-start',
+                            gap: '6px',
+                            flexWrap: 'wrap',
+                            marginTop: '6px',
+                            width: '100%',
+                          }}
+                        >
                           <span
+                            data-testid="step1-worker-id"
                             style={{
-                              fontSize: '11.5px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              fontSize: '11px',
+                              lineHeight: 1.4,
                               color: 'var(--color-text-secondary)',
                               backgroundColor: 'var(--color-surface)',
-                              padding: '2px 8px',
+                              padding: '2px 7px',
                               borderRadius: 'var(--radius-sm)',
                               border: '1px solid var(--color-border)',
+                              maxWidth: '100%',
                             }}
                           >
                             Worker ID: <strong style={{ color: 'var(--color-text-primary)' }}>{dossier.workerId || dossier.id}</strong>
@@ -3593,15 +3666,20 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                           <span
                             data-testid="step1-application-id"
                             style={{
-                              fontSize: '11.5px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              fontSize: '11px',
+                              lineHeight: 1.4,
                               color: 'var(--color-text-secondary)',
                               backgroundColor: 'var(--color-surface)',
-                              padding: '2px 8px',
+                              padding: '2px 7px',
                               borderRadius: 'var(--radius-sm)',
                               border: '1px solid var(--color-border)',
+                              maxWidth: '100%',
                             }}
                           >
-                            • App ID: <strong style={{ color: 'var(--color-text-primary)' }}>{dossier.applicationId || 'Unavailable'}</strong>
+                            App ID: <strong style={{ color: 'var(--color-text-primary)' }}>{dossier.applicationId || 'Unavailable'}</strong>
                           </span>
                         </div>
                       </div>
@@ -3613,11 +3691,11 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         display: 'flex',
                         flexDirection: 'column',
                         alignItems: 'flex-start',
-                        padding: 'var(--space-3) var(--space-4)',
+                        padding: 'var(--space-2) var(--space-3)',
                         backgroundColor: 'var(--color-surface)',
                         borderRadius: 'var(--radius-md)',
                         border: '1px solid var(--color-border)',
-                        minWidth: '240px',
+                        minWidth: '220px',
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '6px' }}>
@@ -3635,7 +3713,27 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         </span>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-                        <StatusBadge status={dossier.status} />
+                        <StatusBadge
+                          status={
+                            isApplicationRejected
+                              ? 'REJECTED'
+                              : dossier.contractInconsistency
+                                ? dossier.status
+                                : (dossier.status === 'APPROVED' &&
+                                      (dossier.applicationStatus === 'VERIFIED' ||
+                                        dossier.applicationStatus === 'ACTIVE')) ||
+                                    isApprovedDossier ||
+                                    isHistoricallyVerified ||
+                                    isPostApprovalActiveLifecycle
+                                  ? dossier.applicationStatus || 'VERIFIED'
+                                  : dossier.applicationStatus === 'ACTION_REQUIRED' ||
+                                      dossier.applicationStatus === 'CORRECTIONS_REQUIRED'
+                                    ? 'ACTION_REQUIRED'
+                                    : dossier.applicationStatus === 'UNDER_REVIEW'
+                                      ? 'IN_REVIEW'
+                                      : dossier.status
+                          }
+                        />
                         <span
                           style={{
                             fontSize: '11.5px',
@@ -3757,10 +3855,24 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                             textStyle={{ fontSize: '15px', fontWeight: 700, color: 'var(--color-text-primary)', letterSpacing: '0.02em' }}
                           />
                         </div>
-                        <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
-                          {dossier.phone || dossier.phoneMasked
-                            ? 'OTP confirms phone ownership only; identity & document review occur in Steps 2–3'
-                            : 'Number not available'}
+                        <div
+                          data-testid="step1-mobile-helper-text"
+                          style={{
+                            fontSize: '11px',
+                            color: 'var(--color-text-secondary)',
+                            marginTop: '4px',
+                            lineHeight: 1.45,
+                            width: '100%',
+                          }}
+                        >
+                          {dossier.phone || dossier.phoneMasked ? (
+                            <>
+                              OTP confirms phone ownership only; identity &amp; document review occur in{' '}
+                              <span style={{ whiteSpace: 'nowrap' }}>Steps 2–3</span>
+                            </>
+                          ) : (
+                            'Number not available'
+                          )}
                         </div>
                       </div>
 
@@ -4082,26 +4194,50 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                   </div>
                                 )}
                                 {areas.length > 0 && (
-                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' }}>
-                                    <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginRight: '2px' }}>
+                                  <div
+                                    data-testid="step1-areas-section"
+                                    style={{
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: '6px',
+                                      marginTop: '2px',
+                                      marginBottom: '4px',
+                                    }}
+                                  >
+                                    <span
+                                      data-testid="step1-areas-label"
+                                      style={{
+                                        fontSize: '11px',
+                                        fontWeight: 600,
+                                        color: 'var(--color-text-secondary)',
+                                        display: 'block',
+                                      }}
+                                    >
                                       Areas:
                                     </span>
-                                    {areas.map((a, idx) => (
-                                      <span
-                                        key={a.id || idx}
-                                        style={{
-                                          fontSize: '11px',
-                                          fontWeight: 600,
-                                          padding: '1px 7px',
-                                          borderRadius: 'var(--radius-sm)',
-                                          backgroundColor: 'var(--color-surface)',
-                                          border: '1px solid var(--color-border-subtle)',
-                                          color: 'var(--color-text-secondary)',
-                                        }}
-                                      >
-                                        {a.city ? `${a.name} (${a.city})` : a.name}
-                                      </span>
-                                    ))}
+                                    <div
+                                      data-testid="step1-areas-tags"
+                                      style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}
+                                    >
+                                      {areas.map((a, idx) => (
+                                        <span
+                                          key={a.id || idx}
+                                          style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            fontSize: '11px',
+                                            fontWeight: 600,
+                                            padding: '2px 8px',
+                                            borderRadius: 'var(--radius-sm)',
+                                            backgroundColor: 'var(--color-surface)',
+                                            border: '1px solid var(--color-border-subtle)',
+                                            color: 'var(--color-text-secondary)',
+                                          }}
+                                        >
+                                          {a.city ? `${a.name} (${a.city})` : a.name}
+                                        </span>
+                                      ))}
+                                    </div>
                                   </div>
                                 )}
                               </div>
@@ -4114,7 +4250,16 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                             </div>
                           );
                         })()}
-                        <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)', marginTop: '4px' }}>
+                        <div
+                          data-testid="step1-expected-compensation"
+                          style={{
+                            fontSize: '11.5px',
+                            color: 'var(--color-text-secondary)',
+                            marginTop: '10px',
+                            paddingTop: '8px',
+                            borderTop: '1px solid var(--color-border-subtle)',
+                          }}
+                        >
                           Expected Compensation: <strong style={{ color: 'var(--color-text-primary)' }}>{dossier.expectedSalary || 'Not specified'}</strong>
                         </div>
                       </div>
@@ -5322,12 +5467,46 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                 })
                               ) : isReferenceCheckType(normType) ? (
                                 (() => {
-                                  const refName = check.contactDetails?.contactName || dossier?.previousEmployer?.name;
+                                  const matchingRef = (() => {
+                                    const refs = dossier?.references;
+                                    if (!Array.isArray(refs) || refs.length === 0) return undefined;
+                                    const prevName = String(dossier?.previousEmployer?.name || '').trim().toLowerCase();
+                                    const prevDigits = String(
+                                      dossier?.previousEmployer?.mobile ||
+                                        dossier?.previousEmployer?.phone ||
+                                        ''
+                                    )
+                                      .replace(/\D/g, '')
+                                      .slice(-10);
+                                    if (!prevName && !prevDigits) {
+                                      return refs[0];
+                                    }
+                                    return refs.find((r) => {
+                                      const refDigits = String(r.mobile || '').replace(/\D/g, '').slice(-10);
+                                      const refNm = String(r.name || '').trim().toLowerCase();
+                                      return (
+                                        (prevDigits && refDigits && refDigits === prevDigits) ||
+                                        (prevName && refNm && refNm === prevName)
+                                      );
+                                    });
+                                  })();
+                                  const refName =
+                                    check.contactDetails?.contactName ||
+                                    dossier?.previousEmployer?.name ||
+                                    matchingRef?.name;
                                   const refPhone =
                                     check.contactDetails?.phoneMasked ||
                                     dossier?.previousEmployer?.phone ||
-                                    dossier?.previousEmployer?.phoneMasked;
-                                  const refRole = check.contactDetails?.relationshipOrRole || dossier?.previousEmployer?.role;
+                                    dossier?.previousEmployer?.mobile ||
+                                    dossier?.previousEmployer?.phoneMasked ||
+                                    matchingRef?.mobile;
+                                  const refRole =
+                                    check.contactDetails?.relationshipOrRole ||
+                                    dossier?.previousEmployer?.role ||
+                                    dossier?.previousEmployer?.relationship ||
+                                    dossier?.previousEmployer?.relationshipOrRole ||
+                                    matchingRef?.relationship ||
+                                    undefined;
                                   const refPeriod = dossier?.previousEmployer?.period;
                                   const refNotes = check.contactDetails?.callNotes || dossier?.previousEmployer?.feedback || latestNote;
                                   if (!refName && !refPhone && !refRole && !refPeriod && !refNotes) {
@@ -5443,25 +5622,30 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                 const rejectedItems = mandatoryChecks.filter((c) => c.status === 'REJECTED');
                 const trimmedFinalNotes = finalApprovalNotes.trim();
                 const isFinalRemarksTooLong = trimmedFinalNotes.length > 1000;
+                const isActionRequiredApp =
+                  String(dossier.applicationStatus || '').trim().toUpperCase() === 'ACTION_REQUIRED' ||
+                  String(dossier.applicationStatus || '').trim().toUpperCase() === 'CORRECTIONS_REQUIRED' ||
+                  String(dossier.status || '').trim().toUpperCase() === 'ACTION_REQUIRED' ||
+                  String(dossier.status || '').trim().toUpperCase() === 'CORRECTIONS_REQUIRED';
                 const canSubmitFinalDecision = Boolean(
                   !isReadOnly &&
                   !isFinalizedApproved &&
                   !isApplicationRejected &&
                   allMandatoryPassed &&
-                  !hasRejectedCheck &&
+                  !hasRejectedMandatoryCheck &&
                   !dossier.contractInconsistency &&
                   canApproveWorker &&
                   !isFinalRemarksTooLong
                 );
 
                 const verificationResultState =
-                  isApplicationRejected || hasRejectedCheck
+                  isApplicationRejected || hasRejectedMandatoryCheck
                     ? {
                       label: 'Verification rejected',
                       tone: 'danger' as const,
                       detail: isApplicationRejected
                         ? 'Worker application was rejected and closed.'
-                        : `${rejectedItems.map((c) => c.title).join(', ') || 'One or more checks'} rejected and unresolved.`,
+                        : `${rejectedItems.map((c) => c.title).join(', ') || 'One or more mandatory checks'} rejected and unresolved.`,
                     }
                     : allMandatoryPassed || isFinalizedApproved
                       ? {
@@ -5470,12 +5654,14 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         detail:
                           isPostApprovalActiveLifecycle && docReverificationSummary.hasActiveReverification
                             ? 'Approved KYC baseline remains valid while requested document re-upload is active.'
-                            : 'All mandatory checks are satisfied; Not Applicable checks do not block approval.',
+                            : 'All mandatory checks are satisfied; Optional and Not Applicable checks do not block approval.',
                       }
                       : {
                         label: 'Verification incomplete',
                         tone: 'warning' as const,
-                        detail: `${approvedChecksCount} of ${totalMandatoryCount} mandatory checks approved. Pending: ${pendingMandatoryItems.map((c) => c.title).join(', ') || 'Required checks'}.`,
+                        detail: isActionRequiredApp
+                          ? `Application status is ${dossier.applicationStatus || dossier.status}. Corrections or remaining checks are required before final approval.`
+                          : `${approvedChecksCount} of ${totalMandatoryCount} mandatory checks approved. Pending: ${pendingMandatoryItems.map((c) => c.title).join(', ') || 'Required checks'}.`,
                       };
 
                 const eligibilityState = isFinalizedApproved
@@ -5495,8 +5681,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       tone: 'danger' as const,
                       detail: isApplicationRejected
                         ? 'Application rejected and closed.'
-                        : hasRejectedCheck
-                          ? 'Resolve rejected verification check(s) before final approval.'
+                        : hasRejectedMandatoryCheck
+                          ? 'Resolve rejected mandatory verification check(s) before final approval.'
                           : dossier.contractInconsistency
                             ? 'Backend verification contract inconsistency must be resolved first.'
                             : !allMandatoryPassed
@@ -6016,7 +6202,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     )}
 
                     {/* Action Required Alert Card */}
-                    {!isApplicationRejected && !isPostApprovalActiveLifecycle && hasRejectedCheck && (
+                    {!isApplicationRejected && !isPostApprovalActiveLifecycle && (hasRejectedMandatoryCheck || dossier.applicationStatus === 'ACTION_REQUIRED' || dossier.applicationStatus === 'CORRECTIONS_REQUIRED') && (
                       <div
                         data-testid="application-action-required-step4-card"
                         style={{
@@ -6050,7 +6236,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     )}
 
                     {/* RBAC Permission Callout if Unauthorized */}
-                    {!canApproveWorker && !isHistoricallyVerified && !isPostApprovalActiveLifecycle && dossier.status !== 'APPROVED' && !isApplicationRejected && !hasRejectedCheck && (
+                    {!canApproveWorker && !isHistoricallyVerified && !isPostApprovalActiveLifecycle && dossier.status !== 'APPROVED' && !isApplicationRejected && !hasRejectedMandatoryCheck && (
                       <div
                         style={{
                           padding: 'var(--space-3) var(--space-4)',
@@ -6579,90 +6765,55 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                             {rejectApplicationMutation.isPending ? 'Rejecting...' : 'Reject Application'}
                           </button>
                         )}
-                        {!isApplicationRejected && (
-                          <button
-                            type="button"
-                            data-testid="approve-verification-worker-btn"
-                            onClick={() => {
-                              if (finalApproveMutation.isPending) return;
-                              setIsConfirmFinalApproveOpen(true);
-                            }}
-                            disabled={
-                              !allMandatoryPassed ||
-                              !canApproveWorker ||
-                              hasRejectedCheck ||
-                              Boolean(dossier?.contractInconsistency) ||
-                              finalApprovalNotes.trim().length > 1000 ||
-                              finalApproveMutation.isPending
-                            }
-                            title={
-                              hasRejectedCheck
-                                ? 'One or more verification checks are rejected. Corrections are required before approval.'
-                                : !allMandatoryPassed
-                                  ? 'All mandatory checks must be approved before final sign-off'
-                                  : !canApproveWorker
-                                    ? 'Missing permission to approve worker'
-                                    : dossier?.contractInconsistency
-                                      ? 'Resolve backend contract inconsistency before approval'
-                                      : finalApprovalNotes.trim().length > 1000
-                                        ? 'Executive remarks cannot exceed 1000 characters'
-                                        : 'Approve and onboard worker'
-                            }
-                            style={{
-                              padding: 'var(--space-2) var(--space-6)',
-                              borderRadius: 'var(--radius-md)',
-                              backgroundColor:
-                                allMandatoryPassed &&
-                                  canApproveWorker &&
-                                  !hasRejectedCheck &&
-                                  !dossier?.contractInconsistency &&
-                                  finalApprovalNotes.trim().length <= 1000
-                                  ? 'var(--color-success)'
-                                  : '#e2e8f0',
-                              color:
-                                allMandatoryPassed &&
-                                  canApproveWorker &&
-                                  !hasRejectedCheck &&
-                                  !dossier?.contractInconsistency &&
-                                  finalApprovalNotes.trim().length <= 1000
-                                  ? '#ffffff'
-                                  : '#475569',
-                              border:
-                                allMandatoryPassed &&
-                                  canApproveWorker &&
-                                  !hasRejectedCheck &&
-                                  !dossier?.contractInconsistency &&
-                                  finalApprovalNotes.trim().length <= 1000
-                                  ? '1px solid #15803d'
-                                  : '1px solid #cbd5e1',
-                              fontSize: 'var(--font-size-sm)',
-                              fontWeight: 700,
-                              cursor:
-                                allMandatoryPassed &&
-                                  canApproveWorker &&
-                                  !hasRejectedCheck &&
-                                  !dossier?.contractInconsistency &&
-                                  finalApprovalNotes.trim().length <= 1000 &&
-                                  !finalApproveMutation.isPending
-                                  ? 'pointer'
-                                  : 'not-allowed',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '6px',
-                              boxShadow:
-                                allMandatoryPassed &&
-                                  canApproveWorker &&
-                                  !hasRejectedCheck &&
-                                  !dossier?.contractInconsistency &&
-                                  finalApprovalNotes.trim().length <= 1000
-                                  ? '0 2px 6px rgba(22, 163, 74, 0.3)'
-                                  : 'none',
-                            }}
-                          >
-                            <CheckCircle2 size={16} />
-                            {finalApproveMutation.isPending ? 'Approving Worker...' : 'Approve Verification Worker'}
-                          </button>
-                        )}
+                        {!isApplicationRejected && (() => {
+                          const canTriggerFinalApproval =
+                            allMandatoryPassed &&
+                            canApproveWorker &&
+                            !hasRejectedMandatoryCheck &&
+                            !dossier?.contractInconsistency &&
+                            finalApprovalNotes.trim().length <= 1000;
+                          return (
+                            <button
+                              type="button"
+                              data-testid="approve-verification-worker-btn"
+                              onClick={() => {
+                                if (!canTriggerFinalApproval || finalApproveMutation.isPending) return;
+                                setIsConfirmFinalApproveOpen(true);
+                              }}
+                              disabled={!canTriggerFinalApproval || finalApproveMutation.isPending}
+                              title={
+                                hasRejectedMandatoryCheck
+                                  ? 'One or more mandatory verification checks are rejected. Corrections are required before approval.'
+                                  : !allMandatoryPassed
+                                    ? 'All mandatory checks must be approved before final sign-off'
+                                    : !canApproveWorker
+                                      ? 'Missing permission to approve worker'
+                                      : dossier?.contractInconsistency
+                                        ? 'Resolve backend contract inconsistency before approval'
+                                        : finalApprovalNotes.trim().length > 1000
+                                          ? 'Executive remarks cannot exceed 1000 characters'
+                                          : 'Approve and onboard worker'
+                              }
+                              style={{
+                                padding: 'var(--space-2) var(--space-6)',
+                                borderRadius: 'var(--radius-md)',
+                                backgroundColor: canTriggerFinalApproval ? 'var(--color-success)' : '#e2e8f0',
+                                color: canTriggerFinalApproval ? '#ffffff' : '#475569',
+                                border: canTriggerFinalApproval ? '1px solid #15803d' : '1px solid #cbd5e1',
+                                fontSize: 'var(--font-size-sm)',
+                                fontWeight: 700,
+                                cursor: canTriggerFinalApproval && !finalApproveMutation.isPending ? 'pointer' : 'not-allowed',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                boxShadow: canTriggerFinalApproval ? '0 2px 6px rgba(22, 163, 74, 0.3)' : 'none',
+                              }}
+                            >
+                              <CheckCircle2 size={16} />
+                              {finalApproveMutation.isPending ? 'Approving Worker...' : 'Approve Verification Worker'}
+                            </button>
+                          );
+                        })()}
                       </div>
                     )
                   )}
@@ -8936,24 +9087,39 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                 ? 'This will submit final verification sign-off and activate the worker on the SevaNest platform commercial roster.'
                 : 'This will submit final verification sign-off and mark the worker VERIFIED. Platform activation remains a separate lifecycle step.'}
             </p>
-            <div>
-              <label style={{ display: 'block', fontSize: 'var(--font-size-xs)', fontWeight: 600, marginBottom: '4px' }}>
-                Supervisor Sign-Off Remarks (Optional):
-              </label>
-              <textarea
-                value={finalApprovalNotes}
-                onChange={(e) => setFinalApprovalNotes(e.target.value)}
-                placeholder="Enter formal sign-off remarks..."
+            <div
+              data-testid="confirm-approval-remarks-summary"
+              style={{
+                padding: 'var(--space-3)',
+                borderRadius: 'var(--radius-sm)',
+                border: '1px solid var(--color-border)',
+                backgroundColor: 'var(--color-bg-subtle)',
+              }}
+            >
+              <span
                 style={{
-                  width: '100%',
-                  minHeight: '70px',
-                  padding: 'var(--space-2)',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--color-border)',
+                  display: 'block',
                   fontSize: 'var(--font-size-xs)',
-                  fontFamily: 'inherit',
+                  fontWeight: 600,
+                  color: 'var(--color-text-secondary)',
+                  marginBottom: '4px',
                 }}
-              />
+              >
+                Executive Assessment Remarks to Submit:
+              </span>
+              <p
+                style={{
+                  margin: 0,
+                  fontSize: 'var(--font-size-xs)',
+                  color: finalApprovalNotes.trim() ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
+                  fontStyle: finalApprovalNotes.trim() ? 'normal' : 'italic',
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-word',
+                }}
+              >
+                {finalApprovalNotes.trim() ||
+                  'No custom remarks entered — default verification sign-off note will be recorded.'}
+              </p>
             </div>
           </div>
         </ConfirmDialog>

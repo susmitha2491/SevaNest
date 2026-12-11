@@ -157,6 +157,7 @@ export interface WorkerDetail extends Worker {
   experienceMonths?: number | null;
   availability?: string;
   updatedAt?: string;
+  etag?: string;
   applicationReference?: string | null;
   submittedAt?: string | null;
   hasProfilePhoto?: boolean;
@@ -223,6 +224,12 @@ export interface UpdateWorkerAvailabilityPayload {
   timeWindows?: Array<{ start: string; end: string }>;
 }
 
+export interface UpdateEmergencyContactPayload {
+  name: string;
+  mobile: string;
+  supportTicketId?: string;
+}
+
 export interface IWorkerRepository {
   getWorkers(filter?: WorkerFilterCriteria): Promise<Worker[]>;
   getWorkersPage(filter?: WorkerFilterCriteria, page?: number, limit?: number): Promise<WorkerPageResult>;
@@ -243,5 +250,10 @@ export interface IWorkerRepository {
     workerId: string,
     reason: string
   ): Promise<{ name: string; mobile: string; relationship?: string | null }>;
+  updateEmergencyContact?(
+    workerId: string,
+    payload: UpdateEmergencyContactPayload,
+    etag?: string
+  ): Promise<WorkerDetail>;
 }
 

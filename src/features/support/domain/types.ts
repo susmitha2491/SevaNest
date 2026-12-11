@@ -61,6 +61,7 @@ export interface SupportTicketDetail {
   subjectWorkerName?: string;
   serviceCategory: string;
   disputeCategory: DisputeCategory;
+  subject?: string;
   description: string;
   bookingRef?: string;
   priority: TicketPriority;
