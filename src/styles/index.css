@@ -1882,19 +1882,22 @@ table thead th {
   word-break: normal;
 }
 
-.support-kpi-card-btn {
+.support-kpi-card-btn,
+.attendance-kpi-card-btn {
   text-align: left;
   width: 100%;
   transition: transform 150ms ease, box-shadow 150ms ease, border-color 150ms ease, background-color 150ms ease;
 }
 
-.support-kpi-card-btn:hover {
+.support-kpi-card-btn:hover,
+.attendance-kpi-card-btn:hover {
   border-color: var(--color-brand-400, #2dd4bf) !important;
   box-shadow: var(--shadow-md, 0 4px 6px -1px rgba(0, 0, 0, 0.1)) !important;
   transform: translateY(-1px);
 }
 
-.support-kpi-card-btn:focus-visible {
+.support-kpi-card-btn:focus-visible,
+.attendance-kpi-card-btn:focus-visible {
   outline: 2px solid var(--color-brand-600, #0d9488);
   outline-offset: 2px;
 }

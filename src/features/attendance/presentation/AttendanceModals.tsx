@@ -15,6 +15,7 @@ import {
   formatAttendanceTimestamp,
   formatBookingReference,
   formatRecordedBy,
+  formatWorkerAppBookingReference,
   getAttendanceUpdateDelayDays,
   getTodayISTDate,
   hasAuditedCorrection,
@@ -161,6 +162,11 @@ export const AttendanceDetailModal: React.FC<AttendanceDetailModalProps> = ({
               <strong style={{ fontFamily: 'monospace', color: 'var(--color-navy)' }}>
                 {formatBookingReference(entry.bookingId)}
               </strong>
+              {formatWorkerAppBookingReference(entry.bookingId) && (
+                <span style={{ color: 'var(--color-text-muted)', fontFamily: 'monospace', marginLeft: '6px' }}>
+                  (Worker Ref: {formatWorkerAppBookingReference(entry.bookingId)})
+                </span>
+              )}
               {booking?.serviceCategory && (
                 <span style={{ color: 'var(--color-text-secondary)', marginLeft: '8px' }}>
                   {booking.serviceCategory} ({booking.customerLocality})

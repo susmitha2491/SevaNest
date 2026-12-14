@@ -36,6 +36,7 @@ import {
   getAttendanceUpdateDelayDays,
   getTodayISTDate,
   hasAuditedCorrection,
+  matchesBookingSearchQuery,
 } from '../utils/attendanceHelpers';
 import {
   AttendanceDetailModal,
@@ -148,7 +149,11 @@ export const AttendanceLogsPage: React.FC = () => {
         if (r.status === 'fulfilled') entries.push(...r.value);
         else failedBookingsCount++;
       }
-      entries.sort((a, b) => b.date.localeCompare(a.date));
+      entries.sort((a, b) => {
+        const dateCmp = b.date.localeCompare(a.date);
+        if (dateCmp !== 0) return dateCmp;
+        return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+      });
       return {
         entries,
         bookings: bookingRes.items,
@@ -161,7 +166,8 @@ export const AttendanceLogsPage: React.FC = () => {
       };
     },
     enabled: canView,
-    staleTime: 30_000,
+    staleTime: 0,
+    refetchInterval: canView ? 30_000 : false,
   });
 
   useEffect(() => {
@@ -225,11 +231,9 @@ export const AttendanceLogsPage: React.FC = () => {
       if (statusFilter !== 'ALL' && entry.status !== statusFilter) return false;
       if (!q) return true;
       const booking = bookingsById.get(entry.bookingId);
-      const refStr = formatBookingReference(entry.bookingId).toLowerCase();
       const workerRefStr = formatBookingReference(entry.workerId).toLowerCase();
       return (
-        entry.bookingId.toLowerCase().includes(q) ||
-        refStr.includes(q) ||
+        matchesBookingSearchQuery(entry.bookingId, q) ||
         (booking?.customerName || '').toLowerCase().includes(q) ||
         (booking?.assignedWorkerName || '').toLowerCase().includes(q) ||
         entry.workerId.toLowerCase().includes(q) ||
@@ -274,10 +278,8 @@ export const AttendanceLogsPage: React.FC = () => {
           if (recordedSet?.has(targetServiceDate)) continue;
 
           if (q) {
-            const refStr = formatBookingReference(booking.id).toLowerCase();
             const matchesBooking =
-              booking.id.toLowerCase().includes(q) ||
-              refStr.includes(q) ||
+              matchesBookingSearchQuery(booking.id, q) ||
               booking.customerName.toLowerCase().includes(q) ||
               (booking.assignedWorkerName || '').toLowerCase().includes(q) ||
               targetServiceDate.toLowerCase().includes(q);
@@ -592,68 +594,106 @@ export const AttendanceLogsPage: React.FC = () => {
         </div>
       )}
 
-      {/* 2. Comprehensive Status Summary Cards — Exactly 5 Cards */}
+      {/* 2. Comprehensive Status Summary Cards — Exactly 5 Interactive KPI Cards */}
       <section aria-label="Attendance summary" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--space-3)' }}>
-        {[
-          {
-            label: 'Total Recorded',
-            value: summaryCounts ? summaryCounts.totalRecorded : null,
-            subtitle: 'Completed & logged entries',
-            accent: 'var(--color-navy)',
-          },
-          {
-            label: 'Present',
-            value: summaryCounts ? summaryCounts.present : null,
-            subtitle: 'Confirmed on-time attendance',
-            accent: '#15803d',
-          },
-          {
-            label: 'Late',
-            value: summaryCounts ? summaryCounts.late : null,
-            subtitle: 'Late arrivals logged',
-            accent: '#d97706',
-          },
-          {
-            label: 'Absent',
-            value: summaryCounts ? summaryCounts.absent : null,
-            subtitle: 'Recorded absences',
-            accent: '#b91c1c',
-          },
-          {
-            label: 'Leave',
-            value: summaryCounts ? summaryCounts.leave : null,
-            subtitle: 'Approved leaves logged',
-            accent: '#4f46e5',
-          },
-        ].map((metric) => (
-          <div
-            key={metric.label}
-            style={{
-              backgroundColor: 'var(--color-bg-surface)',
-              border: '1px solid var(--color-border)',
-              borderRadius: 'var(--radius-lg)',
-              padding: '14px 16px',
-              boxShadow: 'var(--shadow-sm)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '4px',
-            }}
-          >
-            <span style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600, color: 'var(--color-text-secondary)' }}>
-              {metric.label}
-            </span>
-            {isLoading ? (
-              <div style={{ height: '24px', width: '52px', borderRadius: '4px', backgroundColor: '#f1f5f9', marginTop: '2px' }} />
-            ) : (
-              <strong style={{ fontSize: '22px', fontWeight: 700, color: metric.accent, lineHeight: 1.2 }}>
-                {metric.value === null ? '—' : metric.value}
-              </strong>
-            )}
-            <span style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
-              {metric.subtitle}
-            </span>
-          </div>
-        ))}
+        {(
+          [
+            {
+              label: 'Total Recorded',
+              filterStatus: 'ALL' as const,
+              value: summaryCounts ? summaryCounts.totalRecorded : null,
+              subtitle: 'Completed & logged entries',
+              accent: 'var(--color-navy)',
+              selectedBg: '#f8fafc',
+              selectedBorder: 'var(--color-navy)',
+              ariaLabel: 'Total Recorded: show all attendance statuses',
+            },
+            {
+              label: 'Present',
+              filterStatus: 'PRESENT' as const,
+              value: summaryCounts ? summaryCounts.present : null,
+              subtitle: 'Confirmed on-time attendance',
+              accent: '#15803d',
+              selectedBg: '#f0fdf4',
+              selectedBorder: '#15803d',
+              ariaLabel: 'Present: filter attendance records to Present',
+            },
+            {
+              label: 'Late',
+              filterStatus: 'LATE' as const,
+              value: summaryCounts ? summaryCounts.late : null,
+              subtitle: 'Late arrivals logged',
+              accent: '#d97706',
+              selectedBg: '#fffbeb',
+              selectedBorder: '#d97706',
+              ariaLabel: 'Late: filter attendance records to Late',
+            },
+            {
+              label: 'Absent',
+              filterStatus: 'ABSENT' as const,
+              value: summaryCounts ? summaryCounts.absent : null,
+              subtitle: 'Recorded absences',
+              accent: '#b91c1c',
+              selectedBg: '#fef2f2',
+              selectedBorder: '#b91c1c',
+              ariaLabel: 'Absent: filter attendance records to Absent',
+            },
+            {
+              label: 'Leave',
+              filterStatus: 'LEAVE' as const,
+              value: summaryCounts ? summaryCounts.leave : null,
+              subtitle: 'Approved leaves logged',
+              accent: '#4f46e5',
+              selectedBg: '#eef2ff',
+              selectedBorder: '#4f46e5',
+              ariaLabel: 'Leave: filter attendance records to Leave',
+            },
+          ] as const
+        ).map((metric) => {
+          const isSelected = statusFilter === metric.filterStatus;
+          return (
+            <button
+              key={metric.label}
+              type="button"
+              className={`kpi-card attendance-kpi-card-btn${isSelected ? ' selected' : ''}`}
+              aria-pressed={isSelected}
+              aria-label={metric.ariaLabel}
+              data-selected={isSelected ? 'true' : 'false'}
+              onClick={() => {
+                setStatusFilter(metric.filterStatus);
+                setPage(1);
+              }}
+              style={{
+                backgroundColor: isSelected ? metric.selectedBg : 'var(--color-bg-surface)',
+                border: isSelected ? `2px solid ${metric.selectedBorder}` : '1px solid var(--color-border)',
+                borderRadius: 'var(--radius-lg)',
+                padding: isSelected ? '13px 15px' : '14px 16px',
+                boxShadow: isSelected ? 'var(--shadow-md, 0 4px 6px -1px rgba(0, 0, 0, 0.1))' : 'var(--shadow-sm)',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'flex-start',
+                gap: '4px',
+                cursor: 'pointer',
+                textAlign: 'left',
+                width: '100%',
+              }}
+            >
+              <span style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600, color: isSelected ? metric.accent : 'var(--color-text-secondary)' }}>
+                {metric.label}
+              </span>
+              {isLoading ? (
+                <div style={{ height: '24px', width: '52px', borderRadius: '4px', backgroundColor: '#f1f5f9', marginTop: '2px' }} />
+              ) : (
+                <strong style={{ fontSize: '22px', fontWeight: 700, color: metric.accent, lineHeight: 1.2 }}>
+                  {metric.value === null ? '—' : metric.value}
+                </strong>
+              )}
+              <span style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
+                {metric.subtitle}
+              </span>
+            </button>
+          );
+        })}
       </section>
 
       {/* 3. Clean Filter Section */}
@@ -1132,6 +1172,7 @@ export const AttendanceLogsPage: React.FC = () => {
                           {canViewBookings ? (
                             <button
                               type="button"
+                              title={`Booking ID: ${entry.bookingId}`}
                               onClick={() => navigateTo(`/bookings?search=${encodeURIComponent(entry.bookingId)}`)}
                               style={{
                                 background: 'none',
@@ -1168,12 +1209,20 @@ export const AttendanceLogsPage: React.FC = () => {
                         <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', whiteSpace: 'nowrap', fontWeight: 600 }}>
                           {formatDateIST(entry.date)}
                         </td>
-                        <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: entry.checkInTime ? 'var(--color-text-primary)' : 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
-                          {formatAttendanceTimestamp(entry.checkInTime)}
-                        </td>
-                        <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: entry.checkOutTime ? 'var(--color-text-primary)' : 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
-                          {formatAttendanceTimestamp(entry.checkOutTime)}
-                        </td>
+                        {(() => {
+                          const checkInDisplay = formatAttendanceTimestamp(entry.checkInTime);
+                          const checkOutDisplay = formatAttendanceTimestamp(entry.checkOutTime);
+                          return (
+                            <>
+                              <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: checkInDisplay !== 'Not captured' ? 'var(--color-text-primary)' : 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
+                                {checkInDisplay}
+                              </td>
+                              <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: checkOutDisplay !== 'Not captured' ? 'var(--color-text-primary)' : 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
+                                {checkOutDisplay}
+                              </td>
+                            </>
+                          );
+                        })()}
                         <td style={{ padding: '10px 8px', whiteSpace: 'nowrap' }}>
                           <StatusBadge status={entry.status} />
                         </td>

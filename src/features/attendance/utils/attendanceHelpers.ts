@@ -1,4 +1,9 @@
-import { BackendAttendanceStatus, BookingAttendanceEntry, BookingDetail } from '../../bookings/domain/types';
+import {
+  BackendAttendanceStatus,
+  BookingAttendanceEntry,
+  BookingAttendanceHistoryItem,
+  BookingDetail,
+} from '../../bookings/domain/types';
 
 export const ATTENDANCE_STATUS_OPTIONS: Array<{ value: BackendAttendanceStatus; label: string }> = [
   { value: 'PRESENT', label: 'Present' },
@@ -23,6 +28,30 @@ export function formatBookingReference(bookingId: string): string {
     return `BK-${bookingId.slice(-8).toUpperCase()}`;
   }
   return bookingId;
+}
+
+/**
+ * Formats the Worker App short reference (`BK-<first 8 UUID chars>`) when a booking ID is a UUID
+ * whose prefix reference differs from the Admin Portal's suffix reference (`BK-<last 8 UUID chars>`).
+ */
+export function formatWorkerAppBookingReference(bookingId: string): string | null {
+  if (!bookingId || !UUID_REGEX.test(bookingId)) return null;
+  const prefixRef = `BK-${bookingId.slice(0, 8).toUpperCase()}`;
+  const suffixRef = formatBookingReference(bookingId);
+  return prefixRef === suffixRef ? null : prefixRef;
+}
+
+/**
+ * Matches a booking ID query across the raw booking ID, Admin Portal `BK-<last8>`,
+ * and Worker App `BK-<first8>` short reference formats.
+ */
+export function matchesBookingSearchQuery(bookingId: string, normalizedQuery: string): boolean {
+  if (!normalizedQuery) return true;
+  if (!bookingId) return false;
+  if (bookingId.toLowerCase().includes(normalizedQuery)) return true;
+  if (formatBookingReference(bookingId).toLowerCase().includes(normalizedQuery)) return true;
+  const workerAppRef = formatWorkerAppBookingReference(bookingId);
+  return Boolean(workerAppRef && workerAppRef.toLowerCase().includes(normalizedQuery));
 }
 
 /** Returns current calendar date (YYYY-MM-DD) in Asia/Kolkata matching backend validation. */
@@ -170,6 +199,22 @@ export function formatAttendanceTimestamp(
       return `${formattedHours}:${minutes} ${ampm}`;
     }
 
+    // Numeric epoch timestamp passed as string (seconds or milliseconds)
+    if (/^\d{10,13}$/.test(trimmed)) {
+      const numericEpoch = Number(trimmed);
+      const parsedEpoch = new Date(numericEpoch < 10000000000 ? numericEpoch * 1000 : numericEpoch);
+      if (!isNaN(parsedEpoch.getTime())) {
+        return new Intl.DateTimeFormat('en-US', {
+          timeZone: 'Asia/Kolkata',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true,
+        })
+          .format(parsedEpoch)
+          .replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase());
+      }
+    }
+
     // ISO timestamp or standard date-time string: format in hh:mm A in Asia/Kolkata
     const parsed = new Date(trimmed);
     if (!isNaN(parsed.getTime())) {
@@ -204,23 +249,41 @@ export function formatAttendanceTimestamp(
 }
 
 /**
+ * Determines whether a single attendance history entry represents a genuine correction
+ * rather than a normal worker check-in/check-out lifecycle event or initial creation.
+ * - Initial creation (`previousStatus == null`) without a reason is not a correction.
+ * - Normal Worker App check-out (`actorKind: 'WORKER'`, same status e.g. `PRESENT -> PRESENT`, `reason: null`)
+ *   is a shift lifecycle transition, not an audited correction.
+ * - Any explicit correction `reason`, genuine status change (`from !== to`), or non-initial `ADMIN` update
+ *   is classified as an audited correction.
+ */
+export function isCorrectionHistoryItem(h: BookingAttendanceHistoryItem): boolean {
+  const prevRaw =
+    h.previousStatus !== null &&
+    h.previousStatus !== undefined &&
+    String(h.previousStatus).trim() !== '' &&
+    String(h.previousStatus).trim().toLowerCase() !== 'null'
+      ? String(h.previousStatus).trim().toUpperCase()
+      : null;
+  const nextRaw = String(h.newStatus || '').trim().toUpperCase();
+  const hasReason = Boolean(h.reason && h.reason.trim());
+  if (hasReason) return true;
+  if (!prevRaw) return false;
+  if (nextRaw && prevRaw !== nextRaw) return true;
+  const actor = String(h.actorKind || '').trim().toUpperCase();
+  return actor === 'ADMIN';
+}
+
+/**
  * Checks whether an attendance entry represents an audited historical correction.
- * A record is an audited correction ONLY when genuine correction history exists
- * (e.g. status transition from a previous status, or a recorded correction reason).
- * Initial creation entries (where previousStatus is null) are NOT corrections.
+ * Normal Worker App check-in/check-out events (e.g. `PRESENT -> PRESENT` with `note: 'Checked out'`
+ * and `reason: null`) are preserved in history without falsely flagging the record as an Audited Correction.
  */
 export function hasAuditedCorrection(
   entry?: Pick<BookingAttendanceEntry, 'history'> | null
 ): boolean {
   if (!entry || !Array.isArray(entry.history)) return false;
-  return entry.history.some(
-    (h) =>
-      (h.previousStatus !== null &&
-        h.previousStatus !== undefined &&
-        String(h.previousStatus).trim() !== '' &&
-        String(h.previousStatus).trim() !== 'null') ||
-      Boolean(h.reason && h.reason.trim())
-  );
+  return entry.history.some(isCorrectionHistoryItem);
 }
 
 /**

@@ -1894,78 +1894,86 @@ export class RealBookingRepository implements IBookingRepository {
         typeof (res as { headers?: Record<string, string> }).headers?.etag === 'string'
           ? (res as { headers?: Record<string, string> }).headers?.etag
           : undefined;
+      const extractAttendanceTimestamp = (
+        record: Record<string, unknown>,
+        directKeys: string[],
+        nestedKeys: string[]
+      ): string | null => {
+        const unwrapValue = (raw: unknown): string | null => {
+          if (raw === undefined || raw === null) return null;
+          if (typeof raw === 'string' || typeof raw === 'number') {
+            const text = String(raw).trim();
+            return text && text !== 'null' && text !== 'undefined' ? text : null;
+          }
+          if (typeof raw === 'object') {
+            const obj = raw as Record<string, unknown>;
+            for (const subKey of ['at', 'timestamp', 'time', 'value', 'iso']) {
+              const nested = obj[subKey];
+              if (typeof nested === 'string' || typeof nested === 'number') {
+                const text = String(nested).trim();
+                if (text && text !== 'null' && text !== 'undefined') return text;
+              }
+            }
+          }
+          return null;
+        };
+
+        for (const key of directKeys) {
+          const val = unwrapValue(record[key]);
+          if (val !== null) return val;
+        }
+        const timestampsObj = record.timestamps;
+        if (timestampsObj && typeof timestampsObj === 'object') {
+          const nestedRecord = timestampsObj as Record<string, unknown>;
+          for (const key of nestedKeys) {
+            const val = unwrapValue(nestedRecord[key]);
+            if (val !== null) return val;
+          }
+        }
+        return null;
+      };
+
+      const CHECK_IN_KEYS = [
+        'checkInAt',
+        'checkInTime',
+        'checkIn',
+        'check_in_at',
+        'check_in_time',
+        'check_in',
+        'checkinTime',
+        'checkinAt',
+        'checkin_time',
+        'punchInTime',
+        'punch_in',
+        'clockInTime',
+        'clockIn',
+        'inTime',
+      ];
+      const CHECK_OUT_KEYS = [
+        'checkOutAt',
+        'checkOutTime',
+        'checkOut',
+        'check_out_at',
+        'check_out_time',
+        'check_out',
+        'checkoutTime',
+        'checkoutAt',
+        'checkout_time',
+        'punchOutTime',
+        'punch_out',
+        'clockOutTime',
+        'clockOut',
+        'outTime',
+      ];
+
       const items = list.map((item) => ({
         id: String(item.id || ''),
         bookingId: String(item.bookingId || bookingId),
         workerId: String(item.workerId || ''),
         date: String(item.date || ''),
         status: String(item.status || 'PRESENT'),
-        checkInTime:
-          item.checkInAt !== undefined && item.checkInAt !== null
-            ? String(item.checkInAt)
-            : item.checkInTime !== undefined && item.checkInTime !== null
-            ? String(item.checkInTime)
-            : item.checkIn !== undefined && item.checkIn !== null
-            ? String(item.checkIn)
-            : item.check_in_at !== undefined && item.check_in_at !== null
-            ? String(item.check_in_at)
-            : item.check_in_time !== undefined && item.check_in_time !== null
-            ? String(item.check_in_time)
-            : item.check_in !== undefined && item.check_in !== null
-            ? String(item.check_in)
-            : item.checkinTime !== undefined && item.checkinTime !== null
-            ? String(item.checkinTime)
-            : item.checkinAt !== undefined && item.checkinAt !== null
-            ? String(item.checkinAt)
-            : item.checkin_time !== undefined && item.checkin_time !== null
-            ? String(item.checkin_time)
-            : item.punchInTime !== undefined && item.punchInTime !== null
-            ? String(item.punchInTime)
-            : item.punch_in !== undefined && item.punch_in !== null
-            ? String(item.punch_in)
-            : item.clockInTime !== undefined && item.clockInTime !== null
-            ? String(item.clockInTime)
-            : item.clockIn !== undefined && item.clockIn !== null
-            ? String(item.clockIn)
-            : item.inTime !== undefined && item.inTime !== null
-            ? String(item.inTime)
-            : (item.timestamps as Record<string, unknown> | undefined)?.checkIn !== undefined &&
-              (item.timestamps as Record<string, unknown> | undefined)?.checkIn !== null
-            ? String((item.timestamps as Record<string, unknown>).checkIn)
-            : null,
-        checkOutTime:
-          item.checkOutAt !== undefined && item.checkOutAt !== null
-            ? String(item.checkOutAt)
-            : item.checkOutTime !== undefined && item.checkOutTime !== null
-            ? String(item.checkOutTime)
-            : item.checkOut !== undefined && item.checkOut !== null
-            ? String(item.checkOut)
-            : item.check_out_at !== undefined && item.check_out_at !== null
-            ? String(item.check_out_at)
-            : item.check_out_time !== undefined && item.check_out_time !== null
-            ? String(item.check_out_time)
-            : item.check_out !== undefined && item.check_out !== null
-            ? String(item.check_out)
-            : item.checkoutTime !== undefined && item.checkoutTime !== null
-            ? String(item.checkoutTime)
-            : item.checkoutAt !== undefined && item.checkoutAt !== null
-            ? String(item.checkoutAt)
-            : item.checkout_time !== undefined && item.checkout_time !== null
-            ? String(item.checkout_time)
-            : item.punchOutTime !== undefined && item.punchOutTime !== null
-            ? String(item.punchOutTime)
-            : item.punch_out !== undefined && item.punch_out !== null
-            ? String(item.punch_out)
-            : item.clockOutTime !== undefined && item.clockOutTime !== null
-            ? String(item.clockOutTime)
-            : item.clockOut !== undefined && item.clockOut !== null
-            ? String(item.clockOut)
-            : item.outTime !== undefined && item.outTime !== null
-            ? String(item.outTime)
-            : (item.timestamps as Record<string, unknown> | undefined)?.checkOut !== undefined &&
-              (item.timestamps as Record<string, unknown> | undefined)?.checkOut !== null
-            ? String((item.timestamps as Record<string, unknown>).checkOut)
-            : null,
+        checkInTime: extractAttendanceTimestamp(item, CHECK_IN_KEYS, ['checkInAt', 'checkInTime', 'checkIn', 'check_in_at']),
+        checkOutTime: extractAttendanceTimestamp(item, CHECK_OUT_KEYS, ['checkOutAt', 'checkOutTime', 'checkOut', 'check_out_at']),
         note: item.note ? String(item.note) : null,
         markedByRole: item.recordedBy ? String(item.recordedBy) : item.markedByRole ? String(item.markedByRole) : undefined,
         recordedByUserId: item.recordedByUserId ? String(item.recordedByUserId) : null,
