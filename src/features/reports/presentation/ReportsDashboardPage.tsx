@@ -213,8 +213,14 @@ const ReportDataTable: React.FC<ReportDataTableProps> = ({
         )}
       </div>
 
-      <div style={{ overflowX: 'auto', maxHeight, overflowY: maxHeight ? 'auto' : undefined, WebkitOverflowScrolling: 'touch' }}>
-        <table style={{ width: '100%', minWidth: '560px', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--font-size-xs)' }}>
+      <div
+        className="table-responsive-container"
+        tabIndex={0}
+        role="region"
+        aria-label={`${title} scrollable table`}
+        style={{ overflowX: 'auto', maxHeight, overflowY: maxHeight ? 'auto' : undefined, WebkitOverflowScrolling: 'touch', width: '100%', maxWidth: '100%' }}
+      >
+        <table style={{ width: '100%', minWidth: '520px', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--font-size-xs)' }}>
           <thead>
             <tr style={{ backgroundColor: 'var(--color-bg-app)', borderBottom: '1px solid var(--color-border)' }}>
               {columns.map((col, idx) => {
@@ -767,7 +773,7 @@ export const ReportsDashboardPage: React.FC = () => {
   };
 
   return (
-    <div style={{ padding: 'var(--space-4) var(--space-5)', maxWidth: '1440px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+    <div style={{ padding: 'var(--space-4) var(--space-5)', maxWidth: '1440px', width: '100%', minWidth: 0, boxSizing: 'border-box', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
       {/* Action Notification Banner */}
       {actionFeedback && (
         <div
@@ -1176,7 +1182,7 @@ export const ReportsDashboardPage: React.FC = () => {
               {activeReport.detailDataset && (
                 <ReportDataTable
                   title={activeReport.detailDataset.title}
-                  subtitle="Detailed Records"
+                  subtitle={activeReport.detailDataset.subtitle || 'Detailed Records'}
                   columns={activeReport.detailDataset.columns}
                   rows={activeReport.detailDataset.rows}
                   emptyText="No individual backend records found in this reporting window."
@@ -1430,17 +1436,26 @@ export const ReportsDashboardPage: React.FC = () => {
                 borderRadius: 'var(--radius-lg)',
                 boxShadow: 'var(--shadow-sm)',
                 overflow: 'hidden',
+                minWidth: 0,
+                maxWidth: '100%',
+                width: '100%',
               }}
             >
-              <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-                <table style={{ width: '100%', minWidth: '840px', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--font-size-xs)' }}>
+              <div
+                className="table-responsive-container"
+                tabIndex={0}
+                role="region"
+                aria-label="Reports catalog scrollable table"
+                style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch', width: '100%', maxWidth: '100%' }}
+              >
+                <table style={{ width: '100%', minWidth: '640px', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--font-size-xs)' }}>
                   <thead>
                     <tr style={{ backgroundColor: 'var(--color-bg-app)', borderBottom: '1px solid var(--color-border)' }}>
-                      <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', width: '112px', whiteSpace: 'nowrap' }}>Requirement</th>
-                      <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', minWidth: '240px', whiteSpace: 'nowrap' }}>Report Name & Description</th>
-                      <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', width: '118px', whiteSpace: 'nowrap' }}>Category</th>
-                      <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', minWidth: '170px', whiteSpace: 'nowrap' }}>Cadence / Scope</th>
-                      <th style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--color-text-secondary)', width: '204px', textAlign: 'right', whiteSpace: 'nowrap' }}>Actions</th>
+                      <th style={{ padding: '10px 12px', fontWeight: 700, color: 'var(--color-text-secondary)', width: '102px', whiteSpace: 'nowrap' }}>Requirement</th>
+                      <th style={{ padding: '10px 12px', fontWeight: 700, color: 'var(--color-text-secondary)', minWidth: '190px' }}>Report Name & Description</th>
+                      <th style={{ padding: '10px 12px', fontWeight: 700, color: 'var(--color-text-secondary)', width: '104px', whiteSpace: 'nowrap' }}>Category</th>
+                      <th style={{ padding: '10px 12px', fontWeight: 700, color: 'var(--color-text-secondary)', minWidth: '130px' }}>Cadence / Scope</th>
+                      <th style={{ padding: '10px 12px', fontWeight: 700, color: 'var(--color-text-secondary)', width: '188px', textAlign: 'right', whiteSpace: 'nowrap' }}>Actions</th>
                     </tr>
                   </thead>
                   <tbody>

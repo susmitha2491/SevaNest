@@ -32,6 +32,7 @@ import {
   formatAttendanceTimestamp,
   formatBookingReference,
   formatRecordedBy,
+  formatWorkerReference,
   generateIdempotencyKey,
   getAttendanceUpdateDelayDays,
   getTodayISTDate,
@@ -231,7 +232,7 @@ export const AttendanceLogsPage: React.FC = () => {
       if (statusFilter !== 'ALL' && entry.status !== statusFilter) return false;
       if (!q) return true;
       const booking = bookingsById.get(entry.bookingId);
-      const workerRefStr = formatBookingReference(entry.workerId).toLowerCase();
+      const workerRefStr = formatWorkerReference(entry.workerId).toLowerCase();
       return (
         matchesBookingSearchQuery(entry.bookingId, q) ||
         (booking?.customerName || '').toLowerCase().includes(q) ||
@@ -801,6 +802,9 @@ export const AttendanceLogsPage: React.FC = () => {
           borderRadius: 'var(--radius-lg)',
           boxShadow: 'var(--shadow-sm)',
           overflow: 'hidden',
+          minWidth: 0,
+          maxWidth: '100%',
+          width: '100%',
         }}
       >
         {isError ? (
@@ -921,7 +925,10 @@ export const AttendanceLogsPage: React.FC = () => {
                     <div className="mobile-record-meta-grid">
                       <div>
                         <div className="mobile-record-label">Worker</div>
-                        <div className="mobile-record-value">{booking?.assignedWorkerName || formatBookingReference(entry.workerId)}</div>
+                        <div className="mobile-record-value">{booking?.assignedWorkerName || formatWorkerReference(entry.workerId)}</div>
+                        <div style={{ fontSize: '10px', color: 'var(--color-text-muted)', fontFamily: 'monospace' }}>
+                          ID: {formatWorkerReference(entry.workerId)}
+                        </div>
                       </div>
                       <div>
                         <div className="mobile-record-label">Service Date</div>
@@ -987,8 +994,14 @@ export const AttendanceLogsPage: React.FC = () => {
             </div>
           )
         ) : (
-          <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-            <table style={{ width: '100%', minWidth: '880px', borderCollapse: 'collapse', textAlign: 'left' }}>
+          <div
+            className="table-responsive-container"
+            tabIndex={0}
+            role="region"
+            aria-label="Attendance records scrollable table"
+            style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch', width: '100%', maxWidth: '100%' }}
+          >
+            <table style={{ width: '100%', minWidth: '820px', borderCollapse: 'collapse', textAlign: 'left' }}>
               <thead style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid var(--color-border)' }}>
                 <tr>
                   {[
@@ -1100,7 +1113,7 @@ export const AttendanceLogsPage: React.FC = () => {
                             </div>
                             {booking.assignedWorkerId && (
                               <div style={{ fontSize: '10px', color: 'var(--color-text-muted)', fontFamily: 'monospace' }}>
-                                ID: {formatBookingReference(booking.assignedWorkerId)}
+                                ID: {formatWorkerReference(booking.assignedWorkerId)}
                               </div>
                             )}
                           </td>
@@ -1200,10 +1213,10 @@ export const AttendanceLogsPage: React.FC = () => {
                         </td>
                         <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-primary)' }}>
                           <div style={{ fontWeight: 600 }}>
-                            {booking?.assignedWorkerName || formatBookingReference(entry.workerId)}
+                            {booking?.assignedWorkerName || formatWorkerReference(entry.workerId)}
                           </div>
                           <div style={{ fontSize: '10px', color: 'var(--color-text-muted)', fontFamily: 'monospace' }}>
-                            ID: {formatBookingReference(entry.workerId)}
+                            ID: {formatWorkerReference(entry.workerId)}
                           </div>
                         </td>
                         <td style={{ padding: '10px 8px', fontSize: 'var(--font-size-xs)', whiteSpace: 'nowrap', fontWeight: 600 }}>

@@ -12,7 +12,7 @@ import {
   RotateCcw,
   AlertTriangle,
 } from 'lucide-react';
-import { ratingRepository } from '../data/ratingRepository';
+import { formatRatingTagLabel, ratingRepository } from '../data/ratingRepository';
 import { RatingRecord } from '../domain/types';
 import { KPICard } from '../../../shared/components/KPICard/KPICard';
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
@@ -24,6 +24,7 @@ import { CustomSelect } from '../../../components/common/CustomSelect';
 import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
 import { formatDateIST, formatDateTimeIST } from '../../../shared/formatters/dateTime';
+import { formatBookingReference, formatWorkerReference } from '../../attendance/utils/attendanceHelpers';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
 import { useIsMobile } from '../../../shared/hooks/useIsMobile';
@@ -146,6 +147,13 @@ export const RatingsReviewsPage: React.FC = () => {
     enabled: canQueryRatings && Boolean(detailRatingId),
   });
 
+  const { data: ratingTagMap = {} } = useQuery({
+    queryKey: ['ratings', 'tags'],
+    queryFn: () => ratingRepository.getRatingTags?.() ?? Promise.resolve({}),
+    enabled: canQueryRatings,
+    staleTime: 5 * 60_000,
+  });
+
   const { data: workerSummary } = useQuery({
     queryKey: ['ratings', 'worker-summary', detailRating?.workerId],
     queryFn: () =>
@@ -197,7 +205,7 @@ export const RatingsReviewsPage: React.FC = () => {
   const overview = ratingsData?.overview;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)', minWidth: 0, width: '100%', maxWidth: '100%' }}>
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 'var(--space-3)' }}>
         <div>
@@ -449,6 +457,9 @@ export const RatingsReviewsPage: React.FC = () => {
           border: '1px solid var(--color-border)',
           borderRadius: 'var(--radius-lg)',
           overflow: 'hidden',
+          minWidth: 0,
+          maxWidth: '100%',
+          width: '100%',
         }}
       >
         {isLoading ? (
@@ -510,7 +521,10 @@ export const RatingsReviewsPage: React.FC = () => {
                     <div className="mobile-record-meta-grid">
                       <div>
                         <div className="mobile-record-label">Worker</div>
-                        <div className="mobile-record-value">{item.workerName || item.workerId}</div>
+                        <div className="mobile-record-value">{item.workerName || 'Worker Profile Unavailable'}</div>
+                        <div style={{ fontSize: '10px', color: 'var(--color-text-muted)', fontFamily: 'monospace' }}>
+                          {formatWorkerReference(item.workerId)}
+                        </div>
                       </div>
                       <div>
                         <div className="mobile-record-label">Customer</div>
@@ -518,7 +532,9 @@ export const RatingsReviewsPage: React.FC = () => {
                       </div>
                       <div>
                         <div className="mobile-record-label">Booking Ref</div>
-                        <div className="mobile-record-value" style={{ fontFamily: 'monospace' }}>{item.bookingId.slice(0, 12)}</div>
+                        <div className="mobile-record-value" style={{ fontFamily: 'monospace' }} title={item.bookingId}>
+                          {formatBookingReference(item.bookingId)}
+                        </div>
                       </div>
                       <div>
                         <div className="mobile-record-label">Submitted</div>
@@ -575,20 +591,27 @@ export const RatingsReviewsPage: React.FC = () => {
             </div>
           )
         ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', minWidth: '860px', borderCollapse: 'collapse', textAlign: 'left' }}>
+          <div
+            className="table-responsive-container"
+            tabIndex={0}
+            role="region"
+            aria-label="Ratings and reviews scrollable table"
+            style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch', width: '100%', maxWidth: '100%' }}
+          >
+            <table style={{ width: '100%', minWidth: '780px', borderCollapse: 'collapse', textAlign: 'left' }}>
               <thead style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)' }}>
                 <tr>
                   {['Rating ID', 'Worker', 'Customer', 'Booking Ref', 'Rating', 'Review', 'Submitted', 'Status', 'Actions'].map((h) => (
                     <th
                       key={h}
                       style={{
-                        padding: '10px 14px',
+                        padding: '10px',
                         fontSize: '11px',
                         fontWeight: 700,
                         color: 'var(--color-text-secondary)',
                         textTransform: 'uppercase',
                         whiteSpace: 'nowrap',
+                        textAlign: h === 'Actions' ? 'right' : 'left',
                       }}
                     >
                       {h}
@@ -623,24 +646,23 @@ export const RatingsReviewsPage: React.FC = () => {
                         </td>
                         <td style={{ padding: '12px 14px', fontSize: 'var(--font-size-xs)' }}>
                           <div style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                            {item.workerName || item.workerId}
+                            {item.workerName || 'Worker Profile Unavailable'}
                           </div>
-                          {item.workerName && (
-                            <div style={{ fontSize: '10px', color: 'var(--color-text-muted)', fontFamily: 'monospace' }}>
-                              {item.workerId.slice(0, 12)}
-                            </div>
-                          )}
+                          <div style={{ fontSize: '10px', color: 'var(--color-text-muted)', fontFamily: 'monospace' }} title={item.workerId}>
+                            ID: {formatWorkerReference(item.workerId)}
+                          </div>
                         </td>
                         <td style={{ padding: '12px 14px', fontSize: 'var(--font-size-xs)' }}>
                           <div style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>
                             {item.customerName || item.customerUserId || 'Not specified'}
                           </div>
                         </td>
-                        <td style={{ padding: '12px 14px', fontFamily: 'monospace', fontSize: 'var(--font-size-xs)' }}>
+                        <td style={{ padding: '12px 14px', fontFamily: 'monospace', fontSize: 'var(--font-size-xs)', whiteSpace: 'nowrap' }}>
                           {canViewBookings ? (
                             <button
                               type="button"
                               onClick={() => navigateTo(`/bookings?search=${encodeURIComponent(item.bookingId)}`)}
+                              title={item.bookingId}
                               style={{
                                 background: 'none',
                                 border: 'none',
@@ -653,17 +675,17 @@ export const RatingsReviewsPage: React.FC = () => {
                                 fontSize: 'var(--font-size-xs)',
                               }}
                             >
-                              {item.bookingId.slice(0, 12)}
+                              {formatBookingReference(item.bookingId)}
                             </button>
                           ) : (
-                            item.bookingId.slice(0, 12)
+                            <span title={item.bookingId}>{formatBookingReference(item.bookingId)}</span>
                           )}
                         </td>
                         <td style={{ padding: '12px 14px', whiteSpace: 'nowrap', fontSize: 'var(--font-size-xs)', fontWeight: 700 }}>
                           <span style={{ color: '#d97706', marginRight: '4px' }}>{renderStars(item.score)}</span>
                           <span>({item.score})</span>
                         </td>
-                        <td style={{ padding: '12px 14px', maxWidth: '280px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-primary)' }}>
+                        <td style={{ padding: '12px 10px', maxWidth: '210px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-primary)' }}>
                           <div
                             style={{
                               overflow: 'hidden',
@@ -874,7 +896,7 @@ export const RatingsReviewsPage: React.FC = () => {
                             backgroundColor: 'var(--color-bg-subtle)',
                           }}
                         >
-                          {tag}
+                          {formatRatingTagLabel(tag, ratingTagMap)}
                         </span>
                       ))}
                     </div>
@@ -883,7 +905,10 @@ export const RatingsReviewsPage: React.FC = () => {
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)', fontSize: 'var(--font-size-xs)' }}>
                     <div>
                       <span style={{ color: 'var(--color-text-muted)' }}>Worker: </span>
-                      <strong>{detailRating.workerName || detailRating.workerId}</strong>
+                      <strong>{detailRating.workerName || 'Worker Profile Unavailable'}</strong>
+                      <div style={{ color: 'var(--color-text-muted)', fontSize: '11px', fontFamily: 'monospace', marginTop: '1px' }} title={detailRating.workerId}>
+                        ID: {formatWorkerReference(detailRating.workerId)}
+                      </div>
                       {workerSummary && (
                         <div style={{ color: 'var(--color-text-secondary)', marginTop: '2px' }}>
                           Overall: {workerSummary.average ?? 'N/A'} / {workerSummary.scaleMax} ({workerSummary.count} visible)
@@ -896,7 +921,9 @@ export const RatingsReviewsPage: React.FC = () => {
                     </div>
                     <div>
                       <span style={{ color: 'var(--color-text-muted)' }}>Booking Ref: </span>
-                      <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>{detailRating.bookingId}</span>
+                      <span style={{ fontFamily: 'monospace', fontWeight: 700 }} title={detailRating.bookingId}>
+                        {formatBookingReference(detailRating.bookingId)}
+                      </span>
                     </div>
                     <div>
                       <span style={{ color: 'var(--color-text-muted)' }}>Submitted: </span>

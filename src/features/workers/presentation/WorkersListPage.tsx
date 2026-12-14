@@ -376,7 +376,38 @@ export const WorkersListPage: React.FC = () => {
       };
 
       if (typeof workerRepository.getWorkersPage === 'function') {
-        return workerRepository.getWorkersPage(criteria, page, pageSize);
+        const pageRes = await workerRepository.getWorkersPage(criteria, page, pageSize);
+        if (verificationFilter !== 'ALL' && pageRes && Array.isArray(pageRes.items)) {
+          const filteredItems = filterWorkersByVerificationStatus(
+            pageRes.items.filter((w) => w.applicationStatus !== 'DRAFT' && w.onboardingStatus !== 'DRAFT'),
+            verificationFilter
+          );
+          if (
+            filteredItems.length < pageRes.items.length &&
+            pageRes.items.length < pageRes.total &&
+            typeof workerRepository.getWorkers === 'function'
+          ) {
+            // Reconcile when underlying repository returned an unfiltered server page slice
+            const allMatching = filterWorkersByVerificationStatus(
+              (await workerRepository.getWorkers(criteria)).filter(
+                (w) => w.applicationStatus !== 'DRAFT' && w.onboardingStatus !== 'DRAFT'
+              ),
+              verificationFilter
+            );
+            const total = allMatching.length;
+            const totalPagesForAll = Math.max(1, Math.ceil(total / pageSize));
+            const safePage = Math.min(page, totalPagesForAll);
+            const start = (safePage - 1) * pageSize;
+            return {
+              items: allMatching.slice(start, start + pageSize),
+              total,
+              page: safePage,
+              limit: pageSize,
+              hasMore: start + pageSize < total,
+            };
+          }
+        }
+        return pageRes;
       }
       const all = await workerRepository.getWorkers(criteria);
       const start = (page - 1) * pageSize;
@@ -487,7 +518,7 @@ export const WorkersListPage: React.FC = () => {
     };
   }, [allWorkers, resolvedWorkerPhones]);
 
-  const currentLimit = data?.limit || pageSize;
+  const currentLimit = Math.min(data?.limit || pageSize, pageSize);
   const totalCount =
     data?.total !== undefined
       ? !data.hasMore && page === 1 && filteredAndSortedWorkers.length < data.total
@@ -500,6 +531,12 @@ export const WorkersListPage: React.FC = () => {
     totalCount === 0 || filteredAndSortedWorkers.length === 0
       ? 0
       : Math.min((page - 1) * currentLimit + filteredAndSortedWorkers.length, totalCount);
+
+  useEffect(() => {
+    if (!isLoading && !isFetching && totalPages > 0 && page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [isLoading, isFetching, page, totalPages]);
 
   const categories = useMemo(() => {
     const canonicalCategories = [

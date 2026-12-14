@@ -29,6 +29,7 @@ export interface ReportDetailDataset {
   columns: string[];
   rows: Array<Record<string, string | number>>;
   sourceEndpoint?: string;
+  subtitle?: string;
   missingFieldsNote?: string;
 }
 

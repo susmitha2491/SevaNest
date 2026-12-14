@@ -501,9 +501,10 @@ function buildDetailDataset(
   title: string,
   columns: string[],
   rows: Array<Record<string, string | number>>,
-  sourceEndpoint?: string
+  sourceEndpoint?: string,
+  subtitle?: string
 ): ReportDetailDataset {
-  return { title, columns, rows, sourceEndpoint };
+  return { title, columns, rows, sourceEndpoint, ...(subtitle ? { subtitle } : {}) };
 }
 
 async function enrichRepeatCustomersReport(report: ReportItem): Promise<ReportItem> {
@@ -586,12 +587,20 @@ export async function enrichReportWithBackendRecords(
       const rawCustomers = await fetchAllPaginatedRecords('/admin/customers', dateParams);
       if (rawCustomers.length === 0 && report.previewRows.length > 0) return report;
 
-      const customerIds = rawCustomers.map((c) => String(c.id || c.customerId || '')).filter(Boolean);
+      const dateScopedCustomers =
+        from || to
+          ? rawCustomers.filter((c) => {
+              const dt = c.createdAt || c.registeredDate;
+              return !dt || isWithinDateRangeIST(dt, from, to);
+            })
+          : rawCustomers;
+
+      const customerIds = dateScopedCustomers.map((c) => String(c.id || c.customerId || '')).filter(Boolean);
       const custDetails = await fetchEntityDetailsBatched('/admin/customers', customerIds, customerDetailCache);
-      const customerMap = buildCustomerLookup(rawCustomers, custDetails);
+      const customerMap = buildCustomerLookup(dateScopedCustomers, custDetails);
 
       const columns = ['Customer ID', 'Customer Name', 'Mobile Number', 'Locality', 'Account Status', 'Verification Status', 'Registration Date'];
-      const rows = rawCustomers.map((c) => {
+      const rows = dateScopedCustomers.map((c) => {
         const id = String(c.id || c.customerId || '');
         const entry = customerMap.get(id);
         return {
@@ -605,9 +614,19 @@ export async function enrichReportWithBackendRecords(
         };
       });
 
+      const summaryTotalRaw = report.metricsSummary.find((m) =>
+        m.label.toLowerCase().includes('new customers')
+      )?.value;
+      const summaryTotal = typeof summaryTotalRaw === 'number' ? summaryTotalRaw : Number(summaryTotalRaw);
+      const profileGap = Number.isFinite(summaryTotal) && summaryTotal > rows.length ? summaryTotal - rows.length : 0;
+      const detailSubtitle =
+        profileGap > 0
+          ? `${rows.length} directory profiles for ${summaryTotal} OTP accounts (${profileGap} OTP-verified account${profileGap === 1 ? '' : 's'} without completed customer profile)`
+          : 'Customer Directory';
+
       return {
         ...report,
-        detailDataset: buildDetailDataset('Customer Registrations', columns, rows, 'Customer Directory'),
+        detailDataset: buildDetailDataset('Customer Registrations', columns, rows, 'Customer Directory', detailSubtitle),
       };
     }
 
@@ -952,7 +971,31 @@ export async function enrichReportWithBackendRecords(
       ]);
       if (rawPayments.length === 0) return report;
 
-      const filtered = rawPayments.filter((p) => isWithinDateRangeIST(p.paidAt || p.createdAt, from, to));
+      const dateFiltered = rawPayments.filter((p) => isWithinDateRangeIST(p.paidAt || p.createdAt, from, to));
+      const PAID_PAYMENT_STATUSES = new Set([
+        'SUCCEEDED',
+        'PAID',
+        'SETTLED',
+        'COMPLETED',
+        'REFUNDED',
+        'REFUND_PENDING',
+        'PARTIALLY_REFUNDED',
+      ]);
+      const UNPAID_PAYMENT_STATUSES = new Set([
+        'FAILED',
+        'CANCELLED',
+        'CANCELED',
+        'CREATED',
+        'INITIATED',
+        'EXPIRED',
+        'PENDING',
+      ]);
+      const filtered = dateFiltered.filter((p) => {
+        const st = String(p.status || '').trim().toUpperCase();
+        if (UNPAID_PAYMENT_STATUSES.has(st)) return false;
+        return PAID_PAYMENT_STATUSES.has(st) || Boolean(p.paidAt);
+      });
+      const excludedUnpaidCount = Math.max(0, dateFiltered.length - filtered.length);
       const initialCustomerMap = buildCustomerLookup(rawCustomers);
       const payingCustomerIds = Array.from(
         new Set(
@@ -998,9 +1041,14 @@ export async function enrichReportWithBackendRecords(
         };
       });
 
+      const paymentSubtitle =
+        excludedUnpaidCount > 0
+          ? `${rows.length} paid/settled transactions (${excludedUnpaidCount} failed or unpaid attempt${excludedUnpaidCount === 1 ? '' : 's'} excluded to match report totals)`
+          : 'Paid Payment Ledger';
+
       return {
         ...report,
-        detailDataset: buildDetailDataset('Payment Transactions', columns, rows, 'Payment Ledger'),
+        detailDataset: buildDetailDataset('Payment Transactions', columns, rows, 'Payment Ledger', paymentSubtitle),
       };
     }
 

@@ -695,12 +695,16 @@ export const AppShell: React.FC = () => {
           data-testid="app-main-viewport"
           style={{
             flex: 1,
+            minWidth: 0,
+            maxWidth: '100%',
+            width: '100%',
             minHeight: 0,
             overflowY: 'auto',
             overflowX: 'hidden',
             overscrollBehavior: 'contain',
             padding: 'var(--space-3) var(--space-4)',
             backgroundColor: 'var(--color-bg-app)',
+            boxSizing: 'border-box',
           }}
         >
           <Outlet />

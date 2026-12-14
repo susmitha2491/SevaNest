@@ -2521,8 +2521,12 @@ export class RealWorkerRepository implements IWorkerRepository {
 
       if (fetchFullList && meta?.total && Number(meta.total) > list.length) {
         // Fetch remaining worker pages so canonical status filtering never truncates at page 1.
+        const seenRawIds = new Set(
+          list.map((w) => String(w.id || w.workerId || '')).filter(Boolean)
+        );
         let nextPage = 2;
-        while (list.length < Number(meta.total)) {
+        const maxPagesToFetch = 50;
+        while (list.length < Number(meta.total) && nextPage <= maxPagesToFetch) {
           const nextRes = await httpClient.get<{ items?: Array<Record<string, unknown>>; data?: unknown }>('/admin/workers', {
             params: { ...params, page: nextPage, limit: 100 },
           });
@@ -2535,7 +2539,15 @@ export class RealWorkerRepository implements IWorkerRepository {
                 ? (nextData.data as Record<string, unknown>[])
                 : [];
           if (nextItems.length === 0) break;
-          list = list.concat(nextItems);
+          let addedNew = false;
+          for (const item of nextItems) {
+            const wid = String(item.id || item.workerId || '');
+            if (wid && seenRawIds.has(wid)) continue;
+            if (wid) seenRawIds.add(wid);
+            list.push(item);
+            addedNew = true;
+          }
+          if (!addedNew) break;
           nextPage++;
         }
       }
@@ -2689,10 +2701,12 @@ export class RealWorkerRepository implements IWorkerRepository {
 
       if (fetchFullList) {
         const eligibleTotal = pageItems.length;
-        const startIndex = (page - 1) * limit;
-        const pagedItems = pageItems.slice(startIndex, startIndex + limit);
-        const computedTotalPages = Math.max(1, Math.ceil(eligibleTotal / limit));
-        const computedHasMore = page < computedTotalPages;
+        const safePageSize = Math.max(1, limit);
+        const computedTotalPages = Math.max(1, Math.ceil(eligibleTotal / safePageSize));
+        const safePage = Math.min(Math.max(1, page), computedTotalPages);
+        const startIndex = (safePage - 1) * safePageSize;
+        const pagedItems = pageItems.slice(startIndex, startIndex + safePageSize);
+        const computedHasMore = safePage < computedTotalPages;
 
         if (isVerifiedDirQuery) {
           const uncachedPaged = pagedItems.filter((w) => {
@@ -2720,8 +2734,8 @@ export class RealWorkerRepository implements IWorkerRepository {
         return {
           items: pagedItems,
           total: eligibleTotal,
-          page,
-          limit,
+          page: safePage,
+          limit: safePageSize,
           hasMore: computedHasMore,
         };
       }

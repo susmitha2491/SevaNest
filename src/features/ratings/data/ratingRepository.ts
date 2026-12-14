@@ -2,6 +2,7 @@ import { httpClient } from '../../../core/api/httpClient';
 import { env } from '../../../core/config/env';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
 import { formatDateIST } from '../../../shared/formatters/dateTime';
+import { matchesBookingSearchQuery } from '../../attendance/utils/attendanceHelpers';
 import {
   IRatingRepository,
   PaginatedRatingsResult,
@@ -10,6 +11,17 @@ import {
   RatingsOverviewCounts,
   WorkerRatingSummary,
 } from '../domain/types';
+
+export function formatRatingTagLabel(code: string, tagMap?: Record<string, string>): string {
+  const trimmed = String(code || '').trim();
+  if (!trimmed) return '';
+  const normalizedKey = trimmed.toUpperCase();
+  if (tagMap && tagMap[normalizedKey]) {
+    return tagMap[normalizedKey];
+  }
+  const normalizedWords = trimmed.replace(/_/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  return normalizedWords.charAt(0).toUpperCase() + normalizedWords.slice(1);
+}
 
 const MOCK_RATINGS: RatingRecord[] = [
   {
@@ -135,28 +147,71 @@ function mapRawRating(
 export class RealRatingRepository implements IRatingRepository {
   private workerNameCache = new Map<string, string>();
   private customerNameCache = new Map<string, string>();
+  private ratingTagCache: Record<string, string> | null = null;
   private registryLoadedAt = 0;
+
+  private async fetchAllEntityRecords(endpoint: string): Promise<Array<Record<string, unknown>>> {
+    const first = await httpClient
+      .get<{
+        data?: Array<Record<string, unknown>>;
+        items?: Array<Record<string, unknown>>;
+        meta?: { total?: number; limit?: number };
+      }>(endpoint, { params: { page: 1, limit: 100 } })
+      .catch(() => null);
+
+    const firstPayload = first?.data;
+    const rows: Array<Record<string, unknown>> = Array.isArray(firstPayload)
+      ? [...firstPayload]
+      : Array.isArray(firstPayload?.data)
+        ? [...firstPayload.data]
+        : Array.isArray(firstPayload?.items)
+          ? [...firstPayload.items]
+          : [];
+
+    const total = Number(firstPayload && !Array.isArray(firstPayload) ? (firstPayload.meta?.total ?? rows.length) : rows.length);
+    const limit = Number(firstPayload && !Array.isArray(firstPayload) ? (firstPayload.meta?.limit ?? 100) : 100) || 100;
+    const totalPages = Math.min(25, Math.ceil(total / limit));
+
+    if (totalPages > 1) {
+      const pagePromises: Array<Promise<Array<Record<string, unknown>>>> = [];
+      for (let p = 2; p <= totalPages; p++) {
+        pagePromises.push(
+          httpClient
+            .get<{ data?: Array<Record<string, unknown>>; items?: Array<Record<string, unknown>> }>(endpoint, {
+              params: { page: p, limit },
+            })
+            .then((res) => {
+              const payload = res?.data;
+              if (Array.isArray(payload)) return payload;
+              if (Array.isArray(payload?.data)) return payload.data;
+              if (Array.isArray(payload?.items)) return payload.items;
+              return [];
+            })
+            .catch(() => [])
+        );
+      }
+      const extraPages = await Promise.all(pagePromises);
+      for (const pageRows of extraPages) {
+        rows.push(...pageRows);
+      }
+    }
+    return rows;
+  }
 
   private async ensureNameRegistries(): Promise<void> {
     const now = Date.now();
     if (now - this.registryLoadedAt < 60_000 && this.workerNameCache.size > 0) {
       return;
     }
-    const [workersRes, customersRes] = await Promise.all([
-      httpClient
-        .get<{ data?: Array<Record<string, unknown>> }>('/admin/workers', { params: { limit: 100 } })
-        .catch(() => null),
-      httpClient
-        .get<{ data?: Array<Record<string, unknown>> }>('/admin/customers', { params: { limit: 100 } })
-        .catch(() => null),
+    const [wList, cList] = await Promise.all([
+      this.fetchAllEntityRecords('/admin/workers'),
+      this.fetchAllEntityRecords('/admin/customers'),
     ]);
-    const wList = Array.isArray(workersRes?.data?.data) ? workersRes.data.data : [];
     for (const w of wList) {
       const id = String(w.id || w.workerId || '');
       const name = String(w.fullName || w.name || '').trim();
       if (id && name) this.workerNameCache.set(id, name);
     }
-    const cList = Array.isArray(customersRes?.data?.data) ? customersRes.data.data : [];
     for (const c of cList) {
       const id = String(c.id || '');
       const userId = String(c.userId || '');
@@ -167,6 +222,79 @@ export class RealRatingRepository implements IRatingRepository {
       }
     }
     this.registryLoadedAt = now;
+  }
+
+  private async resolveMissingProfiles(rawRows: Array<Record<string, unknown>>): Promise<void> {
+    const missingWorkerIds = new Set<string>();
+    const missingCustomerIds = new Set<string>();
+
+    for (const row of rawRows) {
+      const wid = String(row.workerId || '').trim();
+      if (wid && !row.workerName && !this.workerNameCache.has(wid)) {
+        missingWorkerIds.add(wid);
+      }
+      const cid = String(row.customerUserId || '').trim();
+      if (cid && !row.customerName && !this.customerNameCache.has(cid)) {
+        missingCustomerIds.add(cid);
+      }
+    }
+
+    const tasks: Array<Promise<void>> = [];
+    for (const wid of Array.from(missingWorkerIds).slice(0, 10)) {
+      tasks.push(
+        httpClient
+          .get<Record<string, unknown>>(`/admin/workers/${encodeURIComponent(wid)}`)
+          .then((res) => {
+            const raw = (res.data?.data && typeof res.data.data === 'object' ? res.data.data : res.data) as Record<string, unknown> | undefined;
+            const name = raw ? String(raw.fullName || raw.name || '').trim() : '';
+            if (name) this.workerNameCache.set(wid, name);
+          })
+          .catch(() => {})
+      );
+    }
+    for (const cid of Array.from(missingCustomerIds).slice(0, 10)) {
+      tasks.push(
+        httpClient
+          .get<Record<string, unknown>>(`/admin/customers/${encodeURIComponent(cid)}`)
+          .then((res) => {
+            const raw = (res.data?.data && typeof res.data.data === 'object' ? res.data.data : res.data) as Record<string, unknown> | undefined;
+            const name = raw ? String(raw.fullName || raw.name || '').trim() : '';
+            if (name) this.customerNameCache.set(cid, name);
+          })
+          .catch(() => {})
+      );
+    }
+    if (tasks.length > 0) {
+      await Promise.all(tasks);
+    }
+  }
+
+  async getRatingTags(): Promise<Record<string, string>> {
+    if (this.ratingTagCache) {
+      return this.ratingTagCache;
+    }
+    try {
+      const res = await httpClient.get<
+        Array<Record<string, unknown>> | { data?: Array<Record<string, unknown>> }
+      >('/admin/rating-tags');
+      const list = Array.isArray(res.data)
+        ? res.data
+        : Array.isArray(res.data?.data)
+          ? res.data.data
+          : [];
+      const map: Record<string, string> = {};
+      for (const item of list) {
+        const code = String(item.code || '').trim().toUpperCase();
+        const label = String(item.label || '').trim();
+        if (code && label) {
+          map[code] = label;
+        }
+      }
+      this.ratingTagCache = map;
+      return map;
+    } catch {
+      return {};
+    }
   }
 
   private async fetchAllRawRatings(params: Record<string, unknown>): Promise<{
@@ -206,6 +334,7 @@ export class RealRatingRepository implements IRatingRepository {
       ]);
 
       const sourceRaw = filteredRawRes ? filteredRawRes.rows : allForOverviewRes.rows;
+      await this.resolveMissingProfiles(sourceRaw);
       let items = sourceRaw.map((raw) => mapRawRating(raw, this.workerNameCache, this.customerNameCache));
       const allOverviewItems = allForOverviewRes.rows.map((raw) =>
         mapRawRating(raw, this.workerNameCache, this.customerNameCache)
@@ -244,7 +373,7 @@ export class RealRatingRepository implements IRatingRepository {
         items = items.filter(
           (r) =>
             r.id.toLowerCase().includes(q) ||
-            r.bookingId.toLowerCase().includes(q) ||
+            matchesBookingSearchQuery(r.bookingId, q) ||
             r.workerId.toLowerCase().includes(q) ||
             (r.workerName && r.workerName.toLowerCase().includes(q)) ||
             (r.customerName && r.customerName.toLowerCase().includes(q)) ||
@@ -285,6 +414,7 @@ export class RealRatingRepository implements IRatingRepository {
           ? (res.data.data as Record<string, unknown>)
           : res.data;
       if (!raw || typeof raw !== 'object') return null;
+      await this.resolveMissingProfiles([raw]);
       return mapRawRating(raw, this.workerNameCache, this.customerNameCache);
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
@@ -361,6 +491,21 @@ export class MockRatingRepository implements IRatingRepository {
       limit,
       totalPages: Math.max(1, Math.ceil(items.length / limit)),
       overview: buildOverview(MOCK_RATINGS, MOCK_RATINGS.length, visibleCount, hiddenCount),
+    };
+  }
+
+  async getRatingTags(): Promise<Record<string, string>> {
+    return {
+      PUNCTUAL: 'Punctual',
+      POLITE: 'Polite',
+      SKILLED: 'Skilled',
+      CLEAN_WORK: 'Clean work',
+      TRUSTWORTHY: 'Trustworthy',
+      HYGIENIC: 'Hygienic',
+      LATE: 'Late',
+      RUDE: 'Rude',
+      POOR_QUALITY_WORK: 'Poor quality work',
+      UNRELIABLE: 'Unreliable',
     };
   }
 

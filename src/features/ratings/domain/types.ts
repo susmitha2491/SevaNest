@@ -57,6 +57,7 @@ export interface IRatingRepository {
   getRatings(filter?: RatingsFilterCriteria): Promise<PaginatedRatingsResult>;
   getRatingById(ratingId: string): Promise<RatingRecord | null>;
   getWorkerRatingSummary(workerId: string): Promise<WorkerRatingSummary | null>;
+  getRatingTags?(): Promise<Record<string, string>>;
   moderateRating(ratingId: string, action: 'hide' | 'unhide', reason: string): Promise<void>;
 }
 

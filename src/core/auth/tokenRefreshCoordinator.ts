@@ -32,6 +32,16 @@ if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
         if (data.type === 'REFRESH_SUCCESS') {
           const { accessToken, refreshToken, user } = data as { accessToken?: string; refreshToken?: string; user?: AdminUser };
           if (accessToken) {
+            const currentAuth = useAuthStore.getState();
+            const isDifferentActivePersona =
+              Boolean(currentAuth.isAuthenticated && currentAuth.user) &&
+              (!user ||
+                user.id !== currentAuth.user?.id ||
+                user.role !== currentAuth.user?.role);
+            if (isDifferentActivePersona) {
+              // Enforce tab-scoped session isolation: another tab's persona must never overwrite this tab's role/permissions
+              return;
+            }
             if (user) {
               useAuthStore.getState().setSession(user, accessToken, refreshToken);
             } else {
@@ -189,17 +199,23 @@ async function performHttpRefresh(currentToken: string, hasRetried = false): Pro
 
     if (userSource || hasRoleOrPermissions) {
       const currentUser = useAuthStore.getState().user;
-      const mergedUserData = {
-        ...(currentUser || {}),
-        ...((typeof userSource === 'object' && userSource) || {}),
-        ...(payload.permissions !== undefined ? { permissions: payload.permissions } : rawData.permissions !== undefined ? { permissions: rawData.permissions } : {}),
-        ...(payload.role !== undefined ? { role: payload.role } : rawData.role !== undefined ? { role: rawData.role } : {}),
-        ...(payload.roles !== undefined ? { roles: payload.roles } : rawData.roles !== undefined ? { roles: rawData.roles } : {}),
-      };
-      try {
-        refreshedUser = mapBackendUserToAdminUser(mergedUserData, currentUser?.email);
-      } catch {
-        // If mapping fails, keep existing user
+      const userObj = userSource && typeof userSource === 'object' ? (userSource as Record<string, unknown>) : undefined;
+      const incomingUserId = userObj?.id ? String(userObj.id) : undefined;
+      if (currentUser?.id && incomingUserId && incomingUserId !== currentUser.id) {
+        logger.warn('Ignoring mismatched user identity returned by token refresh.');
+      } else {
+        const mergedUserData = {
+          ...(currentUser || {}),
+          ...(userObj || {}),
+          ...(payload.permissions !== undefined ? { permissions: payload.permissions } : rawData.permissions !== undefined ? { permissions: rawData.permissions } : {}),
+          ...(payload.role !== undefined ? { role: payload.role } : rawData.role !== undefined ? { role: rawData.role } : {}),
+          ...(payload.roles !== undefined ? { roles: payload.roles } : rawData.roles !== undefined ? { roles: rawData.roles } : {}),
+        };
+        try {
+          refreshedUser = mapBackendUserToAdminUser(mergedUserData, currentUser?.email);
+        } catch {
+          // If mapping fails, keep existing user
+        }
       }
     }
 

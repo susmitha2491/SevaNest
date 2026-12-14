@@ -935,7 +935,13 @@ export const PaymentsListPage: React.FC = () => {
                   })}
                 </div>
               ) : (
-              <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)' }}>
+              <div
+                className="table-responsive-container"
+                tabIndex={0}
+                role="region"
+                aria-label={activeTab === 'refunds' ? 'Refund records scrollable table' : 'Payment transactions scrollable table'}
+                style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', width: '100%', maxWidth: '100%' }}
+              >
                 <table style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse', fontSize: 'var(--font-size-xs)' }}>
                   <thead>
                     <tr style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)', textAlign: 'left' }}>
@@ -1296,16 +1302,22 @@ export const PaymentsListPage: React.FC = () => {
               })}
             </div>
           ) : (
-            <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', backgroundColor: 'var(--color-surface)' }}>
-              <table style={{ width: '100%', minWidth: '780px', borderCollapse: 'collapse', fontSize: 'var(--font-size-xs)' }}>
+            <div
+              className="table-responsive-container"
+              tabIndex={0}
+              role="region"
+              aria-label="Fee records scrollable table"
+              style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', backgroundColor: 'var(--color-surface)', width: '100%', maxWidth: '100%' }}
+            >
+              <table style={{ width: '100%', minWidth: '680px', borderCollapse: 'collapse', fontSize: 'var(--font-size-xs)' }}>
                 <thead>
                   <tr style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)', textAlign: 'left' }}>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Fee Code</th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Revenue Stream Kind</th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Configured Rate</th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Commercial Status</th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Last Updated</th>
-                    <th style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Revenue Policy</th>
+                    <th style={{ padding: 'var(--space-3)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Fee Code</th>
+                    <th style={{ padding: 'var(--space-3)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Revenue Stream Kind</th>
+                    <th style={{ padding: 'var(--space-3)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Configured Rate</th>
+                    <th style={{ padding: 'var(--space-3)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Commercial Status</th>
+                    <th style={{ padding: 'var(--space-3)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Last Updated</th>
+                    <th className="table-policy-wrap" style={{ padding: 'var(--space-3)', fontWeight: 700, color: 'var(--color-text-secondary)', minWidth: '220px' }}>Revenue Policy</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1347,7 +1359,7 @@ export const PaymentsListPage: React.FC = () => {
                         <td style={{ padding: 'var(--space-3) var(--space-4)', color: 'var(--color-text-secondary)' }}>
                           {formatDateTimeIST(fee.updatedAt)}
                         </td>
-                        <td style={{ padding: 'var(--space-3) var(--space-4)', color: 'var(--color-text-secondary)' }}>
+                        <td className="table-policy-wrap" style={{ padding: 'var(--space-3)', color: 'var(--color-text-secondary)', minWidth: '220px' }}>
                           {policyMap[fee.kind] || 'Commercial fee schedule'}
                         </td>
                       </tr>

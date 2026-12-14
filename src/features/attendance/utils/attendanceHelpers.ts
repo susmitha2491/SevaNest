@@ -30,6 +30,17 @@ export function formatBookingReference(bookingId: string): string {
   return bookingId;
 }
 
+/** Formats long worker UUIDs into a readable worker reference (`WRK-...`) instead of a booking prefix. */
+export function formatWorkerReference(workerId?: string | null): string {
+  if (!workerId) return '—';
+  const trimmed = workerId.trim();
+  if (!trimmed) return '—';
+  if (UUID_REGEX.test(trimmed)) {
+    return `WRK-${trimmed.slice(-8).toUpperCase()}`;
+  }
+  return trimmed;
+}
+
 /**
  * Formats the Worker App short reference (`BK-<first 8 UUID chars>`) when a booking ID is a UUID
  * whose prefix reference differs from the Admin Portal's suffix reference (`BK-<last 8 UUID chars>`).

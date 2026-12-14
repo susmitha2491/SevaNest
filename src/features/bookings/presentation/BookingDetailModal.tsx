@@ -2797,6 +2797,10 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                 bookingId={booking.id}
                 canViewAttendance={canViewAttendance}
                 canManageAttendance={canManageAttendance}
+                customerName={resolvedCustomerName}
+                workerName={hasWorker ? resolvedWorkerName : 'Unassigned / Needs Match'}
+                serviceCategory={booking.serviceCategory}
+                bookingStatus={booking.status}
               />
             </div>
           )}

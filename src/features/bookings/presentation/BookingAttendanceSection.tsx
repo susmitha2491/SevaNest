@@ -9,6 +9,7 @@ import { formatDateIST, formatDateTimeIST } from '../../../shared/formatters/dat
 import {
   ATTENDANCE_STATUS_OPTIONS,
   formatAttendanceTimestamp,
+  formatBookingReference,
   generateIdempotencyKey,
   getCurrentISTMonth,
   getTodayISTDate,
@@ -18,12 +19,20 @@ interface BookingAttendanceSectionProps {
   bookingId: string;
   canViewAttendance: boolean;
   canManageAttendance: boolean;
+  customerName?: string | null;
+  workerName?: string | null;
+  serviceCategory?: string | null;
+  bookingStatus?: string | null;
 }
 
 export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> = ({
   bookingId,
   canViewAttendance,
   canManageAttendance,
+  customerName,
+  workerName,
+  serviceCategory,
+  bookingStatus,
 }) => {
   const queryClient = useQueryClient();
   const [selectedMonth, setSelectedMonth] = useState(() => getCurrentISTMonth());
@@ -135,7 +144,9 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
 
   if (!canViewAttendance) return null;
 
-  const openRecordForm = () => {
+  const openRecordForm = (e?: { stopPropagation?: () => void }) => {
+    e?.stopPropagation?.();
+    if (isRecording || editingEntry || recordMutation.isPending) return;
     setEditingEntry(null);
     setFormError(null);
     setDate(getTodayISTDate());
@@ -145,7 +156,9 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
     setIsRecording(true);
   };
 
-  const openCorrectForm = (entry: BookingAttendanceEntry) => {
+  const openCorrectForm = (entry: BookingAttendanceEntry, e?: { stopPropagation?: () => void }) => {
+    e?.stopPropagation?.();
+    if (correctMutation.isPending) return;
     setIsRecording(false);
     setFormError(null);
     setEditingEntry(entry);
@@ -188,7 +201,8 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
           {canManageAttendance && !isRecording && !editingEntry && (
             <button
               type="button"
-              onClick={openRecordForm}
+              onClick={(e) => openRecordForm(e)}
+              data-testid="booking-record-attendance-btn"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -238,6 +252,8 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
       {/* Inline Record or Correct Form */}
       {(isRecording || editingEntry) && canManageAttendance && (
         <div
+          data-testid="booking-attendance-form"
+          onClick={(e) => e.stopPropagation()}
           style={{
             padding: '16px',
             borderRadius: '10px',
@@ -260,7 +276,8 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
               )}
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
                   setIsRecording(false);
                   setEditingEntry(null);
                   setFormError(null);
@@ -271,6 +288,45 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
                 <X size={16} />
               </button>
             </div>
+          </div>
+
+          <div
+            data-testid="booking-attendance-context"
+            style={{
+              padding: '8px 10px',
+              borderRadius: '6px',
+              backgroundColor: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              fontSize: '11px',
+              color: '#475569',
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '6px 14px',
+            }}
+          >
+            <span>
+              Booking: <strong style={{ fontFamily: 'monospace', color: '#0f172a' }}>{formatBookingReference(bookingId)}</strong>
+            </span>
+            {customerName && (
+              <span>
+                Customer: <strong style={{ color: '#0f172a' }}>{customerName}</strong>
+              </span>
+            )}
+            {workerName && (
+              <span>
+                Worker: <strong style={{ color: '#0f172a' }}>{workerName}</strong>
+              </span>
+            )}
+            {serviceCategory && (
+              <span>
+                Service: <strong style={{ color: '#0f172a' }}>{serviceCategory}</strong>
+              </span>
+            )}
+            {bookingStatus && (
+              <span>
+                Status: <strong style={{ color: '#0f172a' }}>{bookingStatus.replace(/_/g, ' ')}</strong>
+              </span>
+            )}
           </div>
 
           {formError && (
@@ -289,7 +345,7 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
                   type="date"
                   aria-label="Attendance Date"
                   value={date}
-                  max={new Date().toISOString().split('T')[0]}
+                  max={getTodayISTDate()}
                   onChange={(e) => setDate(e.target.value)}
                   style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px' }}
                 />
@@ -350,7 +406,30 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
             <button
               type="button"
-              onClick={() => {
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsRecording(false);
+                setEditingEntry(null);
+                setFormError(null);
+              }}
+              disabled={recordMutation.isPending || correctMutation.isPending}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '6px',
+                border: '1px solid #cbd5e1',
+                backgroundColor: '#ffffff',
+                color: '#334155',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: recordMutation.isPending || correctMutation.isPending ? 'not-allowed' : 'pointer',
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
                 if (submitLockRef.current || recordMutation.isPending || correctMutation.isPending) return;
                 submitLockRef.current = true;
                 if (editingEntry) {

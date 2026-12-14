@@ -16,6 +16,7 @@ import {
   formatBookingReference,
   formatRecordedBy,
   formatWorkerAppBookingReference,
+  formatWorkerReference,
   getAttendanceUpdateDelayDays,
   getTodayISTDate,
   hasAuditedCorrection,
@@ -239,10 +240,10 @@ export const AttendanceDetailModal: React.FC<AttendanceDetailModalProps> = ({
             <div>
               <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>Worker</div>
               <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', marginTop: '2px' }}>
-                {booking?.assignedWorkerName || formatBookingReference(entry.workerId)}
+                {booking?.assignedWorkerName || formatWorkerReference(entry.workerId)}
               </div>
               <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', fontFamily: 'monospace', marginTop: '1px' }}>
-                ID: {formatBookingReference(entry.workerId)}
+                ID: {formatWorkerReference(entry.workerId)}
               </div>
             </div>
             <div>
@@ -740,9 +741,7 @@ export const CorrectAttendanceModal: React.FC<CorrectAttendanceModalProps> = ({
 }) => {
   useBodyScrollLock(Boolean(entry));
 
-  const [proposedStatus, setProposedStatus] = useState<BackendAttendanceStatus>(
-    () => (entry?.status as BackendAttendanceStatus) || 'PRESENT'
-  );
+  const [proposedStatus, setProposedStatus] = useState<BackendAttendanceStatus | ''>('');
   const [note, setNote] = useState(() => entry?.note || '');
   const [reason, setReason] = useState('');
   const [confirmChecked, setConfirmChecked] = useState(false);
@@ -754,8 +753,12 @@ export const CorrectAttendanceModal: React.FC<CorrectAttendanceModalProps> = ({
 
   const handleSubmit = () => {
     if (isSubmitting) return;
-    if (proposedStatus === entry.status && note.trim() === (entry.note || '').trim()) {
-      setValidationError('Update the attendance status or note before saving a correction.');
+    if (!proposedStatus) {
+      setValidationError('Select a different proposed attendance status to update the attendance status or note before saving a correction.');
+      return;
+    }
+    if (proposedStatus === entry.status) {
+      setValidationError(`Proposed attendance status must differ from ${entry.status}. Update the attendance status or note before saving a correction.`);
       return;
     }
     if (reason.trim().length < 3) {
@@ -875,7 +878,7 @@ export const CorrectAttendanceModal: React.FC<CorrectAttendanceModalProps> = ({
               <strong style={{ fontFamily: 'monospace', color: 'var(--color-navy)' }}>
                 {formatBookingReference(entry.bookingId)}
               </strong>{' '}
-              · {booking?.customerName || 'Customer'} → {booking?.assignedWorkerName || formatBookingReference(entry.workerId)}
+              · {booking?.customerName || 'Customer'} → {booking?.assignedWorkerName || formatWorkerReference(entry.workerId)}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', fontSize: '12px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -885,7 +888,13 @@ export const CorrectAttendanceModal: React.FC<CorrectAttendanceModalProps> = ({
               <ArrowRight size={14} color="var(--color-text-muted)" />
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <span style={{ color: 'var(--color-text-muted)', fontWeight: 600 }}>Proposed:</span>
-                <StatusBadge status={proposedStatus} />
+                {proposedStatus ? (
+                  <StatusBadge status={proposedStatus} />
+                ) : (
+                  <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-text-muted)', fontStyle: 'italic' }}>
+                    Select new status
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -917,9 +926,12 @@ export const CorrectAttendanceModal: React.FC<CorrectAttendanceModalProps> = ({
               onChange={(e) => setProposedStatus(e.target.value as BackendAttendanceStatus)}
               style={fieldControlStyle}
             >
+              <option value="" disabled>
+                Select corrected status...
+              </option>
               {ATTENDANCE_STATUS_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
+                <option key={opt.value} value={opt.value} disabled={opt.value === entry.status}>
+                  {opt.value === entry.status ? `${opt.label} (Current)` : opt.label}
                 </option>
               ))}
             </select>
@@ -985,7 +997,7 @@ export const CorrectAttendanceModal: React.FC<CorrectAttendanceModalProps> = ({
               onChange={(e) => setConfirmChecked(e.target.checked)}
             />
             <span>
-              I confirm updating status from <strong>{entry.status}</strong> to <strong>{proposedStatus}</strong>.
+              I confirm updating status from <strong>{entry.status}</strong> to <strong>{proposedStatus || 'selected status'}</strong>.
             </span>
           </label>
 
