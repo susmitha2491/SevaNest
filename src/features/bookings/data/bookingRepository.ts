@@ -14,7 +14,6 @@ import {
   BookingAttendanceSummary,
   GlobalAttendanceOverview,
   RecordAttendanceInput,
-  CorrectAttendanceInput,
   InterviewActionPayload,
   ReplacementReasonCode,
   REPLACEMENT_REASONS,
@@ -49,6 +48,11 @@ import {
   normalizeLocalityKey,
   matchesBookingSearch,
 } from '../domain/localitySearch';
+import {
+  normalizeBookingEngagement,
+  deriveBookingTimingShift,
+  resolveMatchEngagement,
+} from '../domain/serviceDetails';
 
 export class MockBookingRepository implements IBookingRepository {
   private bookings: BookingDetail[] = [
@@ -532,28 +536,6 @@ export class MockBookingRepository implements IBookingRepository {
     });
   }
 
-  async correctBookingAttendance(attendanceId: string, payload: CorrectAttendanceInput): Promise<void> {
-    const target = this.mockAttendance.find((a) => a.id === attendanceId);
-    if (target) {
-      const prev = target.status;
-      target.status = payload.status;
-      target.note = payload.note ?? target.note;
-      target.updatedAt = new Date().toISOString();
-      target.history = [
-        ...(target.history || []),
-        {
-          id: `ah-${Date.now()}`,
-          previousStatus: prev,
-          newStatus: payload.status,
-          note: payload.note ?? null,
-          reason: payload.reason,
-          actorKind: 'ADMIN',
-          changedAt: new Date().toISOString(),
-        },
-      ];
-    }
-  }
-
   async processReplacement(bookingId: string, replacementWorkerId: string, remarks: string): Promise<void> {
     const booking = this.bookings.find((b) => b.id === bookingId);
     if (booking && (isReplacementCancelled(booking) || isReplacementTerminalStatus(booking.replacement?.status))) {
@@ -1002,8 +984,8 @@ function mapBackendBookingToDomain(
 
   const categoryName =
     typeof category === 'object' && category !== null
-      ? String(category.name || category.code || 'General')
-      : String(category || raw.serviceCategory || 'General');
+      ? String(category.name || category.code || 'Not Available')
+      : String(category || raw.serviceCategory || 'Not Available');
 
   const localityName = (
     (typeof area === 'object' && area !== null && area.name ? String(area.name) : '') ||
@@ -1016,9 +998,9 @@ function mapBackendBookingToDomain(
       addressObj?.area ||
       addressObj?.locality ||
       (typeof area === 'object' && area !== null ? area.city : '') ||
-      'Hyderabad'
+      ''
     )
-  ).trim() || 'Hyderabad';
+  ).trim() || 'Not Available';
 
   const salaryBudgetMax =
     raw.budgetMaxMinor !== undefined && raw.budgetMaxMinor !== null
@@ -1092,19 +1074,29 @@ function mapBackendBookingToDomain(
     customerPhoneMasked: String(cleanCustPhone || raw.customerPhoneMasked || customer?.phoneMasked || custObj?.mobile || (raw.customerPhone ? String(raw.customerPhone) : '')),
     customerLocality: localityName,
     serviceCategory: categoryName,
-    engagementType: (raw.engagementType as BookingDetail['engagementType']) || 'FULL_TIME_LIVE_OUT',
-    timingShift: String(raw.timingShift || raw.shift || 'General'),
+    engagementType: normalizeBookingEngagement(raw.engagement, raw.engagementType),
+    timingShift: deriveBookingTimingShift(raw),
     salaryBudgetMax,
     specialRequirements: String(raw.specialRequirements || raw.requirementNote || raw.notes || ''),
     assignedWorkerId: wrkId || undefined,
     assignedWorkerName: assignedWorkerName || undefined,
     assignedWorkerPhoneMasked: (cleanWrkPhone || raw.assignedWorkerPhoneMasked || worker?.phoneMasked) ? String(cleanWrkPhone || raw.assignedWorkerPhoneMasked || worker?.phoneMasked) : undefined,
     status: domainStatus,
-    createdAt: String(raw.createdAt || 'Recent'),
+    createdAt: String(raw.createdAt || ''),
     serviceStartDate: (raw.startDate || raw.requestedStartDate || raw.serviceStartDate) ? String(raw.startDate || raw.requestedStartDate || raw.serviceStartDate) : undefined,
     contractPeriod: raw.contractPeriod ? String(raw.contractPeriod) : undefined,
-    platformFeePaid: Boolean(raw.platformFeePaid ?? true),
-    platformFeeAmount: Number(raw.platformFeeAmount || 499),
+    platformFeePaid:
+      raw.platformFeePaid !== undefined && raw.platformFeePaid !== null
+        ? Boolean(raw.platformFeePaid)
+        : raw.amountPaidMinor !== undefined && raw.amountPaidMinor !== null
+          ? Number(raw.amountPaidMinor) > 0
+          : false,
+    platformFeeAmount:
+      raw.platformFeeAmount !== undefined && raw.platformFeeAmount !== null
+        ? Number(raw.platformFeeAmount)
+        : raw.amountPaidMinor !== undefined && raw.amountPaidMinor !== null
+          ? Number(raw.amountPaidMinor) / 100
+          : 0,
     internalNotes: Array.isArray(raw.internalNotes) ? (raw.internalNotes as string[]) : [],
     trial: raw.trial as BookingDetail['trial'],
     trialOutcome: raw.trialOutcome as BookingDetail['trialOutcome'],
@@ -1113,6 +1105,10 @@ function mapBackendBookingToDomain(
     customerPhone: cleanCustPhone || (rawCustPhone ? String(rawCustPhone) : undefined),
     customerEmail: (custObj?.email && !custObj.email.includes('*')) ? custObj.email : (raw.customerEmail ? String(raw.customerEmail) : undefined),
     assignedWorkerPhone: cleanWrkPhone || (rawWrkPhone ? String(rawWrkPhone) : undefined),
+    workerVerified:
+      worker && typeof worker.verified === 'boolean'
+        ? worker.verified
+        : wrkObj?.isFullyVerified,
     categoryCode:
       typeof category === 'object' && category !== null && category.code
         ? String(category.code)
@@ -1290,14 +1286,14 @@ function buildReplacementRecord(
     decidedAt: r.decidedAt ? String(r.decidedAt) : undefined,
     completedAt: r.completedAt ? String(r.completedAt) : undefined,
 
-    // Legacy and convenience fields:
-    requestedAt: String(r.createdAt || 'Recent Request'),
+    // Convenience fields mapped from authoritative response only:
+    requestedAt: String(r.createdAt || ''),
     reasonCategory: reasonLabel,
     customerExplanation: notesText ? `${reasonText} — ${notesText}` : reasonText,
-    eligibleUnderPolicy: true,
-    coveragePlanName: '30-Day Free Replacement Guarantee',
+    eligibleUnderPolicy: typeof r.eligibleUnderPolicy === 'boolean' ? r.eligibleUnderPolicy : undefined,
+    coveragePlanName: r.coveragePlanName ? String(r.coveragePlanName) : undefined,
     priorWorkerId: workerId,
-    priorWorkerName: String(workerMap?.get(workerId)?.name || 'Prior Worker'),
+    priorWorkerName: workerMap?.get(workerId)?.name || undefined,
     replacementWorkerId: r.replacementBookingId ? String(r.replacementBookingId) : undefined,
   };
 }
@@ -1661,21 +1657,7 @@ export class RealBookingRepository implements IBookingRepository {
       }
 
       // For standard bookings, match candidates via documented requirement endpoint POST /admin/matching/candidates
-      let engagement: MatchRequirement['engagement'] = 'FULL_TIME';
-      const rawEng = booking.engagement?.toUpperCase();
-      if (
-        rawEng === 'FULL_TIME' ||
-        rawEng === 'PART_TIME' ||
-        rawEng === 'LIVE_IN' ||
-        rawEng === 'DAILY' ||
-        rawEng === 'HOURLY' ||
-        rawEng === 'SHIFT' ||
-        rawEng === 'ONE_TIME'
-      ) {
-        engagement = rawEng;
-      } else if (booking.engagementType === 'PART_TIME') engagement = 'PART_TIME';
-      else if (booking.engagementType === 'FULL_TIME_LIVE_IN') engagement = 'LIVE_IN';
-      else if (booking.engagementType === 'ONE_TIME') engagement = 'ONE_TIME';
+      const engagement = resolveMatchEngagement(booking);
 
       const resolvedAreaId = await this.resolveServiceAreaId(booking.areaId, booking.customerLocality);
 
@@ -2247,22 +2229,6 @@ export class RealBookingRepository implements IBookingRepository {
     }
   }
 
-  async correctBookingAttendance(attendanceId: string, payload: CorrectAttendanceInput): Promise<void> {
-    try {
-      await httpClient.patch(
-        `/admin/attendance/${encodeURIComponent(attendanceId)}`,
-        {
-          status: payload.status,
-          ...(payload.note?.trim() ? { note: payload.note.trim() } : {}),
-          reason: payload.reason.trim(),
-        },
-        payload.etag ? { headers: { 'If-Match': payload.etag } } : undefined
-      );
-    } catch (err) {
-      throw mapHttpErrorToDomainError(err);
-    }
-  }
-
   private async assertReplacementActionAllowed(
     requestId: string,
     allowedStatuses: ReplacementStatus[],
@@ -2530,8 +2496,8 @@ export class RealBookingRepository implements IBookingRepository {
         httpClient.get<{ data?: Record<string, unknown> } | Record<string, unknown>>(`/admin/bookings/${bookingId}`).catch(() => null),
         httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>(`/admin/bookings/${bookingId}/interviews`).catch(() => null),
         httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>(`/admin/bookings/${bookingId}/replacement-chain`).catch(() => null),
-        httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>('/admin/payments', { params: { bookingId, limit: 20 } }).catch(() => null),
-        httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>('/admin/audit-logs', { params: { entityType: 'booking', entityId: bookingId, limit: 20 } }).catch(() => null),
+        httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>('/admin/payments', { params: { bookingId, limit: 100 } }).catch(() => null),
+        httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>('/admin/audit-logs', { params: { entityType: 'booking', entityId: bookingId, limit: 100 } }).catch(() => null),
         getWorkerRegistry(),
       ]);
       const rawDetail = (detailRes?.data && typeof detailRes.data === 'object' && 'data' in detailRes.data ? (detailRes.data as { data?: Record<string, unknown> }).data : detailRes?.data) as Record<string, unknown> | undefined;
@@ -2562,13 +2528,19 @@ export class RealBookingRepository implements IBookingRepository {
       const payments = rawPayments.map((p: Record<string, unknown>) => ({
         id: String(p.id || ''),
         bookingId: String(p.bookingId || bookingId),
-        status: String(p.status || 'PAID'),
+        status: String(p.status || 'UNKNOWN'),
         amountMinor: Number(p.amountMinor || (Number(p.amountINR || 0) * 100)),
         amountINR: p.amountMinor !== undefined && p.amountMinor !== null ? Number(p.amountMinor) / 100 : Number(p.amountINR || 0),
         currency: String(p.currency || 'INR'),
         receiptNumber: p.receiptNumber ? String(p.receiptNumber) : null,
-        paidAt: p.paidAt ? String(p.paidAt) : (p.createdAt ? String(p.createdAt) : null),
+        paidAt: p.paidAt ? String(p.paidAt) : null,
         refundStatus: p.refundStatus ? String(p.refundStatus) : null,
+        refundAmountMinor:
+          p.refundAmountMinor !== undefined && p.refundAmountMinor !== null
+            ? Number(p.refundAmountMinor)
+            : p.refundedAmountMinor !== undefined && p.refundedAmountMinor !== null
+              ? Number(p.refundedAmountMinor)
+              : null,
         refundedAt: p.refundedAt ? String(p.refundedAt) : null,
         refundReason: p.refundReason ? String(p.refundReason) : null,
         refundedByUserId: p.refundedByUserId ? String(p.refundedByUserId) : null,
@@ -2579,8 +2551,8 @@ export class RealBookingRepository implements IBookingRepository {
         providerPaymentId: p.providerPaymentId ? String(p.providerPaymentId) : null,
         failureCode: p.failureCode ? String(p.failureCode) : null,
         failureReason: p.failureReason ? String(p.failureReason) : null,
-        feeCode: p.feeCode ? String(p.feeCode) : 'PLATFORM_FEE',
-        createdAt: String(p.createdAt || new Date().toISOString()),
+        feeCode: p.feeCode ? String(p.feeCode) : 'BOOKING_FEE',
+        createdAt: String(p.createdAt || ''),
       }));
 
       const rawAudits = Array.isArray(auditRes?.data)
@@ -2591,14 +2563,14 @@ export class RealBookingRepository implements IBookingRepository {
 
       const auditLogs = rawAudits.map((a: Record<string, unknown>) => ({
         id: String(a.id || ''),
-        actorStaffId: String(a.actorStaffId || a.actorId || 'STAFF'),
-        actorName: String(a.actorName || a.actorEmail || 'Operations Admin'),
-        actorRole: String(a.actorRole || 'Operations Admin'),
+        actorStaffId: String(a.actorStaffId || a.actorId || ''),
+        actorName: String(a.actorName || a.actorEmail || 'System / Staff'),
+        actorRole: String(a.actorRole || ''),
         actionType: String(a.action || a.actionType || 'BOOKING_UPDATE'),
         targetRecordId: String(a.entityId || a.targetRecordId || bookingId),
         targetEntityType: String(a.entityType || 'BOOKING'),
-        summary: String(a.summary || a.description || a.message || 'Administrative booking action'),
-        timestamp: String(a.createdAt || a.timestamp || new Date().toISOString()),
+        summary: String(a.summary || a.description || a.message || 'Booking status updated'),
+        timestamp: String(a.createdAt || a.timestamp || ''),
         operationalRemarks: a.operationalRemarks ? String(a.operationalRemarks) : undefined,
       }));
 
@@ -2609,12 +2581,12 @@ export class RealBookingRepository implements IBookingRepository {
       return {
         rawBookingDetail: rawDetail,
         timeline: rawTimeline.map((t: Record<string, unknown>) => ({
-          from: t.from !== undefined ? String(t.from) : null,
+          from: t.from !== undefined && t.from !== null ? String(t.from) : null,
           to: String(t.to || ''),
           by: String(t.by || ''),
-          note: t.note !== undefined ? String(t.note) : null,
+          note: t.note !== undefined && t.note !== null ? String(t.note) : null,
           at: String(t.at || ''),
-          actorUserId: t.actorUserId !== undefined ? String(t.actorUserId) : null,
+          actorUserId: t.actorUserId !== undefined && t.actorUserId !== null ? String(t.actorUserId) : null,
         })),
         interviews: interviews.map((intv: Record<string, unknown>) => ({
           id: String(intv.id || ''),

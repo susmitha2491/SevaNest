@@ -6,7 +6,6 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
-  Edit3,
   Plus,
   RefreshCw,
 } from 'lucide-react';
@@ -41,7 +40,6 @@ import {
 } from '../utils/attendanceHelpers';
 import {
   AttendanceDetailModal,
-  CorrectAttendanceModal,
   RecordAttendanceModal,
 } from './AttendanceModals';
 import { useIsMobile } from '../../../shared/hooks/useIsMobile';
@@ -104,7 +102,6 @@ export const AttendanceLogsPage: React.FC = () => {
 
   const [detailEntry, setDetailEntry] = useState<BookingAttendanceEntry | null>(null);
   const [recordTarget, setRecordTarget] = useState<{ booking: BookingDetail; date: string } | null>(null);
-  const [correctEntry, setCorrectEntry] = useState<BookingAttendanceEntry | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -364,36 +361,6 @@ export const AttendanceLogsPage: React.FC = () => {
     },
     onError: (err: unknown) => {
       setModalError(err instanceof Error ? err.message : 'Unable to record attendance.');
-    },
-    onSettled: () => {
-      submitLockRef.current = false;
-    },
-  });
-
-  const correctMutation = useMutation({
-    mutationFn: async (payload: {
-      entry: BookingAttendanceEntry;
-      status: BackendAttendanceStatus;
-      note?: string;
-      reason: string;
-    }) => {
-      if (!bookingRepository.correctBookingAttendance) return;
-      setModalError(null);
-      await bookingRepository.correctBookingAttendance(payload.entry.id, {
-        status: payload.status,
-        note: payload.note,
-        reason: payload.reason,
-        etag: payload.entry.etag,
-      });
-    },
-    onSuccess: async (_, vars) => {
-      setCorrectEntry(null);
-      setModalError(null);
-      setFeedback({ type: 'success', message: 'Attendance record corrected and logged in audit history.' });
-      await invalidateAttendanceQueries(vars.entry.bookingId);
-    },
-    onError: (err: unknown) => {
-      setModalError(err instanceof Error ? err.message : 'Unable to correct attendance.');
     },
     onSettled: () => {
       submitLockRef.current = false;
@@ -962,31 +929,6 @@ export const AttendanceLogsPage: React.FC = () => {
                       >
                         Details
                       </button>
-                      {canManage && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setModalError(null);
-                            setCorrectEntry(entry);
-                          }}
-                          style={{
-                            padding: '6px 12px',
-                            borderRadius: 'var(--radius-md)',
-                            border: '1px solid var(--color-border)',
-                            backgroundColor: '#f8fafc',
-                            fontSize: 'var(--font-size-xs)',
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                            minHeight: '34px',
-                          }}
-                        >
-                          <Edit3 size={12} />
-                          <span>Correct</span>
-                        </button>
-                      )}
                     </div>
                   </div>
                 );
@@ -1303,30 +1245,6 @@ export const AttendanceLogsPage: React.FC = () => {
                             >
                               Details
                             </button>
-                            {canManage && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setModalError(null);
-                                  setCorrectEntry(entry);
-                                }}
-                                style={{
-                                  padding: '5px 10px',
-                                  borderRadius: 'var(--radius-md)',
-                                  border: '1px solid var(--color-border)',
-                                  backgroundColor: '#f8fafc',
-                                  fontSize: 'var(--font-size-xs)',
-                                  fontWeight: 600,
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '4px',
-                                }}
-                              >
-                                <Edit3 size={12} />
-                                <span>Correct</span>
-                              </button>
-                            )}
                           </div>
                         </td>
                       </tr>
@@ -1415,12 +1333,7 @@ export const AttendanceLogsPage: React.FC = () => {
         entry={detailEntry}
         booking={detailEntry ? bookingsById.get(detailEntry.bookingId) : undefined}
         canViewBookings={canViewBookings}
-        canManage={canManage}
         onNavigateToBooking={(id) => navigateTo(`/bookings?search=${encodeURIComponent(id)}`)}
-        onOpenCorrect={(entry) => {
-          setModalError(null);
-          setCorrectEntry(entry);
-        }}
         onClose={() => setDetailEntry(null)}
       />
 
@@ -1441,27 +1354,6 @@ export const AttendanceLogsPage: React.FC = () => {
           onClose={() => {
             if (!recordMutation.isPending) {
               setRecordTarget(null);
-              setModalError(null);
-            }
-          }}
-        />
-      )}
-
-      {canManage && (
-        <CorrectAttendanceModal
-          key={`correct-${correctEntry?.id || 'none'}`}
-          entry={correctEntry}
-          booking={correctEntry ? bookingsById.get(correctEntry.bookingId) : undefined}
-          isSubmitting={correctMutation.isPending}
-          serverError={modalError}
-          onSubmit={(payload) => {
-            if (!correctEntry || submitLockRef.current || correctMutation.isPending) return;
-            submitLockRef.current = true;
-            correctMutation.mutate({ entry: correctEntry, ...payload });
-          }}
-          onClose={() => {
-            if (!correctMutation.isPending) {
-              setCorrectEntry(null);
               setModalError(null);
             }
           }}

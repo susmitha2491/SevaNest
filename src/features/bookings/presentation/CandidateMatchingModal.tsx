@@ -10,7 +10,8 @@ import {
   AlertCircle,
   UserCheck,
 } from 'lucide-react';
-import { BookingDetail, CandidateMatch, MatchRequirement, TrialSchedule } from '../domain/types';
+import { BookingDetail, CandidateMatch, TrialSchedule } from '../domain/types';
+import { formatBookingShiftLabel, resolveMatchEngagement } from '../domain/serviceDetails';
 import { bookingRepository } from '../data/bookingRepository';
 import { formatCurrencyINR } from '../../../shared/formatters/currency';
 import {
@@ -99,23 +100,7 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
     queryFn: async () => {
       if (!booking) return [];
       if (minExpValidationError) return [];
-      const rawEng = booking.engagement?.toUpperCase();
-      const engagement: MatchRequirement['engagement'] =
-        rawEng === 'FULL_TIME' ||
-          rawEng === 'PART_TIME' ||
-          rawEng === 'LIVE_IN' ||
-          rawEng === 'DAILY' ||
-          rawEng === 'HOURLY' ||
-          rawEng === 'SHIFT' ||
-          rawEng === 'ONE_TIME'
-          ? rawEng
-          : booking.engagementType === 'PART_TIME'
-            ? 'PART_TIME'
-            : booking.engagementType === 'FULL_TIME_LIVE_IN'
-              ? 'LIVE_IN'
-              : booking.engagementType === 'ONE_TIME'
-                ? 'ONE_TIME'
-                : 'FULL_TIME';
+      const engagement = resolveMatchEngagement(booking);
 
       const hasCustomFilter = Boolean(languageFilter.trim() || validMinExp !== undefined);
       let list: CandidateMatch[] = [];
@@ -342,9 +327,7 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
             <div>
               <span style={{ color: 'var(--color-text-secondary)' }}>Shift: </span>
               <strong>
-                {booking.availableFrom && booking.availableTo
-                  ? `${booking.availableFrom} - ${booking.availableTo}`
-                  : booking.timingShift}
+                {formatBookingShiftLabel(booking)}
               </strong>
             </div>
             <div>

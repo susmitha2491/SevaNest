@@ -20,7 +20,13 @@ import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { BookingDetail, REPLACEMENT_REASONS } from '../domain/types';
 import { canProcessReplacement } from '../domain/replacementStatus';
 import { deduplicateLocalityOptions } from '../domain/localitySearch';
-import { bookingRepository } from '../data/bookingRepository';
+import { formatBookingSecondaryServiceDetails } from '../domain/serviceDetails';
+import { formatCancellationReason } from '../domain/cancellationReason';
+import {
+  bookingRepository,
+  clearBookingDetailCache,
+  clearBookingRegistryCaches,
+} from '../data/bookingRepository';
 import { workerRepository } from '../../workers/data/workerRepository';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
@@ -358,7 +364,11 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
         <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
           <button
             type="button"
-            onClick={() => refetch()}
+            onClick={() => {
+              clearBookingDetailCache();
+              clearBookingRegistryCaches();
+              refetch();
+            }}
             disabled={isFetching}
             aria-label="Refresh"
             style={{
@@ -591,7 +601,7 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
                           {isReplacementTab ? priorWorkerName : booking.serviceCategory}
                         </div>
                         <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>
-                          {isReplacementTab ? (priorWorkerId || booking.serviceCategory) : booking.engagementType.replace(/_/g, ' ')}
+                          {isReplacementTab ? (priorWorkerId || booking.serviceCategory) : formatBookingSecondaryServiceDetails(booking)}
                         </div>
                       </div>
                       <div>
@@ -602,8 +612,15 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
                               booking.replacement?.reason ||
                               'Replacement Request'}
                           </div>
-                        ) : booking.assignedWorkerName ? (
-                          <div className="mobile-record-value">{booking.assignedWorkerName}</div>
+                        ) : booking.assignedWorkerName || booking.assignedWorkerId ? (
+                          <div>
+                            <div className="mobile-record-value">{booking.assignedWorkerName || 'Assigned Worker'}</div>
+                            {booking.assignedWorkerId && (
+                              <div style={{ fontSize: '11px', fontFamily: 'monospace', color: 'var(--color-brand-600)' }}>
+                                {booking.assignedWorkerId}
+                              </div>
+                            )}
+                          </div>
                         ) : (
                           <div className="mobile-record-value" style={{ color: 'var(--color-warning-dark)', fontStyle: 'italic' }}>
                             Unassigned / Needs Match
@@ -847,7 +864,7 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
                           <div>
                             <div style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>{booking.serviceCategory}</div>
                             <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                              {booking.engagementType.replace(/_/g, ' ')}
+                              {formatBookingSecondaryServiceDetails(booking)}
                             </div>
                           </div>
                         )}
@@ -883,12 +900,16 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
                               </div>
                             )}
                           </div>
-                        ) : booking.assignedWorkerName ? (
+                        ) : booking.assignedWorkerName || booking.assignedWorkerId ? (
                           <div>
-                            <div style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>{booking.assignedWorkerName}</div>
-                            <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-brand-600)', fontFamily: 'monospace' }}>
-                              {booking.assignedWorkerId}
+                            <div style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>
+                              {booking.assignedWorkerName || 'Assigned Worker'}
                             </div>
+                            {booking.assignedWorkerId && (
+                              <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-brand-600)', fontFamily: 'monospace' }}>
+                                {booking.assignedWorkerId}
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <span style={{ color: 'var(--color-warning-dark)', fontStyle: 'italic', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: 'var(--font-size-xs)' }}>
@@ -902,7 +923,25 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
                         {isReplacementTab && booking.replacement?.status ? (
                           <StatusBadge status={booking.replacement.status} />
                         ) : (
-                          <StatusBadge status={booking.status} />
+                          <div>
+                            <StatusBadge status={booking.status} />
+                            {booking.status === 'CANCELLED' && formatCancellationReason(booking.cancelReason) && (
+                              <div
+                                style={{
+                                  fontSize: '11px',
+                                  color: 'var(--color-text-secondary)',
+                                  marginTop: '3px',
+                                  maxWidth: '180px',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                                title={formatCancellationReason(booking.cancelReason) || undefined}
+                              >
+                                Reason: {formatCancellationReason(booking.cancelReason)}
+                              </div>
+                            )}
+                          </div>
                         )}
                       </td>
 

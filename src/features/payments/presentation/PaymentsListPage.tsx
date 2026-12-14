@@ -21,7 +21,7 @@ import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/Loadin
 import { formatCurrencyINR } from '../../../shared/formatters/currency';
 import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { PaymentTransaction, RefundDto } from '../domain/types';
-import { paymentRepository } from '../data/paymentRepository';
+import { paymentRepository, getDefaultReportingDateRangeIST } from '../data/paymentRepository';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
 import { NoAccessView } from '../../../shared/components/NoAccessView/NoAccessView';
@@ -41,11 +41,11 @@ export const PaymentsListPage: React.FC = () => {
   const user = useAuthStore((s) => s.user);
   const isFromDashboard = Boolean(location.state?.fromDashboard || searchParams.get('from') === 'dashboard');
 
-  // Primary Module Tab state: 'transactions' | 'refunds' | 'fee-records'
-  const [activeTab, setActiveTab] = useState<'transactions' | 'refunds' | 'fee-records'>(() => {
+  // Primary Module Tab state: 'transactions' | 'refunds' | 'fee-records' | 'exceptions'
+  const [activeTab, setActiveTab] = useState<'transactions' | 'refunds' | 'fee-records' | 'exceptions'>(() => {
     const t = searchParams.get('tab');
-    if (t === 'refunds' || t === 'fees' || t === 'fee-records') {
-      return t === 'fees' ? 'fee-records' : (t as 'refunds' | 'fee-records');
+    if (t === 'refunds' || t === 'fees' || t === 'fee-records' || t === 'exceptions') {
+      return t === 'fees' ? 'fee-records' : (t as 'refunds' | 'fee-records' | 'exceptions');
     }
     return 'transactions';
   });
@@ -57,11 +57,19 @@ export const PaymentsListPage: React.FC = () => {
 
   const [selectedStatus, setSelectedStatus] = useState<string>(() => searchParams.get('status') || 'ALL');
   const [selectedFeeType, setSelectedFeeType] = useState('ALL');
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('ALL');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [exceptionStatusFilter, setExceptionStatusFilter] = useState<'OPEN' | 'RESOLVED' | 'ALL'>('OPEN');
+  const [resolvingExceptionId, setResolvingExceptionId] = useState<string | null>(null);
+  const [exceptionResolutionNote, setExceptionResolutionNote] = useState('');
+  const [isResolvingException, setIsResolvingException] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
 
   // Sync tab change to URL
-  const handleTabChange = (tab: 'transactions' | 'refunds' | 'fee-records') => {
+  const handleTabChange = (tab: 'transactions' | 'refunds' | 'fee-records' | 'exceptions') => {
     setActiveTab(tab);
+    setSelectedStatus('ALL');
     setCurrentPage(1);
     setSearchParams((prev) => {
       const next = new window.URLSearchParams(prev);
@@ -72,6 +80,16 @@ export const PaymentsListPage: React.FC = () => {
       }
       return next;
     }, { replace: true });
+  };
+
+  const handleClearFilters = () => {
+    setSearchTerm('');
+    setSelectedStatus('ALL');
+    setSelectedFeeType('ALL');
+    setSelectedPaymentMethod('ALL');
+    setDateFrom('');
+    setDateTo('');
+    setCurrentPage(1);
   };
 
   // Reset page when debounced search term changes
@@ -123,7 +141,26 @@ export const PaymentsListPage: React.FC = () => {
   const [isExporting, setIsExporting] = useState(false);
   const [exportFormat, setExportFormat] = useState<'csv' | 'xlsx' | null>(null);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [modalFeedback, setModalFeedback] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const scheduleFeedbackClear = (delayMs: number) => {
+    if (feedbackTimerRef.current !== null) {
+      clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = setTimeout(() => {
+      setActionFeedback(null);
+      feedbackTimerRef.current = null;
+    }, delayMs);
+  };
 
   const queryClient = useQueryClient();
   const canView = hasPermission(user?.permissions, PERMISSIONS.PAYMENTS_VIEW);
@@ -165,9 +202,19 @@ export const PaymentsListPage: React.FC = () => {
       try {
         const current = await paymentRepository.getTransactionById(txn.id);
         if (current) {
+          const errMsgLower = err instanceof Error ? err.message.toLowerCase() : '';
+          const statusCode = (err as { statusCode?: number; response?: { status?: number } })?.statusCode ??
+            (err as { response?: { status?: number } })?.response?.status;
+          const isGatewayDown =
+            statusCode === 503 ||
+            errMsgLower.includes('unavailable') ||
+            errMsgLower.includes('payment_provider_unavailable');
+
           if (current.status === 'REFUND_PENDING' || current.refundStatus === 'REFUND_PENDING') {
             isVerifiedPending = true;
-            errorMsg = `Payment gateway is temporarily unavailable. Authoritative backend status verified: Refund Pending (awaiting settlement).`;
+            errorMsg = isGatewayDown
+              ? 'Payment gateway is temporarily unavailable. Authoritative backend status verified: Refund Pending (awaiting settlement).'
+              : 'Gateway verification did not complete. Authoritative backend status remains Refund Pending.';
             feedbackType = 'info';
             setSelectedTxn(current);
             queryClient.invalidateQueries({ queryKey: ['payments'] });
@@ -191,7 +238,7 @@ export const PaymentsListPage: React.FC = () => {
       setModalFeedback({ type: feedbackType, message: errorMsg });
     } finally {
       setIsVerifying(false);
-      setTimeout(() => setActionFeedback(null), 5000);
+      scheduleFeedbackClear(5000);
     }
   };
 
@@ -234,7 +281,7 @@ export const PaymentsListPage: React.FC = () => {
       throw err;
     } finally {
       setIsProcessingRefund(false);
-      setTimeout(() => setActionFeedback(null), 5000);
+      scheduleFeedbackClear(5000);
     }
   };
 
@@ -243,14 +290,18 @@ export const PaymentsListPage: React.FC = () => {
     try {
       setIsExporting(true);
       setExportFormat('csv');
-      const currentYear = new Date().getFullYear();
-      const from = `${currentYear}-01-01`;
-      const to = new Date().toISOString().slice(0, 10);
+      const defaultRange = getDefaultReportingDateRangeIST();
+      const from = dateFrom || defaultRange.from;
+      const to = dateTo || defaultRange.to;
       const csvData = await paymentRepository.exportPaymentsCsv(from, to, {
-        status: activeTab === 'refunds' ? 'REFUNDED' : selectedStatus,
+        status: activeTab === 'refunds' ? (selectedStatus === 'ALL' ? undefined : selectedStatus) : selectedStatus,
         feeType: selectedFeeType,
+        paymentMethod: selectedPaymentMethod,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
         searchTerm: debouncedSearchTerm,
         refunded: activeTab === 'refunds',
+        exportedBy: user?.name ? `${user.name} (${user.role})` : 'Admin Portal',
       });
 
       const blob = new Blob([csvData], { type: 'text/csv;charset=utf-8;' });
@@ -262,13 +313,13 @@ export const PaymentsListPage: React.FC = () => {
       link.click();
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
-      setActionFeedback('Official backend CSV reference export generated successfully.');
+      setActionFeedback('Official CSV reference export generated successfully.');
     } catch (err: unknown) {
       setActionFeedback(`Failed to export CSV: ${err instanceof Error ? err.message : 'Unknown error'}`);
     } finally {
       setIsExporting(false);
       setExportFormat(null);
-      setTimeout(() => setActionFeedback(null), 4000);
+      scheduleFeedbackClear(4000);
     }
   };
 
@@ -278,10 +329,14 @@ export const PaymentsListPage: React.FC = () => {
       setExportFormat('xlsx');
       const now = new Date().toISOString().slice(0, 10);
       const filterCriteria = {
-        status: activeTab === 'refunds' ? 'REFUNDED' : selectedStatus,
+        status: activeTab === 'refunds' ? (selectedStatus === 'ALL' ? undefined : selectedStatus) : selectedStatus,
         feeType: selectedFeeType,
+        paymentMethod: selectedPaymentMethod,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
         searchTerm: debouncedSearchTerm,
         refunded: activeTab === 'refunds',
+        exportedBy: user?.name ? `${user.name} (${user.role})` : 'Admin Portal',
       };
 
       const blob = await paymentRepository.exportPaymentsExcel(filterCriteria);
@@ -301,33 +356,117 @@ export const PaymentsListPage: React.FC = () => {
     } finally {
       setIsExporting(false);
       setExportFormat(null);
-      setTimeout(() => setActionFeedback(null), 4000);
+      scheduleFeedbackClear(4000);
     }
   };
 
   // Query transactions with debounced search and keepPreviousData
   const { data: paymentsData, isLoading, isFetching, isError, refetch } = useQuery({
-    queryKey: ['payments', 'transactions', activeTab, debouncedSearchTerm, selectedStatus, selectedFeeType, currentPage],
+    queryKey: [
+      'payments',
+      'transactions',
+      activeTab,
+      debouncedSearchTerm,
+      selectedStatus,
+      selectedFeeType,
+      selectedPaymentMethod,
+      dateFrom,
+      dateTo,
+      currentPage,
+    ],
     queryFn: () =>
       paymentRepository.getTransactions({
         searchTerm: debouncedSearchTerm,
         status: activeTab === 'refunds' ? (selectedStatus === 'ALL' ? undefined : selectedStatus) : selectedStatus,
         refunded: activeTab === 'refunds' ? true : undefined,
         feeType: selectedFeeType,
+        paymentMethod: selectedPaymentMethod,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
         page: currentPage,
         pageSize: 10,
       }),
-    enabled: canView && activeTab !== 'fee-records',
+    enabled: canView && (activeTab === 'transactions' || activeTab === 'refunds'),
     placeholderData: keepPreviousData,
   });
 
   // Query fee records from backend
-  const { data: feeRecords, isLoading: isFeesLoading } = useQuery({
+  const {
+    data: feeRecords,
+    isLoading: isFeesLoading,
+    isError: isFeesError,
+    refetch: refetchFees,
+  } = useQuery({
     queryKey: ['payments', 'fee-records'],
     queryFn: () => paymentRepository.getFeeRecords(),
     enabled: canView && activeTab === 'fee-records',
     staleTime: 60000,
   });
+
+  // Lazy-load payment recovery summary & exceptions ONLY when the Exceptions tab is opened
+  const { data: recoverySummary } = useQuery({
+    queryKey: ['payments', 'recovery-summary'],
+    queryFn: () =>
+      typeof paymentRepository.getPaymentRecoverySummary === 'function'
+        ? paymentRepository.getPaymentRecoverySummary()
+        : Promise.resolve(null),
+    enabled: canView && activeTab === 'exceptions',
+    staleTime: 30000,
+  });
+
+  const {
+    data: exceptionsData,
+    isLoading: isExceptionsLoading,
+    isError: isExceptionsError,
+    refetch: refetchExceptions,
+  } = useQuery({
+    queryKey: ['payments', 'exceptions', exceptionStatusFilter],
+    queryFn: () =>
+      typeof paymentRepository.getPaymentExceptions === 'function'
+        ? paymentRepository.getPaymentExceptions({
+            status: exceptionStatusFilter === 'ALL' ? undefined : exceptionStatusFilter,
+            limit: 50,
+          })
+        : Promise.resolve({ items: [], total: 0 }),
+    enabled: canView && activeTab === 'exceptions',
+    staleTime: 30000,
+  });
+
+  const handleInspectExceptionPayment = async (paymentId: string) => {
+    try {
+      const txn = await paymentRepository.getTransactionById(paymentId);
+      if (txn) {
+        setSelectedTxn(txn);
+        setModalFeedback(null);
+        setIsDetailOpen(true);
+      } else {
+        setActionFeedback(`Payment record ${paymentId} could not be found in the ledger.`);
+        scheduleFeedbackClear(4000);
+      }
+    } catch (err: unknown) {
+      setActionFeedback(`Failed to load payment ${paymentId}: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      scheduleFeedbackClear(4000);
+    }
+  };
+
+  const handleResolveExceptionSubmit = async (exceptionId: string) => {
+    const trimmedNote = exceptionResolutionNote.trim();
+    if (!canManagePayment || trimmedNote.length < 3 || isResolvingException) return;
+    if (typeof paymentRepository.resolvePaymentException !== 'function') return;
+    try {
+      setIsResolvingException(true);
+      await paymentRepository.resolvePaymentException(exceptionId, trimmedNote);
+      setActionFeedback(`Payment exception ${exceptionId.slice(0, 8)}... marked resolved.`);
+      setResolvingExceptionId(null);
+      setExceptionResolutionNote('');
+      await queryClient.invalidateQueries({ queryKey: ['payments'] });
+    } catch (err: unknown) {
+      setActionFeedback(`Failed to resolve exception: ${err instanceof Error ? err.message : 'Unknown error'}`);
+    } finally {
+      setIsResolvingException(false);
+      scheduleFeedbackClear(5000);
+    }
+  };
 
   // Query authoritative financial overview metrics from backend APIs
   const { data: financialOverview } = useQuery({
@@ -348,6 +487,11 @@ export const PaymentsListPage: React.FC = () => {
       : (paymentsData?.totalCount || 0);
 
   const totalRefundedINR = financialOverview?.totalRefundedINR ?? 0;
+
+  const netCollectionsINR =
+    financialOverview?.netCollectionsINR !== undefined
+      ? financialOverview.netCollectionsINR
+      : Number((grossSettledCollectionsINR - totalRefundedINR).toFixed(2));
 
   if (!canView) {
     return <NoAccessView moduleName="Financial Transactions & Ledger" requiredPermission={PERMISSIONS.PAYMENTS_VIEW} />;
@@ -403,9 +547,9 @@ export const PaymentsListPage: React.FC = () => {
             style={{
               padding: '6px 14px',
               borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--color-brand-600)',
-              backgroundColor: 'var(--color-brand-50)',
-              color: 'var(--color-brand-700)',
+              border: '1px solid var(--color-border)',
+              backgroundColor: 'var(--color-surface)',
+              color: 'var(--color-text-primary)',
               fontSize: 'var(--font-size-xs)',
               fontWeight: 600,
               cursor: isExporting ? 'not-allowed' : 'pointer',
@@ -416,7 +560,7 @@ export const PaymentsListPage: React.FC = () => {
             title="Export authoritative backend CSV reference report"
           >
             <FileText size={14} className={isExporting && exportFormat === 'csv' ? 'animate-spin' : ''} />
-            <span>{isExporting && exportFormat === 'csv' ? 'Exporting...' : 'Export CSV (Backend)'}</span>
+            <span>{isExporting && exportFormat === 'csv' ? 'Exporting...' : 'Export CSV'}</span>
           </button>
           )}
 
@@ -520,30 +664,8 @@ export const PaymentsListPage: React.FC = () => {
             <div style={{ fontSize: 'var(--font-size-xl)', fontWeight: 800, color: 'var(--color-text-primary)' }}>
               {formatCurrencyINR(grossSettledCollectionsINR)}
             </div>
-          </div>
-        </div>
-
-        <div
-          style={{
-            backgroundColor: 'var(--color-surface)',
-            padding: 'var(--space-4)',
-            borderRadius: 'var(--radius-lg)',
-            border: '1px solid var(--color-border)',
-            boxShadow: 'var(--shadow-sm)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 'var(--space-3)',
-          }}
-        >
-          <div style={{ padding: 'var(--space-3)', backgroundColor: 'var(--color-status-success-bg)', borderRadius: 'var(--radius-md)', color: 'var(--color-status-success-text)' }}>
-            <FileText size={24} />
-          </div>
-          <div>
-            <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', fontWeight: 600 }}>
-              Total Ledger Records
-            </div>
-            <div style={{ fontSize: 'var(--font-size-xl)', fontWeight: 800, color: 'var(--color-text-primary)' }}>
-              {totalLedgerRecords}
+            <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: '2px' }}>
+              All paid receipts incl. refunded (excl. failed)
             </div>
           </div>
         </div>
@@ -569,6 +691,65 @@ export const PaymentsListPage: React.FC = () => {
             </div>
             <div style={{ fontSize: 'var(--font-size-xl)', fontWeight: 800, color: 'var(--color-text-primary)' }}>
               {formatCurrencyINR(totalRefundedINR)}
+            </div>
+            <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: '2px' }}>
+              Completed REFUNDED only (excl. REFUND_PENDING)
+            </div>
+          </div>
+        </div>
+
+        <div
+          style={{
+            backgroundColor: 'var(--color-surface)',
+            padding: 'var(--space-4)',
+            borderRadius: 'var(--radius-lg)',
+            border: '1px solid var(--color-border)',
+            boxShadow: 'var(--shadow-sm)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 'var(--space-3)',
+          }}
+        >
+          <div style={{ padding: 'var(--space-3)', backgroundColor: '#ecfdf5', borderRadius: 'var(--radius-md)', color: '#059669' }}>
+            <CheckCircle2 size={24} />
+          </div>
+          <div>
+            <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', fontWeight: 600 }}>
+              Net Collections
+            </div>
+            <div style={{ fontSize: 'var(--font-size-xl)', fontWeight: 800, color: 'var(--color-text-primary)' }}>
+              {formatCurrencyINR(netCollectionsINR)}
+            </div>
+            <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: '2px' }}>
+              Gross paid minus settled refunds
+            </div>
+          </div>
+        </div>
+
+        <div
+          style={{
+            backgroundColor: 'var(--color-surface)',
+            padding: 'var(--space-4)',
+            borderRadius: 'var(--radius-lg)',
+            border: '1px solid var(--color-border)',
+            boxShadow: 'var(--shadow-sm)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 'var(--space-3)',
+          }}
+        >
+          <div style={{ padding: 'var(--space-3)', backgroundColor: 'var(--color-status-success-bg)', borderRadius: 'var(--radius-md)', color: 'var(--color-status-success-text)' }}>
+            <FileText size={24} />
+          </div>
+          <div>
+            <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', fontWeight: 600 }}>
+              Total Ledger Records
+            </div>
+            <div style={{ fontSize: 'var(--font-size-xl)', fontWeight: 800, color: 'var(--color-text-primary)' }}>
+              {totalLedgerRecords}
+            </div>
+            <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: '2px' }}>
+              All entries (paid, pending refund, refunded, failed)
             </div>
           </div>
         </div>
@@ -647,10 +828,35 @@ export const PaymentsListPage: React.FC = () => {
           <Tag size={16} />
           <span>Fee Records & Revenue Streams</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => handleTabChange('exceptions')}
+          data-testid="payments-exceptions-tab"
+          style={{
+            padding: '10px 18px',
+            borderBottom: activeTab === 'exceptions' ? '2px solid var(--color-brand-600)' : '2px solid transparent',
+            marginBottom: '-2px',
+            backgroundColor: 'transparent',
+            borderTop: 'none',
+            borderLeft: 'none',
+            borderRight: 'none',
+            color: activeTab === 'exceptions' ? 'var(--color-brand-600)' : 'var(--color-text-secondary)',
+            fontWeight: activeTab === 'exceptions' ? 700 : 500,
+            fontSize: 'var(--font-size-sm)',
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          <AlertTriangle size={16} />
+          <span>Exceptions & Recovery</span>
+        </button>
       </div>
 
       {/* Tab Content 1 & 2: Transactions or Refunds */}
-      {activeTab !== 'fee-records' && (
+      {(activeTab === 'transactions' || activeTab === 'refunds') && (
         <div
           style={{
             backgroundColor: 'var(--color-surface, #ffffff)',
@@ -687,9 +893,12 @@ export const PaymentsListPage: React.FC = () => {
                     ? [
                         { value: 'ALL', label: 'All Transactions' },
                         { value: 'PAID', label: 'Paid' },
+                        { value: 'PENDING', label: 'Pending' },
+                        { value: 'CREATED', label: 'Created' },
                         { value: 'PAYMENT_FAILED', label: 'Failed' },
                         { value: 'REFUNDED', label: 'Refunded' },
                         { value: 'REFUND_PENDING', label: 'Refund Pending' },
+                        { value: 'REFUND_FAILED', label: 'Refund Failed' },
                       ]
                     : [
                         { value: 'ALL', label: 'All Audited Refunds' },
@@ -712,12 +921,93 @@ export const PaymentsListPage: React.FC = () => {
                   { value: 'ALL', label: 'All Fee Classifications' },
                   { value: 'BOOKING_FEE', label: 'Booking / Matching Fee' },
                   { value: 'PLACEMENT_FEE', label: 'Placement Commission' },
+                  { value: 'VERIFICATION_FEE', label: 'Background Verification Fee' },
                   { value: 'REPLACEMENT_PLAN', label: 'Replacement Guarantee Plan' },
                   { value: 'SUBSCRIPTION', label: 'Subscription / Membership' },
+                  { value: 'CANCELLATION_FEE', label: 'Cancellation Fee' },
                 ]}
                 ariaLabel="Filter by fee classification"
                 minWidth="180px"
               />
+              <CustomSelect
+                value={selectedPaymentMethod}
+                onChange={(val) => {
+                  setSelectedPaymentMethod(val);
+                  setCurrentPage(1);
+                }}
+                options={[
+                  { value: 'ALL', label: 'All Channels' },
+                  { value: 'upi', label: 'UPI' },
+                  { value: 'card', label: 'Card' },
+                  { value: 'netbanking', label: 'NetBanking' },
+                  { value: 'wallet', label: 'Wallet' },
+                  { value: 'emi', label: 'EMI' },
+                ]}
+                ariaLabel="Filter by payment channel"
+                testId="payments-method-filter"
+                minWidth="145px"
+              />
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <input
+                  type="date"
+                  value={dateFrom}
+                  onChange={(e) => {
+                    setDateFrom(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  aria-label="Filter from date"
+                  data-testid="payments-date-from"
+                  style={{
+                    height: '38px',
+                    padding: '0 10px',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1px solid var(--color-border)',
+                    backgroundColor: 'var(--color-surface)',
+                    color: 'var(--color-text-primary)',
+                    fontSize: 'var(--font-size-xs)',
+                  }}
+                />
+                <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)' }}>to</span>
+                <input
+                  type="date"
+                  value={dateTo}
+                  onChange={(e) => {
+                    setDateTo(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  aria-label="Filter to date"
+                  data-testid="payments-date-to"
+                  style={{
+                    height: '38px',
+                    padding: '0 10px',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1px solid var(--color-border)',
+                    backgroundColor: 'var(--color-surface)',
+                    color: 'var(--color-text-primary)',
+                    fontSize: 'var(--font-size-xs)',
+                  }}
+                />
+              </div>
+              {(searchTerm || selectedStatus !== 'ALL' || selectedFeeType !== 'ALL' || selectedPaymentMethod !== 'ALL' || dateFrom || dateTo) && (
+                <button
+                  type="button"
+                  onClick={handleClearFilters}
+                  data-testid="payments-clear-filters"
+                  style={{
+                    height: '38px',
+                    padding: '0 12px',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1px solid var(--color-border)',
+                    backgroundColor: 'var(--color-bg-subtle)',
+                    color: 'var(--color-text-secondary)',
+                    fontSize: 'var(--font-size-xs)',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Clear Filters
+                </button>
+              )}
             </div>
           </div>
 
@@ -775,7 +1065,7 @@ export const PaymentsListPage: React.FC = () => {
                 {activeTab === 'refunds' ? 'No refund records found' : 'No payment records found'}
               </h3>
               <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)', marginTop: 'var(--space-1)' }}>
-                {debouncedSearchTerm || selectedStatus !== 'ALL' || selectedFeeType !== 'ALL'
+                {debouncedSearchTerm || selectedStatus !== 'ALL' || selectedFeeType !== 'ALL' || selectedPaymentMethod !== 'ALL' || dateFrom || dateTo
                   ? 'No payment transactions matched your active filters.'
                   : 'No payment transactions are currently logged in the ledger.'}
               </p>
@@ -1018,7 +1308,7 @@ export const PaymentsListPage: React.FC = () => {
                             </div>
                           </td>
                           <td style={{ padding: 'var(--space-3) var(--space-4)' }}>
-                            <span style={{ fontWeight: 500 }}>{txn.feeType.replace(/_/g, ' ')}</span>
+                            <span style={{ fontWeight: 500 }}>{(txn.feeCode || txn.feeType).replace(/_/g, ' ')}</span>
                           </td>
                           <td style={{ padding: 'var(--space-3) var(--space-4)', fontWeight: 700, color: 'var(--color-text-primary)' }}>
                             {formatCurrencyINR(txn.amountINR)}
@@ -1227,6 +1517,40 @@ export const PaymentsListPage: React.FC = () => {
             <div style={{ display: 'flex', justifyContent: 'center', padding: 'var(--space-12)' }}>
               <LoadingSpinner size={32} />
             </div>
+          ) : isFeesError ? (
+            <div
+              style={{
+                padding: 'var(--space-8)',
+                textAlign: 'center',
+                backgroundColor: 'var(--color-status-danger-bg)',
+                borderRadius: 'var(--radius-lg)',
+                border: '1px solid var(--color-status-danger-border)',
+              }}
+            >
+              <AlertTriangle size={32} color="var(--color-status-danger-text)" style={{ margin: '0 auto var(--space-2)' }} />
+              <h3 style={{ fontSize: 'var(--font-size-base)', fontWeight: 700, color: 'var(--color-status-danger-text)' }}>
+                Failed to load fee schedule
+              </h3>
+              <p style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-status-danger-text)', marginTop: 'var(--space-1)' }}>
+                Unable to retrieve the commercial fee catalog from the backend. Please retry.
+              </p>
+              <button
+                type="button"
+                onClick={() => refetchFees()}
+                style={{
+                  marginTop: 'var(--space-4)',
+                  padding: 'var(--space-2) var(--space-4)',
+                  borderRadius: 'var(--radius-md)',
+                  backgroundColor: 'var(--color-surface)',
+                  border: '1px solid var(--color-border)',
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                  fontSize: 'var(--font-size-xs)',
+                }}
+              >
+                Retry Loading Fees
+              </button>
+            </div>
           ) : !feeRecords || feeRecords.length === 0 ? (
             <div
               style={{
@@ -1316,12 +1640,16 @@ export const PaymentsListPage: React.FC = () => {
                     <th style={{ padding: 'var(--space-3)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Revenue Stream Kind</th>
                     <th style={{ padding: 'var(--space-3)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Configured Rate</th>
                     <th style={{ padding: 'var(--space-3)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Commercial Status</th>
+                    <th style={{ padding: 'var(--space-3)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Realized Collections</th>
                     <th style={{ padding: 'var(--space-3)', fontWeight: 700, color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>Last Updated</th>
                     <th className="table-policy-wrap" style={{ padding: 'var(--space-3)', fontWeight: 700, color: 'var(--color-text-secondary)', minWidth: '220px' }}>Revenue Policy</th>
                   </tr>
                 </thead>
                 <tbody>
                   {feeRecords.map((fee) => {
+                    const feeTotal = financialOverview?.byFeeTypeTotals?.find(
+                      (item) => item.feeCode === fee.code || item.feeCode === fee.kind
+                    );
                     const policyMap: Record<string, string> = {
                       BOOKING: 'One-time platform fee for confirmed worker booking',
                       PLACEMENT: 'Fee for successful monthly domestic staff placement',
@@ -1356,6 +1684,22 @@ export const PaymentsListPage: React.FC = () => {
                             {fee.isActive ? 'ACTIVE' : 'INACTIVE'}
                           </span>
                         </td>
+                        <td style={{ padding: 'var(--space-3) var(--space-4)', color: 'var(--color-text-primary)' }}>
+                          {feeTotal ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                              <span style={{ fontWeight: 700 }}>
+                                {formatCurrencyINR(feeTotal.grossMinor / 100)} ({feeTotal.payments} paid)
+                              </span>
+                              {feeTotal.refundedMinor > 0 && (
+                                <span style={{ fontSize: '11px', color: '#be123c' }}>
+                                  Refunded: {formatCurrencyINR(feeTotal.refundedMinor / 100)}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span style={{ color: 'var(--color-text-tertiary)' }}>No settled collections yet</span>
+                          )}
+                        </td>
                         <td style={{ padding: 'var(--space-3) var(--space-4)', color: 'var(--color-text-secondary)' }}>
                           {formatDateTimeIST(fee.updatedAt)}
                         </td>
@@ -1372,6 +1716,256 @@ export const PaymentsListPage: React.FC = () => {
         </div>
       )}
 
+      {/* Tab Content 4: Payment Exceptions & Recovery */}
+      {activeTab === 'exceptions' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }} data-testid="payments-exceptions-panel">
+          {recoverySummary && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 'var(--space-3)' }}>
+              <div style={{ padding: 'var(--space-3)', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', backgroundColor: 'var(--color-surface)' }}>
+                <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', fontWeight: 600 }}>OPEN EXCEPTIONS</div>
+                <div style={{ fontSize: 'var(--font-size-lg)', fontWeight: 800, color: '#b45309' }}>{recoverySummary.openExceptions}</div>
+              </div>
+              <div style={{ padding: 'var(--space-3)', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', backgroundColor: 'var(--color-surface)' }}>
+                <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', fontWeight: 600 }}>DUE FOR RECOVERY CHECK</div>
+                <div style={{ fontSize: 'var(--font-size-lg)', fontWeight: 800, color: 'var(--color-text-primary)' }}>{recoverySummary.dueForCheck}</div>
+              </div>
+              <div style={{ padding: 'var(--space-3)', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', backgroundColor: 'var(--color-surface)' }}>
+                <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', fontWeight: 600 }}>WAITING RETRY WINDOW</div>
+                <div style={{ fontSize: 'var(--font-size-lg)', fontWeight: 800, color: 'var(--color-text-primary)' }}>{recoverySummary.waitingForCheck}</div>
+              </div>
+              <div style={{ padding: 'var(--space-3)', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', backgroundColor: 'var(--color-surface)' }}>
+                <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', fontWeight: 600 }}>UNKNOWN ORDER EVENTS</div>
+                <div style={{ fontSize: 'var(--font-size-lg)', fontWeight: 800, color: 'var(--color-text-primary)' }}>{recoverySummary.unknownOrderEvents}</div>
+              </div>
+            </div>
+          )}
+
+          <div
+            style={{
+              backgroundColor: 'var(--color-surface)',
+              padding: 'var(--space-4)',
+              borderRadius: 'var(--radius-lg)',
+              border: '1px solid var(--color-border)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 'var(--space-3)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 'var(--font-size-sm)', fontWeight: 700, color: 'var(--color-navy)' }}>
+                  Payment Recovery &amp; Exception Queue
+                </h3>
+                <p style={{ margin: '2px 0 0 0', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
+                  Tracks stuck refunds and gateway exceptions from /admin/payment-exceptions without mutating historical transactions.
+                </p>
+              </div>
+              <CustomSelect
+                value={exceptionStatusFilter}
+                onChange={(val) => setExceptionStatusFilter(val as 'OPEN' | 'RESOLVED' | 'ALL')}
+                options={[
+                  { value: 'OPEN', label: 'Open Exceptions' },
+                  { value: 'RESOLVED', label: 'Resolved Exceptions' },
+                  { value: 'ALL', label: 'All Exceptions' },
+                ]}
+                ariaLabel="Filter exceptions by status"
+                testId="exceptions-status-filter"
+                minWidth="170px"
+              />
+            </div>
+
+            {isExceptionsLoading ? (
+              <div style={{ display: 'flex', justifyContent: 'center', padding: 'var(--space-8)' }}>
+                <LoadingSpinner size={28} />
+              </div>
+            ) : isExceptionsError ? (
+              <div style={{ padding: 'var(--space-6)', textAlign: 'center', color: 'var(--color-status-danger-text)' }}>
+                <p style={{ fontSize: 'var(--font-size-sm)', fontWeight: 600 }}>Failed to load payment exceptions.</p>
+                <button
+                  type="button"
+                  onClick={() => refetchExceptions()}
+                  style={{ marginTop: '8px', padding: '4px 12px', borderRadius: '6px', border: '1px solid var(--color-border)', cursor: 'pointer' }}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : !exceptionsData || exceptionsData.items.length === 0 ? (
+              <div style={{ padding: 'var(--space-8)', textAlign: 'center', color: 'var(--color-text-tertiary)', fontSize: 'var(--font-size-xs)' }}>
+                No payment exceptions matched the selected filter.
+              </div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', minWidth: '720px', borderCollapse: 'collapse', fontSize: 'var(--font-size-xs)' }}>
+                  <thead>
+                    <tr style={{ backgroundColor: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)', textAlign: 'left' }}>
+                      <th style={{ padding: 'var(--space-3)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Kind / Status</th>
+                      <th style={{ padding: 'var(--space-3)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Payment &amp; Booking</th>
+                      <th style={{ padding: 'var(--space-3)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Amount</th>
+                      <th style={{ padding: 'var(--space-3)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Recovery Diagnostics</th>
+                      <th style={{ padding: 'var(--space-3)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>Created</th>
+                      <th style={{ padding: 'var(--space-3)', fontWeight: 700, color: 'var(--color-text-secondary)', textAlign: 'right' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {exceptionsData.items.map((exc) => (
+                      <React.Fragment key={exc.id}>
+                        <tr style={{ borderBottom: '1px solid var(--color-border)' }}>
+                          <td style={{ padding: 'var(--space-3)' }}>
+                            <div style={{ fontWeight: 700, color: 'var(--color-navy)' }}>{exc.kind}</div>
+                            <div style={{ fontSize: '11px', fontWeight: 700, color: exc.status === 'OPEN' ? '#b45309' : '#15803d', marginTop: '2px' }}>
+                              {exc.status}
+                            </div>
+                          </td>
+                          <td style={{ padding: 'var(--space-3)', fontFamily: 'monospace' }}>
+                            <div>{exc.paymentId}</div>
+                            {exc.bookingId && (
+                              <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)' }}>
+                                Booking: {exc.bookingId.slice(0, 8)}...
+                              </div>
+                            )}
+                          </td>
+                          <td style={{ padding: 'var(--space-3)', fontWeight: 700 }}>
+                            {formatCurrencyINR(exc.amountINR)}
+                            {exc.paymentStatus && (
+                              <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', fontWeight: 500 }}>
+                                {exc.paymentStatus}
+                              </div>
+                            )}
+                          </td>
+                          <td style={{ padding: 'var(--space-3)', color: 'var(--color-text-secondary)' }}>
+                            <div>
+                              Attempts: <strong>{exc.attempts ?? 0}</strong>
+                              {exc.requiredAction ? ` • Action: ${exc.requiredAction}` : ''}
+                            </div>
+                            {exc.lastNote && (
+                              <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: '2px' }}>
+                                Note: {exc.lastNote}
+                              </div>
+                            )}
+                            {exc.resolutionNote && (
+                              <div style={{ fontSize: '11px', color: '#15803d', marginTop: '2px' }}>
+                                Resolution: {exc.resolutionNote}
+                              </div>
+                            )}
+                          </td>
+                          <td style={{ padding: 'var(--space-3)', color: 'var(--color-text-secondary)' }}>
+                            {formatDateTimeIST(exc.createdAt)}
+                          </td>
+                          <td style={{ padding: 'var(--space-3)', textAlign: 'right' }}>
+                            <div style={{ display: 'inline-flex', gap: '6px' }}>
+                              <button
+                                type="button"
+                                onClick={() => handleInspectExceptionPayment(exc.paymentId)}
+                                style={{
+                                  padding: '4px 10px',
+                                  borderRadius: '6px',
+                                  border: '1px solid var(--color-border)',
+                                  backgroundColor: 'var(--color-surface)',
+                                  color: 'var(--color-text-primary)',
+                                  fontSize: '11px',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                }}
+                              >
+                                <Eye size={12} /> Inspect Payment
+                              </button>
+                              {exc.status === 'OPEN' && canManagePayment && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setResolvingExceptionId(resolvingExceptionId === exc.id ? null : exc.id);
+                                    setExceptionResolutionNote('');
+                                  }}
+                                  style={{
+                                    padding: '4px 10px',
+                                    borderRadius: '6px',
+                                    border: '1px solid var(--color-brand-600)',
+                                    backgroundColor: 'var(--color-brand-50)',
+                                    color: 'var(--color-brand-700)',
+                                    fontSize: '11px',
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  Resolve
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                        {resolvingExceptionId === exc.id && canManagePayment && (
+                          <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid var(--color-border)' }}>
+                            <td colSpan={6} style={{ padding: 'var(--space-3)' }}>
+                              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                                <input
+                                  type="text"
+                                  value={exceptionResolutionNote}
+                                  onChange={(e) => setExceptionResolutionNote(e.target.value)}
+                                  placeholder="Enter verified resolution justification (min 3 characters)..."
+                                  aria-label="Exception resolution note"
+                                  style={{
+                                    flex: '1 1 280px',
+                                    height: '34px',
+                                    padding: '0 10px',
+                                    borderRadius: '6px',
+                                    border: '1px solid var(--color-border)',
+                                    fontSize: 'var(--font-size-xs)',
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  disabled={isResolvingException || exceptionResolutionNote.trim().length < 3}
+                                  onClick={() => handleResolveExceptionSubmit(exc.id)}
+                                  style={{
+                                    height: '34px',
+                                    padding: '0 12px',
+                                    borderRadius: '6px',
+                                    border: 'none',
+                                    backgroundColor: 'var(--color-brand-600)',
+                                    color: '#ffffff',
+                                    fontSize: 'var(--font-size-xs)',
+                                    fontWeight: 600,
+                                    cursor: isResolvingException || exceptionResolutionNote.trim().length < 3 ? 'not-allowed' : 'pointer',
+                                    opacity: isResolvingException || exceptionResolutionNote.trim().length < 3 ? 0.6 : 1,
+                                  }}
+                                >
+                                  {isResolvingException ? 'Saving...' : 'Confirm Resolution'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setResolvingExceptionId(null);
+                                    setExceptionResolutionNote('');
+                                  }}
+                                  style={{
+                                    height: '34px',
+                                    padding: '0 10px',
+                                    borderRadius: '6px',
+                                    border: '1px solid var(--color-border)',
+                                    backgroundColor: 'var(--color-surface)',
+                                    fontSize: 'var(--font-size-xs)',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Transaction Detail Modal */}
       <TransactionDetailModal
         transaction={selectedTxn}
@@ -1384,6 +1978,7 @@ export const PaymentsListPage: React.FC = () => {
         onReconcile={handleVerifyPaymentStatus}
         isVerifying={isVerifying}
         isReconciling={isVerifying}
+        isProcessingRefund={isProcessingRefund}
         onProcessRefund={handleInitiateRefundClick}
         onInitiateRefund={handleInitiateRefundClick}
         feedback={modalFeedback}

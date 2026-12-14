@@ -415,7 +415,6 @@ describe('Attendance & Daily Logs — Redesigned Attendance-First View & Backend
     });
 
     const postSpy = vi.spyOn(httpClient, 'post').mockResolvedValueOnce({ data: {} } as never);
-    const patchSpy = vi.spyOn(httpClient, 'patch').mockResolvedValueOnce({ data: {} } as never);
 
     const repo = new RealBookingRepository();
     const overview = await repo.getAllAttendanceOverview();
@@ -436,17 +435,7 @@ describe('Attendance & Daily Logs — Redesigned Attendance-First View & Backend
       { date: '2026-11-11', status: 'PRESENT' },
       { headers: { 'Idempotency-Key': 'fixed-idem-key-1234' } }
     );
-
-    await repo.correctBookingAttendance('ATT-1', {
-      status: 'LATE',
-      reason: 'Arrived 20 mins late',
-      etag: 'W/"att-1"',
-    });
-    expect(patchSpy).toHaveBeenCalledWith(
-      '/admin/attendance/ATT-1',
-      { status: 'LATE', reason: 'Arrived 20 mins late' },
-      { headers: { 'If-Match': 'W/"att-1"' } }
-    );
+    expect('correctBookingAttendance' in repo).toBe(false);
   });
 });
 
@@ -929,21 +918,20 @@ describe('Attendance & Daily Logs — Customer Name Resolution & Enrichment', ()
     });
   });
 
-  describe('Attendance Management & Correction Workflow Tests', () => {
-    it('opens Correct Attendance modal, validates mandatory audit reason and confirmation, submits PATCH payload, and updates UI on success', async () => {
+  describe('Read-Only Attendance Viewing & Record Attendance Workflow Tests', () => {
+    it('does not render Correct buttons or expose attendance correction on AttendanceLogsPage', async () => {
       const BOOKING_ID = '01a11ef8-6593-7737-a1f2-95764ebbf14d';
-      const user = userEvent.setup();
 
       vi.spyOn(bookingRepository as Required<typeof bookingRepository>, 'getAllAttendanceOverview').mockResolvedValue({
         entries: [
           {
-            id: 'ATT-CORR-1',
+            id: 'ATT-READONLY-1',
             bookingId: BOOKING_ID,
             workerId: 'WRK-101',
             date: '2026-11-10',
             status: 'PRESENT',
-            checkInTime: null,
-            checkOutTime: null,
+            checkInTime: '2026-11-10T04:17:00.000Z',
+            checkOutTime: '2026-11-10T04:28:00.000Z',
             note: 'Initial entry',
             markedByRole: 'WORKER',
             updatedAt: '2026-11-10T09:00:00.000Z',
@@ -961,153 +949,18 @@ describe('Attendance & Daily Logs — Customer Name Resolution & Enrichment', ()
         failedBookingsCount: 0,
       });
 
-      const correctSpy = vi
-        .spyOn(bookingRepository as Required<typeof bookingRepository>, 'correctBookingAttendance')
-        .mockResolvedValueOnce();
-
       renderPage();
 
       expect(await screen.findByRole('heading', { name: /Attendance & Daily Logs/i })).toBeInTheDocument();
-
-      // Click "Correct" action button on the record
-      const correctBtn = await screen.findByRole('button', { name: /Correct/i });
-      await user.click(correctBtn);
-
-      const dialog = await screen.findByRole('dialog');
-      expect(within(dialog).getByRole('heading', { name: /Correct Attendance/i })).toBeInTheDocument();
-      expect(within(dialog).getByText(/Current:/i)).toBeInTheDocument();
-      expect(within(dialog).getByText(/Proposed:/i)).toBeInTheDocument();
-
-      // 1. Trying to submit without changing status or note triggers validation
-      const saveBtn = within(dialog).getByRole('button', { name: /Save Correction/i });
-      await user.click(saveBtn);
-      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-        /Update the attendance status or note before saving a correction/i
-      );
-      expect(correctSpy).not.toHaveBeenCalled();
-
-      // 2. Change proposed status to ABSENT
-      const statusSelect = within(dialog).getByLabelText(/Proposed Attendance Status/i);
-      fireEvent.change(statusSelect, { target: { value: 'ABSENT' } });
-
-      // 3. Trying to submit without mandatory reason triggers validation
-      await user.click(saveBtn);
-      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-        /A correction reason is required \(minimum 3 characters\)/i
-      );
-      expect(correctSpy).not.toHaveBeenCalled();
-
-      // 4. Fill in audit reason
-      const reasonInput = within(dialog).getByLabelText(/Correction Reason/i);
-      fireEvent.change(reasonInput, { target: { value: 'Worker reported sickness and did not arrive.' } });
-
-      // 5. Trying to submit without confirmation checkbox triggers validation
-      await user.click(saveBtn);
-      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-        /Please confirm this audited attendance correction before submitting/i
-      );
-      expect(correctSpy).not.toHaveBeenCalled();
-
-      // 6. Check confirmation checkbox and submit
-      const confirmCheckbox = within(dialog).getByRole('checkbox');
-      await user.click(confirmCheckbox);
-      await user.click(saveBtn);
-
-      await waitFor(() => {
-        expect(correctSpy).toHaveBeenCalledTimes(1);
-      });
-      expect(correctSpy).toHaveBeenCalledWith('ATT-CORR-1', {
-        status: 'ABSENT',
-        reason: 'Worker reported sickness and did not arrive.',
-        note: 'Initial entry',
-        etag: 'W/"att-corr-1"',
-      });
-
-      // Modal closes and success feedback banner appears
-      await waitFor(() => {
-        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      });
-      expect(await screen.findByText(/Attendance record corrected and logged in audit history/i)).toBeInTheDocument();
+      expect(await screen.findAllByText('Ananya Rao')).not.toHaveLength(0);
+      expect(screen.getAllByText('09:47 AM').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('09:58 AM').length).toBeGreaterThan(0);
+      expect(screen.queryByRole('button', { name: /^Correct$/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Correct Record/i })).not.toBeInTheDocument();
+      expect('correctBookingAttendance' in bookingRepository).toBe(false);
     });
 
-    it('validates operational note requirement when correcting status to EXCEPTION', async () => {
-      const BOOKING_ID = '01a11ef8-6593-7737-a1f2-95764ebbf14d';
-      const user = userEvent.setup();
-
-      vi.spyOn(bookingRepository as Required<typeof bookingRepository>, 'getAllAttendanceOverview').mockResolvedValue({
-        entries: [
-          {
-            id: 'ATT-EXC-1',
-            bookingId: BOOKING_ID,
-            workerId: 'WRK-101',
-            date: '2026-11-10',
-            status: 'PRESENT',
-            checkInTime: null,
-            checkOutTime: null,
-            note: null,
-            markedByRole: 'WORKER',
-            updatedAt: '2026-11-10T09:00:00.000Z',
-            history: [],
-          },
-        ],
-        bookings: [
-          {
-            ...SAMPLE_BOOKINGS[0],
-            id: BOOKING_ID,
-          },
-        ],
-        isComplete: true,
-        failedBookingsCount: 0,
-      });
-
-      const correctSpy = vi
-        .spyOn(bookingRepository as Required<typeof bookingRepository>, 'correctBookingAttendance')
-        .mockResolvedValueOnce();
-
-      renderPage();
-
-      const correctBtn = await screen.findByRole('button', { name: /Correct/i });
-      await user.click(correctBtn);
-
-      const dialog = await screen.findByRole('dialog');
-
-      // Change proposed status to EXCEPTION
-      const statusSelect = within(dialog).getByLabelText(/Proposed Attendance Status/i);
-      fireEvent.change(statusSelect, { target: { value: 'EXCEPTION' } });
-
-      const reasonInput = within(dialog).getByLabelText(/Correction Reason/i);
-      fireEvent.change(reasonInput, { target: { value: 'Customer reported delayed arrival due to transit breakdown.' } });
-
-      const confirmCheckbox = within(dialog).getByRole('checkbox');
-      await user.click(confirmCheckbox);
-
-      // Attempt submit without operational note
-      const saveBtn = within(dialog).getByRole('button', { name: /Save Correction/i });
-      await user.click(saveBtn);
-
-      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-        /An operational note is required when changing attendance status to EXCEPTION/i
-      );
-      expect(correctSpy).not.toHaveBeenCalled();
-
-      // Enter valid operational note
-      const noteInput = within(dialog).getByLabelText(/Operational Note/i);
-      fireEvent.change(noteInput, { target: { value: 'Bus breakdown on highway; arrived 2 hours late.' } });
-
-      await user.click(saveBtn);
-
-      await waitFor(() => {
-        expect(correctSpy).toHaveBeenCalledTimes(1);
-      });
-      expect(correctSpy).toHaveBeenCalledWith('ATT-EXC-1', {
-        status: 'EXCEPTION',
-        reason: 'Customer reported delayed arrival due to transit breakdown.',
-        note: 'Bus breakdown on highway; arrived 2 hours late.',
-        etag: undefined,
-      });
-    });
-
-    it('surfaces backend error messages in Record and Correct modals when API rejects', async () => {
+    it('surfaces backend error messages in Record modal when API rejects', async () => {
       const BOOKING_ID = '01a11ef8-6593-7737-a1f2-95764ebbf14d';
       const user = userEvent.setup();
 
@@ -1137,51 +990,26 @@ describe('Attendance & Daily Logs — Customer Name Resolution & Enrichment', ()
         failedBookingsCount: 0,
       });
 
-      // 1. Correct modal rejection test
-      vi.spyOn(bookingRepository as Required<typeof bookingRepository>, 'correctBookingAttendance').mockRejectedValueOnce(
-        new Error('Attendance record cannot be updated: booking is closed.')
-      );
-
       renderPage();
 
-      const correctBtn = await screen.findByRole('button', { name: /Correct/i });
-      await user.click(correctBtn);
-
-      let dialog = await screen.findByRole('dialog');
-      fireEvent.change(within(dialog).getByLabelText(/Proposed Attendance Status/i), { target: { value: 'LATE' } });
-      fireEvent.change(within(dialog).getByLabelText(/Correction Reason/i), { target: { value: 'Late arrival.' } });
-      await user.click(within(dialog).getByRole('checkbox'));
-      await user.click(within(dialog).getByRole('button', { name: /Save Correction/i }));
-
-      // Error appears in dialog alert and dialog remains open for correction
-      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-        'Attendance record cannot be updated: booking is closed.'
-      );
-      expect(dialog).toBeInTheDocument();
-
-      // Close modal
-      await user.click(within(dialog).getByRole('button', { name: /Cancel/i }));
-      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-
-      // 2. Record modal rejection test
       vi.spyOn(bookingRepository as Required<typeof bookingRepository>, 'recordBookingAttendance').mockRejectedValueOnce(
-        new Error('Attendance for this date is already recorded; only staff can correct it')
+        new Error('Attendance for this date is already recorded')
       );
 
       const recordBtn = await screen.findByRole('button', { name: /Record Attendance/i });
       await user.click(recordBtn);
 
-      dialog = await screen.findByRole('dialog');
+      const dialog = await screen.findByRole('dialog');
       await user.click(within(dialog).getByRole('checkbox'));
       await user.click(within(dialog).getByRole('button', { name: /Save Attendance/i }));
 
       expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-        'Attendance for this date is already recorded; only staff can correct it'
+        'Attendance for this date is already recorded'
       );
       expect(dialog).toBeInTheDocument();
     });
 
-    it('enforces RBAC permissions: hides action buttons when lacking attendance.manage, and blocks page when lacking attendance.view', async () => {
+    it('enforces RBAC permissions: hides Record Attendance when lacking attendance.manage, never renders Correct, and blocks page when lacking attendance.view', async () => {
       // 1. User with attendance.view only (no attendance.manage)
       useAuthStore.getState().setSession(
         {
@@ -1241,7 +1069,7 @@ describe('Attendance & Daily Logs — Customer Name Resolution & Enrichment', ()
       expect(screen.getByText(/attendance\.view/i)).toBeInTheDocument();
     });
 
-    it('AttendanceDetailModal displays full audit history and allows direct transition to Correct modal', async () => {
+    it('AttendanceDetailModal displays read-only full audit history without Correct Record action', async () => {
       const BOOKING_ID = '01a11ef8-6593-7737-a1f2-95764ebbf14d';
       const user = userEvent.setup();
 
@@ -1296,14 +1124,9 @@ describe('Attendance & Daily Logs — Customer Name Resolution & Enrichment', ()
       expect(within(detailDialog).getByText(/· By ADMIN/i)).toBeInTheDocument();
       expect(within(detailDialog).getByText(/Reason: Family emergency reported by customer/i)).toBeInTheDocument();
 
-      // Click "Correct Record" inside Details modal
-      const correctFromDetailBtn = within(detailDialog).getByRole('button', { name: /Correct Record/i });
-      await user.click(correctFromDetailBtn);
-
-      // Detail modal closes and Correct modal opens
-      await waitFor(() => {
-        expect(screen.getByRole('heading', { name: /Correct Attendance/i })).toBeInTheDocument();
-      });
+      // No Correct Record action inside Details modal
+      expect(within(detailDialog).queryByRole('button', { name: /Correct/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: /Correct Attendance/i })).not.toBeInTheDocument();
     });
   });
 });

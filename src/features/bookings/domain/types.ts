@@ -17,8 +17,14 @@ export type BookingStatus =
 export type EngagementType =
   | 'FULL_TIME_LIVE_IN'
   | 'FULL_TIME_LIVE_OUT'
+  | 'FULL_TIME'
   | 'PART_TIME'
-  | 'ONE_TIME';
+  | 'LIVE_IN'
+  | 'DAILY'
+  | 'HOURLY'
+  | 'SHIFT'
+  | 'ONE_TIME'
+  | 'UNSPECIFIED';
 
 export type ReplacementReasonCode =
   | 'WORK_QUALITY'
@@ -141,6 +147,7 @@ export interface BookingDetail {
   customerPhone?: string;
   customerEmail?: string;
   assignedWorkerPhone?: string;
+  workerVerified?: boolean;
   categoryCode?: string;
   areaId?: string;
   availableFrom?: string;
@@ -181,6 +188,7 @@ export interface BookingPaymentEntry {
   receiptNumber?: string | null;
   paidAt?: string | null;
   refundStatus?: string | null;
+  refundAmountMinor?: number | null;
   refundedAt?: string | null;
   refundReason?: string | null;
   refundedByUserId?: string | null;
@@ -373,13 +381,6 @@ export interface RecordAttendanceInput {
   idempotencyKey?: string;
 }
 
-export interface CorrectAttendanceInput {
-  status: BackendAttendanceStatus;
-  note?: string;
-  reason: string;
-  etag?: string;
-}
-
 export interface InterviewActionPayload {
   scheduledAt?: string;
   outcomeNote?: string;
@@ -408,7 +409,6 @@ export interface IBookingRepository {
   getAllAttendanceOverview?(params?: { from?: string; to?: string }): Promise<GlobalAttendanceOverview>;
   getBookingAttendanceSummary?(bookingId: string, month: string): Promise<BookingAttendanceSummary | null>;
   recordBookingAttendance?(bookingId: string, payload: RecordAttendanceInput): Promise<void>;
-  correctBookingAttendance?(attendanceId: string, payload: CorrectAttendanceInput): Promise<void>;
   processReplacement(bookingId: string, replacementWorkerId: string, remarks: string): Promise<void>;
   cancelBooking(bookingId: string, remarks: string, reasonCategory: string): Promise<void>;
   approveReplacement(requestId: string, remarks?: string, message?: string): Promise<void>;

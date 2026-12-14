@@ -313,12 +313,13 @@ describe('Operations Admin Bugs Resolution Suite', () => {
     expect(res.items.some((w) => w.id === arjunUuid && w.name === 'Arjun')).toBe(true);
   });
 
-  it('BUG-27, BUG-30, BUG-31, BUG-32, BUG-34: renders dropdown filters cleanly and gates Export CSV (Backend) behind exports.generate', async () => {
+  it('BUG-27, BUG-30, BUG-31, BUG-32, BUG-34: renders dropdown filters cleanly and gates Export CSV behind exports.generate', async () => {
     renderWithProviders(<BookingsListPage />);
     expect(await screen.findByTestId('bookings-status-filter')).toBeInTheDocument();
 
     renderWithProviders(<PaymentsListPage />);
     expect(await screen.findByTestId('payments-status-filter')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Export CSV$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Export CSV \(Backend\)/i })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Export Excel/i })).toBeInTheDocument();
 

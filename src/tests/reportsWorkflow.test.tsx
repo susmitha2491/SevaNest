@@ -807,5 +807,87 @@ describe('Operational Reports & Analytics Workflows', () => {
       await clickPromise;
       getReportsSpy.mockRestore();
     });
+
+    it('uses IST timestamp in report Excel banner, applies text format @ to long numeric IDs, and deduplicates multi-page report enrichment', async () => {
+      const mockRep: ReportItem = {
+        id: 'payment-collections',
+        requirement: 'FR-RPT-010',
+        name: 'Payment Collections & Fee Realization',
+        category: 'Finance',
+        description: 'Collections audit',
+        cadence: 'Daily',
+        metricsSummary: [{ label: 'Gross Settled Collections', value: '₹7,696.00' }],
+        previewColumns: ['Reference ID', 'Period', 'Gross Collections (₹)'],
+        previewRows: [
+          { 'Reference ID': '1234567890123456', Period: '2026-10-09', 'Gross Collections (₹)': '₹500.00' },
+        ],
+      };
+
+      const buf = await generateProfessionalExcel(mockRep, { from: '2026-10-01', to: '2026-12-14' });
+      const verifyWb = new Workbook();
+      const arrayBuf = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+      await verifyWb.xlsx.load(arrayBuf);
+      const ws = verifyWb.getWorksheet('FR-RPT-010');
+      const metaBanner = String(ws?.getRow(4).getCell(1).value || '');
+      expect(metaBanner).toContain('IST');
+      expect(metaBanner).not.toContain('UTC');
+
+      let foundTextId = false;
+      ws?.eachRow((row) => {
+        row.eachCell((cell) => {
+          if (cell.value === '1234567890123456') {
+            expect(cell.numFmt).toBe('@');
+            foundTextId = true;
+          }
+        });
+      });
+      expect(foundTextId).toBe(true);
+
+      // Multi-page deduplication & IST datetime precision for FR-RPT-010 enrichment
+      const repo = new RealReportRepository();
+      const getSpy = vi.spyOn(httpClient, 'get').mockImplementation(async (url, config) => {
+        if (url === '/admin/reports/payment-collections') {
+          return {
+            data: {
+              report: 'payment-collections',
+              from: '2026-10-01',
+              to: '2026-12-14',
+              data: {
+                totalsByFeeType: [{ feeCode: 'BOOKING_FEE', currency: 'INR', payments: 2, grossMinor: 100000, refundedMinor: 0 }],
+                series: [],
+              },
+            },
+          } as unknown as Awaited<ReturnType<typeof httpClient.get>>;
+        }
+        if (url === '/admin/payments') {
+          const page = Number((config as { params?: { page?: number } })?.params?.page || 1);
+          return {
+            data: {
+              data: page === 1
+                ? [
+                    { id: 'PAY-1', bookingId: 'BK-1', status: 'SUCCEEDED', amountMinor: 50000, currency: 'INR', paidAt: '2026-10-09T04:42:24.245Z', createdAt: '2026-10-09T04:42:23.286Z' },
+                  ]
+                : [
+                    // overlapping PAY-1 + newest PAY-2
+                    { id: 'PAY-1', bookingId: 'BK-1', status: 'SUCCEEDED', amountMinor: 50000, currency: 'INR', paidAt: '2026-10-09T04:42:24.245Z', createdAt: '2026-10-09T04:42:23.286Z' },
+                    { id: 'PAY-2', bookingId: 'BK-2', status: 'SUCCEEDED', amountMinor: 50000, currency: 'INR', paidAt: '2026-12-09T08:48:10.632Z', createdAt: '2026-12-09T08:46:02.683Z' },
+                  ],
+              meta: { page, limit: 1, total: 2 },
+            },
+          } as unknown as Awaited<ReturnType<typeof httpClient.get>>;
+        }
+        return { data: { data: [], meta: { page: 1, limit: 100, total: 0 } } } as unknown as Awaited<ReturnType<typeof httpClient.get>>;
+      });
+
+      const enriched = await repo.getReportById('payment-collections', {
+        from: '2026-10-01',
+        to: '2026-12-14',
+        includeDetailedRecords: true,
+      });
+      expect(enriched?.detailDataset?.rows).toHaveLength(2);
+      expect(enriched?.detailDataset?.rows[0]['Payment Date (IST)']).toBe('09 Oct 2026, 10:12:24 AM IST');
+      expect(enriched?.detailDataset?.rows[1]['Transaction ID']).toBe('PAY-2');
+      getSpy.mockRestore();
+    });
   });
 });

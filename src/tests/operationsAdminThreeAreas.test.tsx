@@ -307,9 +307,6 @@ describe('Operations Admin — Dashboard, Attendance & Daily Logs, Ratings & Rev
       const recordSpy = vi
         .spyOn(bookingRepository as Required<typeof bookingRepository>, 'recordBookingAttendance')
         .mockResolvedValue();
-      const correctSpy = vi
-        .spyOn(bookingRepository as Required<typeof bookingRepository>, 'correctBookingAttendance')
-        .mockResolvedValue();
 
       renderWithProviders(<AttendanceLogsPage />);
 
@@ -317,6 +314,7 @@ describe('Operations Admin — Dashboard, Attendance & Daily Logs, Ratings & Rev
       expect(await screen.findAllByText('Aarav Patel')).not.toHaveLength(0);
       expect(screen.getAllByText('Sunita Devi').length).toBeGreaterThan(0);
       expect(screen.getByText('Total Recorded')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Correct$/i })).not.toBeInTheDocument();
 
       // Filter by status
       const statusSelect = screen.getByRole('combobox', { name: 'Filter by attendance status' });
@@ -325,27 +323,14 @@ describe('Operations Admin — Dashboard, Attendance & Daily Logs, Ratings & Rev
         expect(screen.getAllByRole('row').length).toBe(2); // Header + 1 ABSENT row
       });
 
-      // Open detail modal & verify audit history
+      // Open detail modal & verify read-only audit history (no Correct Record button)
       await user.click(screen.getByRole('button', { name: /^Details$/i }));
       expect(await screen.findByText(/Attendance Log Details/i)).toBeInTheDocument();
       expect(screen.getByText(/Audit Change History/i)).toBeInTheDocument();
-
-      // Open Correct modal, change status to PRESENT, & validate mandatory reason
-      await user.click(screen.getByRole('button', { name: /Correct Record/i }));
-      const correctDialog = await screen.findByRole('dialog');
-      await user.selectOptions(within(correctDialog).getByLabelText(/Proposed Attendance Status/i), 'PRESENT');
-      await user.click(within(correctDialog).getByRole('checkbox'));
-      await user.click(within(correctDialog).getByRole('button', { name: /Save Correction/i }));
-      expect(await within(correctDialog).findByRole('alert')).toHaveTextContent(/correction reason is required/i);
-      expect(correctSpy).not.toHaveBeenCalled();
-
-      await user.type(within(correctDialog).getByLabelText(/Correction Reason/i), 'Verified arrival with customer');
-      await user.click(within(correctDialog).getByRole('button', { name: /Save Correction/i }));
+      expect(screen.queryByRole('button', { name: /Correct Record/i })).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /^Close$/i }));
       await waitFor(() => {
-        expect(correctSpy).toHaveBeenCalledWith(
-          'ATT-101',
-          expect.objectContaining({ status: 'PRESENT', reason: 'Verified arrival with customer' })
-        );
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       });
 
       // Reset status filter to show contextual unrecorded row & test Record Attendance

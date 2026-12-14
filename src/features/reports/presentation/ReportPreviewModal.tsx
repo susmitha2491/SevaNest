@@ -61,7 +61,14 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
 
   const handleExport = async (format: 'CSV' | 'PDF') => {
     try {
-      const result = await reportRepository.generateExport(report.id, format);
+      const criteria = {
+        from: currentReport.from ?? undefined,
+        to: currentReport.to ?? undefined,
+        interval: currentReport.interval,
+        subTab: currentReport.activeSubTab,
+        includeDetailedRecords: true,
+      };
+      const result = await reportRepository.generateExport(report.id, format, criteria);
 
       if (format === 'CSV' && result.csvContent) {
         if (typeof window !== 'undefined' && typeof window.URL?.createObjectURL === 'function') {

@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import type { Workbook as ExcelWorkbook } from 'exceljs';
 import { ReportDetailDataset, ReportFilterCriteria, ReportItem } from '../domain/types';
+import { formatExportDateTimeIST } from '../../../shared/formatters/dateTime';
 
 export const CANONICAL_REPORT_NAMES: Record<string, string> = {
   'FR-RPT-001': 'New_Customer_Acquisition',
@@ -143,9 +144,14 @@ export function parseCellValue(
     return { value: s, alignment: 'center' };
   }
 
-  // Reference IDs and UUIDs
-  if (hLower.includes('id') || hLower.includes('reference') || hLower.includes('uuid')) {
-    return { value: s, alignment: 'left', isMonospace: true };
+  // Full ISO timestamps ending with timezone offset or Z -> IST readable timestamp
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+    return { value: formatExportDateTimeIST(s), alignment: 'left' };
+  }
+
+  // Reference IDs, codes, and UUIDs must remain text (@) to avoid scientific notation in Excel
+  if (hLower.includes('id') || hLower.includes('reference') || hLower.includes('uuid') || hLower.includes('code') || hLower.includes('ref')) {
+    return { value: s, numFmt: '@', alignment: 'left', isMonospace: true };
   }
 
   return { value: s, alignment: 'left' };
@@ -365,7 +371,7 @@ export async function generateProfessionalExcel(
     color: { argb: 'FF475569' },
   });
 
-  const generatedTimestamp = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+  const generatedTimestamp = formatExportDateTimeIST(new Date());
   const metaText = `Category: ${report.category}  |  Operational Cadence: ${report.cadence}  |  Generated: ${generatedTimestamp}`;
   addMergedBannerRow(worksheet, metaText, bannerSpanCols, 18, {
     name: 'Calibri',

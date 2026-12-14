@@ -8,6 +8,8 @@ import { BookingDetailModal } from '../features/bookings/presentation/BookingDet
 import { BookingDetail } from '../features/bookings/domain/types';
 import { useAuthStore } from '../core/auth/authStore';
 import { PERMISSIONS } from '../core/rbac/permissions';
+import { customerRepository } from '../features/customers/data/customerRepository';
+import { workerRepository } from '../features/workers/data/workerRepository';
 
 function renderWithProviders(ui: React.ReactElement) {
   const testQueryClient = new QueryClient({
@@ -138,7 +140,27 @@ describe('Booking Details & Activity Workspace Specification Suite', () => {
   });
 
   describe('Section 2: Customer Details Dossier', () => {
-    it('renders complete customer dossier with masked phone and email for authorized Operations Admin', () => {
+    it('renders complete customer dossier with masked phone and email for authorized Operations Admin', async () => {
+      vi.spyOn(customerRepository, 'getCustomerById').mockResolvedValue({
+        id: 'C-7701',
+        name: 'Kavitha Ramachandran',
+        maskedPhone: '+91 98480 12345',
+        unmaskedPhone: '+91 98480 12345',
+        maskedEmail: 'kavitha.ram@example.com',
+        unmaskedEmail: 'kavitha.ram@example.com',
+        locality: 'Banjara Hills',
+        fullAddress: 'Road No 12, Banjara Hills, Hyderabad',
+        status: 'ACTIVE',
+        verificationStatus: 'VERIFIED',
+        totalBookings: 2,
+        registeredDate: '2026-10-01T09:00:00.000Z',
+        activeBookings: 1,
+        totalSpendINR: 1999,
+        openGrievances: 0,
+        bookings: [],
+        notes: [],
+      });
+
       renderWithProviders(
         <BookingDetailModal booking={mockFullBooking} isOpen={true} onClose={vi.fn()} initialSection="CUSTOMER" />
       );
@@ -147,7 +169,7 @@ describe('Booking Details & Activity Workspace Specification Suite', () => {
       expect(screen.getByText('Kavitha Ramachandran')).toBeInTheDocument();
       expect(screen.getByText('+91 98480 12345')).toBeInTheDocument();
       expect(screen.getByText('kavitha.ram@example.com')).toBeInTheDocument();
-      expect(screen.getByText(/KYC VERIFIED/i)).toBeInTheDocument();
+      expect(await screen.findByText(/KYC VERIFIED/i)).toBeInTheDocument();
     });
 
     it('renders clear fallback when customer identity details are missing', () => {
@@ -165,7 +187,38 @@ describe('Booking Details & Activity Workspace Specification Suite', () => {
   });
 
   describe('Section 3: Assigned Domestic Worker Details', () => {
-    it('renders assigned worker dossier with masked phone, experience, and verification badges', () => {
+    it('renders assigned worker dossier with masked phone, experience, and verification badges', async () => {
+      vi.spyOn(workerRepository, 'getWorkerById').mockResolvedValue({
+        id: 'W-20491',
+        name: 'Sujatha Kumari',
+        category: 'Elderly Care Helper',
+        experienceYears: 5,
+        experienceMonths: 60,
+        ratingAverage: 4.9,
+        totalReviews: 14,
+        locality: 'Banjara Hills',
+        isFullyVerified: true,
+        verificationStatus: 'VERIFIED',
+        status: 'ACTIVE',
+        phone: '+91 99881 54321',
+        serviceRadiusKm: 10,
+        languages: ['Telugu'],
+        bio: 'Senior care',
+        verification: {
+          phoneOtpVerified: true,
+          identityProofStatus: 'VERIFIED',
+          addressProofStatus: 'VERIFIED',
+          criminalRecordStatus: 'VERIFIED',
+          skillProofStatus: 'NOT_APPLICABLE',
+          referenceCheckStatus: 'VERIFIED',
+        },
+        activeEngagementsCount: 1,
+        completedBookingsCount: 4,
+        replacementsIncurred: 0,
+        recentEngagements: [],
+        internalNotes: [],
+      });
+
       renderWithProviders(
         <BookingDetailModal booking={mockFullBooking} isOpen={true} onClose={vi.fn()} initialSection="WORKER" />
       );
@@ -173,8 +226,8 @@ describe('Booking Details & Activity Workspace Specification Suite', () => {
       expect(screen.getByRole('heading', { name: /Assigned Domestic Worker Allocation/i })).toBeInTheDocument();
       expect(screen.getByText('Sujatha Kumari')).toBeInTheDocument();
       expect(screen.getByText('+91 99881 54321')).toBeInTheDocument();
-      expect(screen.getByText(/Fully Verified Candidate/i)).toBeInTheDocument();
-      expect(screen.getByText(/✓ Aadhaar/i)).toBeInTheDocument();
+      expect((await screen.findAllByText(/Fully Verified Candidate/i)).length).toBeGreaterThan(0);
+      expect(await screen.findByText(/✓ Aadhaar/i)).toBeInTheDocument();
       expect(screen.getByText(/✓ Police Verification/i)).toBeInTheDocument();
       expect(screen.getByText(/✓ Address Check/i)).toBeInTheDocument();
     });

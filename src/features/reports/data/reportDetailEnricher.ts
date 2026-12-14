@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { httpClient } from '../../../core/api/httpClient';
 import { formatCurrencyINR } from '../../../shared/formatters/currency';
+import { formatExportDateTimeIST } from '../../../shared/formatters/dateTime';
 import {
   formatPhoneNumber,
   getCustomerPhone,
@@ -94,7 +95,7 @@ function extractListAndTotal(data: unknown): { items: Record<string, unknown>[];
 async function fetchAllPaginatedRecords(
   endpoint: string,
   params: Record<string, unknown> = {},
-  maxPages: number = 15
+  maxPages: number = 50
 ): Promise<Record<string, unknown>[]> {
   const key = `${endpoint}:${JSON.stringify(params)}`;
   const cached = endpointCache.get(key);
@@ -112,7 +113,21 @@ async function fetchAllPaginatedRecords(
     }
 
     const first = extractListAndTotal(firstRes.data);
-    const rows = [...first.items];
+    const seenIds = new Set<string>();
+    const rows: Record<string, unknown>[] = [];
+    const appendUnique = (items: Record<string, unknown>[]) => {
+      for (const item of items) {
+        const rawId = item?.id ?? item?.paymentId ?? item?.bookingId ?? item?.ticketId;
+        const idStr = rawId ? String(rawId) : '';
+        if (idStr) {
+          if (seenIds.has(idStr)) continue;
+          seenIds.add(idStr);
+        }
+        rows.push(item);
+      }
+    };
+
+    appendUnique(first.items);
     const effectiveLimit = first.limit > 0 ? first.limit : pageLimit;
     const totalPages = Math.min(maxPages, Math.ceil(first.total / effectiveLimit));
 
@@ -123,7 +138,7 @@ async function fetchAllPaginatedRecords(
       if (!nextRes?.data) break;
       const next = extractListAndTotal(nextRes.data);
       if (next.items.length === 0) break;
-      rows.push(...next.items);
+      appendUnique(next.items);
     }
 
     endpointCache.set(key, { expiresAt: Date.now() + CACHE_TTL_MS, rows });
@@ -488,7 +503,7 @@ function mapBookingRow(
     'Area / Locality': location,
     Engagement: String(b.engagement || b.engagementType || ''),
     'Booking Status': String(b.status || ''),
-    'Booking Date': toISTDateString(b.createdAt),
+    'Booking Date': formatExportDateTimeIST(b.createdAt),
   };
 }
 
@@ -532,7 +547,7 @@ async function enrichRepeatCustomersReport(report: ReportItem): Promise<ReportIt
       'Mobile Number': found?.mobile || 'Unavailable',
       Locality: found?.locality || 'No Address Added',
       'Account Status': found?.accountStatus || 'ACTIVE',
-      'Registration Date': toISTDateString(found?.createdAt),
+      'Registration Date': formatExportDateTimeIST(found?.createdAt),
       'Bookings Count': row['Bookings Count'] ?? row['Completed Bookings'] ?? 0,
     };
   });
@@ -591,7 +606,7 @@ export async function enrichReportWithBackendRecords(
         from || to
           ? rawCustomers.filter((c) => {
               const dt = c.createdAt || c.registeredDate;
-              return !dt || isWithinDateRangeIST(dt, from, to);
+              return Boolean(dt) && isWithinDateRangeIST(dt, from, to);
             })
           : rawCustomers;
 
@@ -610,7 +625,7 @@ export async function enrichReportWithBackendRecords(
           Locality: entry?.locality || 'No Address Added',
           'Account Status': entry?.accountStatus || String(c.accountStatus || c.status || 'ACTIVE'),
           'Verification Status': entry?.verificationStatus || String(c.verificationStatus || 'PENDING'),
-          'Registration Date': toISTDateString(c.createdAt || c.registeredDate),
+          'Registration Date': formatExportDateTimeIST(c.createdAt || c.registeredDate),
         };
       });
 
@@ -652,7 +667,7 @@ export async function enrichReportWithBackendRecords(
           'Onboarding Status': String(w.onboardingStatus || ''),
           'Verification Status': entry?.verificationStatus || (w.isFullyVerified === true ? 'VERIFIED' : String(w.verificationLevel || 'PENDING')),
           'Account Status': entry?.accountStatus || String(w.accountStatus || w.applicationStatus || 'ACTIVE'),
-          'Registration Date': toISTDateString(w.createdAt),
+          'Registration Date': formatExportDateTimeIST(w.createdAt),
         };
       });
 
@@ -861,7 +876,7 @@ export async function enrichReportWithBackendRecords(
           Worker: worker,
           'Interview Status': String(iv.status || ''),
           'Booking Confirmation Status': b ? String(b.status || '') : 'Outside Period',
-          'Created Date': toISTDateString(iv.createdAt || iv.scheduledAt),
+          'Created Date': formatExportDateTimeIST(iv.createdAt || iv.scheduledAt),
         };
       });
 
@@ -896,7 +911,7 @@ export async function enrichReportWithBackendRecords(
           'Service Category': mapped['Service Category'],
           'Area / Locality': mapped['Area / Locality'],
           'Booking Date': mapped['Booking Date'],
-          'Cancellation Date': toISTDateString(cancelEvent?.at || b.cancelledAt || b.updatedAt || b.createdAt),
+          'Cancellation Date': formatExportDateTimeIST(cancelEvent?.at || b.cancelledAt || b.updatedAt || b.createdAt),
           Status: String(b.status || 'CANCELLED'),
           'Cancellation Reason': String(b.cancelReason || b.cancellationReason || cancelEvent?.note || 'Not provided'),
         };
@@ -953,7 +968,7 @@ export async function enrichReportWithBackendRecords(
           'Replacement Status': String(r.status || ''),
           'Reason Code': String(r.reasonCode || ''),
           Reason: String(r.reason || r.notes || 'Not provided'),
-          'Requested Date': toISTDateString(r.createdAt),
+          'Requested Date': formatExportDateTimeIST(r.createdAt),
         };
       });
 
@@ -1012,7 +1027,25 @@ export async function enrichReportWithBackendRecords(
         if (b.id) bookingMap.set(String(b.id), b);
       }
 
-      const columns = ['Transaction ID', 'Customer', 'Customer Mobile', 'Booking Reference', 'Service Category', 'Fee Type', 'Payment Method', 'Amount (INR)', 'Payment Status', 'Gateway / Receipt Ref', 'Payment Date'];
+      const columns = ['Transaction ID', 'Customer', 'Customer Mobile', 'Booking Reference', 'Service Category', 'Fee Type', 'Payment Method', 'Amount (INR)', 'Payment Status', 'Refund Status', 'Gateway / Receipt Ref', 'Payment Date (IST)', 'Refund Settled At (IST)', 'Created At (IST)'];
+      const formatPayStatus = (rawSt: string): string => {
+        switch (rawSt.toUpperCase()) {
+          case 'SUCCEEDED':
+          case 'PAID':
+            return 'Paid';
+          case 'REFUND_PENDING':
+            return 'Refund Pending';
+          case 'REFUNDED':
+            return 'Refunded';
+          case 'REFUND_FAILED':
+            return 'Refund Failed';
+          case 'FAILED':
+          case 'PAYMENT_FAILED':
+            return 'Payment Failed';
+          default:
+            return rawSt.replace(/_/g, ' ');
+        }
+      };
       const rows = filtered.map((p) => {
         const bId = String(p.bookingId || '');
         const b = bookingMap.get(bId);
@@ -1026,6 +1059,8 @@ export async function enrichReportWithBackendRecords(
           custKey ? String(custKey) : 'Not Recorded'
         );
         const amount = p.amountMinor !== undefined ? formatMoney(p.amountMinor, String(p.currency || 'INR')) : formatCurrencyINR(Number(p.amountINR || p.amount || 0));
+        const rawStatus = String(p.status || '');
+        const rawRefundSt = p.refundStatus ? String(p.refundStatus) : '';
         return {
           'Transaction ID': String(p.id || p.paymentId || ''),
           Customer: customer,
@@ -1035,9 +1070,12 @@ export async function enrichReportWithBackendRecords(
           'Fee Type': String(p.feeCode || p.feeType || 'BOOKING_FEE'),
           'Payment Method': String(p.paymentMethodDetail ? `${p.paymentMethod || ''} (${p.paymentMethodDetail})`.trim() : (p.paymentMethod || 'Pending')),
           'Amount (INR)': amount,
-          'Payment Status': String(p.status || ''),
+          'Payment Status': formatPayStatus(rawStatus),
+          'Refund Status': rawRefundSt ? formatPayStatus(rawRefundSt) : '—',
           'Gateway / Receipt Ref': String(p.receiptNumber || p.providerPaymentId || p.providerOrderId || p.gatewayReference || '—'),
-          'Payment Date': toISTDateString(p.paidAt || p.createdAt),
+          'Payment Date (IST)': formatExportDateTimeIST(p.paidAt || p.createdAt),
+          'Refund Settled At (IST)': p.refundedAt ? formatExportDateTimeIST(p.refundedAt) : '—',
+          'Created At (IST)': formatExportDateTimeIST(p.createdAt),
         };
       });
 
@@ -1101,7 +1139,7 @@ export async function enrichReportWithBackendRecords(
           Priority: String(t.priority || 'Standard'),
           Status: String(t.status || ''),
           'Booking Reference': String(t.bookingId || t.bookingRef || '—'),
-          'Created Date': toISTDateString(t.createdAt),
+          'Created Date': formatExportDateTimeIST(t.createdAt),
           'Resolution Time': resolutionTime,
         };
       });

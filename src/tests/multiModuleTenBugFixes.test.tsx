@@ -1,6 +1,6 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -19,7 +19,6 @@ import { RealRatingRepository, ratingRepository } from '../features/ratings/data
 import { PaymentsListPage } from '../features/payments/presentation/PaymentsListPage';
 import { paymentRepository } from '../features/payments/data/paymentRepository';
 import { AttendanceLogsPage } from '../features/attendance/presentation/AttendanceLogsPage';
-import { CorrectAttendanceModal } from '../features/attendance/presentation/AttendanceModals';
 import {
   formatBookingReference,
   formatWorkerReference,
@@ -524,62 +523,30 @@ describe('Multi-Module Ten Bug Fixes Regression Suite', () => {
       expect(screen.getAllByText('BK-F3A7134D').length).toBeGreaterThan(0);
     });
 
-    it('prevents CorrectAttendanceModal from defaulting to PRESENT or allowing PRESENT → PRESENT submission', async () => {
-      const user = userEvent.setup();
-      const onSubmitSpy = vi.fn();
-
-      render(
-        <CorrectAttendanceModal
-          entry={{
+    it('keeps attendance logs read-only with no Correct buttons or correction modal', async () => {
+      vi.spyOn(bookingRepository as Required<typeof bookingRepository>, 'getAllAttendanceOverview').mockResolvedValue({
+        entries: [
+          {
             id: 'ATT-1',
             bookingId: '01a1b051-a194-77eb-b7ed-69c1f3a7134d',
             workerId: '01a11ef1-8007-7060-b86a-cf7685323be7',
             date: '2026-12-10',
             status: 'PRESENT',
-            markedByRole: 'ADMIN',
-          }}
-          isSubmitting={false}
-          serverError={null}
-          onSubmit={onSubmitSpy}
-          onClose={vi.fn()}
-        />
-      );
-
-      const selectEl = screen.getByLabelText(/Proposed Attendance Status/i) as React.ElementRef<'select'>;
-      expect(selectEl.value).toBe('');
-      expect(screen.getByText(/Select new status/i)).toBeInTheDocument();
-
-      const presentOpt = within(selectEl).getByRole('option', {
-        name: /Present \(Current\)/i,
-      }) as React.ElementRef<'option'>;
-      expect(presentOpt.disabled).toBe(true);
-
-      // Even if reason + note + checkbox are filled, submitting without selecting a different status blocks
-      fireEvent.change(screen.getByLabelText(/Operational Note/i), {
-        target: { value: 'Updated note only' },
+            checkInTime: '2026-12-10T04:17:00.000Z',
+            checkOutTime: '2026-12-10T04:28:00.000Z',
+            markedByRole: 'WORKER',
+          },
+        ],
+        bookings: [],
+        isComplete: true,
+        failedBookingsCount: 0,
       });
-      fireEvent.change(screen.getByLabelText(/Correction Reason/i), {
-        target: { value: 'Checking status validation' },
-      });
-      await user.click(screen.getByRole('checkbox'));
-      await user.click(screen.getByRole('button', { name: /Save Correction/i }));
 
-      expect(await screen.findByRole('alert')).toHaveTextContent(
-        /Update the attendance status or note before saving a correction/i
-      );
-      expect(onSubmitSpy).not.toHaveBeenCalled();
-
-      // Selecting LATE allows valid submission
-      fireEvent.change(selectEl, { target: { value: 'LATE' } });
-      await user.click(screen.getByRole('button', { name: /Save Correction/i }));
-
-      await waitFor(() => {
-        expect(onSubmitSpy).toHaveBeenCalledWith({
-          status: 'LATE',
-          note: 'Updated note only',
-          reason: 'Checking status validation',
-        });
-      });
+      renderWithProviders(<AttendanceLogsPage />);
+      expect((await screen.findAllByText('ID: WRK-85323BE7')).length).toBeGreaterThan(0);
+      expect(screen.queryByRole('button', { name: /^Correct$/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Correct Record/i })).not.toBeInTheDocument();
+      expect('correctBookingAttendance' in bookingRepository).toBe(false);
     });
   });
 

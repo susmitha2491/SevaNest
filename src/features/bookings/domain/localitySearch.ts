@@ -30,7 +30,12 @@ export function matchesBookingSearch(
   booking: Pick<
     BookingDetail,
     'id' | 'customerName' | 'serviceCategory' | 'customerLocality' | 'assignedWorkerName'
-  >,
+  > & {
+    customerId?: string;
+    assignedWorkerId?: string;
+    customerPhone?: string;
+    customerPhoneMasked?: string;
+  },
   rawSearchTerm?: string | null
 ): boolean {
   const trimmed = rawSearchTerm ? String(rawSearchTerm).trim() : '';
@@ -42,13 +47,20 @@ export function matchesBookingSearch(
   const locality = booking.customerLocality || '';
   const normLocality = normalizeLocalityKey(locality);
 
+  const digitsTerm = trimmed.replace(/\D/g, '');
+  const looksLikePhone = digitsTerm.length >= 4 && /^[+\d\s()-]+$/.test(trimmed);
+  const phoneDigits = `${booking.customerPhone || ''} ${booking.customerPhoneMasked || ''}`.replace(/\D/g, '');
+
   return (
     booking.id.toLowerCase().includes(term) ||
     booking.customerName.toLowerCase().includes(term) ||
     booking.serviceCategory.toLowerCase().includes(term) ||
     locality.toLowerCase().includes(term) ||
     (Boolean(normLocalityTerm) && normLocality.includes(normLocalityTerm)) ||
-    Boolean(booking.assignedWorkerName && booking.assignedWorkerName.toLowerCase().includes(term))
+    Boolean(booking.assignedWorkerName && booking.assignedWorkerName.toLowerCase().includes(term)) ||
+    Boolean(booking.assignedWorkerId && booking.assignedWorkerId.toLowerCase().includes(term)) ||
+    Boolean(booking.customerId && booking.customerId.toLowerCase().includes(term)) ||
+    (looksLikePhone && Boolean(phoneDigits) && phoneDigits.includes(digitsTerm))
   );
 }
 

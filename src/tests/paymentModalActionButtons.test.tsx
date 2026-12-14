@@ -1,3 +1,4 @@
+/* global HTMLElement */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -480,6 +481,108 @@ describe('Payment Transaction Details Modal — Action Buttons Verification', ()
       });
       expect(result.status).toBe('REFUNDED');
       expect(result.refundStatus).toBe('REFUNDED');
+    });
+  });
+
+  describe('5. Modal Content Non-Clipping, Scrollable Body & Viewport Containment', () => {
+    it('renders non-scrolling header/footer, scrollable body with bottom padding, and non-shrinking ledger section for long failed transactions', async () => {
+      const user = userEvent.setup();
+      const onCloseSpy = vi.fn();
+      const onVerifySpy = vi.fn().mockResolvedValue(undefined);
+
+      const longFailedTxn: PaymentTransaction = {
+        ...MOCK_FAILED_TRANSACTION,
+        id: '01a23f4a-4201-717e-ba5b-6baab56cc609',
+        paymentMethod: 'netbanking',
+        paymentMethodDetail: 'BARB_R',
+        gatewayRef: 'pay_U7q6s9uXEYdR1M',
+        providerPaymentId: 'pay_U7q6s9uXEYdR1M_VERY_LONG_PROVIDER_PAYMENT_REFERENCE_IDENTIFIER',
+        providerOrderId: 'order_U7pu1JUmLF3pVy_VERY_LONG_PROVIDER_ORDER_REFERENCE_IDENTIFIER',
+        failureCode: 'BAD_REQUEST_ERROR_BANK_DECLINE_EXTENDED_CODE',
+        failureReason:
+          "Your payment didn't go through as it was declined by the bank due to repeated authentication timeout or daily transfer threshold exhaustion. Try another payment method or contact your bank.",
+        amountINR: 49,
+        breakdown: {
+          baseAmount: 41.53,
+          gstAmount: 7.47,
+          platformCommission: 41.53,
+        },
+        refundStatus: 'REFUND_FAILED',
+        refund: {
+          refundStatus: 'REFUND_FAILED',
+          refundAmountINR: 49,
+          refundReason:
+            'Automated settlement retry encountered upstream gateway timeout while reconciling bank reversal.',
+          refundedByUserId: 'super-admin-01',
+        },
+      };
+
+      const { rerender } = renderWithProviders(
+        <TransactionDetailModal
+          transaction={longFailedTxn}
+          isOpen={true}
+          onClose={onCloseSpy}
+          onVerifyPaymentStatus={onVerifySpy}
+          onProcessRefund={vi.fn()}
+        />
+      );
+
+      const dialog = screen.getByRole('dialog');
+      const modalContent = dialog.querySelector('.txn-detail-modal-content') as HTMLElement;
+      const header = dialog.querySelector('.modal-header-container') as HTMLElement;
+      const body = screen.getByTestId('txn-modal-scrollable-body');
+      const ledger = screen.getByTestId('txn-fee-tax-ledger');
+      const footer = screen.getByTestId('txn-modal-footer');
+      const failureDiagnostics = screen.getByTestId('gateway-failure-diagnostics');
+
+      expect(modalContent).not.toBeNull();
+      expect(header).not.toBeNull();
+      expect(body.classList.contains('modal-scrollable-body')).toBe(true);
+      expect(body.style.overflowY).toBe('auto');
+      expect(body.style.overflowX).toBe('hidden');
+      expect(body.style.minHeight).toBe('0');
+      expect(body.style.paddingBottom).toBe('24px');
+
+      // Direct sections must not shrink or clip inside the flex-column body
+      for (const child of Array.from(body.children) as HTMLElement[]) {
+        expect(child.style.flexShrink).toBe('0');
+      }
+      expect(ledger.style.overflow).not.toBe('hidden');
+      expect(ledger.style.flexShrink).toBe('0');
+
+      // Header & footer must sit outside scrollable body so they remain sticky/accessible
+      expect(body.contains(header)).toBe(false);
+      expect(body.contains(footer)).toBe(false);
+      expect(footer.style.flexShrink).toBe('0');
+
+      // All sections and long failure/fee ledger values remain rendered and readable
+      expect(screen.getByText(/Platform Base Charge/i)).toBeInTheDocument();
+      expect(screen.getByText(/₹41\.53/i)).toBeInTheDocument();
+      expect(screen.getByText(/Applicable GST/i)).toBeInTheDocument();
+      expect(screen.getByText(/₹7\.47/i)).toBeInTheDocument();
+      expect(screen.getByText(/Attempted Payable Amount \(Not Collected\)/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/₹49\.00/i).length).toBeGreaterThanOrEqual(2);
+      expect(failureDiagnostics).toHaveTextContent(/declined by the bank/i);
+      expect(failureDiagnostics).toHaveTextContent(/BAD_REQUEST_ERROR_BANK_DECLINE_EXTENDED_CODE/);
+
+      // Background page scroll is locked while modal is open
+      expect(document.body.classList.contains('modal-scroll-locked')).toBe(true);
+
+      // Footer actions remain clickable and functional
+      await user.click(screen.getByTestId('verify-payment-status-button'));
+      expect(onVerifySpy).toHaveBeenCalledWith(longFailedTxn);
+
+      await user.click(screen.getByRole('button', { name: /^Close$/i }));
+      expect(onCloseSpy).toHaveBeenCalledTimes(1);
+
+      rerender(
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter>
+            <TransactionDetailModal transaction={longFailedTxn} isOpen={false} onClose={onCloseSpy} />
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+      expect(document.body.classList.contains('modal-scroll-locked')).toBe(false);
     });
   });
 });

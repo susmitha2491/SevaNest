@@ -29,15 +29,52 @@ export interface RefundRecord {
   refundStatus: RefundStatus;
   refundAmountINR: number;
   refundedAt?: string;
+  authorizedAt?: string;
   refundReason?: string;
   refundedByUserId?: string;
   refundId?: string;
+  providerRefundId?: string;
+  gatewayResultCode?: string;
   reasonCategory?: string;
   remarks?: string;
   processedBy?: string;
   processedAt?: string;
   idempotencyKey?: string;
   mockIdempotencyKey?: string;
+}
+
+export interface RefundExceptionSummary {
+  id: string;
+  kind: string;
+  status: string;
+  requiredAction?: string | null;
+  attempts?: number;
+  lastNote?: string | null;
+  createdAt?: string;
+}
+
+export interface RefundAuditSummary {
+  authorizedAt?: string;
+  lastGatewayOutcome?: string;
+  lastGatewayResultCode?: string;
+  lastGatewayAttemptAt?: string;
+  retryCount: number;
+  initialAuthorizationCount: number;
+  adminGatewayAttemptCount: number;
+  isIncomplete?: boolean;
+}
+
+export interface AdminActorSummary {
+  id: string;
+  name?: string;
+  email?: string;
+  role?: string;
+}
+
+export interface RefundDiagnosticContext {
+  exception?: RefundExceptionSummary | null;
+  audit?: RefundAuditSummary | null;
+  adminActor?: AdminActorSummary | null;
 }
 
 export type FeeKind =
@@ -103,11 +140,15 @@ export interface PaymentFilterCriteria {
   searchTerm?: string;
   status?: string;
   feeType?: string;
+  paymentMethod?: string;
+  dateFrom?: string;
+  dateTo?: string;
   page?: number;
   pageSize?: number;
   sortBy?: 'timestamp' | 'amountINR' | 'customerName' | 'status';
   sortOrder?: 'asc' | 'desc';
   refunded?: boolean;
+  exportedBy?: string;
 }
 
 export interface PaginatedPayments {
@@ -119,10 +160,52 @@ export interface PaginatedPayments {
   totalGrossCollectionsINR: number;
 }
 
+export interface FeeTypeCollectionSummary {
+  feeCode: string;
+  currency: string;
+  payments: number;
+  grossMinor: number;
+  refundedMinor: number;
+}
+
 export interface FinancialOverviewMetrics {
   grossSettledCollectionsINR: number;
   totalLedgerRecords: number;
   totalRefundedINR?: number;
+  netCollectionsINR?: number;
+  byFeeTypeTotals?: FeeTypeCollectionSummary[];
+}
+
+export interface PaymentExceptionRecord {
+  id: string;
+  kind: string;
+  status: string;
+  paymentId: string;
+  bookingId?: string;
+  bookingStatus?: string | null;
+  paymentStatus?: string;
+  amountMinor: number;
+  amountINR: number;
+  currency: string;
+  providerOrderId?: string | null;
+  providerPaymentId?: string | null;
+  requiredAction?: string | null;
+  attempts?: number;
+  lastNote?: string | null;
+  createdAt: string;
+  resolvedAt?: string | null;
+  resolvedByUserId?: string | null;
+  resolutionNote?: string | null;
+}
+
+export interface PaymentRecoverySummary {
+  dueForCheck: number;
+  claimedNow: number;
+  waitingForCheck: number;
+  oldestDueSeconds: number | null;
+  openExceptions: number;
+  openExceptionsByKind: Record<string, number>;
+  unknownOrderEvents: number;
 }
 
 export interface IPaymentRepository {
@@ -135,4 +218,7 @@ export interface IPaymentRepository {
   exportPaymentsCsv(from?: string, to?: string, filter?: PaymentFilterCriteria): Promise<string>;
   exportPaymentsExcel(filter?: PaymentFilterCriteria): Promise<Blob>;
   getAllFilteredTransactions?(filter?: PaymentFilterCriteria): Promise<PaymentTransaction[]>;
+  getPaymentExceptions?(filter?: { status?: string; kind?: string; paymentId?: string; page?: number; limit?: number }): Promise<{ items: PaymentExceptionRecord[]; total: number }>;
+  getPaymentRecoverySummary?(): Promise<PaymentRecoverySummary | null>;
+  resolvePaymentException?(exceptionId: string, note: string): Promise<PaymentExceptionRecord>;
 }

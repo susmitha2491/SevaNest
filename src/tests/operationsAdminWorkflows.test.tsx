@@ -406,7 +406,6 @@ describe('Operations Admin Extended Workflows (Alerts, Governance, Matching, Att
         leaveDays: 0,
       });
       const recordSpy = vi.spyOn(bookingRepository as Required<typeof bookingRepository>, 'recordBookingAttendance').mockResolvedValue();
-      const correctSpy = vi.spyOn(bookingRepository as Required<typeof bookingRepository>, 'correctBookingAttendance').mockResolvedValue();
 
       renderWithProviders(
         <BookingDetailModal
@@ -437,6 +436,7 @@ describe('Operations Admin Extended Workflows (Alerts, Governance, Matching, Att
 
       expect(await screen.findByText('Service Attendance & Daily Logs')).toBeInTheDocument();
       expect(await screen.findByText('Marked absent automatically')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Correct$/i })).not.toBeInTheDocument();
 
       // Record attendance
       await user.click(screen.getByRole('button', { name: /Record Attendance/i }));
@@ -445,18 +445,6 @@ describe('Operations Admin Extended Workflows (Alerts, Governance, Matching, Att
         expect(recordSpy).toHaveBeenCalledWith(
           'B-M2',
           expect.objectContaining({ status: 'PRESENT' })
-        );
-      });
-
-      // Correct attendance
-      await user.click(screen.getByRole('button', { name: /^Correct$/i }));
-      const reasonInput = await screen.findByLabelText('Correction Reason');
-      await user.type(reasonInput, 'Worker verified on site');
-      await user.click(screen.getByRole('button', { name: /Save Correction/i }));
-      await waitFor(() => {
-        expect(correctSpy).toHaveBeenCalledWith(
-          'ATT-1',
-          expect.objectContaining({ reason: 'Worker verified on site' })
         );
       });
     });

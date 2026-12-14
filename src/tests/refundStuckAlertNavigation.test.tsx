@@ -293,8 +293,10 @@ describe('REFUND_STUCK Operational Alert Inspection Navigation', () => {
 
     await user.click(screen.getByRole('button', { name: /^View$/i }));
     expect(
-      await screen.findByText(/Refund Settlement Details: Pending Gateway Settlement/i)
+      await screen.findByText(/Refund Settlement Details: Refund Pending/i)
     ).toBeInTheDocument();
+    expect(screen.getByText(/Refund status: Pending confirmation from the payment service\./i)).toBeInTheDocument();
+    expect(screen.queryByText(/gateway availability in this environment/i)).not.toBeInTheDocument();
     expect(screen.getByText('Customer requested cancellation refund')).toBeInTheDocument();
   });
 

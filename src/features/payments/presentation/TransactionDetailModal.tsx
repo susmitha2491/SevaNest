@@ -15,12 +15,16 @@ import {
   Clock,
   ExternalLink,
 } from 'lucide-react';
-import { PaymentTransaction } from '../domain/types';
+import { PaymentTransaction, RefundDiagnosticContext } from '../domain/types';
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
 import { formatCurrencyINR } from '../../../shared/formatters/currency';
 import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { getCustomerPhone, fetchCustomerUnmaskedPhone } from '../../../core/utils/phoneDirectory';
-import { paymentRepository } from '../data/paymentRepository';
+import {
+  paymentRepository,
+  fetchRefundDiagnosticContext,
+  resolveKnownRefundActor,
+} from '../data/paymentRepository';
 import { env } from '../../../core/config/env';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
@@ -38,6 +42,7 @@ interface TransactionDetailModalProps {
   onReconcile?: (transaction: PaymentTransaction) => Promise<void>;
   isVerifying?: boolean;
   isReconciling?: boolean;
+  isProcessingRefund?: boolean;
   feedback?: { type: 'success' | 'error' | 'info'; message: string } | null;
 }
 
@@ -51,12 +56,14 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
   onReconcile,
   isVerifying = false,
   isReconciling = false,
+  isProcessingRefund = false,
   feedback = null,
 }) => {
   const { user } = useAuthStore();
   const canRefund = hasPermission(user?.permissions, PERMISSIONS.REFUNDS_MANAGE);
   const canManagePayment = hasPermission(user?.permissions, PERMISSIONS.PAYMENT_MANAGE);
   const canViewBookings = hasPermission(user?.permissions, PERMISSIONS.BOOKINGS_VIEW);
+  const canViewAudit = hasPermission(user?.permissions, PERMISSIONS.AUDIT_VIEW);
 
   const verifyAction = onVerifyPaymentStatus || onReconcile;
   const isVerifyingStatus = isVerifying || isReconciling;
@@ -78,10 +85,48 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
 
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [isAlertDismissed, setIsAlertDismissed] = useState(false);
+  const [refundContext, setRefundContext] = useState<RefundDiagnosticContext | null>(null);
 
   useEffect(() => {
     setIsAlertDismissed(false);
   }, [feedback]);
+
+  useEffect(() => {
+    const isRefRelated = Boolean(
+      transaction &&
+        (transaction.status === 'REFUND_PENDING' ||
+          transaction.refundStatus === 'REFUND_PENDING' ||
+          transaction.status === 'REFUNDED' ||
+          transaction.refundStatus === 'REFUNDED' ||
+          transaction.status === 'REFUND_FAILED' ||
+          transaction.refundStatus === 'REFUND_FAILED' ||
+          transaction.refund)
+    );
+    if (!isOpen || !transaction || !isRefRelated || env.VITE_USE_MOCK_AUTH) {
+      setRefundContext(null);
+      return;
+    }
+
+    let isSubscribed = true;
+    fetchRefundDiagnosticContext(transaction.id, {
+      canViewAudit,
+      refundedByUserId: transaction.refund?.refundedByUserId || null,
+    })
+      .then((ctx) => {
+        if (isSubscribed) {
+          setRefundContext(ctx);
+        }
+      })
+      .catch(() => {
+        if (isSubscribed) {
+          setRefundContext(null);
+        }
+      });
+
+    return () => {
+      isSubscribed = false;
+    };
+  }, [isOpen, transaction, canViewAudit]);
 
   useEffect(() => {
     if (!isOpen || !transaction) {
@@ -291,6 +336,7 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
               justifyContent: 'space-between',
               gap: '8px',
               lineHeight: 1.4,
+              flexShrink: 0,
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -326,10 +372,12 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
         {/* Scrollable Content Body (Requirement 3, 5, 6, 7, 8) */}
         <div
           className="modal-scrollable-body"
+          data-testid="txn-modal-scrollable-body"
           style={{
-            padding: '16px 20px',
+            padding: '16px 20px 24px',
             overflowY: 'auto',
-            flex: 1,
+            overflowX: 'hidden',
+            flex: '1 1 auto',
             minHeight: 0,
             display: 'flex',
             flexDirection: 'column',
@@ -338,46 +386,76 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
           }}
         >
           {/* Section 1: Transaction Summary */}
-          <div
-            style={{
-              padding: '14px 16px',
-              backgroundColor: '#f8fafc',
-              borderRadius: 'var(--radius-lg)',
-              border: '1px solid var(--color-border)',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: '12px',
-            }}
-          >
-            <div>
-              <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.05em' }}>
-                Gross Platform Collection
-              </span>
-              <div style={{ fontSize: '24px', fontWeight: 800, color: 'var(--color-brand-700)', lineHeight: 1.2 }}>
-                {formatCurrencyINR(transaction.amountINR)}
-              </div>
-              <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
-                {transaction.feeDescription}
-              </div>
-            </div>
+          {(() => {
+            const st = String(transaction.status || '').toUpperCase();
+            const isFailedAttempt = st === 'PAYMENT_FAILED' || st === 'FAILED';
+            const isPendingCapture = st === 'PENDING' || st === 'CREATED';
+            const summaryTitle = isFailedAttempt
+              ? 'Attempted Charge (Not Collected)'
+              : isPendingCapture
+              ? 'Pending Charge (Awaiting Settlement)'
+              : 'Gross Platform Collection';
+            const summaryNote = isFailedAttempt
+              ? '₹0.00 captured — payment failed prior to settlement.'
+              : isPendingCapture
+              ? '₹0.00 settled — awaiting payment gateway confirmation.'
+              : null;
+            const timeLabel = isFailedAttempt
+              ? 'Attempted'
+              : isPendingCapture
+              ? 'Created'
+              : 'Recorded';
 
-            <div style={{ textAlign: 'right', fontSize: '11px', color: 'var(--color-text-secondary)', display: 'flex', flexDirection: 'column', gap: '3px' }}>
-              <div>
-                <span>Fee Type: </span>
-                <strong style={{ color: 'var(--color-text-primary)' }}>{transaction.feeType.replace(/_/g, ' ')}</strong>
+            return (
+              <div
+                data-testid="txn-summary-card"
+                style={{
+                  padding: '14px 16px',
+                  backgroundColor: '#f8fafc',
+                  borderRadius: 'var(--radius-lg)',
+                  border: '1px solid var(--color-border)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '12px',
+                  flexShrink: 0,
+                }}
+              >
+                <div>
+                  <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.05em' }}>
+                    {summaryTitle}
+                  </span>
+                  <div style={{ fontSize: '24px', fontWeight: 800, color: isFailedAttempt ? 'var(--color-text-secondary)' : 'var(--color-brand-700)', lineHeight: 1.2 }}>
+                    {formatCurrencyINR(transaction.amountINR)}
+                  </div>
+                  <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
+                    {transaction.feeDescription}
+                  </div>
+                  {summaryNote && (
+                    <div style={{ fontSize: '11px', color: isFailedAttempt ? '#b91c1c' : '#92400e', fontWeight: 600, marginTop: '2px' }}>
+                      {summaryNote}
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ textAlign: 'right', fontSize: '11px', color: 'var(--color-text-secondary)', display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                  <div>
+                    <span>Fee Type: </span>
+                    <strong style={{ color: 'var(--color-text-primary)' }}>{(transaction.feeCode || transaction.feeType).replace(/_/g, ' ')}</strong>
+                  </div>
+                  <div>
+                    <span>Receipt: </span>
+                    <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{transaction.receiptNumber || 'N/A'}</span>
+                  </div>
+                  <div>
+                    <Clock size={11} style={{ display: 'inline', marginRight: '4px', verticalAlign: 'middle' }} />
+                    <span>{timeLabel}: {formatDateTimeIST(transaction.paidAt || transaction.createdAt || transaction.timestamp)}</span>
+                  </div>
+                </div>
               </div>
-              <div>
-                <span>Receipt: </span>
-                <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{transaction.receiptNumber || 'N/A'}</span>
-              </div>
-              <div>
-                <Clock size={11} style={{ display: 'inline', marginRight: '4px', verticalAlign: 'middle' }} />
-                <span>{formatDateTimeIST(transaction.paidAt || transaction.createdAt || transaction.timestamp)}</span>
-              </div>
-            </div>
-          </div>
+            );
+          })()}
 
           {/* Section 2: Customer and Booking */}
           <div
@@ -389,6 +467,7 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
               display: 'flex',
               flexDirection: 'column',
               gap: '10px',
+              flexShrink: 0,
             }}
           >
             <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'flex', alignItems: 'center', gap: '4px' }}>
@@ -396,7 +475,7 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
             </div>
 
             <div className="txn-detail-grid-2col" style={{ fontSize: 'var(--font-size-xs)' }}>
-              <div>
+              <div style={{ minWidth: 0 }}>
                 <div style={{ color: 'var(--color-text-secondary)', fontSize: '11px' }}>Payer Profile</div>
                 <div
                   style={{
@@ -429,7 +508,7 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
                 )}
               </div>
 
-              <div>
+              <div style={{ minWidth: 0 }}>
                 <div style={{ color: 'var(--color-text-secondary)', fontSize: '11px' }}>Linked Service Booking</div>
                 <div style={{ fontWeight: 700, marginTop: '2px' }}>
                   {transaction.bookingRef}
@@ -454,6 +533,7 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
               display: 'flex',
               flexDirection: 'column',
               gap: '10px',
+              flexShrink: 0,
             }}
           >
             <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'flex', alignItems: 'center', gap: '4px' }}>
@@ -461,7 +541,7 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
             </div>
 
             <div className="txn-detail-grid-2col" style={{ fontSize: 'var(--font-size-xs)' }}>
-              <div>
+              <div style={{ minWidth: 0 }}>
                 <div style={{ color: 'var(--color-text-secondary)', fontSize: '11px' }}>Payment Channel</div>
                 <div style={{ fontWeight: 700, color: 'var(--color-text-primary)', marginTop: '2px' }}>
                   {transaction.paymentMethod}
@@ -473,7 +553,7 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
                 )}
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
                 <div>
                   <span style={{ color: 'var(--color-text-secondary)' }}>Gateway Ref: </span>
                   <span style={{ fontFamily: 'monospace', fontWeight: 600, wordBreak: 'break-all' }}>{transaction.gatewayRef || 'N/A'}</span>
@@ -515,7 +595,7 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
                 <div style={{ fontWeight: 700, color: 'var(--color-status-danger-text)' }}>
                   {transaction.status === 'REFUND_FAILED' ? 'Gateway Refund Failure Diagnostics' : 'Gateway Failure Diagnostics'}
                 </div>
-                <div style={{ color: 'var(--color-status-danger-text)' }}>
+                <div style={{ color: 'var(--color-status-danger-text)', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
                   Failure Reason: <strong>{transaction.failureReason || (transaction.status === 'REFUND_FAILED' ? 'Gateway rejected the refund transaction.' : 'Transaction declined or cancelled before settlement.')}</strong>
                   {transaction.failureCode && ` (Code: ${transaction.failureCode})`}
                 </div>
@@ -524,54 +604,75 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
           </div>
 
           {/* Section 4: Fee and Tax Ledger (Requirement 5 — NO CLIPPING) */}
-          <div
-            style={{
-              borderRadius: 'var(--radius-lg)',
-              border: '1px solid var(--color-border)',
-              overflow: 'hidden',
-              backgroundColor: 'var(--color-surface)',
-            }}
-          >
-            <div
-              style={{
-                padding: '8px 14px',
-                backgroundColor: 'var(--color-bg-subtle)',
-                borderBottom: '1px solid var(--color-border)',
-                fontSize: '11px',
-                fontWeight: 700,
-                color: 'var(--color-text-primary)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                letterSpacing: '0.025em',
-              }}
-            >
-              <Receipt size={14} color="var(--color-brand-600)" />
-              <span>Platform Fee & Tax Calculation Ledger (INR)</span>
-            </div>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--font-size-xs)' }}>
-              <tbody>
-                <tr style={{ borderBottom: '1px solid var(--color-border)', backgroundColor: 'var(--color-surface)' }}>
-                  <td style={{ padding: '8px 14px', color: 'var(--color-text-secondary)' }}>Platform Base Charge</td>
-                  <td style={{ padding: '8px 14px', textAlign: 'right', fontWeight: 600 }}>
-                    {formatCurrencyINR(transaction.breakdown.baseAmount)}
-                  </td>
-                </tr>
-                <tr style={{ borderBottom: '1px solid var(--color-border)', backgroundColor: 'var(--color-surface)' }}>
-                  <td style={{ padding: '8px 14px', color: 'var(--color-text-secondary)' }}>Applicable GST (18% Goods & Services Tax)</td>
-                  <td style={{ padding: '8px 14px', textAlign: 'right', fontWeight: 600 }}>
-                    {formatCurrencyINR(transaction.breakdown.gstAmount)}
-                  </td>
-                </tr>
-                <tr style={{ backgroundColor: '#f8fafc', fontWeight: 700 }}>
-                  <td style={{ padding: '9px 14px', color: 'var(--color-text-primary)' }}>Total Invoice / Collected Amount</td>
-                  <td style={{ padding: '9px 14px', textAlign: 'right', color: 'var(--color-brand-700)', fontSize: '13px' }}>
-                    {formatCurrencyINR(transaction.amountINR)}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+          {(() => {
+            const st = String(transaction.status || '').toUpperCase();
+            const isFailedAttempt = st === 'PAYMENT_FAILED' || st === 'FAILED';
+            const isPendingCapture = st === 'PENDING' || st === 'CREATED';
+            const ledgerHeader = isFailedAttempt
+              ? 'Attempted Fee & Tax Breakdown (INR — Not Collected)'
+              : isPendingCapture
+              ? 'Pending Fee & Tax Breakdown (INR — Unsettled)'
+              : 'Platform Fee & Tax Calculation Ledger (INR)';
+            const ledgerTotalLabel = isFailedAttempt
+              ? 'Attempted Payable Amount (Not Collected)'
+              : isPendingCapture
+              ? 'Total Payable Amount (Pending Settlement)'
+              : 'Total Invoice / Collected Amount';
+
+            return (
+              <div
+                data-testid="txn-fee-tax-ledger"
+                style={{
+                  borderRadius: 'var(--radius-lg)',
+                  border: '1px solid var(--color-border)',
+                  backgroundColor: 'var(--color-surface)',
+                  flexShrink: 0,
+                }}
+              >
+                <div
+                  style={{
+                    padding: '8px 14px',
+                    backgroundColor: 'var(--color-bg-subtle)',
+                    borderBottom: '1px solid var(--color-border)',
+                    borderTopLeftRadius: 'var(--radius-lg)',
+                    borderTopRightRadius: 'var(--radius-lg)',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    color: 'var(--color-text-primary)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    letterSpacing: '0.025em',
+                  }}
+                >
+                  <Receipt size={14} color="var(--color-brand-600)" />
+                  <span>{ledgerHeader}</span>
+                </div>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--font-size-xs)' }}>
+                  <tbody>
+                    <tr style={{ borderBottom: '1px solid var(--color-border)', backgroundColor: 'var(--color-surface)' }}>
+                      <td style={{ padding: '8px 14px', color: 'var(--color-text-secondary)' }}>Platform Base Charge</td>
+                      <td style={{ padding: '8px 14px', textAlign: 'right', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                        {formatCurrencyINR(transaction.breakdown.baseAmount)}
+                      </td>
+                    </tr>
+                    <tr style={{ borderBottom: '1px solid var(--color-border)', backgroundColor: 'var(--color-surface)' }}>
+                      <td style={{ padding: '8px 14px', color: 'var(--color-text-secondary)' }}>Applicable GST (18% Goods & Services Tax)</td>
+                      <td style={{ padding: '8px 14px', textAlign: 'right', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                        {formatCurrencyINR(transaction.breakdown.gstAmount)}
+                      </td>
+                    </tr>
+                    <tr style={{ backgroundColor: '#f8fafc', fontWeight: 700 }}>
+                      <td style={{ padding: '9px 14px', color: 'var(--color-text-primary)', borderBottomLeftRadius: 'var(--radius-lg)' }}>{ledgerTotalLabel}</td>
+                      <td style={{ padding: '9px 14px', textAlign: 'right', color: isFailedAttempt ? 'var(--color-text-secondary)' : 'var(--color-brand-700)', fontSize: '13px', whiteSpace: 'nowrap', borderBottomRightRadius: 'var(--radius-lg)' }}>
+                        {formatCurrencyINR(transaction.amountINR)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
 
           {/* Section 5: Refund Settlement Details */}
           {isRefundRelated && (
@@ -585,6 +686,7 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
                 display: 'flex',
                 flexDirection: 'column',
                 gap: '8px',
+                flexShrink: 0,
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
@@ -599,7 +701,14 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
                 >
                   <RotateCcw size={14} />
                   <span>
-                    Refund Settlement Details: {isRefundPending ? 'Pending Gateway Settlement' : isRefunded ? 'Settled & Completed' : 'Settlement Failed'}
+                    Refund Settlement Details:{' '}
+                    {isRefundPending
+                      ? refundContext?.exception?.status === 'OPEN'
+                        ? 'Refund Pending (Exception Open)'
+                        : 'Refund Pending'
+                      : isRefunded
+                      ? 'Settled & Completed'
+                      : 'Settlement Failed'}
                   </span>
                 </strong>
                 <span
@@ -614,83 +723,174 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
                 </span>
               </div>
 
-              {isRefundPending && (
-                <div style={{ color: '#854d0e', lineHeight: 1.4, fontSize: '11px' }}>
-                  Refund authorization is recorded in the platform database. Third-party payment gateway disbursement is pending gateway availability in this environment.
-                </div>
-              )}
+              {isRefundPending && (() => {
+                const gatewayResultCode =
+                  refundContext?.audit?.lastGatewayResultCode || transaction.refund?.gatewayResultCode;
+                const exception = refundContext?.exception;
+                return (
+                  <div
+                    data-testid="refund-pending-explanation"
+                    style={{ color: '#854d0e', lineHeight: 1.45, fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '4px' }}
+                  >
+                    <div>Refund status: Pending confirmation from the payment service.</div>
+                    {gatewayResultCode && (
+                      <div style={{ overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+                        <strong>Latest gateway result:</strong> <code>{gatewayResultCode}</code>
+                        {refundContext?.audit?.lastGatewayAttemptAt &&
+                          ` (recorded ${formatDateTimeIST(refundContext.audit.lastGatewayAttemptAt)})`}
+                      </div>
+                    )}
+                    {exception && (
+                      <div style={{ overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+                        <strong>Recovery exception ({exception.kind} • {exception.status}):</strong>{' '}
+                        {typeof exception.attempts === 'number' &&
+                          `Automated recovery attempts: ${exception.attempts}`}
+                        {exception.lastNote && ` • Last recovery note: ${exception.lastNote}`}
+                        {exception.requiredAction &&
+                          ` • Action: ${exception.requiredAction.replace(/_/g, ' ').toLowerCase()}`}
+                      </div>
+                    )}
+                    {transaction.failureReason && (
+                      <div style={{ overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+                        <strong>Failure details:</strong> {transaction.failureReason}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
-              {isRefunded && (
-                <div style={{ color: '#166534', lineHeight: 1.4, fontSize: '11px' }}>
-                  Disbursement completed and confirmed by payment gateway on {formatDateTimeIST(transaction.refundedAt || transaction.refund?.refundedAt || transaction.timestamp)}.
-                </div>
-              )}
+              {isRefunded && (() => {
+                const settledAt =
+                  transaction.refundedAt || transaction.refund?.refundedAt || transaction.refund?.processedAt;
+                return (
+                  <div style={{ color: '#166534', lineHeight: 1.4, fontSize: '11px' }}>
+                    {settledAt
+                      ? `Disbursement settled and confirmed by payment service on ${formatDateTimeIST(settledAt)}.`
+                      : 'Refund status: Settled (settlement timestamp unavailable).'}
+                  </div>
+                );
+              })()}
 
               {isRefundFailed && (
-                <div style={{ color: '#9f1239', lineHeight: 1.4, fontSize: '11px' }}>
-                  Payment gateway returned a failure during refund settlement instruction. Retry or manual settlement review is required.
+                <div style={{ color: '#9f1239', lineHeight: 1.4, fontSize: '11px', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+                  {transaction.failureReason
+                    ? `Refund settlement failed: ${transaction.failureReason}${transaction.failureCode ? ` (Code: ${transaction.failureCode})` : ''}. Retry or manual reconciliation review is required.`
+                    : 'Refund disbursement did not settle (REFUND_FAILED). Gateway reconciliation or manual retry review is required.'}
+                </div>
+              )}
+
+              {transaction.refund?.providerRefundId && (
+                <div style={{ fontSize: '11px', fontFamily: 'monospace', color: 'var(--color-text-secondary)' }}>
+                  Gateway Refund ID: {transaction.refund.providerRefundId}
                 </div>
               )}
             </div>
           )}
 
           {/* Section 6: Refund Audit History */}
-          {isRefundRelated && transaction.refund && (
-            <div
-              style={{
-                padding: '12px 16px',
-                backgroundColor: '#fafafa',
-                border: '1px solid var(--color-border)',
-                borderRadius: 'var(--radius-lg)',
-                fontSize: 'var(--font-size-xs)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '6px',
-              }}
-            >
-              <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <ShieldCheck size={13} color="var(--color-brand-600)" /> Refund Audit History & Governance
-              </div>
+          {isRefundRelated && transaction.refund && (() => {
+            const syncActor = resolveKnownRefundActor(
+              transaction.refund.refundedByUserId,
+              transaction.refund.processedBy
+            );
+            const authoritativeActor = refundContext?.adminActor || syncActor;
+            const authorizedByDisplay = authoritativeActor?.name
+              ? authoritativeActor.email && !authoritativeActor.name.includes(authoritativeActor.email)
+                ? `${authoritativeActor.name} (${authoritativeActor.email})`
+                : authoritativeActor.name
+              : authoritativeActor?.email
+              ? authoritativeActor.email
+              : transaction.refund.refundedByUserId || 'Unavailable';
 
-              <div>
-                <strong>Operational Justification:</strong>{' '}
-                <span>
-                  {transaction.refund.refundReason ||
-                    transaction.refund.remarks ||
-                    (transaction.refund.reasonCategory ? transaction.refund.reasonCategory.replace(/_/g, ' ') : 'Administrative Cancellation Refund')}
-                </span>
-              </div>
+            const settledTs =
+              transaction.refund.processedAt || transaction.refund.refundedAt || transaction.refundedAt;
+            const authorizedTs = transaction.refund.authorizedAt || refundContext?.audit?.authorizedAt;
+            const hasAuditSummary = Boolean(refundContext?.audit);
+            const auditRetryCount = refundContext?.audit?.retryCount ?? 0;
+            const adminGatewayAttemptCount = refundContext?.audit?.adminGatewayAttemptCount ?? 0;
+            const isAuditIncomplete = Boolean(refundContext?.audit?.isIncomplete);
 
+            return (
               <div
                 style={{
-                  color: 'var(--color-text-secondary)',
+                  padding: '12px 16px',
+                  backgroundColor: '#fafafa',
+                  border: '1px solid var(--color-border)',
+                  borderRadius: 'var(--radius-lg)',
+                  fontSize: 'var(--font-size-xs)',
                   display: 'flex',
-                  justifyContent: 'space-between',
-                  paddingTop: '6px',
-                  borderTop: '1px dashed var(--color-border)',
-                  flexWrap: 'wrap',
+                  flexDirection: 'column',
                   gap: '6px',
-                  fontSize: '11px',
+                  flexShrink: 0,
                 }}
               >
-                <span>
-                  Authorized by: <strong>{transaction.refund.processedBy || transaction.refund.refundedByUserId || 'Admin Operator'}</strong>
-                </span>
-                <span>
-                  Date: <strong>{formatDateTimeIST(transaction.refund.processedAt || transaction.refund.refundedAt || transaction.timestamp)}</strong>
-                </span>
-                {(transaction.refund.idempotencyKey || transaction.refund.mockIdempotencyKey) && (
-                  <span style={{ fontFamily: 'monospace' }}>
-                    Idempotency: {transaction.refund.idempotencyKey || transaction.refund.mockIdempotencyKey}
+                <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <ShieldCheck size={13} color="var(--color-brand-600)" /> Refund Audit History & Governance
+                </div>
+
+                <div style={{ overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+                  <strong>Operational Justification:</strong>{' '}
+                  <span>
+                    {transaction.refund.refundReason ||
+                      transaction.refund.remarks ||
+                      (transaction.refund.reasonCategory ? transaction.refund.reasonCategory.replace(/_/g, ' ') : 'No justification recorded')}
                   </span>
-                )}
+                </div>
+
+                <div
+                  style={{
+                    color: 'var(--color-text-secondary)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    paddingTop: '6px',
+                    borderTop: '1px dashed var(--color-border)',
+                    flexWrap: 'wrap',
+                    gap: '6px',
+                    fontSize: '11px',
+                  }}
+                >
+                  <span data-testid="refund-authorized-by" title={transaction.refund.refundedByUserId || undefined}>
+                    Authorized by: <strong>{authorizedByDisplay}</strong>
+                  </span>
+                  <span data-testid="refund-audit-date">
+                    {settledTs ? (
+                      <>
+                        Settled Date: <strong>{formatDateTimeIST(settledTs)}</strong>
+                      </>
+                    ) : authorizedTs ? (
+                      <>
+                        Authorized Date: <strong>{formatDateTimeIST(authorizedTs)}</strong>
+                      </>
+                    ) : (
+                      <>
+                        Date: <strong>Timestamp unavailable (pending settlement)</strong>
+                      </>
+                    )}
+                  </span>
+                  {hasAuditSummary && (
+                    <>
+                      <span data-testid="refund-admin-retry-count">
+                        Administrator Retry Actions: <strong>{auditRetryCount}{isAuditIncomplete ? '+' : ''}</strong>
+                      </span>
+                      <span data-testid="refund-admin-gateway-count">
+                        Admin Gateway Calls Logged: <strong>{adminGatewayAttemptCount}{isAuditIncomplete ? '+' : ''}</strong>
+                      </span>
+                    </>
+                  )}
+                  {(transaction.refund.idempotencyKey || transaction.refund.mockIdempotencyKey) && (
+                    <span style={{ fontFamily: 'monospace' }}>
+                      Idempotency: {transaction.refund.idempotencyKey || transaction.refund.mockIdempotencyKey}
+                    </span>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
 
         {/* Fixed Footer (Requirement 4, 12, Part 3) */}
         <div
+          data-testid="txn-modal-footer"
           style={{
             padding: '12px 20px',
             borderTop: '1px solid var(--color-border)',
@@ -740,6 +940,7 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
                     type="button"
                     data-testid="process-refund-button"
                     onClick={() => refundAction(transaction)}
+                    disabled={isProcessingRefund || isVerifyingStatus}
                     style={{
                       padding: '6px 14px',
                       borderRadius: 'var(--radius-md)',
@@ -748,7 +949,8 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
                       color: '#e11d48',
                       fontSize: 'var(--font-size-xs)',
                       fontWeight: 700,
-                      cursor: 'pointer',
+                      cursor: isProcessingRefund || isVerifyingStatus ? 'not-allowed' : 'pointer',
+                      opacity: isProcessingRefund || isVerifyingStatus ? 0.7 : 1,
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '4px',
@@ -766,6 +968,7 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
                     type="button"
                     data-testid="retry-settlement-button"
                     onClick={() => refundAction(transaction)}
+                    disabled={isProcessingRefund || isVerifyingStatus}
                     style={{
                       padding: '6px 14px',
                       borderRadius: 'var(--radius-md)',
@@ -774,16 +977,17 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
                       color: '#92400e',
                       fontSize: 'var(--font-size-xs)',
                       fontWeight: 700,
-                      cursor: 'pointer',
+                      cursor: isProcessingRefund || isVerifyingStatus ? 'not-allowed' : 'pointer',
+                      opacity: isProcessingRefund || isVerifyingStatus ? 0.7 : 1,
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '4px',
                       boxShadow: 'var(--shadow-sm)',
                     }}
-                    title="Retry settlement instruction with payment gateway"
+                    title="Retry settlement instruction with payment service"
                   >
                     <RotateCcw size={13} />
-                    <span>Retry Settlement</span>
+                    <span>{isProcessingRefund ? 'Retrying Settlement...' : 'Retry Settlement'}</span>
                   </button>
                 )}
 
@@ -792,6 +996,7 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
                     type="button"
                     data-testid="process-refund-button"
                     onClick={() => refundAction(transaction)}
+                    disabled={isProcessingRefund || isVerifyingStatus}
                     style={{
                       padding: '6px 14px',
                       borderRadius: 'var(--radius-md)',
@@ -800,7 +1005,8 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
                       color: '#e11d48',
                       fontSize: 'var(--font-size-xs)',
                       fontWeight: 700,
-                      cursor: 'pointer',
+                      cursor: isProcessingRefund || isVerifyingStatus ? 'not-allowed' : 'pointer',
+                      opacity: isProcessingRefund || isVerifyingStatus ? 0.7 : 1,
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '4px',
@@ -809,7 +1015,7 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
                     title="Retry failed refund request"
                   >
                     <RotateCcw size={13} />
-                    <span>Retry Refund</span>
+                    <span>{isProcessingRefund ? 'Retrying Refund...' : 'Retry Refund'}</span>
                   </button>
                 )}
               </>

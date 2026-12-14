@@ -31,6 +31,11 @@ import {
   REPLACEMENT_REASONS,
 } from '../domain/types';
 import { canProcessReplacement } from '../domain/replacementStatus';
+import {
+  formatBookingEngagementLabel,
+  formatBookingShiftLabel,
+  formatBudgetPeriodSuffix,
+} from '../domain/serviceDetails';
 import { bookingRepository } from '../data/bookingRepository';
 import { customerRepository } from '../../customers/data/customerRepository';
 import { workerRepository } from '../../workers/data/workerRepository';
@@ -180,7 +185,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
 
   // Query full assigned worker dossier for unmasked PII, checks and verification
   const workerIdToFetch = booking?.assignedWorkerId;
-  const { data: workerData } = useQuery({
+  const { data: workerData, isLoading: isWorkerLoading } = useQuery({
     queryKey: ['workers', 'detail', workerIdToFetch],
     queryFn: async () => {
       if (!workerIdToFetch) return null;
@@ -287,8 +292,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
   const resolvedCustomerName =
     customerData?.name ||
     (booking.customerName && !isUUID(booking.customerName) && !isCustomerExplicitUnavailable ? booking.customerName : null) ||
-    (isCustomerExplicitUnavailable ? 'Customer Details Unavailable' : null) ||
-    (booking.customerLocality ? `${booking.customerLocality} Residential Client` : 'Customer Details Unavailable');
+    'Customer Details Unavailable';
 
   // Resolved Customer Contact Details (unmasked for authorized Operations Admins)
   const rawCustomerPhone =
@@ -307,13 +311,10 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
 
   const resolvedCustomerAddress =
     customerData?.fullAddress ||
-    (customerData?.locality
-      ? `${customerData.locality}, Hyderabad`
-      : (booking.trial?.customerAddress
-        ? booking.trial.customerAddress
-        : (booking.customerLocality
-          ? `${booking.customerLocality}, Hyderabad`
-          : 'Address not on file')));
+    customerData?.locality ||
+    booking.trial?.customerAddress ||
+    (booking.customerLocality && booking.customerLocality !== 'Not Available' ? booking.customerLocality : '') ||
+    'Address not on file';
 
   const hasWorker = Boolean(
     booking.assignedWorkerId ||
@@ -331,7 +332,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
       booking.assignedWorkerName !== 'Unassigned / Needs Match'
       ? booking.assignedWorkerName
       : null) ||
-    (hasWorker ? 'Assigned Domestic Specialist' : 'Unassigned / Needs Match');
+    (hasWorker ? 'Worker Details Unavailable' : 'Unassigned / Needs Match');
 
   // Resolved Worker Contact Details (unmasked for authorized Operations Admins)
   const rawWorkerPhone =
@@ -341,14 +342,21 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
     booking.assignedWorkerPhoneMasked ||
     '';
 
-  // Resolved Worker Verification Status
+  // Resolved Worker Verification Status (authoritative from worker dossier or booking payload)
   const resolvedWorkerVerificationStatus = hasWorker
-    ? (workerData?.isFullyVerified
+    ? (workerData?.isFullyVerified || booking.workerVerified === true
       ? 'Fully Verified Candidate'
-      : (workerData?.verificationStatus === 'VERIFIED'
+      : workerData?.verificationStatus === 'VERIFIED'
         ? 'Verified'
-        : (workerData?.verificationStatus || 'Verified Candidate')))
+        : workerData?.verificationStatus
+          ? workerData.verificationStatus
+          : booking.workerVerified === false
+            ? 'Verification Incomplete'
+            : 'Verification Status Unavailable')
     : 'Unassigned / Needs Match';
+  const isWorkerFullyVerified =
+    resolvedWorkerVerificationStatus === 'Fully Verified Candidate' ||
+    resolvedWorkerVerificationStatus === 'Verified';
 
   // Date and Time formatting helpers (IST - Asia/Kolkata)
   const formatReadableDate = (val?: string | null) => {
@@ -391,13 +399,77 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
     return true;
   });
 
+  const actualPayments = Array.isArray(historyData?.payments) ? historyData.payments : undefined;
+  const collectedPayments = actualPayments
+    ? actualPayments.filter((p) => {
+        const st = String(p.status || '').toUpperCase();
+        return st === 'SUCCEEDED' || st === 'PAID' || st === 'SUCCESS' || st === 'REFUND_PENDING';
+      })
+    : [];
+  const totalChargeINR =
+    actualPayments !== undefined
+      ? Number(
+          collectedPayments
+            .reduce((sum, p) => sum + (p.amountMinor ? p.amountMinor / 100 : (p.amountINR || 0)), 0)
+            .toFixed(2)
+        )
+      : (booking.platformFeeAmount || 0);
+  const derivedBaseFeeINR = Number((totalChargeINR / 1.18).toFixed(2));
+  const derivedGstINR = Number((totalChargeINR - derivedBaseFeeINR).toFixed(2));
+  const hasSettledPayment =
+    actualPayments !== undefined
+      ? collectedPayments.some((p) => {
+          const st = String(p.status || '').toUpperCase();
+          return st === 'SUCCEEDED' || st === 'PAID' || st === 'SUCCESS';
+        })
+      : Boolean(booking.platformFeePaid);
+  const isCheckingPaymentStatus = isHistoryLoading && !actualPayments && !(booking.platformFeeAmount && booking.platformFeeAmount > 0);
+  const derivedSettlementLabel =
+    actualPayments && actualPayments.length > 0
+      ? hasSettledPayment
+        ? 'Settled & Verified'
+        : actualPayments.some((p) => String(p.status || '').toUpperCase() === 'REFUND_PENDING')
+        ? 'Refund Pending'
+        : actualPayments.some((p) => String(p.status || '').toUpperCase() === 'REFUNDED')
+        ? 'Refunded'
+        : actualPayments.some((p) => {
+            const st = String(p.status || '').toUpperCase();
+            return st === 'FAILED' || st === 'PAYMENT_FAILED';
+          })
+        ? 'Payment Failed'
+        : 'Pending Receipt'
+      : historyData && actualPayments
+      ? 'No Payment Recorded'
+      : booking.platformFeePaid
+      ? 'Settled & Verified'
+      : 'Pending Receipt';
+
   const interviewsCount =
-    historyData?.interviews?.length || (booking.trial ? 1 : 0);
-  const timelineCount =
-    historyData?.timeline?.length || (booking.timeline?.length || 2);
-  const paymentsCount = historyData?.payments?.length || 1;
+    Array.isArray(historyData?.interviews)
+      ? historyData.interviews.length
+      : (booking.trial ? 1 : 0);
+  const timelineEntries: TimelineDisplayEntry[] =
+    Array.isArray(historyData?.timeline) && historyData.timeline.length > 0
+      ? (historyData.timeline as TimelineDisplayEntry[])
+      : Array.isArray(booking.timeline)
+        ? (booking.timeline as TimelineDisplayEntry[])
+        : [];
+  const timelineCount = timelineEntries.length;
+  const paymentsCount = actualPayments ? actualPayments.length : 0;
+  const replacementChain = Array.isArray(historyData?.replacementChain) ? historyData.replacementChain : [];
+  const hasReplacementActivity =
+    Boolean(booking.replacement) ||
+    Boolean(booking.replacesBookingId) ||
+    booking.status === 'REPLACED' ||
+    booking.status === 'REPLACEMENT_REQUESTED' ||
+    replacementChain.length > 1 ||
+    replacementChain.some((link) => Boolean(link.replacesBookingId));
   const replacementCount =
-    historyData?.replacementChain?.length || (booking.replacement ? 1 : 0);
+    replacementChain.length > 0 && hasReplacementActivity
+      ? replacementChain.length
+      : booking.replacement
+        ? 1
+        : 0;
   const commsCount = genuineCommunications.length;
 
   const navTabs: Array<{
@@ -522,7 +594,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                     color: '#475569',
                   }}
                 >
-                  {booking.engagementType.replace(/_/g, ' ')}
+                  {formatBookingEngagementLabel(booking)}
                 </span>
               </div>
 
@@ -947,7 +1019,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
               <div style={{ fontWeight: 700, color: hasWorker ? '#0f172a' : '#d97706', fontSize: '13px', marginTop: '1px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {hasWorker ? `Assigned: ${resolvedWorkerName}` : 'No Worker Assigned'}
               </div>
-              <div style={{ fontSize: '11px', color: hasWorker ? '#16a34a' : '#64748b', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '3px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              <div style={{ fontSize: '11px', color: hasWorker && isWorkerFullyVerified ? '#16a34a' : '#64748b', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '3px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {hasWorker ? (
                   <>
                     <ShieldCheck size={12} /> {resolvedWorkerVerificationStatus}
@@ -991,12 +1063,12 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                 Service Details & Shift
               </div>
               <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '13px', marginTop: '1px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {booking.timingShift === '24x7 Assistance' ? '24x7 Assistance' : (booking.timingShift || 'Standard Schedule')}
+                {formatBookingShiftLabel(booking)}
               </div>
               <div style={{ fontSize: '11px', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {booking.salaryBudgetMax && booking.salaryBudgetMax > 0
-                  ? `Budget: ${formatCurrencyINR(booking.salaryBudgetMax)} / mo`
-                  : 'Budget: Standard Rate Band'}
+                  ? `Budget: ${formatCurrencyINR(booking.salaryBudgetMax)}${formatBudgetPeriodSuffix(booking.budgetPeriod)}`
+                  : 'Budget: Not Provided'}
               </div>
             </div>
           </div>
@@ -1018,8 +1090,8 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                 width: '32px',
                 height: '32px',
                 borderRadius: '8px',
-                backgroundColor: booking.platformFeePaid ? '#ecfdf5' : '#fffbeb',
-                color: booking.platformFeePaid ? '#059669' : '#d97706',
+                backgroundColor: hasSettledPayment ? '#ecfdf5' : '#fffbeb',
+                color: hasSettledPayment ? '#059669' : '#d97706',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -1033,10 +1105,10 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                 Platform Fee
               </div>
               <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '13px', marginTop: '1px' }}>
-                {formatCurrencyINR(booking.platformFeeAmount || 499)}
+                {isCheckingPaymentStatus ? 'Checking...' : formatCurrencyINR(totalChargeINR)}
               </div>
-              <div style={{ fontSize: '11px', fontWeight: 600, color: booking.platformFeePaid ? '#16a34a' : '#d97706' }}>
-                ● {booking.platformFeePaid ? 'Settled / Collected' : 'Pending Payment'}
+              <div style={{ fontSize: '11px', fontWeight: 600, color: isCheckingPaymentStatus ? '#64748b' : hasSettledPayment ? '#16a34a' : '#d97706' }}>
+                ● {isCheckingPaymentStatus ? 'Checking payment records' : derivedSettlementLabel}
               </div>
             </div>
           </div>
@@ -1074,7 +1146,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                       {tab.label}
                     </span>
                   </div>
-                  {tab.count !== undefined && (
+                  {tab.count !== undefined && tab.count > 0 && (
                     <span
                       style={{
                         fontSize: '10px',
@@ -1281,12 +1353,12 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                     </div>
                     <div>
                       <div style={{ color: '#64748b', fontSize: '10px', fontWeight: 600 }}>ENGAGEMENT</div>
-                      <div style={{ fontWeight: 600, color: '#0f172a', marginTop: '1px' }}>{booking.engagementType.replace(/_/g, ' ')}</div>
+                      <div style={{ fontWeight: 600, color: '#0f172a', marginTop: '1px' }}>{formatBookingEngagementLabel(booking)}</div>
                     </div>
                     <div>
                       <div style={{ color: '#64748b', fontSize: '10px', fontWeight: 600 }}>SHIFT TIMING</div>
                       <div style={{ fontWeight: 500, color: '#0f172a', marginTop: '1px' }}>
-                        {booking.timingShift === '24x7 Assistance' ? 'Continuous Residential Coverage' : (booking.timingShift || 'Standard Schedule')}
+                        {booking.timingShift === '24x7 Assistance' ? 'Continuous Residential Coverage' : formatBookingShiftLabel(booking)}
                       </div>
                     </div>
                     <div>
@@ -1296,12 +1368,14 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                     <div>
                       <div style={{ color: '#64748b', fontSize: '10px', fontWeight: 600 }}>REQUESTED START</div>
                       <div style={{ fontWeight: 500, color: '#0f172a', marginTop: '1px' }}>
-                        {formatReadableDate(booking.serviceStartDate || booking.requestedStartDate) || 'Immediate Placement'}
+                        {booking.serviceStartDate || booking.requestedStartDate
+                          ? formatReadableDate(booking.serviceStartDate || booking.requestedStartDate)
+                          : 'Not Provided'}
                       </div>
                     </div>
                     <div>
                       <div style={{ color: '#64748b', fontSize: '10px', fontWeight: 600 }}>CONTRACT PERIOD</div>
-                      <div style={{ fontWeight: 500, color: '#0f172a', marginTop: '1px' }}>{booking.contractPeriod || '12-Month Agreement'}</div>
+                      <div style={{ fontWeight: 500, color: '#0f172a', marginTop: '1px' }}>{booking.contractPeriod || 'Not Available'}</div>
                     </div>
                   </div>
                 </div>
@@ -1328,28 +1402,31 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                       <div style={{ color: '#64748b', fontSize: '10px', fontWeight: 600 }}>MAX SALARY BUDGET</div>
                       <div style={{ fontWeight: 600, color: '#0f172a', marginTop: '1px' }}>
                         {booking.salaryBudgetMax && booking.salaryBudgetMax > 0
-                          ? `${formatCurrencyINR(booking.salaryBudgetMax)} / mo`
-                          : 'Standard Rate Band'}
+                          ? `${formatCurrencyINR(booking.salaryBudgetMax)}${formatBudgetPeriodSuffix(booking.budgetPeriod)}`
+                          : 'Not Provided'}
                       </div>
                     </div>
                     <div>
                       <div style={{ color: '#64748b', fontSize: '10px', fontWeight: 600 }}>BUDGET RANGE</div>
                       <div style={{ fontWeight: 500, color: '#0f172a', marginTop: '1px' }}>
-                        {booking.budgetMinMinor && booking.budgetMaxMinor
-                          ? `${formatCurrencyINR(booking.budgetMinMinor / 100)} - ${formatCurrencyINR(booking.budgetMaxMinor / 100)}`
-                          : 'Standard Rate Band'}
+                        {booking.budgetMinMinor !== undefined &&
+                        booking.budgetMinMinor !== null &&
+                        booking.budgetMaxMinor !== undefined &&
+                        booking.budgetMaxMinor !== null
+                          ? `${formatCurrencyINR(booking.budgetMinMinor / 100)} - ${formatCurrencyINR(booking.budgetMaxMinor / 100)}${formatBudgetPeriodSuffix(booking.budgetPeriod)}`
+                          : 'Not Provided'}
                       </div>
                     </div>
                     <div>
                       <div style={{ color: '#64748b', fontSize: '10px', fontWeight: 600 }}>PLATFORM SERVICE FEE</div>
                       <div style={{ fontWeight: 600, color: '#0284c7', marginTop: '1px' }}>
-                        {formatCurrencyINR(booking.platformFeeAmount || 499)}
+                        {isCheckingPaymentStatus ? 'Checking...' : formatCurrencyINR(totalChargeINR)}
                       </div>
                     </div>
                     <div>
                       <div style={{ color: '#64748b', fontSize: '10px', fontWeight: 600 }}>PAYMENT STATUS</div>
-                      <div style={{ fontWeight: 600, color: booking.platformFeePaid ? '#16a34a' : '#d97706', marginTop: '1px' }}>
-                        ● {booking.platformFeePaid ? 'Settled / Collected' : 'Pending Payment'}
+                      <div style={{ fontWeight: 600, color: isCheckingPaymentStatus ? '#64748b' : hasSettledPayment ? '#16a34a' : '#d97706', marginTop: '1px' }}>
+                        ● {isCheckingPaymentStatus ? 'Checking payment records' : derivedSettlementLabel}
                       </div>
                     </div>
                   </div>
@@ -1375,11 +1452,19 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                       <span style={{ color: '#64748b' }}>Created Timestamp:</span>
-                      <strong style={{ color: '#0f172a' }}>{formatReadableDateTime(booking.createdAt)}</strong>
+                      <strong style={{ color: '#0f172a' }}>
+                        {booking.createdAt ? formatReadableDateTime(booking.createdAt) : 'Not Available'}
+                      </strong>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                       <span style={{ color: '#64748b' }}>Last Updated:</span>
-                      <strong style={{ color: '#0f172a' }}>{formatReadableDateTime(booking.updatedAt || booking.createdAt)}</strong>
+                      <strong style={{ color: '#0f172a' }}>
+                        {booking.updatedAt
+                          ? formatReadableDateTime(booking.updatedAt)
+                          : booking.createdAt
+                            ? formatReadableDateTime(booking.createdAt)
+                            : 'Not Available'}
+                      </strong>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                       <span style={{ color: '#64748b' }}>Current Lifecycle Status:</span>
@@ -1541,12 +1626,31 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                         fontWeight: 700,
                         padding: '3px 9px',
                         borderRadius: '12px',
-                        backgroundColor: '#ecfdf5',
-                        color: '#047857',
-                        border: '1px solid #a7f3d0',
+                        backgroundColor:
+                          customerData?.verificationStatus === 'VERIFIED'
+                            ? '#ecfdf5'
+                            : customerData?.verificationStatus === 'REJECTED'
+                              ? '#fef2f2'
+                              : '#f8fafc',
+                        color:
+                          customerData?.verificationStatus === 'VERIFIED'
+                            ? '#047857'
+                            : customerData?.verificationStatus === 'REJECTED'
+                              ? '#b91c1c'
+                              : '#64748b',
+                        border:
+                          customerData?.verificationStatus === 'VERIFIED'
+                            ? '1px solid #a7f3d0'
+                            : customerData?.verificationStatus === 'REJECTED'
+                              ? '1px solid #fecaca'
+                              : '1px solid #e2e8f0',
                       }}
                     >
-                      ● KYC VERIFIED
+                      {customerData?.verificationStatus === 'VERIFIED'
+                        ? '● KYC VERIFIED'
+                        : customerData?.verificationStatus
+                          ? `● ${customerData.verificationStatus}`
+                          : '● Verification Status Unavailable'}
                     </span>
                     <span
                       style={{
@@ -1559,7 +1663,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                         border: '1px solid #e2e8f0',
                       }}
                     >
-                      {customerData?.status ? `Account ${customerData.status}` : 'Active Account'}
+                      {customerData?.status ? `Account ${customerData.status}` : 'Account Status Unavailable'}
                     </span>
                   </div>
                 </div>
@@ -1586,8 +1690,8 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                         fallbackText="Phone not on file"
                       />
                     </div>
-                    <div style={{ fontSize: '11px', color: '#16a34a', marginTop: '2px' }}>
-                      ✓ Direct Authorized Contact
+                    <div style={{ fontSize: '11px', color: rawCustomerPhone ? '#16a34a' : '#64748b', marginTop: '2px' }}>
+                      {rawCustomerPhone ? '✓ Contact Number On File' : 'Phone not provided'}
                     </div>
                   </div>
 
@@ -1599,7 +1703,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                       {resolvedCustomerEmail}
                     </div>
                     <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
-                      Account Notifications Active
+                      {resolvedCustomerEmail !== 'Email not on file' ? 'Email Contact On File' : 'Email not provided'}
                     </div>
                   </div>
 
@@ -1618,14 +1722,16 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                   <div>
                     <div style={{ color: '#64748b', fontSize: '11px', fontWeight: 600 }}>REGISTERED DATE</div>
                     <div style={{ fontWeight: 600, color: '#0f172a', marginTop: '4px' }}>
-                      {customerData?.registeredDate || booking.createdAt}
+                      {customerData?.registeredDate ? formatReadableDateTime(customerData.registeredDate) : 'Not Available'}
                     </div>
                   </div>
 
                   <div>
                     <div style={{ color: '#64748b', fontSize: '11px', fontWeight: 600 }}>BOOKING HISTORY</div>
                     <div style={{ fontWeight: 600, color: '#0f172a', marginTop: '4px' }}>
-                      {customerData?.totalBookings || 1} Total Service Placements
+                      {customerData?.totalBookings !== undefined
+                        ? `${customerData.totalBookings} Total Service Placement${customerData.totalBookings === 1 ? '' : 's'}`
+                        : 'Not Available'}
                     </div>
                   </div>
                 </div>
@@ -1723,12 +1829,12 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                           fontWeight: 700,
                           padding: '3px 9px',
                           borderRadius: '12px',
-                          backgroundColor: '#ecfdf5',
-                          color: '#047857',
-                          border: '1px solid #a7f3d0',
+                          backgroundColor: isWorkerFullyVerified ? '#ecfdf5' : '#fffbeb',
+                          color: isWorkerFullyVerified ? '#047857' : '#b45309',
+                          border: isWorkerFullyVerified ? '1px solid #a7f3d0' : '1px solid #fde68a',
                         }}
                       >
-                        ● Fully Verified Candidate
+                        ● {resolvedWorkerVerificationStatus}
                       </span>
                     )}
                   </div>
@@ -1760,8 +1866,8 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                           'Unassigned / Needs Match'
                         )}
                       </div>
-                      <div style={{ fontSize: '11px', color: '#16a34a', marginTop: '2px' }}>
-                        ✓ Candidate Mobile Verified
+                      <div style={{ fontSize: '11px', color: rawWorkerPhone ? '#16a34a' : '#64748b', marginTop: '2px' }}>
+                        {rawWorkerPhone ? 'Direct Phone On File' : 'Phone not provided'}
                       </div>
                     </div>
 
@@ -1770,10 +1876,10 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                         <Mail size={12} color="#0d9488" /> EMAIL CONTACT
                       </div>
                       <div style={{ fontWeight: 600, color: '#0f172a', marginTop: '4px' }}>
-                        {workerData?.email || 'Email on file with operations'}
+                        {workerData?.email || 'Email not on file'}
                       </div>
                       <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
-                        Operational Messaging Active
+                        {workerData?.email ? 'Email Contact On File' : 'Email not provided'}
                       </div>
                     </div>
 
@@ -1783,8 +1889,8 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                       </div>
                       <div style={{ fontWeight: 600, color: '#1e293b', marginTop: '4px' }}>
                         {workerData?.address?.line
-                          ? `${workerData.address.line}, ${workerData.locality || booking.customerLocality}, Hyderabad`
-                          : (workerData?.locality ? `${workerData.locality}, Hyderabad` : (booking.customerLocality ? `${booking.customerLocality}, Hyderabad` : 'Address on file with operations'))}
+                          ? [workerData.address.line, workerData.address.area || workerData.locality, workerData.address.city].filter(Boolean).join(', ')
+                          : (workerData?.locality || (booking.customerLocality !== 'Not Available' ? booking.customerLocality : '') || 'Address not on file')}
                       </div>
                       <div style={{ fontSize: '12px', color: '#0d9488', marginTop: '2px' }}>
                         Base Hub: <strong>{workerData?.locality || booking.customerLocality}</strong>
@@ -1792,44 +1898,79 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                     </div>
 
                     <div>
+                      <div style={{ color: '#64748b', fontSize: '11px', fontWeight: 600 }}>CATEGORY & SKILLS</div>
+                      <div style={{ fontWeight: 600, color: '#0f172a', marginTop: '4px' }}>
+                        {workerData?.categories?.length
+                          ? workerData.categories.join(', ')
+                          : (workerData?.category || booking.serviceCategory)}
+                      </div>
+                      {workerData?.skills && workerData.skills.length > 0 && (
+                        <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
+                          Skills: {workerData.skills.join(', ')}
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
                       <div style={{ color: '#64748b', fontSize: '11px', fontWeight: 600 }}>EXPERIENCE & RATING</div>
                       <div style={{ fontWeight: 700, color: '#0f172a', marginTop: '4px' }}>
-                        {workerData && hasExperienceValue(workerData) ? `${formatExperienceFull(workerData)} Experience` : 'Not provided'} • {workerData?.ratingAverage !== undefined ? `${workerData.ratingAverage} ★` : 'Rating on file'}
+                        {workerData && hasExperienceValue(workerData) ? `${formatExperienceFull(workerData)} Experience` : 'Not Available'} • {workerData?.ratingAverage !== undefined ? `${workerData.ratingAverage} ★` : 'No rating recorded'}
                       </div>
                     </div>
 
                     <div>
                       <div style={{ color: '#64748b', fontSize: '11px', fontWeight: 600 }}>VERIFICATION CHECKS</div>
-                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '4px' }}>
-                        <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '4px', backgroundColor: '#ecfdf5', color: '#047857', fontWeight: 600, border: '1px solid #a7f3d0' }}>
-                          ✓ Aadhaar
-                        </span>
-                        <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '4px', backgroundColor: '#ecfdf5', color: '#047857', fontWeight: 600, border: '1px solid #a7f3d0' }}>
-                          ✓ Police Verification
-                        </span>
-                        <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '4px', backgroundColor: '#ecfdf5', color: '#047857', fontWeight: 600, border: '1px solid #a7f3d0' }}>
-                          ✓ Address Check
-                        </span>
+                      {isWorkerLoading ? (
+                        <div style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>Loading verification details...</div>
+                      ) : workerData?.verification ? (
+                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '4px' }}>
+                          {[
+                            { label: 'Aadhaar', status: workerData.verification.identityProofStatus },
+                            { label: 'Police Verification', status: workerData.verification.criminalRecordStatus },
+                            { label: 'Address Check', status: workerData.verification.addressProofStatus },
+                          ].map((chk) => {
+                            const isVerifiedCheck = chk.status === 'VERIFIED';
+                            const isRejectedCheck = chk.status === 'REJECTED';
+                            return (
+                              <span
+                                key={chk.label}
+                                style={{
+                                  fontSize: '11px',
+                                  padding: '2px 8px',
+                                  borderRadius: '4px',
+                                  backgroundColor: isVerifiedCheck ? '#ecfdf5' : isRejectedCheck ? '#fef2f2' : '#fffbeb',
+                                  color: isVerifiedCheck ? '#047857' : isRejectedCheck ? '#b91c1c' : '#b45309',
+                                  fontWeight: 600,
+                                  border: `1px solid ${isVerifiedCheck ? '#a7f3d0' : isRejectedCheck ? '#fecaca' : '#fde68a'}`,
+                                }}
+                              >
+                                {isVerifiedCheck ? `✓ ${chk.label}` : `${chk.label}: ${chk.status || 'PENDING'}`}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>Verification checks unavailable</div>
+                      )}
+                    </div>
+
+                    <div>
+                      <div style={{ color: '#64748b', fontSize: '11px', fontWeight: 600 }}>BOOKING CREATED & WORKER RESPONSE</div>
+                      <div style={{ fontWeight: 600, color: '#0f172a', marginTop: '4px' }}>
+                        {booking.createdAt ? formatReadableDateTime(booking.createdAt) : 'Not Available'}
+                      </div>
+                      <div style={{ fontSize: '11px', color: booking.workerRespondedAt ? '#16a34a' : '#64748b', marginTop: '2px' }}>
+                        {booking.workerRespondedAt ? `Responded: ${formatReadableDateTime(booking.workerRespondedAt)}` : 'Worker response time not recorded'}
                       </div>
                     </div>
 
                     <div>
-                      <div style={{ color: '#64748b', fontSize: '11px', fontWeight: 600 }}>ASSIGNED DATE & RESPONSE</div>
+                      <div style={{ color: '#64748b', fontSize: '11px', fontWeight: 600 }}>RESPONSE DEADLINE & SLOT PROPOSAL</div>
                       <div style={{ fontWeight: 600, color: '#0f172a', marginTop: '4px' }}>
-                        {formatReadableDateTime(booking.createdAt)}
-                      </div>
-                      <div style={{ fontSize: '11px', color: '#16a34a', marginTop: '2px' }}>
-                        {booking.workerRespondedAt ? `Responded: ${booking.workerRespondedAt}` : 'Acknowledged via Worker App'}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div style={{ color: '#64748b', fontSize: '11px', fontWeight: 600 }}>RESPONSE DEADLINE</div>
-                      <div style={{ fontWeight: 600, color: '#0f172a', marginTop: '4px' }}>
-                        {booking.respondBy || 'Within 4h SLA Window'}
+                        {booking.respondBy ? formatReadableDateTime(booking.respondBy) : 'Not Available'}
                       </div>
                       <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
-                        {booking.proposedSlotAt ? `Slot: ${booking.proposedSlotAt}` : 'Standard Shift Accepted'}
+                        {booking.proposedSlotAt ? `Proposed Slot: ${formatReadableDateTime(booking.proposedSlotAt)}` : 'No alternate slot proposed'}
                       </div>
                     </div>
                   </div>
@@ -1947,7 +2088,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                               Interview & Trial Session #{idx + 1}
                             </div>
                             <div style={{ fontSize: '12px', color: '#64748b' }}>
-                              Format: <strong style={{ color: '#0284c7' }}>{iv.scheduleType || 'TRIAL'}</strong> • ID: {iv.id}
+                              Format: <strong style={{ color: '#0284c7' }}>{iv.type || iv.scheduleType || 'TRIAL'}</strong> • ID: {iv.id}
                             </div>
                           </div>
                         </div>
@@ -1963,10 +2104,12 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                           </div>
                           <div style={{ fontSize: '13px' }}>
                             <div style={{ color: '#64748b', fontSize: '11px' }}>SCHEDULED TIME</div>
-                            <div style={{ fontWeight: 700, color: '#0f172a', marginTop: '2px' }}>{iv.scheduledAt || 'Pending confirmation'}</div>
+                            <div style={{ fontWeight: 700, color: '#0f172a', marginTop: '2px' }}>
+                              {iv.scheduledAt ? formatReadableDateTime(iv.scheduledAt) : 'Pending confirmation'}
+                            </div>
                             {iv.preferredAt && (
                               <div style={{ fontSize: '11px', color: '#64748b', marginTop: '4px' }}>
-                                Preferred: {iv.preferredAt}
+                                Preferred: {formatReadableDateTime(iv.preferredAt)}
                               </div>
                             )}
                           </div>
@@ -2019,7 +2162,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                       )}
 
                       {/* Interview Governance Actions (Operations Admin / Bookings Manager) */}
-                      {canManageBooking && iv.id && !['COMPLETED', 'CANCELLED'].includes(iv.status.toUpperCase()) && (
+                      {canManageBooking && iv.id && !['COMPLETED', 'CANCELLED', 'DECLINED'].includes(iv.status.toUpperCase()) && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '1px solid #f1f5f9', paddingTop: '12px' }}>
                           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                             {iv.status.toUpperCase() === 'REQUESTED' && (
@@ -2132,7 +2275,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                       <div style={{ fontSize: '13px' }}>
                         <div style={{ color: '#64748b', fontSize: '11px' }}>SCHEDULED DATE & TIME</div>
                         <div style={{ fontWeight: 700, color: '#0f172a', marginTop: '2px' }}>{booking.trial.timeSlot}</div>
-                        <div style={{ fontSize: '11px', color: '#64748b', marginTop: '1px' }}>{booking.trial.scheduledDate}</div>
+                        <div style={{ fontSize: '11px', color: '#64748b', marginTop: '1px' }}>{formatReadableDate(booking.trial.scheduledDate)}</div>
                         <div style={{ marginTop: '8px', color: '#64748b', fontSize: '11px' }}>DURATION & TRIAL FEE</div>
                         <div style={{ fontWeight: 700, color: '#0f172a', marginTop: '2px' }}>{booking.trial.durationHours} Hours</div>
                         <div style={{ fontSize: '11px', color: '#059669', marginTop: '1px' }}>
@@ -2255,25 +2398,17 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                 </div>
 
                 {/* Vertical Timeline */}
+                {isHistoryLoading && timelineEntries.length === 0 ? (
+                  <div style={{ padding: '16px', textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
+                    Loading booking timeline...
+                  </div>
+                ) : timelineEntries.length === 0 ? (
+                  <div style={{ padding: '16px', textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
+                    No timeline events recorded for this booking.
+                  </div>
+                ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0', position: 'relative' }}>
-                  {(
-                    (historyData?.timeline as TimelineDisplayEntry[] | undefined) || [
-                      {
-                        status: 'NEW_REQUEST',
-                        changedAt: booking.createdAt,
-                        actorRole: 'CUSTOMER',
-                        actorUserId: booking.customerUserId || 'USR-CUST-INLINE',
-                        remarks: 'Service requirement submitted by client via portal.',
-                      },
-                      {
-                        status: booking.status,
-                        changedAt: booking.updatedAt || booking.createdAt,
-                        actorRole: 'ADMIN',
-                        actorUserId: 'STAFF-OPS-AUTO',
-                        remarks: 'Current administrative lifecycle milestone.',
-                      },
-                    ]
-                  ).map((entry: TimelineDisplayEntry, idx, arr: TimelineDisplayEntry[]) => {
+                  {timelineEntries.map((entry: TimelineDisplayEntry, idx, arr: TimelineDisplayEntry[]) => {
                     const entryStatus = String(entry.to || entry.status || booking.status || 'EVENT');
                     const entryTime = String(entry.at || entry.changedAt || booking.createdAt || '');
                     const prevEntry = idx > 0 ? arr[idx - 1] : undefined;
@@ -2378,6 +2513,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                     );
                   })}
                 </div>
+                )}
               </div>
             </div>
           )}
@@ -2417,33 +2553,33 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                   <div style={{ padding: '12px', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
                     <div style={{ color: '#64748b', fontSize: '11px', fontWeight: 600 }}>PLATFORM BASE FEE</div>
                     <div style={{ fontSize: '18px', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>
-                      {formatCurrencyINR(2000)}
+                      {formatCurrencyINR(derivedBaseFeeINR)}
                     </div>
-                    <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>Operational onboarding charge</div>
+                    <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>Derived pre-tax portion (tax-inclusive basis)</div>
                   </div>
 
                   <div style={{ padding: '12px', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
                     <div style={{ color: '#64748b', fontSize: '11px', fontWeight: 600 }}>GST (18% COMPONENT)</div>
                     <div style={{ fontSize: '18px', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>
-                      {formatCurrencyINR(360)}
+                      {formatCurrencyINR(derivedGstINR)}
                     </div>
-                    <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>Statutory tax compliance</div>
+                    <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>Derived 18% GST portion</div>
                   </div>
 
                   <div style={{ padding: '12px', backgroundColor: '#eff6ff', borderRadius: '8px', border: '1px solid #bfdbfe' }}>
                     <div style={{ color: '#1d4ed8', fontSize: '11px', fontWeight: 700 }}>TOTAL PLATFORM CHARGE</div>
                     <div style={{ fontSize: '20px', fontWeight: 800, color: '#1d4ed8', marginTop: '4px' }}>
-                      {formatCurrencyINR(2360)}
+                      {isCheckingPaymentStatus ? 'Checking...' : formatCurrencyINR(totalChargeINR)}
                     </div>
-                    <div style={{ fontSize: '11px', color: '#1d4ed8', marginTop: '2px' }}>Gross collection amount</div>
+                    <div style={{ fontSize: '11px', color: '#1d4ed8', marginTop: '2px' }}>Authoritative backend payment total</div>
                   </div>
 
                   <div style={{ padding: '12px', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
                     <div style={{ color: '#64748b', fontSize: '11px', fontWeight: 600 }}>SETTLEMENT STATUS</div>
-                    <div style={{ fontSize: '15px', fontWeight: 700, color: booking.platformFeePaid ? '#16a34a' : '#d97706', marginTop: '4px' }}>
-                      ● {booking.platformFeePaid ? 'Settled & Verified' : 'Pending Receipt'}
+                    <div style={{ fontSize: '15px', fontWeight: 700, color: isCheckingPaymentStatus ? '#64748b' : hasSettledPayment ? '#16a34a' : '#d97706', marginTop: '4px' }}>
+                      ● {isCheckingPaymentStatus ? 'Checking payment records' : derivedSettlementLabel}
                     </div>
-                    <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>Statutory Placement Escrow Protection</div>
+                    <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>Gateway & platform settlement state</div>
                   </div>
                 </div>
               </div>
@@ -2467,56 +2603,81 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                     <thead>
                       <tr style={{ borderBottom: '2px solid #e2e8f0', color: '#64748b', fontSize: '11px', textTransform: 'uppercase' }}>
                         <th style={{ padding: '10px 12px', whiteSpace: 'nowrap' }}>Receipt No</th>
+                        <th style={{ padding: '10px 12px', whiteSpace: 'nowrap' }}>Fee Type</th>
                         <th style={{ padding: '10px 12px', whiteSpace: 'nowrap' }}>Date & Time</th>
                         <th style={{ padding: '10px 12px', whiteSpace: 'nowrap' }}>Payment Method</th>
                         <th style={{ padding: '10px 12px', whiteSpace: 'nowrap' }}>Gateway Ref</th>
                         <th style={{ padding: '10px 12px', textAlign: 'right', whiteSpace: 'nowrap' }}>Amount</th>
-                        <th style={{ padding: '10px 12px', textAlign: 'center', whiteSpace: 'nowrap' }}>Status</th>
+                        <th style={{ padding: '10px 12px', textAlign: 'center', whiteSpace: 'nowrap' }}>Status & Refund</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {(
-                        historyData?.payments || [
-                          {
-                            id: `pay-${booking.id}`,
-                            receiptNumber: `REC-${booking.id.substring(0, 8).toUpperCase()}`,
-                            amountMinor: (booking.platformFeeAmount || 1999) * 100,
-                            currency: 'INR',
-                            paidAt: booking.createdAt,
-                            paymentMethod: 'UPI / NetBanking',
-                            gatewayReference: `rzp_live_${booking.id.substring(0, 10)}`,
-                            status: booking.platformFeePaid ? 'SUCCESS' : 'PENDING',
-                          },
-                        ]
-                      ).map((p, idx) => (
-                        <tr key={p.id || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                          <td style={{ padding: '12px', fontFamily: 'monospace', fontWeight: 600, color: '#0f172a' }}>
-                            {p.receiptNumber}
-                          </td>
-                          <td style={{ padding: '12px', color: '#64748b' }}>{formatReadableDateTime(p.paidAt)}</td>
-                          <td style={{ padding: '12px', color: '#334155', fontWeight: 500 }}>{p.paymentMethod}</td>
-                          <td style={{ padding: '12px', fontFamily: 'monospace', color: '#64748b', fontSize: '12px' }}>
-                            {p.gatewayReference}
-                          </td>
-                          <td style={{ padding: '12px', textAlign: 'right', fontWeight: 700, color: '#0f172a' }}>
-                            {formatCurrencyINR(p.amountMinor / 100)}
-                          </td>
-                          <td style={{ padding: '12px', textAlign: 'center' }}>
-                            <span
-                              style={{
-                                fontSize: '11px',
-                                fontWeight: 700,
-                                padding: '2px 8px',
-                                borderRadius: '10px',
-                                backgroundColor: p.status === 'SUCCESS' ? '#ecfdf5' : '#fffbeb',
-                                color: p.status === 'SUCCESS' ? '#047857' : '#b45309',
-                              }}
-                            >
-                              {p.status}
-                            </span>
+                      {isHistoryLoading && !actualPayments ? (
+                        <tr>
+                          <td colSpan={7} style={{ padding: '16px', textAlign: 'center', color: '#64748b' }}>
+                            Loading payment records...
                           </td>
                         </tr>
-                      ))}
+                      ) : !actualPayments || actualPayments.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} style={{ padding: '16px', textAlign: 'center', color: '#64748b' }}>
+                            No payment records recorded for this booking.
+                          </td>
+                        </tr>
+                      ) : (
+                        actualPayments.map((p, idx) => {
+                          const normalizedStatus = String(p.status || '').toUpperCase();
+                          const isPaidRow = normalizedStatus === 'SUCCEEDED' || normalizedStatus === 'PAID' || normalizedStatus === 'SUCCESS';
+                          const isFailedRow = normalizedStatus === 'FAILED' || normalizedStatus === 'PAYMENT_FAILED' || normalizedStatus === 'REFUND_FAILED';
+                          const txTimestamp = p.paidAt || p.createdAt;
+                          return (
+                            <tr key={p.id || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                              <td style={{ padding: '12px', fontFamily: 'monospace', fontWeight: 600, color: '#0f172a' }}>
+                                {p.receiptNumber || '—'}
+                              </td>
+                              <td style={{ padding: '12px', color: '#334155', fontSize: '12px', fontWeight: 600 }}>
+                                {p.feeCode ? p.feeCode.replace(/_/g, ' ') : '—'}
+                              </td>
+                              <td style={{ padding: '12px', color: '#64748b' }}>
+                                {txTimestamp ? formatReadableDateTime(txTimestamp) : '—'}
+                              </td>
+                              <td style={{ padding: '12px', color: '#334155', fontWeight: 500 }}>{p.paymentMethod || '—'}</td>
+                              <td style={{ padding: '12px', fontFamily: 'monospace', color: '#64748b', fontSize: '12px' }}>
+                                {p.gatewayReference || p.providerPaymentId || p.providerOrderId || '—'}
+                              </td>
+                              <td style={{ padding: '12px', textAlign: 'right', fontWeight: 700, color: '#0f172a' }}>
+                                {formatCurrencyINR(p.amountMinor / 100)}
+                              </td>
+                              <td style={{ padding: '12px', textAlign: 'center' }}>
+                                <span
+                                  style={{
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    padding: '2px 8px',
+                                    borderRadius: '10px',
+                                    backgroundColor: isPaidRow ? '#ecfdf5' : isFailedRow ? '#fef2f2' : '#fffbeb',
+                                    color: isPaidRow ? '#047857' : isFailedRow ? '#b91c1c' : '#b45309',
+                                  }}
+                                >
+                                  {p.status}
+                                </span>
+                                {(p.refundStatus || p.refundedAt || p.refundAmountMinor) && (
+                                  <div style={{ fontSize: '10px', color: '#64748b', marginTop: '3px' }}>
+                                    {p.refundStatus ? `Refund: ${p.refundStatus}` : 'Refund'}
+                                    {p.refundAmountMinor ? ` (${formatCurrencyINR(p.refundAmountMinor / 100)})` : ''}
+                                    {p.refundedAt ? ` • ${formatReadableDateTime(p.refundedAt)}` : ''}
+                                  </div>
+                                )}
+                                {p.failureReason && (
+                                  <div style={{ fontSize: '10px', color: '#b91c1c', marginTop: '3px' }}>
+                                    {p.failureReason}
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -2597,7 +2758,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                       <div>
                         <div style={{ color: '#64748b', fontSize: '11px', fontWeight: 600 }}>NEEDED FROM</div>
                         <div style={{ fontWeight: 600, color: '#0f172a', marginTop: '2px' }}>
-                          {booking.replacement.neededFrom}
+                          {formatReadableDate(booking.replacement.neededFrom)}
                         </div>
                       </div>
                     )}

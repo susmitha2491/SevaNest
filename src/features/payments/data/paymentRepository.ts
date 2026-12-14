@@ -9,6 +9,13 @@ import {
   FeeRecord,
   FeeKind,
   RefundStatus,
+  RefundDiagnosticContext,
+  AdminActorSummary,
+  RefundExceptionSummary,
+  RefundAuditSummary,
+  FeeTypeCollectionSummary,
+  PaymentExceptionRecord,
+  PaymentRecoverySummary,
 } from '../domain/types';
 import { httpClient } from '../../../core/api/httpClient';
 import {
@@ -20,9 +27,11 @@ import {
 import { env } from '../../../core/config/env';
 import { RateLimitExceededError } from '../../../core/errors/DomainError';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
+import { resolveActorIdentity } from '../../audit/data/auditRepository';
 import {
   generatePaymentsCsvString,
   generatePaymentsExcelBlob,
+  formatBackendPaymentsCsvToAdminCsv,
 } from '../utils/paymentExportGenerator';
 
 export interface CachedCustomer {
@@ -609,35 +618,60 @@ export class MockPaymentRepository implements IPaymentRepository {
 
   async getFinancialOverview(): Promise<FinancialOverviewMetrics> {
     const grossSettledCollectionsINR = this.transactions
-      .filter((t) => t.status === 'PAID')
+      .filter((t) => t.status === 'PAID' || t.status === 'REFUNDED' || t.status === 'REFUND_PENDING')
       .reduce((sum, t) => sum + t.amountINR, 0);
     const totalRefundedINR = this.transactions
       .filter((t) => t.status === 'REFUNDED')
       .reduce((sum, t) => sum + (t.refund?.refundAmountINR || t.amountINR), 0);
+    const netCollectionsINR = Number((grossSettledCollectionsINR - totalRefundedINR).toFixed(2));
     const totalLedgerRecords = this.transactions.length;
     return {
       grossSettledCollectionsINR,
       totalLedgerRecords,
       totalRefundedINR,
+      netCollectionsINR,
     };
   }
 
   async exportPaymentsCsv(from?: string, to?: string, filter?: PaymentFilterCriteria): Promise<string> {
-    const fromDate = from || '2026-01-01';
-    const toDate = to || new Date().toISOString().split('T')[0];
-    try {
-      const res = await httpClient.get<string>('/admin/payments-export', {
-        params: { from: fromDate, to: toDate },
-        responseType: 'text',
-      });
-      if (res.data && typeof res.data === 'string' && res.data.includes('payment_id')) {
-        return res.data;
+    const defaultRange = getDefaultReportingDateRangeIST();
+    const fromDate = filter?.dateFrom || from || defaultRange.from;
+    const toDate = filter?.dateTo || to || defaultRange.to;
+    const spanDays = getInclusiveDaySpan(fromDate, toDate);
+    const hasScopedFilters = Boolean(
+      (filter?.status && filter.status !== 'ALL') ||
+        (filter?.feeType && filter.feeType !== 'ALL') ||
+        (filter?.paymentMethod && filter.paymentMethod !== 'ALL') ||
+        filter?.searchTerm?.trim() ||
+        filter?.refunded ||
+        (spanDays !== null && spanDays > 366)
+    );
+    if (!hasScopedFilters) {
+      try {
+        const res = await httpClient.get<string>('/admin/payments-export', {
+          params: { from: fromDate, to: toDate },
+          responseType: 'text',
+        });
+        if (res.data && typeof res.data === 'string' && res.data.includes('payment_id')) {
+          return formatBackendPaymentsCsvToAdminCsv(res.data, {
+            dateFrom: fromDate,
+            dateTo: toDate,
+            exportedBy: filter?.exportedBy,
+          });
+        }
+      } catch {
+        // Fallback to client-side formatted CSV if date range export fails
       }
-    } catch {
-      // Fallback to client-side formatted CSV if date range export fails
     }
     const transactions = await this.getAllFilteredTransactions(filter);
-    return generatePaymentsCsvString(transactions);
+    return generatePaymentsCsvString(transactions, {
+      search: filter?.searchTerm,
+      status: filter?.status,
+      feeType: filter?.feeType,
+      paymentMethod: filter?.paymentMethod,
+      dateFrom: filter?.dateFrom,
+      dateTo: filter?.dateTo,
+    });
   }
 
   async exportPaymentsExcel(filter?: PaymentFilterCriteria): Promise<Blob> {
@@ -646,34 +680,149 @@ export class MockPaymentRepository implements IPaymentRepository {
       search: filter?.searchTerm,
       status: filter?.status,
       feeType: filter?.feeType,
+      paymentMethod: filter?.paymentMethod,
+      dateFrom: filter?.dateFrom,
+      dateTo: filter?.dateTo,
       filterDescription: filter?.status && filter.status !== 'ALL' ? `Status: ${filter.status}` : 'All Statuses',
-      exportedBy: 'Operations Admin',
+      exportedBy: filter?.exportedBy || 'Admin Portal',
     });
   }
 
   async getAllFilteredTransactions(filter?: PaymentFilterCriteria): Promise<PaymentTransaction[]> {
-    let result = [...this.transactions];
-    if (filter?.status && filter.status !== 'ALL') {
-      result = result.filter((t) => t.status === filter.status);
-    }
-    if (filter?.refunded) {
-      result = result.filter((t) => t.status === 'REFUNDED' || t.status === 'REFUND_PENDING' || t.refundStatus !== null);
-    }
-    if (filter?.feeType && filter.feeType !== 'ALL') {
-      result = result.filter((t) => t.feeType === filter.feeType);
-    }
-    if (filter?.searchTerm) {
-      const q = filter.searchTerm.toLowerCase();
-      result = result.filter(
-        (t) =>
-          t.id.toLowerCase().includes(q) ||
-          t.customerName.toLowerCase().includes(q) ||
-          t.bookingRef.toLowerCase().includes(q) ||
-          t.gatewayRef.toLowerCase().includes(q)
-      );
-    }
-    return result;
+    return applyTransactionFilters([...this.transactions], filter);
   }
+
+  async getPaymentExceptions(): Promise<{ items: PaymentExceptionRecord[]; total: number }> {
+    return { items: [], total: 0 };
+  }
+
+  async getPaymentRecoverySummary(): Promise<PaymentRecoverySummary | null> {
+    return null;
+  }
+
+  async resolvePaymentException(exceptionId: string, note: string): Promise<PaymentExceptionRecord> {
+    return {
+      id: exceptionId,
+      kind: 'REFUND_STUCK',
+      status: 'RESOLVED',
+      paymentId: '',
+      amountMinor: 0,
+      amountINR: 0,
+      currency: 'INR',
+      createdAt: new Date().toISOString(),
+      resolutionNote: note,
+    };
+  }
+}
+
+function toISTDateKey(raw?: string | null): string | null {
+  if (!raw) return null;
+  const s = String(raw).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const parsed = new Date(s);
+  if (Number.isNaN(parsed.getTime())) return null;
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(parsed);
+  } catch {
+    return parsed.toISOString().slice(0, 10);
+  }
+}
+
+export function getDefaultReportingDateRangeIST(now: Date = new Date()): { from: string; to: string } {
+  const to = toISTDateKey(now.toISOString()) || new Date(now.getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+  // Backend /admin/reports/payment-collections and /admin/payments-export cap ranges at 366 days.
+  const fromInstant = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
+  const from = toISTDateKey(fromInstant.toISOString()) || new Date(fromInstant.getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+  return { from, to };
+}
+
+function getInclusiveDaySpan(from: string, to: string): number | null {
+  const f = Date.parse(`${from}T00:00:00Z`);
+  const t = Date.parse(`${to}T00:00:00Z`);
+  if (!Number.isFinite(f) || !Number.isFinite(t)) return null;
+  return Math.round((t - f) / (24 * 60 * 60 * 1000)) + 1;
+}
+
+export function applyTransactionFilters(
+  allItems: PaymentTransaction[],
+  filter?: PaymentFilterCriteria
+): PaymentTransaction[] {
+  let filtered = allItems;
+  if (filter?.refunded) {
+    filtered = filtered.filter(
+      (t) =>
+        t.status === 'REFUNDED' ||
+        t.status === 'REFUND_PENDING' ||
+        t.status === 'REFUND_FAILED' ||
+        t.refundStatus === 'REFUNDED' ||
+        t.refundStatus === 'REFUND_PENDING' ||
+        t.refundStatus === 'REFUND_FAILED' ||
+        Boolean(t.refund)
+    );
+  }
+  if (filter?.status && filter.status !== 'ALL') {
+    const requestedStatus = String(filter.status).toUpperCase();
+    const normalizedTarget =
+      requestedStatus === 'SUCCEEDED'
+        ? 'PAID'
+        : requestedStatus === 'FAILED'
+        ? 'PAYMENT_FAILED'
+        : requestedStatus;
+    filtered = filtered.filter((t) => String(t.status).toUpperCase() === normalizedTarget);
+  }
+  if (filter?.feeType && filter.feeType !== 'ALL') {
+    const targetFee = String(filter.feeType).toUpperCase();
+    filtered = filtered.filter((t) => {
+      const itemFeeType = String(t.feeType || '').toUpperCase();
+      const itemFeeCode = String(t.feeCode || '').toUpperCase();
+      if (itemFeeType === targetFee || itemFeeCode === targetFee) return true;
+      if (targetFee === 'REPLACEMENT_PLAN' && (itemFeeType === 'REPLACEMENT_PLAN_FEE' || itemFeeCode === 'REPLACEMENT_PLAN_FEE')) return true;
+      if (targetFee === 'SUBSCRIPTION' && (itemFeeType === 'SUBSCRIPTION_FEE' || itemFeeCode === 'SUBSCRIPTION_FEE')) return true;
+      return false;
+    });
+  }
+  if (filter?.paymentMethod && filter.paymentMethod !== 'ALL') {
+    const methodTarget = filter.paymentMethod.trim().toLowerCase();
+    filtered = filtered.filter((t) => {
+      const m = String(t.paymentMethod || '').toLowerCase();
+      const d = String(t.paymentMethodDetail || '').toLowerCase();
+      if (methodTarget === 'card') return m.includes('card');
+      return m.includes(methodTarget) || d.includes(methodTarget);
+    });
+  }
+  if (filter?.dateFrom || filter?.dateTo) {
+    filtered = filtered.filter((t) => {
+      const dateKey = toISTDateKey(t.paidAt || t.createdAt || t.timestamp);
+      if (!dateKey) return false;
+      if (filter.dateFrom && dateKey < filter.dateFrom) return false;
+      if (filter.dateTo && dateKey > filter.dateTo) return false;
+      return true;
+    });
+  }
+  if (filter?.searchTerm?.trim()) {
+    const q = filter.searchTerm.trim().toLowerCase();
+    filtered = filtered.filter(
+      (t) =>
+        t.id.toLowerCase().includes(q) ||
+        t.customerName.toLowerCase().includes(q) ||
+        t.customerId.toLowerCase().includes(q) ||
+        (t.customerUserId && t.customerUserId.toLowerCase().includes(q)) ||
+        t.bookingRef.toLowerCase().includes(q) ||
+        (t.bookingId && t.bookingId.toLowerCase().includes(q)) ||
+        (t.gatewayRef && t.gatewayRef.toLowerCase().includes(q)) ||
+        (t.receiptNumber && t.receiptNumber.toLowerCase().includes(q)) ||
+        (t.providerOrderId && t.providerOrderId.toLowerCase().includes(q)) ||
+        (t.providerPaymentId && t.providerPaymentId.toLowerCase().includes(q)) ||
+        (t.feeCode && t.feeCode.toLowerCase().includes(q)) ||
+        (t.paymentMethod && t.paymentMethod.toLowerCase().includes(q))
+    );
+  }
+  return filtered;
 }
 
 export function mapBackendPaymentToDomain(
@@ -730,20 +879,18 @@ export function mapBackendPaymentToDomain(
             ? Number(raw.refundAmountMinor) / 100
             : amount,
           refundedAt: raw.refundedAt ? String(raw.refundedAt) : rawRefund?.processedAt ? String(rawRefund.processedAt) : undefined,
+          authorizedAt: raw.refundAuthorizedAt ? String(raw.refundAuthorizedAt) : rawRefund?.authorizedAt ? String(rawRefund.authorizedAt) : undefined,
           refundReason: raw.refundReason ? String(raw.refundReason) : rawRefund?.remarks ? String(rawRefund.remarks) : undefined,
           refundedByUserId: raw.refundedByUserId ? String(raw.refundedByUserId) : rawRefund?.processedBy ? String(rawRefund.processedBy) : undefined,
+          providerRefundId: raw.providerRefundId ? String(raw.providerRefundId) : rawRefund?.providerRefundId ? String(rawRefund.providerRefundId) : undefined,
+          gatewayResultCode: raw.gatewayResultCode ? String(raw.gatewayResultCode) : rawRefund?.gatewayResultCode ? String(rawRefund.gatewayResultCode) : undefined,
         }
       : undefined;
 
-  const rawFeeType = String(raw.feeType || raw.feeCode || '');
-  const feeType = (
-    rawFeeType === 'BOOKING_FEE' ||
-    rawFeeType === 'PLACEMENT_FEE' ||
-    rawFeeType === 'REPLACEMENT_PLAN' ||
-    rawFeeType === 'SUBSCRIPTION'
-      ? rawFeeType
-      : 'BOOKING_FEE'
-  ) as PaymentTransaction['feeType'];
+  const rawFeeType = String(raw.feeType || raw.feeCode || '')
+    .trim()
+    .toUpperCase();
+  const feeType = (rawFeeType || 'BOOKING_FEE') as PaymentTransaction['feeType'];
 
   const feeDescription = String(
     raw.feeDescription ||
@@ -808,9 +955,9 @@ export function mapBackendPaymentToDomain(
     customerName !== 'Customer Details Unavailable'
       ? (custObj?.mobile && custObj.mobile.includes('*') ? custObj.mobile : undefined) ||
         (cachedCustPhone && cachedCustPhone.includes('*') ? cachedCustPhone : undefined) ||
-        raw.customerPhoneMasked ||
-        customer?.phoneMasked ||
-        '+91 98765 43210'
+        (raw.customerPhoneMasked ? String(raw.customerPhoneMasked) : undefined) ||
+        (customer?.phoneMasked ? String(customer.phoneMasked) : undefined) ||
+        ''
       : '';
 
   const serviceCategory = String(
@@ -876,9 +1023,11 @@ export class RealPaymentRepository implements IPaymentRepository {
       const hasSearch = Boolean(filter?.searchTerm?.trim());
       const hasFeeFilter = Boolean(filter?.feeType && filter.feeType !== 'ALL');
       const hasRefundFilter = Boolean(filter?.refunded);
+      const hasMethodFilter = Boolean(filter?.paymentMethod && filter.paymentMethod !== 'ALL');
+      const hasDateFilter = Boolean(filter?.dateFrom || filter?.dateTo);
 
-      // If text search, fee filter, or refund filter is active, fetch across all pages to ensure no truncated search
-      if (hasSearch || hasFeeFilter || hasRefundFilter) {
+      // If text search, fee filter, refund filter, payment method, or date range is active, fetch across all pages to ensure no truncated results
+      if (hasSearch || hasFeeFilter || hasRefundFilter || hasMethodFilter || hasDateFilter) {
         const allTransactions = await this.getAllFilteredTransactions(filter);
         const pageSize = filter?.pageSize || 10;
         const page = filter?.page || 1;
@@ -887,7 +1036,7 @@ export class RealPaymentRepository implements IPaymentRepository {
         const items = allTransactions.slice((page - 1) * pageSize, page * pageSize);
 
         const totalGross = allTransactions
-          .filter((t) => t.status === 'PAID')
+          .filter((t) => t.status === 'PAID' || t.status === 'SUCCEEDED' || t.status === 'REFUNDED' || t.status === 'REFUND_PENDING')
           .reduce((sum, t) => sum + t.amountINR, 0);
 
         return {
@@ -1006,11 +1155,13 @@ export class RealPaymentRepository implements IPaymentRepository {
 
   async getFinancialOverview(from?: string, to?: string): Promise<FinancialOverviewMetrics> {
     try {
-      const currentYear = new Date().getFullYear();
-      const fromDate = from || `${currentYear}-01-01`;
-      const toDate = to || `${currentYear}-12-31`;
+      const defaultRange = getDefaultReportingDateRangeIST();
+      const fromDate = from || defaultRange.from;
+      const toDate = to || defaultRange.to;
       let grossSettledCollectionsINR = 0;
       let totalRefundedINR = 0;
+      let netCollectionsINR = 0;
+      let byFeeTypeTotals: FeeTypeCollectionSummary[] | undefined;
 
       // 1. Fetch Gross Collections and Refunds from authoritative backend report
       try {
@@ -1023,25 +1174,59 @@ export class RealPaymentRepository implements IPaymentRepository {
           : [];
         const grossMinor = totals.reduce((sum: number, item: Record<string, unknown>) => sum + Number(item.grossMinor || 0), 0);
         const refMinor = totals.reduce((sum: number, item: Record<string, unknown>) => sum + Number(item.refundedMinor || 0), 0);
-        grossSettledCollectionsINR = Math.round(grossMinor / 100);
-        totalRefundedINR = Math.round(refMinor / 100);
+        grossSettledCollectionsINR = Number((grossMinor / 100).toFixed(2));
+        totalRefundedINR = Number((refMinor / 100).toFixed(2));
+        netCollectionsINR = Number(((grossMinor - refMinor) / 100).toFixed(2));
+        byFeeTypeTotals = totals.map((item) => ({
+          feeCode: String(item.feeCode || ''),
+          currency: String(item.currency || 'INR'),
+          payments: Number(item.payments || 0),
+          grossMinor: Number(item.grossMinor || 0),
+          refundedMinor: Number(item.refundedMinor || 0),
+        }));
       } catch (repErr) {
         if (isRateLimitError(repErr)) {
           throw mapHttpErrorToDomainError(repErr);
         }
-        // Fallback: Query SUCCEEDED payments from ledger
+        // Fallback: Paginate payments ledger and sum paid (settled + subsequent refund/pending) and refunded amounts
         try {
-          const succRes = await httpClient.get<{ data?: Array<Record<string, unknown>> }>('/admin/payments', {
-            params: { status: 'SUCCEEDED', limit: 100 },
-          });
-          const succItems: Array<Record<string, unknown>> = Array.isArray(succRes.data?.data) ? succRes.data.data : [];
-          const sumMinor = succItems.reduce((acc: number, p: Record<string, unknown>) => acc + Number(p.amountMinor || 0), 0);
-          grossSettledCollectionsINR = Math.round(sumMinor / 100);
+          let paidMinorSum = 0;
+          let refundedMinorSum = 0;
+          let fallbackPage = 1;
+          while (fallbackPage <= 25) {
+            const succRes = await httpClient.get<{
+              data?: Array<Record<string, unknown>>;
+              meta?: { total?: number; limit?: number; totalPages?: number };
+            }>('/admin/payments', {
+              params: { page: fallbackPage, limit: 100 },
+            });
+            const succItems: Array<Record<string, unknown>> = Array.isArray(succRes.data?.data) ? succRes.data.data : [];
+            for (const p of succItems) {
+              const st = String(p.status || '').toUpperCase();
+              const minor = Number(p.amountMinor || 0);
+              if (st === 'SUCCEEDED' || st === 'PAID' || st === 'REFUNDED' || st === 'REFUND_PENDING') {
+                paidMinorSum += minor;
+              }
+              if (st === 'REFUNDED') {
+                refundedMinorSum += minor;
+              }
+            }
+            const total = typeof succRes.data?.meta?.total === 'number' ? succRes.data.meta.total : succItems.length;
+            const resLimit = typeof succRes.data?.meta?.limit === 'number' && succRes.data.meta.limit > 0 ? succRes.data.meta.limit : 100;
+            const totalPages = typeof succRes.data?.meta?.totalPages === 'number' ? succRes.data.meta.totalPages : Math.ceil(total / resLimit);
+            if (succItems.length === 0 || fallbackPage >= totalPages) break;
+            fallbackPage++;
+          }
+          grossSettledCollectionsINR = Number((paidMinorSum / 100).toFixed(2));
+          totalRefundedINR = Number((refundedMinorSum / 100).toFixed(2));
+          netCollectionsINR = Number(((paidMinorSum - refundedMinorSum) / 100).toFixed(2));
         } catch (fallbackErr) {
           if (isRateLimitError(fallbackErr)) {
             throw mapHttpErrorToDomainError(fallbackErr);
           }
           grossSettledCollectionsINR = 0;
+          totalRefundedINR = 0;
+          netCollectionsINR = 0;
         }
       }
 
@@ -1065,6 +1250,8 @@ export class RealPaymentRepository implements IPaymentRepository {
         grossSettledCollectionsINR,
         totalLedgerRecords,
         totalRefundedINR,
+        netCollectionsINR,
+        byFeeTypeTotals,
       };
     } catch (err) {
       if (isRateLimitError(err)) {
@@ -1074,6 +1261,7 @@ export class RealPaymentRepository implements IPaymentRepository {
         grossSettledCollectionsINR: 0,
         totalLedgerRecords: 0,
         totalRefundedINR: 0,
+        netCollectionsINR: 0,
       };
     }
   }
@@ -1138,20 +1326,28 @@ export class RealPaymentRepository implements IPaymentRepository {
     try {
       const params: Record<string, unknown> = {};
       if (kind && kind !== 'ALL') params.kind = kind;
-      const res = await httpClient.get<Array<Record<string, unknown>>>('/admin/fees', { params });
-      const items = Array.isArray(res.data) ? res.data : [];
+      const res = await httpClient.get<
+        Array<Record<string, unknown>> | Record<string, unknown> | { data?: Array<Record<string, unknown>> } | null
+      >('/admin/fees', { params });
+      const raw = res.data;
+      const items: Array<Record<string, unknown>> = Array.isArray(raw)
+        ? raw
+        : raw && typeof raw === 'object' && Array.isArray((raw as { data?: unknown[] }).data)
+        ? ((raw as { data: Array<Record<string, unknown>> }).data)
+        : raw && typeof raw === 'object' && 'code' in raw
+        ? [raw as Record<string, unknown>]
+        : [];
       return items.map((f) => ({
         code: String(f.code || ''),
         kind: f.kind as FeeKind,
         amountMinor: Number(f.amountMinor || 0),
-        amountINR: Number(f.amountMinor || 0) / 100,
+        amountINR: Number((Number(f.amountMinor || 0) / 100).toFixed(2)),
         currency: String(f.currency || 'INR'),
         isActive: Boolean(f.isActive),
         updatedAt: String(f.updatedAt || ''),
       }));
     } catch (err) {
-      console.error('Failed to fetch fee records:', err);
-      return [];
+      throw mapHttpErrorToDomainError(err);
     }
   }
 
@@ -1162,10 +1358,11 @@ export class RealPaymentRepository implements IPaymentRepository {
         getBookingRegistry(),
       ]);
       const allItems: PaymentTransaction[] = [];
+      const seenIds = new Set<string>();
       let page = 1;
       const limit = 100;
 
-      while (page <= 25) {
+      while (page <= 50) {
         const params: Record<string, unknown> = { page, limit };
         if (filter?.status && filter.status !== 'ALL') {
           let backendStatus = filter.status;
@@ -1188,7 +1385,12 @@ export class RealPaymentRepository implements IPaymentRepository {
           ? (raw as Array<Record<string, unknown>>)
           : [];
         for (const item of list) {
-          allItems.push(mapBackendPaymentToDomain(item, customerMap, bookingMap));
+          const mapped = mapBackendPaymentToDomain(item, customerMap, bookingMap);
+          if (mapped.id) {
+            if (seenIds.has(mapped.id)) continue;
+            seenIds.add(mapped.id);
+          }
+          allItems.push(mapped);
         }
         const total = typeof raw?.meta?.total === 'number' ? raw.meta.total : list.length;
         const resLimit = typeof raw?.meta?.limit === 'number' && raw.meta.limit > 0 ? raw.meta.limit : limit;
@@ -1197,57 +1399,51 @@ export class RealPaymentRepository implements IPaymentRepository {
         page++;
       }
 
-      let filtered = allItems;
-      if (filter?.refunded) {
-        filtered = filtered.filter(
-          (t) =>
-            t.status === 'REFUNDED' ||
-            t.status === 'REFUND_PENDING' ||
-            t.status === 'REFUND_FAILED' ||
-            t.refundStatus === 'REFUNDED' ||
-            t.refundStatus === 'REFUND_PENDING' ||
-            t.refundStatus === 'REFUND_FAILED' ||
-            Boolean(t.refund)
-        );
-      }
-      if (filter?.status && filter.status !== 'ALL') {
-        filtered = filtered.filter((t) => t.status === filter.status);
-      }
-      if (filter?.feeType && filter.feeType !== 'ALL') {
-        filtered = filtered.filter((t) => t.feeType === filter.feeType);
-      }
-      if (filter?.searchTerm) {
-        const q = filter.searchTerm.toLowerCase();
-        filtered = filtered.filter(
-          (t) =>
-            t.id.toLowerCase().includes(q) ||
-            t.customerName.toLowerCase().includes(q) ||
-            t.bookingRef.toLowerCase().includes(q) ||
-            (t.gatewayRef && t.gatewayRef.toLowerCase().includes(q))
-        );
-      }
-      return filtered;
+      return applyTransactionFilters(allItems, filter);
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
     }
   }
 
   async exportPaymentsCsv(from?: string, to?: string, filter?: PaymentFilterCriteria): Promise<string> {
-    const fromDate = from || '2026-01-01';
-    const toDate = to || new Date().toISOString().split('T')[0];
-    try {
-      const res = await httpClient.get<string>('/admin/payments-export', {
-        params: { from: fromDate, to: toDate },
-        responseType: 'text',
-      });
-      if (res.data && typeof res.data === 'string' && res.data.includes('payment_id')) {
-        return res.data;
+    const defaultRange = getDefaultReportingDateRangeIST();
+    const fromDate = filter?.dateFrom || from || defaultRange.from;
+    const toDate = filter?.dateTo || to || defaultRange.to;
+    const spanDays = getInclusiveDaySpan(fromDate, toDate);
+    const hasScopedFilters = Boolean(
+      (filter?.status && filter.status !== 'ALL') ||
+        (filter?.feeType && filter.feeType !== 'ALL') ||
+        (filter?.paymentMethod && filter.paymentMethod !== 'ALL') ||
+        filter?.searchTerm?.trim() ||
+        filter?.refunded ||
+        (spanDays !== null && spanDays > 366)
+    );
+    if (!hasScopedFilters) {
+      try {
+        const res = await httpClient.get<string>('/admin/payments-export', {
+          params: { from: fromDate, to: toDate },
+          responseType: 'text',
+        });
+        if (res.data && typeof res.data === 'string' && res.data.includes('payment_id')) {
+          return formatBackendPaymentsCsvToAdminCsv(res.data, {
+            dateFrom: fromDate,
+            dateTo: toDate,
+            exportedBy: filter?.exportedBy,
+          });
+        }
+      } catch {
+        // Fallback to client-side formatted CSV if date range export fails
       }
-    } catch {
-      // Fallback to client-side formatted CSV if date range export fails
     }
     const transactions = await this.getAllFilteredTransactions(filter);
-    return generatePaymentsCsvString(transactions);
+    return generatePaymentsCsvString(transactions, {
+      search: filter?.searchTerm,
+      status: filter?.status,
+      feeType: filter?.feeType,
+      paymentMethod: filter?.paymentMethod,
+      dateFrom: filter?.dateFrom,
+      dateTo: filter?.dateTo,
+    });
   }
 
   async exportPaymentsExcel(filter?: PaymentFilterCriteria): Promise<Blob> {
@@ -1256,9 +1452,133 @@ export class RealPaymentRepository implements IPaymentRepository {
       search: filter?.searchTerm,
       status: filter?.status,
       feeType: filter?.feeType,
+      paymentMethod: filter?.paymentMethod,
+      dateFrom: filter?.dateFrom,
+      dateTo: filter?.dateTo,
       filterDescription: filter?.status && filter.status !== 'ALL' ? `Status: ${filter.status}` : 'All Statuses',
-      exportedBy: 'Operations Admin',
+      exportedBy: filter?.exportedBy || 'Admin Portal',
     });
+  }
+
+  async getPaymentExceptions(filter?: {
+    status?: string;
+    kind?: string;
+    paymentId?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<{ items: PaymentExceptionRecord[]; total: number }> {
+    try {
+      const params: Record<string, unknown> = {
+        page: filter?.page || 1,
+        limit: filter?.limit || 50,
+      };
+      if (filter?.status && filter.status !== 'ALL') params.status = filter.status;
+      if (filter?.kind && filter.kind !== 'ALL') params.kind = filter.kind;
+      if (filter?.paymentId) params.paymentId = filter.paymentId;
+
+      const res = await httpClient.get<{
+        data?: Array<Record<string, unknown>>;
+        meta?: { total?: number };
+      } | Array<Record<string, unknown>>>('/admin/payment-exceptions', { params });
+
+      const rawList = Array.isArray(res.data)
+        ? res.data
+        : Array.isArray(res.data?.data)
+        ? res.data.data
+        : [];
+
+      const items: PaymentExceptionRecord[] = rawList.map((e) => {
+        const details = e.details as Record<string, unknown> | undefined;
+        const amountMinor = Number(e.amountMinor || 0);
+        return {
+          id: String(e.id || ''),
+          kind: String(e.kind || ''),
+          status: String(e.status || ''),
+          paymentId: String(e.paymentId || ''),
+          bookingId: e.bookingId ? String(e.bookingId) : undefined,
+          bookingStatus: e.bookingStatus ? String(e.bookingStatus) : null,
+          paymentStatus: e.paymentStatus ? String(e.paymentStatus) : undefined,
+          amountMinor,
+          amountINR: Number((amountMinor / 100).toFixed(2)),
+          currency: String(e.currency || 'INR'),
+          providerOrderId: e.providerOrderId ? String(e.providerOrderId) : null,
+          providerPaymentId: e.providerPaymentId ? String(e.providerPaymentId) : null,
+          requiredAction: e.requiredAction ? String(e.requiredAction) : null,
+          attempts: typeof details?.attempts === 'number' ? details.attempts : undefined,
+          lastNote: details?.lastNote ? String(details.lastNote) : null,
+          createdAt: String(e.createdAt || ''),
+          resolvedAt: e.resolvedAt ? String(e.resolvedAt) : null,
+          resolvedByUserId: e.resolvedByUserId ? String(e.resolvedByUserId) : null,
+          resolutionNote: e.resolutionNote ? String(e.resolutionNote) : null,
+        };
+      });
+
+      const total = !Array.isArray(res.data) && typeof res.data?.meta?.total === 'number'
+        ? res.data.meta.total
+        : items.length;
+
+      return { items, total };
+    } catch (err) {
+      throw mapHttpErrorToDomainError(err);
+    }
+  }
+
+  async getPaymentRecoverySummary(): Promise<PaymentRecoverySummary | null> {
+    try {
+      const res = await httpClient.get<Record<string, unknown>>('/admin/payment-recovery/summary');
+      const d = (res.data as { data?: Record<string, unknown> })?.data || res.data;
+      if (!d || typeof d !== 'object') return null;
+      return {
+        dueForCheck: Number(d.dueForCheck || 0),
+        claimedNow: Number(d.claimedNow || 0),
+        waitingForCheck: Number(d.waitingForCheck || 0),
+        oldestDueSeconds:
+          d.oldestDueSeconds !== null && d.oldestDueSeconds !== undefined ? Number(d.oldestDueSeconds) : null,
+        openExceptions: Number(d.openExceptions || 0),
+        openExceptionsByKind:
+          d.openExceptionsByKind && typeof d.openExceptionsByKind === 'object'
+            ? (d.openExceptionsByKind as Record<string, number>)
+            : {},
+        unknownOrderEvents: Number(d.unknownOrderEvents || 0),
+      };
+    } catch (err) {
+      throw mapHttpErrorToDomainError(err);
+    }
+  }
+
+  async resolvePaymentException(exceptionId: string, note: string): Promise<PaymentExceptionRecord> {
+    try {
+      const res = await httpClient.post<Record<string, unknown>>(
+        `/admin/payment-exceptions/${encodeURIComponent(exceptionId)}/resolve`,
+        { note: note.trim() }
+      );
+      const e = (((res.data as { data?: Record<string, unknown> })?.data || res.data) || {}) as Record<string, unknown>;
+      const details = e.details as Record<string, unknown> | undefined;
+      const amountMinor = Number(e.amountMinor || 0);
+      return {
+        id: String(e.id || exceptionId),
+        kind: String(e.kind || ''),
+        status: String(e.status || 'RESOLVED'),
+        paymentId: String(e.paymentId || ''),
+        bookingId: e.bookingId ? String(e.bookingId) : undefined,
+        bookingStatus: e.bookingStatus ? String(e.bookingStatus) : null,
+        paymentStatus: e.paymentStatus ? String(e.paymentStatus) : undefined,
+        amountMinor,
+        amountINR: Number((amountMinor / 100).toFixed(2)),
+        currency: String(e.currency || 'INR'),
+        providerOrderId: e.providerOrderId ? String(e.providerOrderId) : null,
+        providerPaymentId: e.providerPaymentId ? String(e.providerPaymentId) : null,
+        requiredAction: e.requiredAction ? String(e.requiredAction) : null,
+        attempts: typeof details?.attempts === 'number' ? details.attempts : undefined,
+        lastNote: details?.lastNote ? String(details.lastNote) : null,
+        createdAt: String(e.createdAt || ''),
+        resolvedAt: e.resolvedAt ? String(e.resolvedAt) : new Date().toISOString(),
+        resolvedByUserId: e.resolvedByUserId ? String(e.resolvedByUserId) : null,
+        resolutionNote: e.resolutionNote ? String(e.resolutionNote) : note.trim(),
+      };
+    } catch (err) {
+      throw mapHttpErrorToDomainError(err);
+    }
   }
 }
 
@@ -1271,3 +1591,294 @@ export const createPaymentRepository = (
 };
 
 export const paymentRepository = createPaymentRepository();
+
+const adminUserLookupCache = new Map<string, AdminActorSummary>();
+
+/**
+ * Resolves known admin actor identity synchronously if available (never fabricates unknown names).
+ */
+export function resolveKnownRefundActor(actorId?: string | null, processedBy?: string | null): AdminActorSummary | null {
+  const cleanProcessedBy = String(processedBy || '').trim();
+  const cleanId = String(actorId || '').trim();
+
+  if (cleanProcessedBy && !UUID_REGEX.test(cleanProcessedBy)) {
+    return { id: cleanId || cleanProcessedBy, name: cleanProcessedBy };
+  }
+
+  const targetId = cleanId || cleanProcessedBy;
+  if (!targetId) return null;
+
+  const cached = adminUserLookupCache.get(targetId);
+  if (cached) return cached;
+
+  const resolved = resolveActorIdentity(targetId);
+  if (
+    resolved &&
+    resolved.type !== 'UNKNOWN' &&
+    resolved.name &&
+    resolved.name !== 'Actor identity unavailable' &&
+    !resolved.name.startsWith('Admin (') &&
+    !UUID_REGEX.test(resolved.name)
+  ) {
+    return {
+      id: targetId,
+      name: resolved.name,
+      email: resolved.email,
+      role: resolved.role,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Reconciles refund audit log events using authoritative backend fields without guessing missing records.
+ * - `initialAuthorizationCount`: distinct `payment.refund_approved` requests transitioning from SUCCEEDED/PAID.
+ * - `retryCount`: distinct `payment.refund_approved` requests transitioning from REFUND_PENDING/REFUND_FAILED.
+ * - `adminGatewayAttemptCount`: distinct `payment.refund_gateway_result` events (supports multiple calls per retry).
+ */
+export function summarizeRefundAuditEvents(
+  rawAuditList: Array<Record<string, unknown>>,
+  isIncomplete = false
+): RefundAuditSummary | undefined {
+  if (!Array.isArray(rawAuditList) || rawAuditList.length === 0) return undefined;
+
+  const dedupedApprovals = new Map<string, Record<string, unknown>>();
+  const dedupedGatewayEvents = new Map<string, Record<string, unknown>>();
+
+  for (let i = 0; i < rawAuditList.length; i++) {
+    const ev = rawAuditList[i];
+    if (!ev || typeof ev !== 'object') continue;
+    const action = String(ev.action || '');
+    const meta = (ev.metadata && typeof ev.metadata === 'object' ? ev.metadata : undefined) as
+      | Record<string, unknown>
+      | undefined;
+
+    if (action === 'payment.refund_approved') {
+      const reqId = ev.requestId ? String(ev.requestId).trim() : '';
+      const evId = ev.id ? String(ev.id).trim() : '';
+      const fallbackKey = `${ev.createdAt || i}:${meta?.from || ''}:${meta?.to || ''}`;
+      const key = reqId ? `req:${reqId}` : evId ? `id:${evId}` : `sig:${fallbackKey}`;
+      if (!dedupedApprovals.has(key)) {
+        dedupedApprovals.set(key, ev);
+      }
+    } else if (action === 'payment.refund_gateway_result') {
+      const evId = ev.id ? String(ev.id).trim() : '';
+      const reqId = ev.requestId ? String(ev.requestId).trim() : '';
+      const createdAt = ev.createdAt ? String(ev.createdAt).trim() : '';
+      const resultCode = meta?.resultCode ? String(meta.resultCode) : '';
+      const outcome = meta?.outcome ? String(meta.outcome) : '';
+      const key = evId
+        ? `id:${evId}`
+        : `sig:${reqId}:${createdAt}:${outcome}:${resultCode}`;
+      if (!dedupedGatewayEvents.has(key)) {
+        dedupedGatewayEvents.set(key, ev);
+      }
+    }
+  }
+
+  const approvalEvents = Array.from(dedupedApprovals.values());
+  const gatewayEvents = Array.from(dedupedGatewayEvents.values());
+
+  if (approvalEvents.length === 0 && gatewayEvents.length === 0) {
+    return undefined;
+  }
+
+  // Sort approvals chronologically ascending so initial vs retry order is deterministic even if API order varies
+  const sortedApprovals = [...approvalEvents].sort((a, b) => {
+    const ta = a.createdAt ? Date.parse(String(a.createdAt)) : 0;
+    const tb = b.createdAt ? Date.parse(String(b.createdAt)) : 0;
+    return (Number.isFinite(ta) ? ta : 0) - (Number.isFinite(tb) ? tb : 0);
+  });
+
+  let initialAuthorizationCount = 0;
+  let retryCount = 0;
+  let authorizedAt: string | undefined;
+
+  const hasExplicitFrom = sortedApprovals.some((a) => {
+    const meta = a.metadata as Record<string, unknown> | undefined;
+    return Boolean(meta?.from);
+  });
+
+  if (hasExplicitFrom) {
+    for (const a of sortedApprovals) {
+      const meta = a.metadata as Record<string, unknown> | undefined;
+      const fromStatus = meta?.from ? String(meta.from).toUpperCase() : '';
+      if (fromStatus === 'SUCCEEDED' || fromStatus === 'PAID') {
+        initialAuthorizationCount += 1;
+        if (!authorizedAt && a.createdAt) {
+          authorizedAt = String(a.createdAt);
+        }
+      } else if (fromStatus === 'REFUND_PENDING' || fromStatus === 'REFUND_FAILED') {
+        retryCount += 1;
+      } else {
+        // Approval without `from` alongside explicit ones: treat conservatively as retry unless no initial seen
+        if (initialAuthorizationCount === 0 && !isIncomplete) {
+          initialAuthorizationCount += 1;
+          if (!authorizedAt && a.createdAt) authorizedAt = String(a.createdAt);
+        } else {
+          retryCount += 1;
+        }
+      }
+    }
+  } else if (sortedApprovals.length > 0) {
+    initialAuthorizationCount = isIncomplete ? 0 : 1;
+    retryCount = isIncomplete ? sortedApprovals.length : Math.max(0, sortedApprovals.length - 1);
+    authorizedAt = !isIncomplete && sortedApprovals[0]?.createdAt ? String(sortedApprovals[0].createdAt) : undefined;
+  }
+
+  const sortedGatewayEvents = [...gatewayEvents].sort((a, b) => {
+    const ta = a.createdAt ? Date.parse(String(a.createdAt)) : 0;
+    const tb = b.createdAt ? Date.parse(String(b.createdAt)) : 0;
+    return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+  });
+
+  const latestGateway = sortedGatewayEvents[0];
+  const latestMeta = latestGateway?.metadata as Record<string, unknown> | undefined;
+
+  return {
+    authorizedAt,
+    lastGatewayOutcome: latestMeta?.outcome ? String(latestMeta.outcome) : undefined,
+    lastGatewayResultCode: latestMeta?.resultCode ? String(latestMeta.resultCode) : undefined,
+    lastGatewayAttemptAt: latestGateway?.createdAt ? String(latestGateway.createdAt) : undefined,
+    retryCount,
+    initialAuthorizationCount,
+    adminGatewayAttemptCount: sortedGatewayEvents.length,
+    isIncomplete,
+  };
+}
+
+/**
+ * Safely fetches read-only backend refund context (/admin/payment-exceptions, /admin/audit-logs, /admin/users/{id})
+ * without throwing or mutating financial state.
+ */
+export async function fetchRefundDiagnosticContext(
+  paymentId: string,
+  options?: { canViewAudit?: boolean; refundedByUserId?: string | null }
+): Promise<RefundDiagnosticContext> {
+  const context: RefundDiagnosticContext = {};
+  const canViewAudit = Boolean(options?.canViewAudit);
+  const refundedByUserId = options?.refundedByUserId ? String(options.refundedByUserId).trim() : '';
+
+  const fetchAllAuditForPayment = async (): Promise<{
+    items: Array<Record<string, unknown>>;
+    isIncomplete: boolean;
+  } | null> => {
+    const collected: Array<Record<string, unknown>> = [];
+    let page = 1;
+    let cursor: string | null = null;
+    let isIncomplete = false;
+    while (page <= 5) {
+      const params: Record<string, unknown> = { entityId: paymentId, limit: 100 };
+      if (cursor) {
+        params.cursor = cursor;
+      } else {
+        params.page = page;
+      }
+      const res = await httpClient
+        .get<{
+          data?: Array<Record<string, unknown>>;
+          meta?: { total?: number; nextCursor?: string | null; totalPages?: number };
+        } | Array<Record<string, unknown>>>('/admin/audit-logs', {
+          params,
+        })
+        .catch(() => null);
+      if (!res?.data) {
+        if (page === 1) return null;
+        isIncomplete = true;
+        break;
+      }
+      const list = Array.isArray(res.data)
+        ? res.data
+        : Array.isArray(res.data.data)
+        ? res.data.data
+        : [];
+      collected.push(...list);
+
+      const meta = !Array.isArray(res.data) ? res.data.meta : undefined;
+      const total = typeof meta?.total === 'number' ? meta.total : undefined;
+      cursor = meta?.nextCursor ? String(meta.nextCursor) : null;
+      const hasMore =
+        Boolean(cursor) ||
+        (typeof total === 'number' && collected.length < total) ||
+        (typeof meta?.totalPages === 'number' && page < meta.totalPages);
+      if (!hasMore || list.length === 0) break;
+      if (page === 5) isIncomplete = true;
+      page++;
+    }
+    return { items: collected, isIncomplete };
+  };
+
+  const [exRes, auditResult, userRes] = await Promise.all([
+    httpClient
+      .get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>('/admin/payment-exceptions', {
+        params: { paymentId },
+      })
+      .catch(() => null),
+    canViewAudit ? fetchAllAuditForPayment() : Promise.resolve(null),
+    refundedByUserId && UUID_REGEX.test(refundedByUserId) && !adminUserLookupCache.has(refundedByUserId)
+      ? httpClient.get<Record<string, unknown>>(`/admin/users/${encodeURIComponent(refundedByUserId)}`).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  if (exRes?.data) {
+    const rawList = Array.isArray(exRes.data)
+      ? exRes.data
+      : Array.isArray(exRes.data.data)
+      ? exRes.data.data
+      : [];
+    const refundEx =
+      rawList.find((e) => String(e.kind || '').toUpperCase().includes('REFUND')) || rawList[0];
+    if (refundEx && refundEx.id) {
+      const details = refundEx.details as Record<string, unknown> | undefined;
+      const summary: RefundExceptionSummary = {
+        id: String(refundEx.id),
+        kind: String(refundEx.kind || ''),
+        status: String(refundEx.status || ''),
+        requiredAction: refundEx.requiredAction ? String(refundEx.requiredAction) : null,
+        attempts: typeof details?.attempts === 'number' ? details.attempts : undefined,
+        lastNote: details?.lastNote ? String(details.lastNote) : null,
+        createdAt: refundEx.createdAt ? String(refundEx.createdAt) : undefined,
+      };
+      context.exception = summary;
+    }
+  }
+
+  if (auditResult) {
+    const auditSummary = summarizeRefundAuditEvents(auditResult.items, auditResult.isIncomplete);
+    if (auditSummary) {
+      context.audit = auditSummary;
+    }
+  }
+
+  if (refundedByUserId) {
+    const rawUser = userRes?.data
+      ? (((userRes.data as { data?: Record<string, unknown> }).data || userRes.data) as Record<string, unknown>)
+      : null;
+    if (rawUser && rawUser.id) {
+      const email = rawUser.email ? String(rawUser.email) : undefined;
+      const rawRole = Array.isArray(rawUser.roles) && rawUser.roles[0] ? String(rawUser.roles[0]) : undefined;
+      const roleResolved = resolveActorIdentity(refundedByUserId, rawRole);
+      const actorName =
+        roleResolved &&
+        roleResolved.type !== 'UNKNOWN' &&
+        roleResolved.name &&
+        roleResolved.name !== 'Actor identity unavailable' &&
+        !roleResolved.name.startsWith('Admin (')
+          ? roleResolved.name
+          : email;
+      const actor: AdminActorSummary = {
+        id: refundedByUserId,
+        name: actorName,
+        email: email || roleResolved?.email,
+        role: rawRole || roleResolved?.role,
+      };
+      adminUserLookupCache.set(refundedByUserId, actor);
+      context.adminActor = actor;
+    } else {
+      context.adminActor = resolveKnownRefundActor(refundedByUserId);
+    }
+  }
+
+  return context;
+}

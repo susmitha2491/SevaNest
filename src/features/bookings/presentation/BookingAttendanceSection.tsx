@@ -1,8 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Calendar, CheckCircle2, ClipboardCheck, Edit3, Plus, X } from 'lucide-react';
+import { Calendar, CheckCircle2, ClipboardCheck, Plus, X } from 'lucide-react';
 import { bookingRepository } from '../data/bookingRepository';
-import { BackendAttendanceStatus, BookingAttendanceEntry } from '../domain/types';
+import { BackendAttendanceStatus } from '../domain/types';
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import { formatDateIST, formatDateTimeIST } from '../../../shared/formatters/dateTime';
@@ -37,12 +37,10 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
   const queryClient = useQueryClient();
   const [selectedMonth, setSelectedMonth] = useState(() => getCurrentISTMonth());
   const [isRecording, setIsRecording] = useState(false);
-  const [editingEntry, setEditingEntry] = useState<BookingAttendanceEntry | null>(null);
 
   const [date, setDate] = useState(() => getTodayISTDate());
   const [status, setStatus] = useState<BackendAttendanceStatus>('PRESENT');
   const [note, setNote] = useState('');
-  const [correctionReason, setCorrectionReason] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const submitLockRef = useRef(false);
   const idempotencyRef = useRef<{ signature: string; key: string } | null>(null);
@@ -107,64 +105,17 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
     },
   });
 
-  const correctMutation = useMutation({
-    mutationFn: async () => {
-      if (!editingEntry || !bookingRepository.correctBookingAttendance) return;
-      setFormError(null);
-      if (correctionReason.trim().length < 3) {
-        throw new Error('Please provide a correction reason (minimum 3 characters).');
-      }
-      if (status === 'EXCEPTION' && note.trim().length < 2) {
-        throw new Error('A note is required when updating attendance status to EXCEPTION.');
-      }
-      await bookingRepository.correctBookingAttendance(editingEntry.id, {
-        status,
-        note: note.trim() || undefined,
-        reason: correctionReason.trim(),
-        etag: editingEntry.etag,
-      });
-    },
-    onSuccess: async () => {
-      setEditingEntry(null);
-      setCorrectionReason('');
-      setNote('');
-      await Promise.all([
-        refetchEntries(),
-        queryClient.invalidateQueries({ queryKey: ['bookings', 'attendance', bookingId] }),
-        queryClient.invalidateQueries({ queryKey: ['attendance'] }),
-      ]);
-    },
-    onError: (err: unknown) => {
-      setFormError(err instanceof Error ? err.message : 'Failed to correct attendance.');
-    },
-    onSettled: () => {
-      submitLockRef.current = false;
-    },
-  });
-
   if (!canViewAttendance) return null;
 
   const openRecordForm = (e?: { stopPropagation?: () => void }) => {
     e?.stopPropagation?.();
-    if (isRecording || editingEntry || recordMutation.isPending) return;
-    setEditingEntry(null);
+    if (isRecording || recordMutation.isPending) return;
     setFormError(null);
     setDate(getTodayISTDate());
     setStatus('PRESENT');
     setNote('');
     idempotencyRef.current = null;
     setIsRecording(true);
-  };
-
-  const openCorrectForm = (entry: BookingAttendanceEntry, e?: { stopPropagation?: () => void }) => {
-    e?.stopPropagation?.();
-    if (correctMutation.isPending) return;
-    setIsRecording(false);
-    setFormError(null);
-    setEditingEntry(entry);
-    setStatus((entry.status as BackendAttendanceStatus) || 'PRESENT');
-    setNote(entry.note || '');
-    setCorrectionReason('');
   };
 
   return (
@@ -176,7 +127,7 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
             <span>Service Attendance &amp; Daily Logs</span>
           </h3>
           <p style={{ fontSize: '13px', color: '#64748b', margin: '2px 0 0 0' }}>
-            Monthly attendance summary, check-in/out timestamps, and audited corrections
+            Monthly attendance summary, check-in/out timestamps, and audit history
           </p>
         </div>
 
@@ -198,7 +149,7 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
             />
           </label>
 
-          {canManageAttendance && !isRecording && !editingEntry && (
+          {canManageAttendance && !isRecording && (
             <button
               type="button"
               onClick={(e) => openRecordForm(e)}
@@ -249,8 +200,8 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
         ))}
       </div>
 
-      {/* Inline Record or Correct Form */}
-      {(isRecording || editingEntry) && canManageAttendance && (
+      {/* Inline Record Form */}
+      {isRecording && canManageAttendance && (
         <div
           data-testid="booking-attendance-form"
           onClick={(e) => e.stopPropagation()}
@@ -266,20 +217,14 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <strong style={{ fontSize: '13px', color: '#0f172a' }}>
-              {editingEntry ? `Correct Attendance Entry (${formatDateIST(editingEntry.date)})` : 'Record Daily Attendance'}
+              Record Daily Attendance
             </strong>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              {editingEntry && (
-                <span style={{ fontSize: '11px', color: '#475569' }}>
-                  Current: <strong>{editingEntry.status}</strong> → Proposed: <strong>{status}</strong>
-                </span>
-              )}
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   setIsRecording(false);
-                  setEditingEntry(null);
                   setFormError(null);
                 }}
                 style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
@@ -336,21 +281,19 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
           )}
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '10px' }}>
-            {!editingEntry && (
-              <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '3px' }}>
-                  Service Date
-                </label>
-                <input
-                  type="date"
-                  aria-label="Attendance Date"
-                  value={date}
-                  max={getTodayISTDate()}
-                  onChange={(e) => setDate(e.target.value)}
-                  style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px' }}
-                />
-              </div>
-            )}
+            <div>
+              <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '3px' }}>
+                Service Date
+              </label>
+              <input
+                type="date"
+                aria-label="Attendance Date"
+                value={date}
+                max={getTodayISTDate()}
+                onChange={(e) => setDate(e.target.value)}
+                style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px' }}
+              />
+            </div>
 
             <div>
               <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '3px' }}>
@@ -371,36 +314,18 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: editingEntry ? '1fr 1fr' : '1fr', gap: '10px' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '3px' }}>
-                Note {status === 'EXCEPTION' ? '(Required for Exception)' : '(Optional)'}
-              </label>
-              <input
-                type="text"
-                aria-label="Attendance Note"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Shift or arrival note..."
-                style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px' }}
-              />
-            </div>
-
-            {editingEntry && (
-              <div>
-                <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '3px' }}>
-                  Correction Reason *
-                </label>
-                <input
-                  type="text"
-                  aria-label="Correction Reason"
-                  value={correctionReason}
-                  onChange={(e) => setCorrectionReason(e.target.value)}
-                  placeholder="Why is this attendance log being corrected?"
-                  style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px' }}
-                />
-              </div>
-            )}
+          <div>
+            <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: '#475569', marginBottom: '3px' }}>
+              Note {status === 'EXCEPTION' ? '(Required for Exception)' : '(Optional)'}
+            </label>
+            <input
+              type="text"
+              aria-label="Attendance Note"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="Shift or arrival note..."
+              style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px' }}
+            />
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
@@ -409,10 +334,9 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
               onClick={(e) => {
                 e.stopPropagation();
                 setIsRecording(false);
-                setEditingEntry(null);
                 setFormError(null);
               }}
-              disabled={recordMutation.isPending || correctMutation.isPending}
+              disabled={recordMutation.isPending}
               style={{
                 padding: '6px 12px',
                 borderRadius: '6px',
@@ -421,7 +345,7 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
                 color: '#334155',
                 fontSize: '12px',
                 fontWeight: 600,
-                cursor: recordMutation.isPending || correctMutation.isPending ? 'not-allowed' : 'pointer',
+                cursor: recordMutation.isPending ? 'not-allowed' : 'pointer',
               }}
             >
               Cancel
@@ -430,15 +354,11 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                if (submitLockRef.current || recordMutation.isPending || correctMutation.isPending) return;
+                if (submitLockRef.current || recordMutation.isPending) return;
                 submitLockRef.current = true;
-                if (editingEntry) {
-                  correctMutation.mutate();
-                } else {
-                  recordMutation.mutate();
-                }
+                recordMutation.mutate();
               }}
-              disabled={recordMutation.isPending || correctMutation.isPending}
+              disabled={recordMutation.isPending}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -450,19 +370,11 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
                 color: '#ffffff',
                 fontSize: '12px',
                 fontWeight: 700,
-                cursor: recordMutation.isPending || correctMutation.isPending ? 'not-allowed' : 'pointer',
+                cursor: recordMutation.isPending ? 'not-allowed' : 'pointer',
               }}
             >
               <CheckCircle2 size={14} />
-              <span>
-                {editingEntry
-                  ? correctMutation.isPending
-                    ? 'Updating...'
-                    : 'Save Correction'
-                  : recordMutation.isPending
-                  ? 'Saving...'
-                  : 'Save Attendance'}
-              </span>
+              <span>{recordMutation.isPending ? 'Saving...' : 'Save Attendance'}</span>
             </button>
           </div>
         </div>
@@ -532,28 +444,6 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
                     </div>
                   )}
                 </div>
-
-                {canManageAttendance && (
-                  <button
-                    type="button"
-                    onClick={() => openCorrectForm(entry)}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      padding: '4px 10px',
-                      borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
-                      backgroundColor: '#ffffff',
-                      fontSize: '11px',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <Edit3 size={12} />
-                    <span>Correct</span>
-                  </button>
-                )}
               </div>
             ))}
           </div>

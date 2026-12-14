@@ -128,7 +128,7 @@ export const RefundProcessingModal: React.FC<RefundProcessingModalProps> = ({
                 wordBreak: 'break-word',
               }}
             >
-              Approve & Initiate Full Refund
+              {isPendingRetry ? 'Retry Pending Refund Settlement' : 'Approve & Initiate Full Refund'}
             </h2>
           </div>
           <button
@@ -214,8 +214,9 @@ export const RefundProcessingModal: React.FC<RefundProcessingModalProps> = ({
           )}
 
           <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', margin: 0, lineHeight: 1.5 }}>
-            In accordance with platform & backend governance, issuing a full refund is an audited administrative action.
-            The settlement instruction will be submitted to the payment gateway and recorded in the immutable audit trail.
+            {isPendingRetry
+              ? 'This payment is currently marked REFUND_PENDING. Submitting a retry re-invokes the backend refund endpoint and appends a new audited settlement attempt.'
+              : 'In accordance with platform & backend governance, issuing a full refund is an audited administrative action. The settlement instruction will be submitted to the payment gateway and recorded in the immutable audit trail.'}
           </p>
 
           {error && (
@@ -321,12 +322,12 @@ export const RefundProcessingModal: React.FC<RefundProcessingModalProps> = ({
               {isProcessing ? (
                 <>
                   <RefreshCw size={14} className="animate-spin" />
-                  <span>Processing Refund...</span>
+                  <span>{isPendingRetry ? 'Retrying Settlement...' : 'Processing Refund...'}</span>
                 </>
               ) : (
                 <>
                   <ShieldCheck size={14} />
-                  <span>Confirm & Authorize Refund</span>
+                  <span>{isPendingRetry ? 'Confirm & Retry Settlement' : 'Confirm & Authorize Refund'}</span>
                 </>
               )}
             </button>

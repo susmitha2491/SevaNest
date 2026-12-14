@@ -442,12 +442,15 @@ describe('Super Admin Refund Handling — Backend Contract & Resilience', () => 
       expect(screen.getByText(/Total Invoice \/ Collected Amount/i)).toBeInTheDocument();
 
       // Section 5: Refund Settlement Details
-      expect(screen.getByText(/Refund Settlement Details: Pending Gateway Settlement/i)).toBeInTheDocument();
+      expect(screen.getByText(/Refund Settlement Details: Refund Pending/i)).toBeInTheDocument();
+      expect(screen.getByText(/Refund status: Pending confirmation from the payment service\./i)).toBeInTheDocument();
+      expect(screen.queryByText(/gateway availability in this environment/i)).not.toBeInTheDocument();
 
       // Section 6: Refund Audit History & Governance
       expect(screen.getByText(/Refund Audit History & Governance/i)).toBeInTheDocument();
       expect(screen.getByText(/Customer requested cancellation for cook booking/i)).toBeInTheDocument();
-      expect(screen.getByText('01a11eec-ff90-73c8-972a-b88e3151ada0')).toBeInTheDocument();
+      expect(screen.getByTestId('refund-authorized-by')).toHaveTextContent(/Super Admin/i);
+      expect(screen.getByTestId('refund-authorized-by')).toHaveTextContent(/sevanest@admin\.in/i);
     });
 
     it('renders Retry Settlement button for REFUND_PENDING and invokes callback', async () => {
@@ -568,6 +571,468 @@ describe('Super Admin Refund Handling — Backend Contract & Resilience', () => 
       const reconcileBtn = await screen.findByTitle(/Reconcile refund status with payment gateway/i);
       expect(reconcileBtn).toBeInTheDocument();
       expect(reconcileBtn).toHaveTextContent(/Reconcile/i);
+    });
+  });
+
+  describe('6. Authoritative Refund Lifecycle, Diagnostics, Identity & Retry Safety', () => {
+    it('does not display fabricated gateway-availability claims and falls back safely when REFUND_PENDING lacks exception/audit timestamps', () => {
+      const liveStylePendingTxn: PaymentTransaction = {
+        ...dummyTransaction,
+        id: '01a1e7ab-6e19-71ac-b565-4d320ba468f5',
+        bookingRef: 'BK-5EB0073E',
+        amountINR: 500,
+        status: 'REFUND_PENDING',
+        refundStatus: 'REFUND_PENDING',
+        refundedAt: null,
+        timestamp: '2026-11-17T04:02:55.688Z', // Customer paidAt - must NEVER masquerade as refund approval Date
+        paidAt: '2026-11-17T04:02:55.688Z',
+        refund: {
+          refundStatus: 'REFUND_PENDING',
+          refundAmountINR: 500,
+          refundReason: 'jnhbv',
+          refundedByUserId: '01a11eec-ff90-73c8-972a-b88e3151ada0',
+        },
+      };
+
+      useAuthStore.setState({ user: mockSuperAdminUser as never, isAuthenticated: true });
+
+      render(
+        <MemoryRouter>
+          <TransactionDetailModal
+            isOpen={true}
+            transaction={liveStylePendingTxn}
+            onClose={vi.fn()}
+            onProcessRefund={vi.fn()}
+          />
+        </MemoryRouter>
+      );
+
+      expect(screen.getByText(/Refund Settlement Details: Refund Pending/i)).toBeInTheDocument();
+      expect(screen.getByTestId('refund-pending-explanation')).toHaveTextContent(
+        'Refund status: Pending confirmation from the payment service.'
+      );
+      expect(screen.queryByText(/gateway availability in this environment/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Pending Gateway Settlement/i)).not.toBeInTheDocument();
+
+      // Exact justification & amount preserved
+      expect(screen.getByText('jnhbv')).toBeInTheDocument();
+      expect(screen.getAllByText(/₹500\.00/i).length).toBeGreaterThanOrEqual(2);
+
+      // Admin identity mapped cleanly instead of raw UUID
+      expect(screen.getByTestId('refund-authorized-by')).toHaveTextContent('Super Admin (sevanest@admin.in)');
+
+      // Customer paidAt timestamp (17 Nov 2026) is NOT substituted as the refund audit date when refundedAt & authorizedAt are absent
+      expect(screen.getByTestId('refund-audit-date')).toHaveTextContent(/Timestamp unavailable \(pending settlement\)/i);
+      expect(screen.getByTestId('refund-audit-date')).not.toHaveTextContent(/17 Nov 2026/i);
+    });
+
+    it('surfaces unknown admin UUID honestly without inventing a name and displays authorizedAt when provided', () => {
+      const unknownAdminRefundTxn: PaymentTransaction = {
+        ...dummyTransaction,
+        status: 'REFUND_PENDING',
+        refundStatus: 'REFUND_PENDING',
+        refund: {
+          refundStatus: 'REFUND_PENDING',
+          refundAmountINR: 500,
+          refundReason: 'Cancellation before start',
+          authorizedAt: '2026-11-20T11:57:34.778Z',
+          gatewayResultCode: 'PAYMENT_PROVIDER_UNAVAILABLE',
+          refundedByUserId: '99999999-1111-2222-3333-444444444444',
+        },
+      };
+
+      useAuthStore.setState({ user: mockSuperAdminUser as never, isAuthenticated: true });
+
+      render(
+        <MemoryRouter>
+          <TransactionDetailModal isOpen={true} transaction={unknownAdminRefundTxn} onClose={vi.fn()} />
+        </MemoryRouter>
+      );
+
+      expect(screen.getByTestId('refund-authorized-by')).toHaveTextContent('99999999-1111-2222-3333-444444444444');
+      expect(screen.getByTestId('refund-audit-date')).toHaveTextContent(/20 Nov 2026/i);
+      expect(screen.getByTestId('refund-pending-explanation')).toHaveTextContent('PAYMENT_PROVIDER_UNAVAILABLE');
+    });
+
+    it('renders REFUNDED settlement date accurately without falling back to paidAt when missing, and handles REFUND_FAILED', () => {
+      useAuthStore.setState({ user: mockSuperAdminUser as never, isAuthenticated: true });
+
+      const settledTxn: PaymentTransaction = {
+        ...dummyTransaction,
+        status: 'REFUNDED',
+        refundStatus: 'REFUNDED',
+        refundedAt: '2026-12-09T04:54:45.133Z',
+        refund: {
+          refundStatus: 'REFUNDED',
+          refundAmountINR: 49,
+          refundedAt: '2026-12-09T04:54:45.133Z',
+          providerRefundId: 'rfnd_LiveTest999',
+          refundReason: 'Booking cancelled before it started: automatic full refund',
+          refundedByUserId: '01a11eec-ff90-73c8-972a-b88e3151ada0',
+        },
+      };
+
+      const { rerender } = render(
+        <MemoryRouter>
+          <TransactionDetailModal isOpen={true} transaction={settledTxn} onClose={vi.fn()} />
+        </MemoryRouter>
+      );
+
+      expect(screen.getByText(/Refund Settlement Details: Settled & Completed/i)).toBeInTheDocument();
+      expect(screen.getByText(/Disbursement settled and confirmed by payment service on 09 Dec 2026/i)).toBeInTheDocument();
+      expect(screen.getByText(/Gateway Refund ID: rfnd_LiveTest999/i)).toBeInTheDocument();
+
+      rerender(
+        <MemoryRouter>
+          <TransactionDetailModal
+            isOpen={true}
+            transaction={{
+              ...dummyTransaction,
+              status: 'REFUND_FAILED',
+              refundStatus: 'REFUND_FAILED',
+              failureReason: 'Gateway rejected refund request due to insufficient reserve',
+              failureCode: 'PROVIDER_REJECTED',
+              refund: {
+                refundStatus: 'REFUND_FAILED',
+                refundAmountINR: 500,
+                refundReason: 'Customer complaint',
+                refundedByUserId: '01a11eec-ff90-73c8-972a-b88e3151ada0',
+              },
+            }}
+            onClose={vi.fn()}
+            onProcessRefund={vi.fn()}
+          />
+        </MemoryRouter>
+      );
+
+      expect(screen.getByText(/Refund Settlement Details: Settlement Failed/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/Gateway rejected refund request due to insufficient reserve/i).length).toBeGreaterThanOrEqual(2);
+      expect(screen.getByTestId('process-refund-button')).toHaveTextContent(/Retry Refund/i);
+    });
+
+    it('disables Retry Settlement when processing/verifying and enforces RBAC permission gating', async () => {
+      const pendingTxn: PaymentTransaction = {
+        ...dummyTransaction,
+        status: 'REFUND_PENDING',
+        refundStatus: 'REFUND_PENDING',
+        refund: {
+          refundStatus: 'REFUND_PENDING',
+          refundAmountINR: 500,
+          refundReason: 'Pending refund retry check',
+          refundedByUserId: '01a11eec-ff90-73c8-972a-b88e3151ada0',
+        },
+      };
+
+      useAuthStore.setState({ user: mockSuperAdminUser as never, isAuthenticated: true });
+      const { rerender } = render(
+        <MemoryRouter>
+          <TransactionDetailModal
+            isOpen={true}
+            transaction={pendingTxn}
+            onClose={vi.fn()}
+            onProcessRefund={vi.fn()}
+            isProcessingRefund={true}
+          />
+        </MemoryRouter>
+      );
+
+      const retryBtn = screen.getByTestId('retry-settlement-button');
+      expect(retryBtn).toBeDisabled();
+      expect(retryBtn).toHaveTextContent(/Retrying Settlement\.\.\./i);
+
+      // Operations Admin without refunds.manage must NOT see Retry Settlement
+      useAuthStore.setState({
+        user: {
+          id: 'ops-1',
+          name: 'Operations Admin',
+          email: 'ops@sevanest.example.com',
+          role: 'OPERATIONS_ADMIN',
+          permissions: ['payment.view', 'booking.view'],
+        } as never,
+        isAuthenticated: true,
+      });
+
+      rerender(
+        <MemoryRouter>
+          <TransactionDetailModal
+            isOpen={true}
+            transaction={pendingTxn}
+            onClose={vi.fn()}
+            onProcessRefund={vi.fn()}
+            isProcessingRefund={false}
+          />
+        </MemoryRouter>
+      );
+      expect(screen.queryByTestId('retry-settlement-button')).not.toBeInTheDocument();
+    });
+
+    it('fetchRefundDiagnosticContext enriches REFUND_STUCK exception, audit authorizedAt/gatewayResultCode, and admin email cleanly', async () => {
+      const { fetchRefundDiagnosticContext } = await import('../features/payments/data/paymentRepository');
+
+      vi.spyOn(httpClient, 'get').mockImplementation(async (url: string) => {
+        if (url === '/admin/payment-exceptions') {
+          return {
+            data: {
+              data: [
+                {
+                  id: 'ex-1',
+                  kind: 'REFUND_STUCK',
+                  status: 'OPEN',
+                  requiredAction: 'CHECK_GATEWAY_DASHBOARD_AND_RECONCILE_MANUALLY',
+                  details: { attempts: 12, lastNote: 'PROVIDER_REJECTED' },
+                  createdAt: '2026-11-21T20:08:10.197Z',
+                },
+              ],
+            },
+          } as never;
+        }
+        if (url === '/admin/audit-logs') {
+          return {
+            data: {
+              data: [
+                {
+                  action: 'payment.refund_gateway_result',
+                  metadata: { outcome: 'ERROR', resultCode: 'PAYMENT_PROVIDER_UNAVAILABLE' },
+                  createdAt: '2026-12-01T05:49:15.931Z',
+                },
+                {
+                  action: 'payment.refund_approved',
+                  createdAt: '2026-11-20T11:57:34.778Z',
+                },
+              ],
+            },
+          } as never;
+        }
+        if (url === '/admin/users/01a11eec-ff90-73c8-972a-b88e3151ada0') {
+          return {
+            data: {
+              id: '01a11eec-ff90-73c8-972a-b88e3151ada0',
+              email: 'sevanest@admin.in',
+              roles: ['SUPER_ADMIN'],
+            },
+          } as never;
+        }
+        return { data: {} } as never;
+      });
+
+      const ctx = await fetchRefundDiagnosticContext('01a1e7ab-6e19-71ac-b565-4d320ba468f5', {
+        canViewAudit: true,
+        refundedByUserId: '01a11eec-ff90-73c8-972a-b88e3151ada0',
+      });
+
+      expect(ctx.exception?.kind).toBe('REFUND_STUCK');
+      expect(ctx.exception?.attempts).toBe(12);
+      expect(ctx.exception?.lastNote).toBe('PROVIDER_REJECTED');
+      expect(ctx.audit?.authorizedAt).toBe('2026-11-20T11:57:34.778Z');
+      expect(ctx.audit?.lastGatewayResultCode).toBe('PAYMENT_PROVIDER_UNAVAILABLE');
+      expect(ctx.adminActor?.name).toBe('Super Admin');
+      expect(ctx.adminActor?.email).toBe('sevanest@admin.in');
+    });
+
+    it('reconciles initial authorization, admin retries, duplicate events, multiple gateway calls, missing logs, and truncation cleanly', async () => {
+      const { summarizeRefundAuditEvents } = await import('../features/payments/data/paymentRepository');
+
+      // 1. Initial authorization only -> 0 retries, 1 gateway call
+      const initialOnly = summarizeRefundAuditEvents([
+        {
+          id: 'aud-init',
+          action: 'payment.refund_approved',
+          requestId: 'req-init',
+          metadata: { from: 'SUCCEEDED', to: 'REFUND_PENDING' },
+          createdAt: '2026-11-20T11:57:34.778Z',
+        },
+        {
+          id: 'gw-init',
+          action: 'payment.refund_gateway_result',
+          requestId: 'req-init',
+          metadata: { outcome: 'ERROR', resultCode: 'PAYMENT_PROVIDER_UNAVAILABLE' },
+          createdAt: '2026-11-20T11:57:36.974Z',
+        },
+      ]);
+      expect(initialOnly?.initialAuthorizationCount).toBe(1);
+      expect(initialOnly?.retryCount).toBe(0);
+      expect(initialOnly?.adminGatewayAttemptCount).toBe(1);
+      expect(initialOnly?.authorizedAt).toBe('2026-11-20T11:57:34.778Z');
+
+      // 2. Live 01a1e7ab pattern (1 initial + 8 admin retries = 9 gateway calls), plus duplicate approval row & extra gateway result on 1 retry
+      const complexLog = summarizeRefundAuditEvents([
+        {
+          id: 'aud-0',
+          action: 'payment.refund_approved',
+          requestId: 'req-0',
+          metadata: { from: 'SUCCEEDED', to: 'REFUND_PENDING' },
+          createdAt: '2026-11-20T11:57:34.778Z',
+        },
+        // Duplicate audit entry for req-1 (must dedupe to 1 admin retry)
+        {
+          id: 'aud-1a',
+          action: 'payment.refund_approved',
+          requestId: 'req-1',
+          metadata: { from: 'REFUND_PENDING', to: 'REFUND_PENDING' },
+          createdAt: '2026-11-23T04:43:46.337Z',
+        },
+        {
+          id: 'aud-1b-dup',
+          action: 'payment.refund_approved',
+          requestId: 'req-1',
+          metadata: { from: 'REFUND_PENDING', to: 'REFUND_PENDING' },
+          createdAt: '2026-11-23T04:43:46.500Z',
+        },
+        // Retry with 2 distinct gateway calls
+        {
+          id: 'gw-1a',
+          action: 'payment.refund_gateway_result',
+          requestId: 'req-1',
+          metadata: { outcome: 'ERROR', resultCode: 'PAYMENT_PROVIDER_UNAVAILABLE' },
+          createdAt: '2026-11-23T04:43:47.000Z',
+        },
+        {
+          id: 'gw-1b',
+          action: 'payment.refund_gateway_result',
+          requestId: 'req-1',
+          metadata: { outcome: 'ERROR', resultCode: 'PAYMENT_PROVIDER_UNAVAILABLE' },
+          createdAt: '2026-11-23T04:43:48.176Z',
+        },
+        // Retry without a recorded gateway result
+        {
+          id: 'aud-2-no-gw',
+          action: 'payment.refund_approved',
+          requestId: 'req-2',
+          metadata: { from: 'REFUND_PENDING', to: 'REFUND_PENDING' },
+          createdAt: '2026-11-26T05:27:48.995Z',
+        },
+      ]);
+      expect(complexLog?.initialAuthorizationCount).toBe(1);
+      expect(complexLog?.retryCount).toBe(2);
+      expect(complexLog?.adminGatewayAttemptCount).toBe(2);
+
+      // 3. Missing audit entries returns undefined instead of fabricating zeros
+      expect(summarizeRefundAuditEvents([])).toBeUndefined();
+      expect(summarizeRefundAuditEvents([{ id: 'x', action: 'payment.create' }])).toBeUndefined();
+
+      // 4. Incomplete / truncated audit window with only REFUND_PENDING transitions does not drop a retry or fake authorizedAt
+      const truncated = summarizeRefundAuditEvents(
+        [
+          {
+            id: 'aud-r1',
+            action: 'payment.refund_approved',
+            requestId: 'req-r1',
+            metadata: { from: 'REFUND_PENDING', to: 'REFUND_PENDING' },
+            createdAt: '2026-12-01T05:49:14.072Z',
+          },
+        ],
+        true
+      );
+      expect(truncated?.initialAuthorizationCount).toBe(0);
+      expect(truncated?.retryCount).toBe(1);
+      expect(truncated?.authorizedAt).toBeUndefined();
+      expect(truncated?.isIncomplete).toBe(true);
+    });
+
+    it('renders distinct Automated recovery attempts, Administrator Retry Actions, and Admin Gateway Calls Logged in modal', async () => {
+      const { fetchRefundDiagnosticContext } = await import('../features/payments/data/paymentRepository');
+      // Verify fetchRefundDiagnosticContext merges live-like 12 automated recovery attempts + 8 admin retries + 9 admin gateway calls
+      const mockAuditEvents: Array<Record<string, unknown>> = [
+        {
+          id: 'aud-init',
+          action: 'payment.refund_approved',
+          requestId: 'req-init',
+          metadata: { from: 'SUCCEEDED', to: 'REFUND_PENDING' },
+          createdAt: '2026-11-20T11:57:34.778Z',
+        },
+        {
+          id: 'gw-init',
+          action: 'payment.refund_gateway_result',
+          requestId: 'req-init',
+          metadata: { outcome: 'ERROR', resultCode: 'PAYMENT_PROVIDER_UNAVAILABLE' },
+          createdAt: '2026-11-20T11:57:36.974Z',
+        },
+      ];
+      for (let r = 1; r <= 8; r++) {
+        mockAuditEvents.push(
+          {
+            id: `aud-r${r}`,
+            action: 'payment.refund_approved',
+            requestId: `req-r${r}`,
+            metadata: { from: 'REFUND_PENDING', to: 'REFUND_PENDING' },
+            createdAt: `2026-11-23T05:0${r}:00.000Z`,
+          },
+          {
+            id: `gw-r${r}`,
+            action: 'payment.refund_gateway_result',
+            requestId: `req-r${r}`,
+            metadata: { outcome: 'ERROR', resultCode: 'PAYMENT_PROVIDER_UNAVAILABLE' },
+            createdAt: `2026-11-23T05:0${r}:02.000Z`,
+          }
+        );
+      }
+
+      vi.spyOn(httpClient, 'get').mockImplementation(async (url: string) => {
+        if (url === '/admin/payment-exceptions') {
+          return {
+            data: {
+              data: [
+                {
+                  id: 'ex-stuck',
+                  kind: 'REFUND_STUCK',
+                  status: 'OPEN',
+                  requiredAction: 'CHECK_GATEWAY_DASHBOARD_AND_RECONCILE_MANUALLY',
+                  details: { attempts: 12, lastNote: 'PROVIDER_REJECTED' },
+                  createdAt: '2026-11-21T20:08:10.197Z',
+                },
+              ],
+            },
+          } as never;
+        }
+        if (url === '/admin/audit-logs') {
+          return { data: { data: mockAuditEvents, meta: { total: mockAuditEvents.length, nextCursor: null } } } as never;
+        }
+        return { data: {} } as never;
+      });
+
+      const ctx = await fetchRefundDiagnosticContext('01a1e7ab-6e19-71ac-b565-4d320ba468f5', {
+        canViewAudit: true,
+        refundedByUserId: '01a11eec-ff90-73c8-972a-b88e3151ada0',
+      });
+
+      expect(ctx.exception?.attempts).toBe(12);
+      expect(ctx.audit?.initialAuthorizationCount).toBe(1);
+      expect(ctx.audit?.retryCount).toBe(8);
+      expect(ctx.audit?.adminGatewayAttemptCount).toBe(9);
+
+      // Verify UI labels distinguish all 3 counters cleanly in TransactionDetailModal
+      const { env } = await import('../core/config/env');
+      const prevMockFlag = env.VITE_USE_MOCK_AUTH;
+      (env as { VITE_USE_MOCK_AUTH: boolean }).VITE_USE_MOCK_AUTH = false;
+      try {
+        useAuthStore.setState({ user: mockSuperAdminUser as never, isAuthenticated: true });
+        render(
+          <MemoryRouter>
+            <TransactionDetailModal
+              isOpen={true}
+              transaction={{
+                ...dummyTransaction,
+                id: '01a1e7ab-6e19-71ac-b565-4d320ba468f5',
+                status: 'REFUND_PENDING',
+                refundStatus: 'REFUND_PENDING',
+                refund: {
+                  refundStatus: 'REFUND_PENDING',
+                  refundAmountINR: 500,
+                  refundReason: 'jnhbv',
+                  refundedByUserId: '01a11eec-ff90-73c8-972a-b88e3151ada0',
+                },
+              }}
+              onClose={vi.fn()}
+            />
+          </MemoryRouter>
+        );
+
+        expect(await screen.findByText(/Automated recovery attempts: 12/i)).toBeInTheDocument();
+        expect(screen.getByTestId('refund-admin-retry-count')).toHaveTextContent('Administrator Retry Actions: 8');
+        expect(screen.getByTestId('refund-admin-gateway-count')).toHaveTextContent('Admin Gateway Calls Logged: 9');
+      } finally {
+        (env as { VITE_USE_MOCK_AUTH: boolean }).VITE_USE_MOCK_AUTH = prevMockFlag;
+      }
     });
   });
 });

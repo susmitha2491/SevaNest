@@ -1598,7 +1598,8 @@ html:has(body.modal-scroll-locked) {
   border-radius: var(--radius-xl);
   max-width: 740px;
   width: calc(100vw - 32px);
-  max-height: min(92vh, 860px);
+  max-height: min(calc(100vh - 32px), 860px);
+  max-height: min(calc(100dvh - 32px), 860px);
   display: flex;
   flex-direction: column;
   box-shadow: var(--shadow-xl);
@@ -1606,21 +1607,40 @@ html:has(body.modal-scroll-locked) {
   overscroll-behavior: contain;
 }
 
+.txn-detail-modal-content .modal-scrollable-body {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-muted, #cbd5e1) transparent;
+}
+
+.txn-detail-modal-content .modal-scrollable-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.txn-detail-modal-content .modal-scrollable-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.txn-detail-modal-content .modal-scrollable-body::-webkit-scrollbar-thumb {
+  background-color: var(--color-border-muted, #cbd5e1);
+  border-radius: 9999px;
+}
+
 .txn-detail-grid-2col {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--space-3);
 }
 
 @media (max-width: 640px) {
   .txn-detail-modal-content {
     max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
     width: 100%;
     border-radius: var(--radius-lg);
   }
 
   .txn-detail-grid-2col {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
