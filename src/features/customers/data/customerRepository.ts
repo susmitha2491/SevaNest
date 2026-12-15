@@ -1,5 +1,10 @@
 import { Customer, CustomerDetail, CustomerFilterCriteria, CustomerPageResult, ICustomerRepository, CustomerAddress, CustomerNote, CustomerBookingSummary, CustomerComplaintSummary } from '../domain/types';
 import { httpClient } from '../../../core/api/httpClient';
+import {
+  clearSharedEntityKey,
+  fetchRemainingPagesParallel,
+  mapWithConcurrency,
+} from '../../../core/api/paginatedFetch';
 import { findRecordInPaginatedList } from '../../../core/api/entityResolution';
 import { formatPhoneNumber, getCustomerPhone, setCustomerPhone, getCustomerEmail, setCustomerEmail, extractSearchMobileDigits, extractCanonicalMobileDigits, matchesPhoneDigits, fetchCustomerUnmaskedPhone } from '../../../core/utils/phoneDirectory';
 
@@ -221,6 +226,7 @@ export function clearCustomerDetailAddressCache(): void {
   customerDetailAddressCache.clear();
   cachedCustomerLocalityMap.clear();
   unfilteredLocalityCatalogWarmed = false;
+  clearSharedEntityKey('customers:all');
 }
 
 function cacheCustomerAddressesFromDetail(raw: Record<string, unknown>, fallbackId?: string): void {
@@ -872,27 +878,21 @@ export class RealCustomerRepository implements ICustomerRepository {
     });
     if (uncachedItems.length === 0) return;
 
-    const batchSize = 8;
-    for (let i = 0; i < uncachedItems.length; i += batchSize) {
-      const batch = uncachedItems.slice(i, i + batchSize);
-      await Promise.all(
-        batch.map(async (item) => {
-          const id = String(item.id || item.customerId || '');
-          try {
-            const detailTarget = await this.fetchCustomerDetailRecord(id);
-            if (detailTarget) {
-              this.applyCachedDetailsToRaw(item);
-            }
-            const phone = getCustomerPhone(id);
-            if (!phone || phone.includes('*')) {
-              await fetchCustomerUnmaskedPhone(id);
-            }
-          } catch {
-            // Ignore individual failure
-          }
-        })
-      );
-    }
+    await mapWithConcurrency(uncachedItems, 12, async (item) => {
+      const id = String(item.id || item.customerId || '');
+      try {
+        const detailTarget = await this.fetchCustomerDetailRecord(id);
+        if (detailTarget) {
+          this.applyCachedDetailsToRaw(item);
+        }
+        const phone = getCustomerPhone(id);
+        if (!phone || phone.includes('*')) {
+          await fetchCustomerUnmaskedPhone(id);
+        }
+      } catch {
+        // Ignore individual failure
+      }
+    });
   }
 
   private async scanCustomersWithFilters(
@@ -920,14 +920,22 @@ export class RealCustomerRepository implements ICustomerRepository {
       Number(firstParsed.meta?.totalPages) || (total > 0 ? Math.ceil(total / 100) : 1),
       25
     );
-    for (let p = 2; p <= totalPages; p++) {
-      const nextRes = await httpClient
-        .get<unknown>('/admin/customers', { params: { ...baseParams, page: p } })
-        .catch(() => null);
-      if (!nextRes?.data) break;
-      const parsed = parseCustomerListPayload(nextRes.data);
-      if (parsed.list.length === 0) break;
-      collected.push(...parsed.list);
+    if (totalPages > 1) {
+      const restLists = await fetchRemainingPagesParallel(
+        totalPages,
+        async (p) => {
+          const nextRes = await httpClient
+            .get<unknown>('/admin/customers', { params: { ...baseParams, page: p } })
+            .catch(() => null);
+          if (!nextRes?.data) return [] as Record<string, unknown>[];
+          return parseCustomerListPayload(nextRes.data).list;
+        },
+        { maxPages: 25, concurrency: 6 }
+      );
+      for (const pageItems of restLists) {
+        if (pageItems.length === 0) break;
+        collected.push(...pageItems);
+      }
     }
 
     // Enrich customer details (including saved addresses/localities & unmasked contacts) before keyword/locality filtering

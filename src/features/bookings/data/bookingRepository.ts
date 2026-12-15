@@ -22,6 +22,12 @@ import {
 } from '../domain/types';
 import { httpClient } from '../../../core/api/httpClient';
 import {
+  clearSharedEntityKey,
+  fetchAllRegistryRecords,
+  fetchRemainingPagesParallel,
+  loadWithSharedCache,
+} from '../../../core/api/paginatedFetch';
+import {
   getCustomerPhone,
   getWorkerPhone,
   formatPhoneNumber,
@@ -780,6 +786,10 @@ export function clearBookingRegistryCaches(): void {
   lastWorkerFetch = 0;
   serviceAreaRegistryCache = null;
   lastServiceAreaFetch = 0;
+  clearSharedEntityKey('customers:all');
+  clearSharedEntityKey('workers:all');
+  clearSharedEntityKey('service-areas:all');
+  clearSharedEntityKey('bookings:all');
 }
 
 const isUnusablePersonName = (str: string): boolean => {
@@ -803,52 +813,12 @@ async function fetchAllRegistryPages(
   endpoint: '/admin/customers' | '/admin/workers',
   altArrayKey: 'customers' | 'workers'
 ): Promise<Record<string, unknown>[]> {
-  const items: Record<string, unknown>[] = [];
-  const limit = 100;
-  const MAX_PAGES = 25;
-  let page = 1;
-
-  while (page <= MAX_PAGES) {
-    const res = await httpClient.get<{
-      data?: Array<Record<string, unknown>>;
-      customers?: Array<Record<string, unknown>>;
-      workers?: Array<Record<string, unknown>>;
-      items?: Array<Record<string, unknown>>;
-      meta?: { page?: number; limit?: number; total?: number; totalPages?: number };
-    }>(endpoint, {
-      params: { page, limit },
-    });
-    const raw = res.data;
-    const list = Array.isArray(raw)
-      ? (raw as Record<string, unknown>[])
-      : Array.isArray(raw?.data)
-        ? (raw.data as Record<string, unknown>[])
-        : Array.isArray(raw?.[altArrayKey])
-          ? (raw[altArrayKey] as Record<string, unknown>[])
-          : Array.isArray(raw?.items)
-            ? (raw.items as Record<string, unknown>[])
-            : [];
-
-    items.push(...list);
-
-    const metaTotal = typeof raw?.meta?.total === 'number' ? raw.meta.total : undefined;
-    const metaTotalPages = typeof raw?.meta?.totalPages === 'number' ? raw.meta.totalPages : undefined;
-    const responseLimit = typeof raw?.meta?.limit === 'number' && raw.meta.limit > 0 ? raw.meta.limit : limit;
-
-    if (
-      list.length === 0 ||
-      (metaTotalPages !== undefined
-        ? page >= metaTotalPages
-        : metaTotal !== undefined
-          ? page * responseLimit >= metaTotal
-          : list.length < responseLimit)
-    ) {
-      break;
-    }
-    page++;
-  }
-
-  return items;
+  return fetchAllRegistryRecords(endpoint, {
+    altArrayKey,
+    cacheKey: endpoint === '/admin/customers' ? 'customers:all' : 'workers:all',
+    ttlMs: 60_000,
+    maxPages: 25,
+  });
 }
 
 let isPrefetching = false;
@@ -857,8 +827,8 @@ function scheduleBackgroundEnrichment(ids: string[]): void {
   isPrefetching = true;
   setTimeout(async () => {
     try {
-      // Process in small batches of 2 with 200ms delay to keep connection pool clear
-      for (let i = 0; i < Math.min(ids.length, 16); i += 2) {
+      // Prefetch up to 6 uncached rows after initial paint settle to keep backend pool clear
+      for (let i = 0; i < Math.min(ids.length, 6); i += 2) {
         const batch = ids.slice(i, i + 2);
         await Promise.all(
           batch.map(async (id) => {
@@ -872,12 +842,12 @@ function scheduleBackgroundEnrichment(ids: string[]): void {
             }
           })
         );
-        await new Promise((resolve) => setTimeout(resolve, 200));
+        await new Promise((resolve) => setTimeout(resolve, 250));
       }
     } finally {
       isPrefetching = false;
     }
-  }, 300);
+  }, 1000);
 }
 
 export async function getCustomerRegistry(): Promise<Map<string, CachedCustomer>> {
@@ -951,10 +921,20 @@ export async function getServiceAreaRegistry(): Promise<Map<string, string>> {
     return serviceAreaRegistryCache;
   }
   try {
-    const res = await httpClient.get<{ data?: Array<Record<string, unknown>> }>('/admin/service-areas', {
-      params: { limit: 100 },
-    });
-    const list = Array.isArray(res.data?.data) ? res.data.data : Array.isArray(res.data) ? (res.data as unknown as Array<Record<string, unknown>>) : [];
+    const list = await loadWithSharedCache(
+      'service-areas:all',
+      async () => {
+        const res = await httpClient.get<{ data?: Array<Record<string, unknown>> }>('/admin/service-areas', {
+          params: { limit: 100 },
+        });
+        return Array.isArray(res.data?.data)
+          ? res.data.data
+          : Array.isArray(res.data)
+            ? (res.data as unknown as Array<Record<string, unknown>>)
+            : [];
+      },
+      120_000
+    );
     const map = new Map<string, string>();
     for (const a of list) {
       const id = String(a.id || '').trim();
@@ -1202,33 +1182,42 @@ async function fetchRawBookings(filterStatus?: string): Promise<Record<string, u
   const backendStatus = isAll ? undefined : (BOOKING_STATUS_QUERY_MAP[filterStatus] || filterStatus);
   const limit = 100;
   const MAX_PAGES = 25;
-  const allItems: Record<string, unknown>[] = [];
-  let page = 1;
 
-  while (page <= MAX_PAGES) {
-    const params: Record<string, unknown> = { limit };
-    if (backendStatus) params.status = backendStatus;
-    if (page > 1) params.page = page;
+  const firstParams: Record<string, unknown> = { limit };
+  if (backendStatus) firstParams.status = backendStatus;
 
-    const reqPromise = httpClient.get('/admin/bookings', { params });
-    const res = isAll && page === 1 ? await reqPromise : await reqPromise.catch(() => null);
-    if (!res) break;
+  const firstPromise = httpClient.get('/admin/bookings', { params: firstParams });
+  const firstRes = isAll ? await firstPromise : await firstPromise.catch(() => null);
+  if (!firstRes) return [];
 
-    const { list, metaTotal, metaTotalPages, metaLimit } = extractBookingsListAndMeta(res.data);
-    allItems.push(...list);
+  const firstParsed = extractBookingsListAndMeta(firstRes.data);
+  const allItems: Record<string, unknown>[] = [...firstParsed.list];
+  const effectiveLimit = firstParsed.metaLimit || limit;
 
-    const effectiveLimit = metaLimit || limit;
-    if (
-      list.length === 0 ||
-      (metaTotalPages !== undefined
-        ? page >= metaTotalPages
-        : metaTotal !== undefined
-          ? page * effectiveLimit >= metaTotal
-          : list.length < effectiveLimit)
-    ) {
-      break;
+  const totalPages =
+    firstParsed.metaTotalPages !== undefined
+      ? firstParsed.metaTotalPages
+      : firstParsed.metaTotal !== undefined
+        ? Math.ceil(firstParsed.metaTotal / effectiveLimit)
+        : firstParsed.list.length >= effectiveLimit
+          ? 2
+          : 1;
+
+  if (firstParsed.list.length > 0 && totalPages > 1) {
+    const restPages = await fetchRemainingPagesParallel(
+      totalPages,
+      async (p) => {
+        const params: Record<string, unknown> = { limit, page: p };
+        if (backendStatus) params.status = backendStatus;
+        const res = await httpClient.get('/admin/bookings', { params }).catch(() => null);
+        return res ? extractBookingsListAndMeta(res.data).list : [];
+      },
+      { maxPages: MAX_PAGES, concurrency: 6 }
+    );
+    for (const pageItems of restPages) {
+      if (pageItems.length === 0) break;
+      allItems.push(...pageItems);
     }
-    page++;
   }
 
   return allItems;
@@ -2090,7 +2079,7 @@ export class RealBookingRepository implements IBookingRepository {
         return rows;
       };
 
-      const BATCH_SIZE = 5;
+      const BATCH_SIZE = 10;
       for (let i = 0; i < candidates.length; i += BATCH_SIZE) {
         const batch = candidates.slice(i, i + BATCH_SIZE);
         const settled = await Promise.allSettled(

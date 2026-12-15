@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -57,6 +57,13 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<'profile' | 'bookings' | 'complaints' | 'notes'>('profile');
+  const scrollableBodyRef = useRef<React.ElementRef<'div'>>(null);
+
+  useEffect(() => {
+    if (scrollableBodyRef.current) {
+      scrollableBodyRef.current.scrollTop = 0;
+    }
+  }, [activeTab]);
   const [isSuspendOpen, setIsSuspendOpen] = useState(false);
   const [isActivateOpen, setIsActivateOpen] = useState(false);
   const [isActionLoading, setIsActionLoading] = useState(false);
@@ -281,14 +288,14 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="modal-content"
+        className="modal-content customer-detail-modal-content"
+        data-testid="customer-modal-shell"
         style={{
           backgroundColor: 'var(--color-bg-surface)',
           borderRadius: 'var(--radius-xl)',
           boxShadow: 'var(--shadow-xl)',
           width: '100%',
           maxWidth: '840px',
-          maxHeight: '92vh',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
@@ -330,12 +337,18 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
 
         {/* Navigation Tabs */}
         <div
+          role="tablist"
+          aria-label="Customer profile sections"
+          className="customer-detail-modal-tabs"
+          data-testid="customer-modal-tabs"
           style={{
             display: 'flex',
+            alignItems: 'stretch',
             borderBottom: '1px solid var(--color-border-subtle)',
             backgroundColor: 'var(--color-bg-subtle)',
             padding: '0 var(--space-6)',
             overflowX: 'auto',
+            overflowY: 'hidden',
             flexShrink: 0,
           }}
         >
@@ -349,6 +362,9 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
             return (
               <button
                 key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
                 onClick={() => setActiveTab(tab.key as typeof activeTab)}
                 style={{
                   padding: '12px 16px',
@@ -360,7 +376,8 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                   fontSize: 'var(--font-size-xs)',
                   cursor: 'pointer',
                   whiteSpace: 'nowrap',
-                  transition: 'all 0.15s ease',
+                  flexShrink: 0,
+                  transition: 'color 0.15s ease, border-color 0.15s ease',
                 }}
               >
                 {tab.label}
@@ -371,21 +388,25 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
 
         {/* Content Body */}
         <div
+          ref={scrollableBodyRef}
+          role="tabpanel"
           className="modal-scrollable-body"
+          data-testid="customer-modal-scrollable-body"
           style={{
             padding: 'var(--space-6)',
             overflowY: 'auto',
-            flex: 1,
+            overflowX: 'hidden',
+            flex: '1 1 0%',
             minHeight: 0,
             display: 'flex',
             flexDirection: 'column',
-            gap: 'var(--space-6)',
+            gap: 'var(--space-5)',
             overscrollBehavior: 'contain',
           }}
         >
           {/* TAB 1: PROFILE & OVERVIEW */}
           {activeTab === 'profile' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)', flexShrink: 0 }}>
               {/* Quick Metrics */}
               <div className="responsive-metrics-4col">
                 <div style={{ padding: 'var(--space-3)', backgroundColor: 'var(--color-bg-subtle)', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border-subtle)' }}>
@@ -632,9 +653,9 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
 
           {/* TAB 2: BOOKINGS & SERVICE HISTORY */}
           {activeTab === 'bookings' && (
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-3)' }}>
-                <h3 style={{ fontSize: 'var(--font-size-sm)', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)', flexShrink: 0 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                <h3 style={{ fontSize: 'var(--font-size-sm)', fontWeight: 700, color: 'var(--color-text-primary)', margin: 0 }}>
                   Historical Service Engagements & Requests
                 </h3>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
@@ -723,10 +744,10 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
 
           {/* TAB 3: SUPPORT & COMPLAINTS */}
           {activeTab === 'complaints' && (
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-3)' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)', flexShrink: 0 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
                 <div>
-                  <h3 style={{ fontSize: 'var(--font-size-sm)', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                  <h3 style={{ fontSize: 'var(--font-size-sm)', fontWeight: 700, color: 'var(--color-text-primary)', margin: 0 }}>
                     Customer Complaints & Grievance Tickets
                   </h3>
                   <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)', marginTop: '2px' }}>
@@ -834,9 +855,9 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
 
           {/* TAB 4: OPERATIONAL NOTES */}
           {activeTab === 'notes' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)', flexShrink: 0 }}>
               <div>
-                <h3 style={{ fontSize: 'var(--font-size-sm)', fontWeight: 700, color: 'var(--color-text-primary)', marginBottom: 'var(--space-2)' }}>
+                <h3 style={{ fontSize: 'var(--font-size-sm)', fontWeight: 700, color: 'var(--color-text-primary)', margin: '0 0 var(--space-1) 0' }}>
                   Operational & Case Notes
                 </h3>
                 <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)', marginBottom: 'var(--space-3)' }}>
@@ -954,6 +975,8 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
 
         {/* Footer Actions */}
         <div
+          className="customer-detail-modal-footer"
+          data-testid="customer-modal-footer"
           style={{
             padding: 'var(--space-4) var(--space-6)',
             borderTop: '1px solid var(--color-border-subtle)',

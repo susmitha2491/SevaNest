@@ -1947,3 +1947,104 @@ table thead th {
   outline: 2px solid var(--color-brand-600, #0d9488);
   outline-offset: 2px;
 }
+
+/* ==========================================================================
+   Customer Profile Modal Fixed-Shell Multi-Tab Layout
+   ========================================================================== */
+.customer-detail-modal-content {
+  background-color: var(--color-bg-surface);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-xl);
+  width: 100%;
+  max-width: 840px;
+  height: min(86vh, 780px);
+  height: min(86dvh, 780px);
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--color-border-subtle);
+  overscroll-behavior: contain;
+}
+
+@media (min-width: 769px) and (min-height: 620px) {
+  .customer-detail-modal-content {
+    min-height: 540px;
+  }
+}
+
+.customer-detail-modal-tabs {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background-color: var(--color-bg-subtle);
+  padding: 0 var(--space-6);
+  overflow-x: auto;
+  overflow-y: hidden;
+  flex-shrink: 0;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.customer-detail-modal-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.customer-detail-modal-content .modal-scrollable-body {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-muted, #cbd5e1) transparent;
+}
+
+.customer-detail-modal-content .modal-scrollable-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.customer-detail-modal-content .modal-scrollable-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.customer-detail-modal-content .modal-scrollable-body::-webkit-scrollbar-thumb {
+  background-color: var(--color-border-muted, #cbd5e1);
+  border-radius: 9999px;
+}
+
+.customer-detail-modal-footer {
+  padding: var(--space-4) var(--space-6);
+  border-top: 1px solid var(--color-border-subtle);
+  background-color: var(--color-bg-subtle);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .customer-detail-modal-content {
+    height: calc(100vh - 16px);
+    height: calc(100dvh - 16px);
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+    border-radius: var(--radius-lg);
+  }
+
+  .customer-detail-modal-tabs {
+    padding: 0 var(--space-4);
+  }
+
+  .customer-detail-modal-content .modal-scrollable-body {
+    padding: var(--space-4);
+  }
+
+  .customer-detail-modal-footer {
+    padding: var(--space-3) var(--space-4);
+  }
+}

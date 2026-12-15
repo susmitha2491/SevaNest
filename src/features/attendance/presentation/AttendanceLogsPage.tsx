@@ -164,7 +164,7 @@ export const AttendanceLogsPage: React.FC = () => {
       };
     },
     enabled: canView,
-    staleTime: 0,
+    staleTime: 30_000,
     refetchInterval: canView ? 30_000 : false,
   });
 

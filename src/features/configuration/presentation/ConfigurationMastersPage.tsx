@@ -624,24 +624,25 @@ export const ConfigurationMastersPage: React.FC = () => {
   useBodyScrollLock(isAnyModalOpen);
 
 
-  // Queries
+  // Queries scoped per active tab so unvisited sections don't fire redundant API waterfalls on mount
   const { data: categories, isLoading: loadingCats } = useQuery({
     queryKey: ['config', 'categories'],
     queryFn: () => configurationRepository.getServiceCategories(),
-    enabled: canManageCategories,
+    enabled: canManageCategories && activeTab === 'categories',
   });
 
   const { data: operationalAreas, isLoading: loadingAreas } = useQuery({
     queryKey: ['config', 'areas'],
     queryFn: () => configurationRepository.getOperationalAreas(),
-    enabled: canManageAreas,
+    enabled: canManageAreas && activeTab === 'areas',
+    staleTime: 5 * 60 * 1000,
   });
 
   const { data: workersForDensity } = useQuery({
     queryKey: ['workers', 'for-cluster-density'],
     queryFn: () => workerRepository.getWorkers({ status: 'ACTIVE', verified: true }),
-    enabled: canManageAreas,
-    staleTime: 60 * 1000,
+    enabled: canManageAreas && activeTab === 'areas',
+    staleTime: 5 * 60 * 1000,
   });
 
   const operationalAreasWithDensity = React.useMemo(() => {
@@ -695,13 +696,13 @@ export const ConfigurationMastersPage: React.FC = () => {
       if (!editingFees) setEditingFees(fees);
       return fees;
     },
-    enabled: canManageFees,
+    enabled: canManageFees && activeTab === 'fees',
   });
 
   const { data: templates, isLoading: loadingTemplates } = useQuery({
     queryKey: ['config', 'templates', selectedChannel],
     queryFn: () => configurationRepository.getNotificationTemplates(selectedChannel),
-    enabled: canManageTemplates,
+    enabled: canManageTemplates && activeTab === 'templates',
   });
 
   const displayedTemplates = useMemo(() => {
@@ -731,7 +732,7 @@ export const ConfigurationMastersPage: React.FC = () => {
       setRolePermissionsDraft(initialMap);
       return defs;
     },
-    enabled: canManageRoles,
+    enabled: canManageRoles && activeTab === 'roles',
   });
 
   const {
@@ -753,7 +754,7 @@ export const ConfigurationMastersPage: React.FC = () => {
         superAdminOnly: isSuperAdminOnlyPermission(code),
       }));
     },
-    enabled: canManageRoles,
+    enabled: canManageRoles && activeTab === 'roles',
   });
 
   // Mutations

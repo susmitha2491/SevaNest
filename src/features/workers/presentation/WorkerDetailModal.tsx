@@ -148,6 +148,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
   const canDecide = !readOnly && hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_DECIDE);
   const canSignOff = !readOnly && hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_SIGNOFF);
   const canActivate = hasPermission(user?.permissions, PERMISSIONS.WORKER_ACTIVATE);
+  const canRejectWorker = !readOnly && hasPermission(user?.permissions, PERMISSIONS.WORKER_REJECT);
   const canManageWorker = hasPermission(user?.permissions, PERMISSIONS.WORKER_MANAGE);
   const canViewRatings = hasPermission(user?.permissions, PERMISSIONS.RATING_VIEW);
   const canModerateRatings = hasPermission(user?.permissions, PERMISSIONS.RATING_MODERATE);
@@ -155,6 +156,13 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
   const canViewDocuments =
     hasPermission(user?.permissions, PERMISSIONS.VERIFICATION_DOCUMENT_VIEW) ||
     hasPermission(user?.permissions, PERMISSIONS.DOCUMENTS_VIEW_RESTRICTED);
+  const canViewVerificationWorkflow =
+    canReview ||
+    canViewDocuments ||
+    canDecide ||
+    canSignOff ||
+    canActivate ||
+    canRejectWorker;
   const canRevealPii = canReview || canViewWorker;
   const canRevealEmergencyContact = hasPermission(
     user?.permissions,
@@ -164,12 +172,21 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
   // 3-Stage Workflow State: worker-info -> digital-docs -> final-approval
   // Map legacy 'kyc-verification' to 'digital-docs', and 'manual-docs' to 'final-approval' for backward compatibility
   const normalizedInitialStep: WorkerModalWorkflowStep =
-    initialStep === 'kyc-verification'
-      ? 'digital-docs'
-      : initialStep === 'manual-docs'
-      ? 'final-approval'
-      : initialStep;
+    !canViewVerificationWorkflow
+      ? 'worker-info'
+      : initialStep === 'kyc-verification'
+        ? 'digital-docs'
+        : initialStep === 'manual-docs'
+          ? 'final-approval'
+          : initialStep;
   const [activeStep, setActiveStep] = useState<WorkerModalWorkflowStep>(normalizedInitialStep);
+  const effectiveActiveStep: WorkerModalWorkflowStep = canViewVerificationWorkflow ? activeStep : 'worker-info';
+
+  useEffect(() => {
+    if (!canViewVerificationWorkflow && activeStep !== 'worker-info') {
+      setActiveStep('worker-info');
+    }
+  }, [canViewVerificationWorkflow, activeStep]);
 
   // Document Inspection State
   const [inspectingDoc, setInspectingDoc] = useState<{
@@ -521,6 +538,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       notes?: string;
       docDetails?: { documentNumber?: string; expiresOn?: string };
     }) => {
+      if (!canDecide) {
+        throw new ForbiddenError('Unauthorized: KYC check approval requires verification.decide permission.');
+      }
       const latestDossier =
         queryClient.getQueryData<typeof dossier>(['verification', 'dossier', workerId]) || dossier;
       const currentCheck = latestDossier?.checks?.[checkType];
@@ -696,6 +716,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
 
   const signOffMutation = useMutation({
     mutationFn: async ({ workerId, remarks }: { workerId: string; remarks?: string }) => {
+      if (!canSignOff) {
+        throw new ForbiddenError('Unauthorized: Verification sign-off requires verification.signoff permission.');
+      }
       return await verificationRepository.signOffVerification(workerId, remarks);
     },
     onSuccess: async () => {
@@ -728,6 +751,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
 
   const activateMutation = useMutation({
     mutationFn: async (workerId: string) => {
+      if (!canActivate) {
+        throw new ForbiddenError('Unauthorized: Platform activation requires worker.activate permission.');
+      }
       if (!canActivateLifecycleRef.current) {
         throw new ValidationError('Worker is not eligible for commercial platform activation in its current lifecycle state.');
       }
@@ -779,6 +805,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       category: RejectionReasonCategory;
       remarks: string;
     }) => {
+      if (!canDecide) {
+        throw new ForbiddenError('Unauthorized: KYC check rejection requires verification.decide permission.');
+      }
       const latestDossier =
         queryClient.getQueryData<typeof dossier>(['verification', 'dossier', workerId]) || dossier;
       const currentCheck = latestDossier?.checks?.[checkType];
@@ -880,6 +909,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       category: string;
       remarks: string;
     }) => {
+      if (!canDecide && !canRejectWorker) {
+        throw new ForbiddenError('Unauthorized: Worker rejection requires worker.reject or verification.decide permission.');
+      }
       if (typeof verificationRepository.rejectWorker === 'function') {
         return await verificationRepository.rejectWorker(workerId, category, remarks);
       }
@@ -940,6 +972,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       checkTypes: VerificationCheckType[];
       instructions: string;
     }) => {
+      if (!canDecide) {
+        throw new ForbiddenError('Unauthorized: Requesting re-verification requires verification.decide permission.');
+      }
       return await verificationRepository.requestReVerification(checkId, checkTypes, instructions);
     },
     onSuccess: (result, variables) => {
@@ -1526,11 +1561,17 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
   const pendingRequiredCount = requiredChecksCount - approvedRequiredCount;
 
   const hasDossierChecks = Boolean(dossier?.checks && Object.keys(dossier.checks).length > 0);
+  const isSummaryConfirmedVerified = Boolean(
+    worker?.isFullyVerified ||
+      worker?.verificationStatus === 'VERIFIED' ||
+      worker?.signedOffAt ||
+      worker?.verification?.level === 'VERIFIED'
+  );
   const allMandatoryChecksApproved = hasDossierChecks
     ? otpPassed && (requiredChecksCount > 0 ? approvedRequiredCount === requiredChecksCount : true)
-    : !canFetchDossier && worker?.applicationStatus !== 'REJECTED' && worker?.verificationStatus !== 'REJECTED'
+    : !canFetchDossier && isSummaryConfirmedVerified && worker?.applicationStatus !== 'REJECTED' && worker?.verificationStatus !== 'REJECTED'
       ? true
-      : otpPassed && (requiredChecksCount > 0 ? approvedRequiredCount === requiredChecksCount : true);
+      : otpPassed && (requiredChecksCount > 0 ? approvedRequiredCount === requiredChecksCount : false);
 
   const displayState = deriveWorkerDisplayState({
     worker,
@@ -1554,6 +1595,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
     !isRestricted &&
     allMandatoryChecksApproved;
   const canActivateLifecycle =
+    canActivate &&
     isSignedOff &&
     !isOnboarded &&
     !isRestricted &&
@@ -1878,15 +1920,15 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
           <button
             type="button"
             role="tab"
-            aria-selected={activeStep === 'worker-info'}
+            aria-selected={effectiveActiveStep === 'worker-info'}
             onClick={() => setActiveStep('worker-info')}
             style={{
               padding: 'var(--space-3) var(--space-4)',
               border: 'none',
-              borderBottom: activeStep === 'worker-info' ? '3px solid var(--color-primary)' : '3px solid transparent',
+              borderBottom: effectiveActiveStep === 'worker-info' ? '3px solid var(--color-primary)' : '3px solid transparent',
               backgroundColor: 'transparent',
-              color: activeStep === 'worker-info' ? 'var(--color-primary)' : 'var(--color-text-secondary)',
-              fontWeight: activeStep === 'worker-info' ? 800 : 600,
+              color: effectiveActiveStep === 'worker-info' ? 'var(--color-primary)' : 'var(--color-text-secondary)',
+              fontWeight: effectiveActiveStep === 'worker-info' ? 800 : 600,
               fontSize: 'var(--font-size-xs)',
               cursor: 'pointer',
               display: 'inline-flex',
@@ -1900,107 +1942,111 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
             <span>1. Worker Information</span>
           </button>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeStep === 'digital-docs' || activeStep === 'kyc-verification'}
-            onClick={() => setActiveStep('digital-docs')}
-            aria-label="2. Digitally Submitted Documents - 2. KYC Verification"
-            style={{
-              padding: 'var(--space-3) var(--space-4)',
-              border: 'none',
-              borderBottom:
-                activeStep === 'digital-docs' || activeStep === 'kyc-verification'
-                  ? '3px solid var(--color-primary)'
-                  : '3px solid transparent',
-              backgroundColor: 'transparent',
-              color:
-                activeStep === 'digital-docs' || activeStep === 'kyc-verification'
-                  ? 'var(--color-primary)'
-                  : 'var(--color-text-secondary)',
-              fontWeight: activeStep === 'digital-docs' || activeStep === 'kyc-verification' ? 800 : 600,
-              fontSize: 'var(--font-size-xs)',
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              transition: 'all 0.15s ease',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <FileText size={15} />
-            <span>2. Digitally Submitted Documents</span>
-            <span style={{ display: 'none' }}>2. KYC Verification</span>
-            {displayDocuments.length > 0 && (
-              <span
+          {canViewVerificationWorkflow && (
+            <>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveActiveStep === 'digital-docs' || effectiveActiveStep === 'kyc-verification'}
+                onClick={() => setActiveStep('digital-docs')}
+                aria-label="2. Digitally Submitted Documents - 2. KYC Verification"
                 style={{
-                  fontSize: '10px',
-                  fontWeight: 700,
-                  backgroundColor: 'var(--color-bg-subtle)',
-                  color: 'var(--color-text-secondary)',
-                  border: '1px solid var(--color-border)',
-                  padding: '1px 6px',
-                  borderRadius: '10px',
+                  padding: 'var(--space-3) var(--space-4)',
+                  border: 'none',
+                  borderBottom:
+                    effectiveActiveStep === 'digital-docs' || effectiveActiveStep === 'kyc-verification'
+                      ? '3px solid var(--color-primary)'
+                      : '3px solid transparent',
+                  backgroundColor: 'transparent',
+                  color:
+                    effectiveActiveStep === 'digital-docs' || effectiveActiveStep === 'kyc-verification'
+                      ? 'var(--color-primary)'
+                      : 'var(--color-text-secondary)',
+                  fontWeight: effectiveActiveStep === 'digital-docs' || effectiveActiveStep === 'kyc-verification' ? 800 : 600,
+                  fontSize: 'var(--font-size-xs)',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  transition: 'all 0.15s ease',
+                  whiteSpace: 'nowrap',
                 }}
               >
-                {displayDocuments.length}
-              </span>
-            )}
-          </button>
+                <FileText size={15} />
+                <span>2. Digitally Submitted Documents</span>
+                <span style={{ display: 'none' }}>2. KYC Verification</span>
+                {displayDocuments.length > 0 && (
+                  <span
+                    style={{
+                      fontSize: '10px',
+                      fontWeight: 700,
+                      backgroundColor: 'var(--color-bg-subtle)',
+                      color: 'var(--color-text-secondary)',
+                      border: '1px solid var(--color-border)',
+                      padding: '1px 6px',
+                      borderRadius: '10px',
+                    }}
+                  >
+                    {displayDocuments.length}
+                  </span>
+                )}
+              </button>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeStep === 'final-approval'}
-            onClick={() => setActiveStep('final-approval')}
-            style={{
-              padding: 'var(--space-3) var(--space-4)',
-              border: 'none',
-              borderBottom: activeStep === 'final-approval' ? '3px solid var(--color-primary)' : '3px solid transparent',
-              backgroundColor: 'transparent',
-              color: activeStep === 'final-approval' ? 'var(--color-primary)' : 'var(--color-text-secondary)',
-              fontWeight: activeStep === 'final-approval' ? 800 : 600,
-              fontSize: 'var(--font-size-xs)',
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              transition: 'all 0.15s ease',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <ShieldCheck size={15} />
-            <span>3. Final Worker Approval</span>
-            {isSignedOff ? (
-              <span
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveActiveStep === 'final-approval'}
+                onClick={() => setActiveStep('final-approval')}
                 style={{
-                  fontSize: '10px',
-                  fontWeight: 700,
-                  backgroundColor: 'var(--color-status-success-bg)',
-                  color: 'var(--color-status-success-text)',
-                  border: '1px solid var(--color-status-success-border)',
-                  padding: '1px 6px',
-                  borderRadius: '10px',
+                  padding: 'var(--space-3) var(--space-4)',
+                  border: 'none',
+                  borderBottom: effectiveActiveStep === 'final-approval' ? '3px solid var(--color-primary)' : '3px solid transparent',
+                  backgroundColor: 'transparent',
+                  color: effectiveActiveStep === 'final-approval' ? 'var(--color-primary)' : 'var(--color-text-secondary)',
+                  fontWeight: effectiveActiveStep === 'final-approval' ? 800 : 600,
+                  fontSize: 'var(--font-size-xs)',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  transition: 'all 0.15s ease',
+                  whiteSpace: 'nowrap',
                 }}
               >
-                Verified
-              </span>
-            ) : canSignOffLifecycle ? (
-              <span
-                style={{
-                  fontSize: '10px',
-                  fontWeight: 700,
-                  backgroundColor: '#eff6ff',
-                  color: '#1d4ed8',
-                  border: '1px solid #bfdbfe',
-                  padding: '1px 6px',
-                  borderRadius: '10px',
-                }}
-              >
-                Ready
-              </span>
-            ) : null}
-          </button>
+                <ShieldCheck size={15} />
+                <span>3. Final Worker Approval</span>
+                {isSignedOff ? (
+                  <span
+                    style={{
+                      fontSize: '10px',
+                      fontWeight: 700,
+                      backgroundColor: 'var(--color-status-success-bg)',
+                      color: 'var(--color-status-success-text)',
+                      border: '1px solid var(--color-status-success-border)',
+                      padding: '1px 6px',
+                      borderRadius: '10px',
+                    }}
+                  >
+                    Verified
+                  </span>
+                ) : canSignOff && canSignOffLifecycle ? (
+                  <span
+                    style={{
+                      fontSize: '10px',
+                      fontWeight: 700,
+                      backgroundColor: '#eff6ff',
+                      color: '#1d4ed8',
+                      border: '1px solid #bfdbfe',
+                      padding: '1px 6px',
+                      borderRadius: '10px',
+                    }}
+                  >
+                    Ready
+                  </span>
+                ) : null}
+              </button>
+            </>
+          )}
         </div>
 
         {/* Modal Body */}
@@ -2108,8 +2154,31 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
           {/* ======================================================== */}
           {/* STEP 1: WORKER INFORMATION (Complete Backend Data View)    */}
           {/* ======================================================== */}
-          {activeStep === 'worker-info' && (
+          {effectiveActiveStep === 'worker-info' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
+              {!canViewVerificationWorkflow && (
+                <div
+                  role="status"
+                  data-testid="worker-profile-readonly-notice"
+                  style={{
+                    padding: '10px 14px',
+                    backgroundColor: 'var(--color-bg-subtle, #f8fafc)',
+                    border: '1px solid var(--color-border)',
+                    borderRadius: 'var(--radius-md)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    fontSize: 'var(--font-size-xs)',
+                    color: 'var(--color-text-secondary)',
+                    fontWeight: 500,
+                  }}
+                >
+                  <Lock size={14} color="var(--color-primary)" style={{ flexShrink: 0 }} />
+                  <span>
+                    Read-only profile view — KYC document verification and approval controls are restricted to authorized Verification personnel.
+                  </span>
+                </div>
+              )}
               {/* Header description */}
               <div
                 style={{
@@ -3262,45 +3331,47 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                 </div>
               </div>
 
-              {/* Step 1 Footer Action */}
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'flex-end',
-                  paddingTop: 'var(--space-3)',
-                  borderTop: '1px solid var(--color-border-subtle)',
-                }}
-              >
-                <button
-                  onClick={() => setActiveStep('digital-docs')}
-                  aria-label="Next: Digitally Submitted Documents - Next: Verify KYC"
+              {/* Step 1 Footer Action (only shown to roles with verification/lifecycle workflow access) */}
+              {canViewVerificationWorkflow && (
+                <div
                   style={{
-                    padding: '10px 22px',
-                    borderRadius: 'var(--radius-md)',
-                    backgroundColor: 'var(--color-brand-600, var(--color-primary))',
-                    color: '#ffffff',
-                    border: 'none',
-                    fontSize: 'var(--font-size-xs)',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    boxShadow: 'var(--shadow-sm)',
+                    display: 'flex',
+                    justifyContent: 'flex-end',
+                    paddingTop: 'var(--space-3)',
+                    borderTop: '1px solid var(--color-border-subtle)',
                   }}
                 >
-                  <span>Next: Digitally Submitted Documents</span>
-                  <span style={{ display: 'none' }}>Next: Verify KYC</span>
-                  <ArrowRight size={16} />
-                </button>
-              </div>
+                  <button
+                    onClick={() => setActiveStep('digital-docs')}
+                    aria-label="Next: Digitally Submitted Documents - Next: Verify KYC"
+                    style={{
+                      padding: '10px 22px',
+                      borderRadius: 'var(--radius-md)',
+                      backgroundColor: 'var(--color-brand-600, var(--color-primary))',
+                      color: '#ffffff',
+                      border: 'none',
+                      fontSize: 'var(--font-size-xs)',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      boxShadow: 'var(--shadow-sm)',
+                    }}
+                  >
+                    <span>Next: Digitally Submitted Documents</span>
+                    <span style={{ display: 'none' }}>Next: Verify KYC</span>
+                    <ArrowRight size={16} />
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
           {/* ======================================================== */}
           {/* STAGE 2: DIGITALLY SUBMITTED DOCUMENTS                    */}
           {/* ======================================================== */}
-          {(activeStep === 'digital-docs' || activeStep === 'kyc-verification') && (
+          {canViewVerificationWorkflow && (effectiveActiveStep === 'digital-docs' || effectiveActiveStep === 'kyc-verification') && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
               {/* Step Header: Digitally Submitted Documents */}
               <div
@@ -4680,7 +4751,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
           {/* ======================================================== */}
           {/* STAGE 3: FINAL WORKER APPROVAL                           */}
           {/* ======================================================== */}
-          {activeStep === 'final-approval' && (
+          {canViewVerificationWorkflow && effectiveActiveStep === 'final-approval' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
               {/* Compact Header */}
               <div

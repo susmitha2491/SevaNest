@@ -38,6 +38,7 @@ import {
   RepeatCustomerItem,
 } from '../domain/types';
 import { httpClient } from '../../../core/api/httpClient';
+import { fetchAllRegistryRecords, fetchRemainingPagesParallel } from '../../../core/api/paginatedFetch';
 import { getWorkerName, getCustomerName } from '../../../core/utils/phoneDirectory';
 import { deriveCanonicalApplicationStatus, isRecheckCheck } from '../../verification/domain/statusDerivation';
 import { enrichInReviewChecksWithDossierHistory } from '../../verification/data/verificationQueueClient';
@@ -143,15 +144,23 @@ async function fetchAllPaginatedEndpoint(
         ? Math.ceil(metaTotal / pageLimit)
         : 1;
 
-  for (let p = 2; p <= totalPages; p++) {
-    const nextRes = await httpClient
-      .get<PaginatedPayload | Record<string, unknown>[]>(endpoint, {
-        params: { ...baseParams, limit: 100, page: p },
-      })
-      .catch(() => null);
-    const more = extractRows(nextRes?.data);
-    if (more.length === 0) break;
-    items.push(...more);
+  if (totalPages > 1) {
+    const pageRows = await fetchRemainingPagesParallel(
+      totalPages,
+      async (p) => {
+        const nextRes = await httpClient
+          .get<PaginatedPayload | Record<string, unknown>[]>(endpoint, {
+            params: { ...baseParams, limit: 100, page: p },
+          })
+          .catch(() => null);
+        return extractRows(nextRes?.data);
+      },
+      { maxPages: 25, concurrency: 6 }
+    );
+    for (const more of pageRows) {
+      if (more.length === 0) break;
+      items.push(...more);
+    }
   }
 
   return { items, metaTotal };
@@ -1933,7 +1942,10 @@ export class RealDashboardRepository implements IDashboardRepository {
 
       const fetchWorkersSafe = async () => {
         try {
-          const { items } = await fetchAllPaginatedEndpoint('/admin/workers', {});
+          const items = await fetchAllRegistryRecords('/admin/workers', {
+            altArrayKey: 'workers',
+            cacheKey: 'workers:all',
+          });
           return { data: items };
         } catch {
           return null;

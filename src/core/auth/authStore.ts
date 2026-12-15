@@ -3,6 +3,7 @@ import { AdminUser, AuthSession } from './authTypes';
 import { getStoredRefreshToken, setStoredRefreshToken, clearStoredRefreshToken } from './tokenStorage';
 import { clearPersistedActivityTime, useSessionSecurityStore } from './sessionSecurityStore';
 import { queryClient } from '../api/queryClient';
+import { clearSharedEntityRegistries } from '../api/paginatedFetch';
 import { broadcastLogout, resetRefreshCoordinator } from './tokenRefreshCoordinator';
 
 export interface AuthState extends AuthSession {
@@ -121,6 +122,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     } catch {
       // Ignore query client clear error in environments without active provider
     }
+    clearSharedEntityRegistries();
     if (broadcast) {
       broadcastLogout();
     }

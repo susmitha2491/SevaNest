@@ -21,12 +21,13 @@ import {
   enrichInReviewChecksWithDossierHistory,
 } from './verificationQueueClient';
 import { httpClient } from '../../../core/api/httpClient';
+import { fetchAllRegistryRecords, clearSharedEntityKey } from '../../../core/api/paginatedFetch';
 import { findRecordInPaginatedList } from '../../../core/api/entityResolution';
 import { env } from '../../../core/config/env';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
 import { DomainError, ServerFailureError, ValidationError, ConcurrencyConflictError, NotFoundError, ForbiddenError, UnauthorizedError } from '../../../core/errors/DomainError';
 import { useAuthStore } from '../../../core/auth/authStore';
-import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
+import { PERMISSIONS, hasPermission, hasAnyPermission } from '../../../core/rbac/permissions';
 import { getMockWorkerById, syncMockWorkerVerification, resolveCategoryId } from '../../workers/data/workerRepository';
 import { validateDocumentSignedUrl, isSafeDocumentUrl } from '../domain/documentUrlValidator';
 import { getDocumentTypeDisplayName, deduplicateSubmittedDocuments } from '../domain/documentUtils';
@@ -53,6 +54,28 @@ import {
   formatAvailabilitySummary,
   extractWorkerDemographics,
 } from '../../../shared/formatters/workerProfile';
+
+/**
+ * Defense-in-depth RBAC guard for KYC verification mutations and restricted document access.
+ * Blocks unauthorized authenticated accounts (such as Support Executive) with ForbiddenError
+ * before issuing HTTP calls or mock mutations, while preserving null-user unit test isolation.
+ */
+function assertAuthorizedVerificationMutation(
+  requiredAnyPermissions: readonly string[],
+  actionLabel: string
+): void {
+  const activeUser = useAuthStore.getState().user;
+  if (!activeUser) {
+    return;
+  }
+  const perms = activeUser.permissions ?? [];
+  if (perms.includes('*') || hasAnyPermission(perms, [...requiredAnyPermissions])) {
+    return;
+  }
+  throw new ForbiddenError(
+    `Your role does not hold permission to ${actionLabel}.`
+  );
+}
 
 /**
  * Maps frontend rejection categories to backend-supported RejectCheck reason codes.
@@ -825,6 +848,10 @@ export class MockVerificationRepository implements IVerificationRepository {
   }
 
   async claimCheck(checkId: string): Promise<AdminWorkerVerificationResponse> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'claim verification review'
+    );
     if (
       !checkId ||
       typeof checkId !== 'string' ||
@@ -902,6 +929,10 @@ export class MockVerificationRepository implements IVerificationRepository {
   }
 
   async claimDossier(_dossierId: string, checkId?: string): Promise<void> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'claim verification dossier'
+    );
     if (
       !checkId ||
       typeof checkId !== 'string' ||
@@ -923,6 +954,10 @@ export class MockVerificationRepository implements IVerificationRepository {
     notes?: string,
     metadata?: { referenceNumber?: string; documentNumber?: string; expiresOn?: string; callNotes?: string; recheckAt?: string }
   ): Promise<AdminWorkerVerificationResponse> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'approve verification checks'
+    );
     if (!checkId || typeof checkId !== 'string' || checkId.trim() === '') {
       throw new ValidationError('A valid verification checkId is required for approval.');
     }
@@ -1043,6 +1078,10 @@ export class MockVerificationRepository implements IVerificationRepository {
     category?: RejectionReasonCategory,
     remarks?: string
   ): Promise<AdminWorkerVerificationResponse> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'reject verification checks'
+    );
     if (!checkId || typeof checkId !== 'string' || checkId.trim() === '') {
       throw new ValidationError('A valid verification checkId is required for rejection.');
     }
@@ -1141,6 +1180,10 @@ export class MockVerificationRepository implements IVerificationRepository {
   }
 
   async releaseReview(checkId: string): Promise<void> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW, PERMISSIONS.VERIFICATION_REASSIGN],
+      'release verification review'
+    );
     for (const dossier of this.dossiers) {
       for (const check of Object.values(dossier.checks)) {
         if (check.id === checkId) {
@@ -1152,6 +1195,10 @@ export class MockVerificationRepository implements IVerificationRepository {
   }
 
   async reassignReview(checkId: string, reviewerUserId: string, _reason?: string): Promise<void> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_REASSIGN, PERMISSIONS.VERIFICATION_DECIDE],
+      'reassign verification review'
+    );
     for (const dossier of this.dossiers) {
       for (const check of Object.values(dossier.checks)) {
         if (check.id === checkId) {
@@ -1163,6 +1210,10 @@ export class MockVerificationRepository implements IVerificationRepository {
   }
 
   async addCheckNote(checkId: string, note: string, _kind: 'CALL' | 'REVIEW' = 'REVIEW'): Promise<void> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'add verification check notes'
+    );
     if (_kind === 'CALL') {
       const callNotesError = validateEmployerReferenceCallNotes(note);
       if (callNotesError) {
@@ -1181,6 +1232,10 @@ export class MockVerificationRepository implements IVerificationRepository {
   }
 
   async updateDocumentDetails(checkId: string, details: { documentNumber?: string; referenceNumber?: string; expiresOn?: string }): Promise<void> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'update verification document details'
+    );
     const rawDocNum = details.documentNumber ?? details.referenceNumber;
     if (rawDocNum !== undefined) {
       const refError = validatePoliceClearanceReferenceNumber(rawDocNum);
@@ -1215,6 +1270,10 @@ export class MockVerificationRepository implements IVerificationRepository {
     checkTypes?: VerificationCheckType[],
     instructions?: string
   ): Promise<AdminWorkerVerificationResponse> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'request check re-verification'
+    );
     if (!checkId || typeof checkId !== 'string' || checkId.trim() === '') {
       throw new ValidationError('A valid verification checkId is required for re-verification.');
     }
@@ -1300,6 +1359,10 @@ export class MockVerificationRepository implements IVerificationRepository {
     checkType: VerificationCheckType,
     documentId?: string
   ): Promise<{ signedUrl: string; url?: string; mimeType?: string; expiresAt: string; expiresInSeconds?: number }> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DOCUMENT_VIEW, PERMISSIONS.VERIFICATION_REVIEW, PERMISSIONS.VERIFICATION_DECIDE],
+      'view restricted verification documents'
+    );
     if (!documentId || typeof documentId !== 'string' || documentId.trim() === '') {
       throw new ValidationError(
         'A valid, non-empty backend documentId is required to request a signed document URL. Substitution with dossierId or workerId is prohibited.'
@@ -1344,6 +1407,10 @@ export class MockVerificationRepository implements IVerificationRepository {
     workerId: string,
     remarks?: string
   ): Promise<AdminWorkerVerificationResponse> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_SIGNOFF, PERMISSIONS.VERIFICATION_DECIDE],
+      'sign off worker verification'
+    );
     if (!workerId || typeof workerId !== 'string' || workerId.trim() === '') {
       throw new ValidationError('A valid workerId is required for verification sign-off.');
     }
@@ -1432,6 +1499,10 @@ export class MockVerificationRepository implements IVerificationRepository {
     category: RejectionReasonCategory | string,
     remarks: string
   ): Promise<AdminWorkerVerificationResponse> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.WORKER_REJECT, PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.WORKER_MANAGE, PERMISSIONS.WORKERS_MANAGE],
+      'reject worker applications'
+    );
     if (!workerId || typeof workerId !== 'string' || workerId.trim() === '') {
       throw new ValidationError('A valid workerId is required for worker rejection.');
     }
@@ -1732,6 +1803,10 @@ export class MockVerificationRepository implements IVerificationRepository {
   async activateWorker(
     workerId: string
   ): Promise<AdminWorkerVerificationResponse | FinalOnboardingResult> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.WORKER_ACTIVATE],
+      'activate workers'
+    );
     if (!workerId || typeof workerId !== 'string' || workerId.trim() === '') {
       throw new ValidationError('A valid workerId is required for activation.');
     }
@@ -2314,6 +2389,7 @@ export function clearWorkerEnrichmentCache(): void {
   cachedUserIdToWorkerId = new Map();
   lastWorkerEnrichmentFetch = 0;
   clearVerificationQueueCache();
+  clearSharedEntityKey('workers:all');
 }
 
 async function getWorkerEnrichmentMap(): Promise<Map<string, WorkerEnrichmentInfo>> {
@@ -2322,39 +2398,11 @@ async function getWorkerEnrichmentMap(): Promise<Map<string, WorkerEnrichmentInf
     return cachedWorkerEnrichment;
   }
   try {
-    const res = await httpClient.get<Record<string, unknown>>('/admin/workers', { params: { limit: 100, page: 1 } });
-
-    const payload = res?.data as Record<string, unknown> | Array<Record<string, unknown>> | undefined;
-    const list: Array<Record<string, unknown>> = Array.isArray(payload)
-      ? payload
-      : Array.isArray(payload?.data)
-        ? (payload.data as Array<Record<string, unknown>>)
-        : Array.isArray(payload?.items)
-          ? (payload.items as Array<Record<string, unknown>>)
-          : [];
-
-    const metaRecord = !Array.isArray(payload) ? (payload?.meta as Record<string, unknown> | undefined) : undefined;
-    const metaTotal = !Array.isArray(payload)
-      ? ((metaRecord?.total ?? metaRecord?.totalItems ?? payload?.totalCount) as number | undefined)
-      : undefined;
-
-    if (typeof metaTotal === 'number' && metaTotal > 100) {
-      const totalPages = Math.ceil(metaTotal / 100);
-      for (let p = 2; p <= totalPages; p++) {
-        const nextRes = await httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>(
-          '/admin/workers',
-          { params: { limit: 100, page: p } }
-        ).catch(() => null);
-        if (nextRes?.data) {
-          const more = Array.isArray(nextRes.data)
-            ? nextRes.data
-            : Array.isArray((nextRes.data as { data?: Array<Record<string, unknown>> }).data)
-              ? (nextRes.data as { data: Array<Record<string, unknown>> }).data
-              : [];
-          list.push(...more);
-        }
-      }
-    }
+    const list = await fetchAllRegistryRecords('/admin/workers', {
+      altArrayKey: 'workers',
+      cacheKey: 'workers:all',
+      ttlMs: 60_000,
+    });
 
     const map = new Map<string, WorkerEnrichmentInfo>();
     const userToWorker = new Map<string, string>();
@@ -2450,58 +2498,69 @@ export class RealVerificationRepository implements IVerificationRepository {
       // checks marked APPROVED while the application is UNDER_REVIEW.
       // Therefore, query all status buckets in parallel to aggregate full worker dossiers,
       // and then apply canonical application status derivation.
-      if (backendCheckType) {
-        // Check-type deep links (e.g. Police Verification Due) target active actionable checks (SUBMITTED / IN_REVIEW).
-        // Querying default active status with `checkType` uses server-side filtering and avoids 4x full-queue scans.
-        const activeChecks = await fetchStatusQueueChecks(undefined, baseParams);
-        rawItems = dedupeChecksById(activeChecks);
-      } else if (
-        !filter?.status ||
-        filter?.status === 'ALL' ||
-        filter?.status === 'IN_REVIEW' ||
-        (filter.status as string) === 'CORRECTIONS' ||
-        (filter.status as string) === 'ACTION_REQUIRED' ||
-        filter.status === 'REJECTED' ||
-        filter.status === 'APPROVED'
-      ) {
-        const [activeChecks, approvedChecks, rejectedChecks, notSubmittedChecks] = await Promise.all([
-          fetchStatusQueueChecks(undefined, baseParams), // SUBMITTED & IN_REVIEW
-          fetchStatusQueueChecks('APPROVED', baseParams),
-          fetchStatusQueueChecks('REJECTED', baseParams),
-          fetchStatusQueueChecks('NOT_SUBMITTED', baseParams),
-        ]);
+      const rawItemsPromise = (async (): Promise<Record<string, unknown>[]> => {
+        if (backendCheckType) {
+          // Check-type deep links (e.g. Police Verification Due) target active actionable checks (SUBMITTED / IN_REVIEW).
+          // Querying default active status with `checkType` uses server-side filtering and avoids 4x full-queue scans.
+          const activeChecks = await fetchStatusQueueChecks(undefined, baseParams);
+          return dedupeChecksById(activeChecks);
+        }
+        if (
+          !filter?.status ||
+          filter?.status === 'ALL' ||
+          filter?.status === 'IN_REVIEW' ||
+          (filter.status as string) === 'CORRECTIONS' ||
+          (filter.status as string) === 'ACTION_REQUIRED' ||
+          filter.status === 'REJECTED' ||
+          filter.status === 'APPROVED'
+        ) {
+          const [activeChecks, approvedChecks, rejectedChecks, notSubmittedChecks] = await Promise.all([
+            fetchStatusQueueChecks(undefined, baseParams), // SUBMITTED & IN_REVIEW
+            fetchStatusQueueChecks('APPROVED', baseParams),
+            fetchStatusQueueChecks('REJECTED', baseParams),
+            fetchStatusQueueChecks('NOT_SUBMITTED', baseParams),
+          ]);
 
-        rawItems = dedupeChecksById([...activeChecks, ...approvedChecks, ...rejectedChecks, ...notSubmittedChecks]);
-      } else if (filter.status === 'PENDING_REVIEW' || (filter.status as string) === 'SUBMITTED') {
-        // Fetch all check buckets so worker-level canonical status matches ALL without splitting multi-status dossiers.
-        const [submittedChecks, activeChecks, approvedChecks, rejectedChecks, notSubmittedChecks] = await Promise.all([
-          fetchStatusQueueChecks('SUBMITTED', baseParams),
-          fetchStatusQueueChecks(undefined, baseParams),
-          fetchStatusQueueChecks('APPROVED', baseParams),
-          fetchStatusQueueChecks('REJECTED', baseParams),
-          fetchStatusQueueChecks('NOT_SUBMITTED', baseParams),
-        ]);
+          return dedupeChecksById([...activeChecks, ...approvedChecks, ...rejectedChecks, ...notSubmittedChecks]);
+        }
+        if (filter.status === 'PENDING_REVIEW' || (filter.status as string) === 'SUBMITTED') {
+          // Fetch all check buckets so worker-level canonical status matches ALL without splitting multi-status dossiers.
+          const [submittedChecks, activeChecks, approvedChecks, rejectedChecks, notSubmittedChecks] = await Promise.all([
+            fetchStatusQueueChecks('SUBMITTED', baseParams),
+            fetchStatusQueueChecks(undefined, baseParams),
+            fetchStatusQueueChecks('APPROVED', baseParams),
+            fetchStatusQueueChecks('REJECTED', baseParams),
+            fetchStatusQueueChecks('NOT_SUBMITTED', baseParams),
+          ]);
 
-        rawItems = dedupeChecksById([...submittedChecks, ...activeChecks, ...approvedChecks, ...rejectedChecks, ...notSubmittedChecks]);
-      } else if (filter.status === 'RECHECK_DUE') {
-        const [inReviewChecks, activeChecks, approvedChecks, rejectedChecks, notSubmittedChecks] = await Promise.all([
-          fetchStatusQueueChecks('IN_REVIEW', baseParams),
-          fetchStatusQueueChecks(undefined, baseParams),
-          fetchStatusQueueChecks('APPROVED', baseParams),
-          fetchStatusQueueChecks('REJECTED', baseParams),
-          fetchStatusQueueChecks('NOT_SUBMITTED', baseParams),
-        ]);
+          return dedupeChecksById([...submittedChecks, ...activeChecks, ...approvedChecks, ...rejectedChecks, ...notSubmittedChecks]);
+        }
+        if (filter.status === 'RECHECK_DUE') {
+          const [inReviewChecks, activeChecks, approvedChecks, rejectedChecks, notSubmittedChecks] = await Promise.all([
+            fetchStatusQueueChecks('IN_REVIEW', baseParams),
+            fetchStatusQueueChecks(undefined, baseParams),
+            fetchStatusQueueChecks('APPROVED', baseParams),
+            fetchStatusQueueChecks('REJECTED', baseParams),
+            fetchStatusQueueChecks('NOT_SUBMITTED', baseParams),
+          ]);
 
-        rawItems = dedupeChecksById([
-          ...inReviewChecks,
-          ...activeChecks,
-          ...approvedChecks,
-          ...rejectedChecks,
-          ...notSubmittedChecks,
-        ]);
-      } else {
-        rawItems = await fetchStatusQueueChecks(filter.status, baseParams);
-      }
+          return dedupeChecksById([
+            ...inReviewChecks,
+            ...activeChecks,
+            ...approvedChecks,
+            ...rejectedChecks,
+            ...notSubmittedChecks,
+          ]);
+        }
+        return await fetchStatusQueueChecks(filter.status, baseParams);
+      })();
+
+      // Start worker directory enrichment in parallel after initiating queue requests
+      const workerEnrichmentPromise = getWorkerEnrichmentMap().catch(
+        () => new Map<string, WorkerEnrichmentInfo>()
+      );
+
+      rawItems = await rawItemsPromise;
 
       if (filter?.assignedTo === 'me') {
         const currentUserId = useAuthStore.getState().user?.id;
@@ -2586,8 +2645,8 @@ export class RealVerificationRepository implements IVerificationRepository {
         await enrichInReviewChecksWithDossierHistory(rawItems);
       }
 
-      // Optional worker category / phone enrichment from worker directory
-      const workerEnrichment = await getWorkerEnrichmentMap().catch(() => new Map<string, WorkerEnrichmentInfo>());
+      // Optional worker category / phone enrichment from worker directory (started in parallel above)
+      const workerEnrichment = await workerEnrichmentPromise;
 
       // Group checks by workerId to form consolidated application dossiers
       const workerGroups = new Map<string, {
@@ -3820,6 +3879,10 @@ export class RealVerificationRepository implements IVerificationRepository {
   }
 
   async claimCheck(checkId: string): Promise<AdminWorkerVerificationResponse> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'claim verification review'
+    );
     if (
       !checkId ||
       typeof checkId !== 'string' ||
@@ -3847,6 +3910,10 @@ export class RealVerificationRepository implements IVerificationRepository {
   }
 
   async claimDossier(_dossierId: string, checkId?: string): Promise<void> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'claim verification dossier'
+    );
     if (
       !checkId ||
       typeof checkId !== 'string' ||
@@ -3868,6 +3935,10 @@ export class RealVerificationRepository implements IVerificationRepository {
     notes?: string,
     metadata?: { referenceNumber?: string; documentNumber?: string; expiresOn?: string; callNotes?: string; recheckAt?: string }
   ): Promise<AdminWorkerVerificationResponse> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'approve verification checks'
+    );
     if (!checkId || typeof checkId !== 'string' || checkId.trim() === '') {
       throw new ValidationError('A valid verification checkId is required for approval.');
     }
@@ -3944,6 +4015,10 @@ export class RealVerificationRepository implements IVerificationRepository {
     category?: RejectionReasonCategory,
     remarks?: string
   ): Promise<AdminWorkerVerificationResponse> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'reject verification checks'
+    );
     if (!checkId || typeof checkId !== 'string' || checkId.trim() === '') {
       throw new ValidationError('A valid verification checkId is required for rejection.');
     }
@@ -4020,6 +4095,10 @@ export class RealVerificationRepository implements IVerificationRepository {
   }
 
   async releaseReview(checkId: string): Promise<void> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW, PERMISSIONS.VERIFICATION_REASSIGN],
+      'release verification review'
+    );
     if (!checkId || typeof checkId !== 'string' || checkId.trim() === '') {
       throw new ValidationError('A valid verification checkId is required to release review.');
     }
@@ -4032,6 +4111,10 @@ export class RealVerificationRepository implements IVerificationRepository {
   }
 
   async reassignReview(checkId: string, reviewerUserId: string, reason?: string): Promise<void> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_REASSIGN, PERMISSIONS.VERIFICATION_DECIDE],
+      'reassign verification review'
+    );
     if (!checkId || typeof checkId !== 'string' || checkId.trim() === '') {
       throw new ValidationError('A valid verification checkId is required for reassignment.');
     }
@@ -4050,6 +4133,10 @@ export class RealVerificationRepository implements IVerificationRepository {
   }
 
   async addCheckNote(checkId: string, note: string, kind: 'CALL' | 'REVIEW' = 'REVIEW'): Promise<void> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'add verification check notes'
+    );
     if (!checkId || typeof checkId !== 'string' || checkId.trim() === '') {
       throw new ValidationError('A valid verification checkId is required to add notes.');
     }
@@ -4074,6 +4161,10 @@ export class RealVerificationRepository implements IVerificationRepository {
   }
 
   async updateDocumentDetails(checkId: string, details: { documentNumber?: string; referenceNumber?: string; expiresOn?: string }): Promise<void> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'update verification document details'
+    );
     if (!checkId || typeof checkId !== 'string' || checkId.trim() === '') {
       throw new ValidationError('A valid verification checkId is required to update document details.');
     }
@@ -4108,6 +4199,10 @@ export class RealVerificationRepository implements IVerificationRepository {
     _checkTypes?: VerificationCheckType[],
     instructions?: string
   ): Promise<AdminWorkerVerificationResponse> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'request check re-verification'
+    );
     if (!checkId || typeof checkId !== 'string' || checkId.trim() === '') {
       throw new ValidationError('A valid verification checkId is required for re-verification.');
     }
@@ -4149,6 +4244,10 @@ export class RealVerificationRepository implements IVerificationRepository {
     checkType: VerificationCheckType,
     documentId?: string
   ): Promise<{ signedUrl: string; url?: string; mimeType?: string; expiresAt: string; expiresInSeconds?: number }> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DOCUMENT_VIEW, PERMISSIONS.VERIFICATION_REVIEW, PERMISSIONS.VERIFICATION_DECIDE],
+      'view restricted verification documents'
+    );
     if (!documentId || typeof documentId !== 'string' || documentId.trim() === '') {
       throw new ValidationError(
         'A valid, non-empty backend documentId is required to request a signed document URL. Substitution with dossierId or workerId is prohibited.'
@@ -4231,6 +4330,10 @@ export class RealVerificationRepository implements IVerificationRepository {
     workerId: string,
     remarks?: string
   ): Promise<AdminWorkerVerificationResponse> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.VERIFICATION_SIGNOFF, PERMISSIONS.VERIFICATION_DECIDE],
+      'sign off worker verification'
+    );
     if (!workerId || typeof workerId !== 'string' || workerId.trim() === '') {
       throw new ValidationError('A valid workerId is required for verification sign-off.');
     }
@@ -4269,6 +4372,10 @@ export class RealVerificationRepository implements IVerificationRepository {
     category: RejectionReasonCategory | string,
     remarks: string
   ): Promise<AdminWorkerVerificationResponse | void> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.WORKER_REJECT, PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.WORKER_MANAGE, PERMISSIONS.WORKERS_MANAGE],
+      'reject worker applications'
+    );
     if (!workerId || typeof workerId !== 'string' || workerId.trim() === '') {
       throw new ValidationError('A valid workerId is required for worker rejection.');
     }
@@ -4508,6 +4615,10 @@ export class RealVerificationRepository implements IVerificationRepository {
   async activateWorker(
     workerId: string
   ): Promise<AdminWorkerVerificationResponse | FinalOnboardingResult> {
+    assertAuthorizedVerificationMutation(
+      [PERMISSIONS.WORKER_ACTIVATE],
+      'activate workers'
+    );
     if (!workerId || typeof workerId !== 'string' || workerId.trim() === '') {
       throw new ValidationError('A valid workerId is required for activation.');
     }

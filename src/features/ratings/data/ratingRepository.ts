@@ -1,4 +1,5 @@
 import { httpClient } from '../../../core/api/httpClient';
+import { fetchAllRegistryRecords, fetchRemainingPagesParallel } from '../../../core/api/paginatedFetch';
 import { env } from '../../../core/config/env';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
 import { formatDateIST } from '../../../shared/formatters/dateTime';
@@ -151,51 +152,11 @@ export class RealRatingRepository implements IRatingRepository {
   private registryLoadedAt = 0;
 
   private async fetchAllEntityRecords(endpoint: string): Promise<Array<Record<string, unknown>>> {
-    const first = await httpClient
-      .get<{
-        data?: Array<Record<string, unknown>>;
-        items?: Array<Record<string, unknown>>;
-        meta?: { total?: number; limit?: number };
-      }>(endpoint, { params: { page: 1, limit: 100 } })
-      .catch(() => null);
-
-    const firstPayload = first?.data;
-    const rows: Array<Record<string, unknown>> = Array.isArray(firstPayload)
-      ? [...firstPayload]
-      : Array.isArray(firstPayload?.data)
-        ? [...firstPayload.data]
-        : Array.isArray(firstPayload?.items)
-          ? [...firstPayload.items]
-          : [];
-
-    const total = Number(firstPayload && !Array.isArray(firstPayload) ? (firstPayload.meta?.total ?? rows.length) : rows.length);
-    const limit = Number(firstPayload && !Array.isArray(firstPayload) ? (firstPayload.meta?.limit ?? 100) : 100) || 100;
-    const totalPages = Math.min(25, Math.ceil(total / limit));
-
-    if (totalPages > 1) {
-      const pagePromises: Array<Promise<Array<Record<string, unknown>>>> = [];
-      for (let p = 2; p <= totalPages; p++) {
-        pagePromises.push(
-          httpClient
-            .get<{ data?: Array<Record<string, unknown>>; items?: Array<Record<string, unknown>> }>(endpoint, {
-              params: { page: p, limit },
-            })
-            .then((res) => {
-              const payload = res?.data;
-              if (Array.isArray(payload)) return payload;
-              if (Array.isArray(payload?.data)) return payload.data;
-              if (Array.isArray(payload?.items)) return payload.items;
-              return [];
-            })
-            .catch(() => [])
-        );
-      }
-      const extraPages = await Promise.all(pagePromises);
-      for (const pageRows of extraPages) {
-        rows.push(...pageRows);
-      }
-    }
-    return rows;
+    return fetchAllRegistryRecords(endpoint, {
+      cacheKey: endpoint === '/admin/workers' ? 'workers:all' : 'customers:all',
+      ttlMs: 60_000,
+      maxPages: 25,
+    });
   }
 
   private async ensureNameRegistries(): Promise<void> {
@@ -308,12 +269,19 @@ export class RealRatingRepository implements IRatingRepository {
     const rows = Array.isArray(first.data?.data) ? [...first.data.data] : [];
     const total = Number(first.data?.meta?.total ?? rows.length);
     const totalPages = Math.ceil(total / 100);
-    for (let p = 2; p <= Math.min(totalPages, 10); p++) {
-      const next = await httpClient.get<{ data?: Array<Record<string, unknown>> }>('/admin/ratings', {
-        params: { ...params, page: p, limit: 100 },
-      });
-      if (Array.isArray(next.data?.data)) {
-        rows.push(...next.data.data);
+    if (totalPages > 1) {
+      const extraPages = await fetchRemainingPagesParallel(
+        totalPages,
+        async (p) => {
+          const next = await httpClient.get<{ data?: Array<Record<string, unknown>> }>('/admin/ratings', {
+            params: { ...params, page: p, limit: 100 },
+          });
+          return Array.isArray(next.data?.data) ? next.data.data : [];
+        },
+        { maxPages: 10, concurrency: 6 }
+      );
+      for (const pageRows of extraPages) {
+        rows.push(...pageRows);
       }
     }
     return { rows, total };

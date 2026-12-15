@@ -1,4 +1,5 @@
 import { httpClient } from '../../../core/api/httpClient';
+import { fetchRemainingPagesParallel } from '../../../core/api/paginatedFetch';
 import { dedupeChecksById, groupChecksByWorkerId } from '../domain/statusDerivation';
 
 export interface VerificationQueueSnapshot {
@@ -8,12 +9,15 @@ export interface VerificationQueueSnapshot {
 }
 
 const QUEUE_CACHE_TTL_MS = 15000;
+const PROD_QUEUE_CACHE_TTL_MS = 30000;
 let cachedQueueSnapshot: VerificationQueueSnapshot | null = null;
 let lastQueueFetchAt = 0;
+let inFlightQueueSnapshot: Promise<VerificationQueueSnapshot> | null = null;
 
 export function clearVerificationQueueCache(): void {
   cachedQueueSnapshot = null;
   lastQueueFetchAt = 0;
+  inFlightQueueSnapshot = null;
 }
 
 function extractQueuePagination(payload: unknown, firstPageCount: number): {
@@ -75,17 +79,22 @@ export async function fetchStatusQueueChecks(
           : 1;
 
     if (totalPages > 1) {
-      for (let p = 2; p <= totalPages; p++) {
-        const nextRes = await httpClient
-          .get<Record<string, unknown> | Record<string, unknown>[]>('/admin/verification/queue', {
-            params: { ...statusParams, page: p },
-          })
-          .catch(() => null);
-        if (nextRes?.data) {
-          const nextParsed = extractQueuePagination(nextRes.data, items.length);
-          if (nextParsed.items.length === 0) break;
-          items.push(...nextParsed.items);
-        }
+      const pageLists = await fetchRemainingPagesParallel(
+        totalPages,
+        async (p) => {
+          const nextRes = await httpClient
+            .get<Record<string, unknown> | Record<string, unknown>[]>('/admin/verification/queue', {
+              params: { ...statusParams, page: p },
+            })
+            .catch(() => null);
+          if (!nextRes?.data) return [];
+          return extractQueuePagination(nextRes.data, items.length).items;
+        },
+        { maxPages: 25, concurrency: 6 }
+      );
+      for (const nextItems of pageLists) {
+        if (nextItems.length === 0) break;
+        items.push(...nextItems);
       }
     }
     return items;
@@ -104,37 +113,53 @@ export async function fetchAllVerificationQueueChecks(
 ): Promise<VerificationQueueSnapshot> {
   const hasExtraParams = Boolean(extraParams && Object.keys(extraParams).length > 0);
   const now = Date.now();
-  if (!hasExtraParams && !bypassCache && cachedQueueSnapshot && now - lastQueueFetchAt < QUEUE_CACHE_TTL_MS) {
+  const ttlMs = import.meta.env.MODE === 'test' ? QUEUE_CACHE_TTL_MS : PROD_QUEUE_CACHE_TTL_MS;
+  if (!hasExtraParams && !bypassCache && cachedQueueSnapshot && now - lastQueueFetchAt < ttlMs) {
     return cachedQueueSnapshot;
   }
 
-  const [activeChecks, approvedChecks, rejectedChecks, notSubmittedChecks] = await Promise.all([
-    fetchStatusQueueChecks(undefined, extraParams),
-    fetchStatusQueueChecks('APPROVED', extraParams),
-    fetchStatusQueueChecks('REJECTED', extraParams),
-    fetchStatusQueueChecks('NOT_SUBMITTED', extraParams),
-  ]);
-
-  const rawChecks = dedupeChecksById([
-    ...activeChecks,
-    ...approvedChecks,
-    ...rejectedChecks,
-    ...notSubmittedChecks,
-  ]);
-  await enrichInReviewChecksWithDossierHistory(rawChecks);
-  const checksByWorkerId = groupChecksByWorkerId(rawChecks);
-  const snapshot: VerificationQueueSnapshot = {
-    rawChecks,
-    checksByWorkerId,
-    queueHasData: rawChecks.length > 0,
-  };
-
-  if (!hasExtraParams && rawChecks.length > 0) {
-    cachedQueueSnapshot = snapshot;
-    lastQueueFetchAt = now;
+  if (!hasExtraParams && !bypassCache && inFlightQueueSnapshot) {
+    return inFlightQueueSnapshot;
   }
 
-  return snapshot;
+  const loadSnapshot = async (): Promise<VerificationQueueSnapshot> => {
+    const [activeChecks, approvedChecks, rejectedChecks, notSubmittedChecks] = await Promise.all([
+      fetchStatusQueueChecks(undefined, extraParams),
+      fetchStatusQueueChecks('APPROVED', extraParams),
+      fetchStatusQueueChecks('REJECTED', extraParams),
+      fetchStatusQueueChecks('NOT_SUBMITTED', extraParams),
+    ]);
+
+    const rawChecks = dedupeChecksById([
+      ...activeChecks,
+      ...approvedChecks,
+      ...rejectedChecks,
+      ...notSubmittedChecks,
+    ]);
+    await enrichInReviewChecksWithDossierHistory(rawChecks);
+    const checksByWorkerId = groupChecksByWorkerId(rawChecks);
+    const snapshot: VerificationQueueSnapshot = {
+      rawChecks,
+      checksByWorkerId,
+      queueHasData: rawChecks.length > 0,
+    };
+
+    if (!hasExtraParams && rawChecks.length > 0) {
+      cachedQueueSnapshot = snapshot;
+      lastQueueFetchAt = Date.now();
+    }
+
+    return snapshot;
+  };
+
+  if (hasExtraParams || bypassCache) {
+    return loadSnapshot();
+  }
+
+  inFlightQueueSnapshot = loadSnapshot().finally(() => {
+    inFlightQueueSnapshot = null;
+  });
+  return inFlightQueueSnapshot;
 }
 
 /**

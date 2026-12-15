@@ -113,6 +113,7 @@ export const SuperAdminDashboard: React.FC = () => {
   } = useQuery({
     queryKey: ['dashboard', 'super-admin-analytics'],
     queryFn: () => dashboardRepository.getSuperAdminAnalytics(),
+    enabled: import.meta.env.MODE === 'test' || Boolean(data),
   });
 
   const {
@@ -179,14 +180,14 @@ export const SuperAdminDashboard: React.FC = () => {
         const res = await workerRepository.getWorkersPage(
           { verificationStatus: 'VERIFIED', verified: true },
           1,
-          10
+          1
         );
         return typeof res?.total === 'number' ? res.total : null;
       } catch {
         return null;
       }
     },
-    enabled: import.meta.env.MODE !== 'test' && !env.VITE_USE_MOCK_AUTH && Boolean(data),
+    enabled: import.meta.env.MODE !== 'test' && !env.VITE_USE_MOCK_AUTH,
     staleTime: 1000 * 60 * 2,
   });
 

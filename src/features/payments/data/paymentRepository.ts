@@ -18,6 +18,7 @@ import {
   PaymentRecoverySummary,
 } from '../domain/types';
 import { httpClient } from '../../../core/api/httpClient';
+import { clearSharedEntityKey, fetchAllRegistryRecords } from '../../../core/api/paginatedFetch';
 import {
   getCustomerPhone,
   setCustomerPhone,
@@ -137,6 +138,7 @@ export function clearCustomerRegistryCache(): void {
   inFlightCustomerDetailMap.clear();
   customerDetailResolvedAt.clear();
   customerDetailCooldownUntil = 0;
+  clearSharedEntityKey('customers:all');
 }
 
 export function clearBookingRegistryCache(): void {
@@ -144,6 +146,7 @@ export function clearBookingRegistryCache(): void {
   lastBookingFetch = 0;
   inFlightBookingRegistryPromise = null;
   bookingRegistryCooldownUntil = 0;
+  clearSharedEntityKey('bookings:all');
 }
 
 export async function getCustomerRegistry(): Promise<Map<string, CachedCustomer>> {
@@ -160,56 +163,34 @@ export async function getCustomerRegistry(): Promise<Map<string, CachedCustomer>
 
   inFlightCustomerRegistryPromise = (async () => {
     const map = new Map<string, CachedCustomer>();
-    let page = 1;
-    const limit = 100;
 
     try {
-      // Paginate through all customers
-      while (page <= 25) {
-        const res = await httpClient.get<{
-          data?: Array<Record<string, unknown>>;
-          items?: Array<Record<string, unknown>>;
-          meta?: { total?: number; page?: number; limit?: number; totalPages?: number };
-        }>('/admin/customers', {
-          params: { page, limit },
-        });
-        const raw = res.data;
-        const list: Array<Record<string, unknown>> = Array.isArray(raw)
-          ? (raw as Array<Record<string, unknown>>)
-          : Array.isArray(raw?.data)
-          ? (raw.data as Array<Record<string, unknown>>)
-          : Array.isArray(raw?.items)
-          ? (raw.items as Array<Record<string, unknown>>)
-          : [];
+      const list = await fetchAllRegistryRecords('/admin/customers', {
+        altArrayKey: 'customers',
+        cacheKey: 'customers:all',
+        ttlMs: 60_000,
+        maxPages: 25,
+      });
 
-        for (const c of list) {
-          const id = String(c.id || c.customerId || '');
-          const userId = c.userId ? String(c.userId) : undefined;
-          const rawName = String(c.name || c.fullName || c.customerName || '').trim();
-          const name = isInvalidCustomerName(rawName) ? '' : rawName;
-          const mobile = c.phone || c.mobile ? String(c.phone || c.mobile) : undefined;
-          const email = c.email ? String(c.email) : undefined;
+      for (const c of list) {
+        const id = String(c.id || c.customerId || '');
+        const userId = c.userId ? String(c.userId) : undefined;
+        const rawName = String(c.name || c.fullName || c.customerName || '').trim();
+        const name = isInvalidCustomerName(rawName) ? '' : rawName;
+        const mobile = c.phone || c.mobile ? String(c.phone || c.mobile) : undefined;
+        const email = c.email ? String(c.email) : undefined;
 
-          const entry: CachedCustomer = { id, userId, name, mobile, email };
-          if (id) map.set(id, entry);
-          if (userId) map.set(userId, entry);
-          if (mobile) {
-            setCustomerPhone(id, mobile);
-            if (userId) setCustomerPhone(userId, mobile);
-          }
-          if (email) {
-            setCustomerEmail(id, email);
-            if (userId) setCustomerEmail(userId, email);
-          }
+        const entry: CachedCustomer = { id, userId, name, mobile, email };
+        if (id) map.set(id, entry);
+        if (userId) map.set(userId, entry);
+        if (mobile) {
+          setCustomerPhone(id, mobile);
+          if (userId) setCustomerPhone(userId, mobile);
         }
-
-        const total = typeof raw?.meta?.total === 'number' ? raw.meta.total : list.length;
-        const resLimit = typeof raw?.meta?.limit === 'number' && raw.meta.limit > 0 ? raw.meta.limit : limit;
-        const totalPages = typeof raw?.meta?.totalPages === 'number' ? raw.meta.totalPages : Math.ceil(total / resLimit);
-        if (!list.length || page >= totalPages) {
-          break;
+        if (email) {
+          setCustomerEmail(id, email);
+          if (userId) setCustomerEmail(userId, email);
         }
-        page++;
       }
 
       customerRegistryCache = map;
@@ -248,35 +229,21 @@ export async function getBookingRegistry(): Promise<Map<string, CachedBooking>> 
 
   inFlightBookingRegistryPromise = (async () => {
     const map = new Map<string, CachedBooking>();
-    let page = 1;
-    const limit = 100;
 
     try {
-      while (page <= 25) {
-        const res = await httpClient.get<{
-          data?: Array<Record<string, unknown>>;
-          meta?: { total?: number; page?: number; limit?: number; totalPages?: number };
-        }>('/admin/bookings', { params: { page, limit } });
-        const raw = res.data;
-        const list: Array<Record<string, unknown>> = Array.isArray(raw?.data)
-          ? (raw.data as Array<Record<string, unknown>>)
-          : Array.isArray(raw)
-          ? (raw as Array<Record<string, unknown>>)
-          : [];
-        for (const b of list) {
-          const id = String(b.id || '');
-          if (!id) continue;
-          const cat = b.category as Record<string, unknown> | undefined;
-          const categoryName = typeof cat === 'object' && cat ? String(cat.name || cat.code || '') : undefined;
-          const customerUserId = b.customerUserId ? String(b.customerUserId) : undefined;
-          const status = b.status ? String(b.status) : undefined;
-          map.set(id, { id, categoryName, customerUserId, status });
-        }
-        const total = typeof raw?.meta?.total === 'number' ? raw.meta.total : list.length;
-        const resLimit = typeof raw?.meta?.limit === 'number' && raw.meta.limit > 0 ? raw.meta.limit : limit;
-        const totalPages = typeof raw?.meta?.totalPages === 'number' ? raw.meta.totalPages : Math.ceil(total / resLimit);
-        if (list.length === 0 || page >= totalPages) break;
-        page++;
+      const list = await fetchAllRegistryRecords('/admin/bookings', {
+        cacheKey: 'bookings:all',
+        ttlMs: 60_000,
+        maxPages: 25,
+      });
+      for (const b of list) {
+        const id = String(b.id || '');
+        if (!id) continue;
+        const cat = b.category as Record<string, unknown> | undefined;
+        const categoryName = typeof cat === 'object' && cat ? String(cat.name || cat.code || '') : undefined;
+        const customerUserId = b.customerUserId ? String(b.customerUserId) : undefined;
+        const status = b.status ? String(b.status) : undefined;
+        map.set(id, { id, categoryName, customerUserId, status });
       }
 
       bookingRegistryCache = map;

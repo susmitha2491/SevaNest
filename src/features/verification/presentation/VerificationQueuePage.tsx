@@ -686,6 +686,7 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                 { value: 'APPROVED', label: 'Approved' },
               ]}
               ariaLabel="Filter by verification status"
+              selectedLabelPrefix="Verification: "
               data-testid="verification-status-filter"
               minWidth="min(100%, 195px)"
             />

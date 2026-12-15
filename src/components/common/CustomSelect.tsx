@@ -16,6 +16,7 @@ export interface CustomSelectProps {
   onChange: (value: string) => void;
   options: SelectOptionInput[];
   placeholder?: string;
+  selectedLabelPrefix?: string;
   ariaLabel?: string;
   id?: string;
   name?: string;
@@ -57,6 +58,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
   onChange,
   options: rawOptions,
   placeholder,
+  selectedLabelPrefix,
   ariaLabel,
   id,
   name,
@@ -93,7 +95,8 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
   const nativeSelectRef = useRef<HTMLSelectElement>(null);
 
   const selectedOption = options.find((opt) => opt.value === value);
-  const displayLabel = selectedOption ? selectedOption.label : placeholder || (options[0]?.label ?? '');
+  const baseDisplayLabel = selectedOption ? selectedOption.label : placeholder || (options[0]?.label ?? '');
+  const displayLabel = selectedLabelPrefix ? `${selectedLabelPrefix}${baseDisplayLabel}` : baseDisplayLabel;
 
   // Calculate position in viewport
   const updatePosition = useCallback(() => {

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
@@ -372,5 +372,69 @@ describe('Verification Dashboard Status Filter Defaults & Interactions', () => {
     expect(await screen.findByText('Rajesh Kumar')).toBeInTheDocument();
     expect(screen.getByText('Lakshmi Bai')).toBeInTheDocument();
     expect(screen.getByTestId('verification-status-filter')).toHaveValue('ALL');
+  });
+
+  it('8. Verification status dropdown displays Verification: All by default, prefixes selected status, preserves options, and restores Verification: All on reset', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(verificationRepository, 'getVerificationQueue').mockImplementation(async (criteria) => {
+      if (criteria?.status && criteria.status !== 'ALL') {
+        const items = mockDossiers.filter((d) => d.status === criteria.status);
+        return { items, totalCount: items.length, page: 1, pageSize: 10, totalPages: 1 };
+      }
+      return { items: mockDossiers, totalCount: mockDossiers.length, page: 1, pageSize: 10, totalPages: 1 };
+    });
+
+    renderWithProviders('/verification');
+    expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
+
+    const statusSelect = screen.getByTestId('verification-status-filter');
+    const statusDropdownWrapper = statusSelect.parentElement!;
+    const statusTrigger = statusDropdownWrapper.querySelector('button.custom-select-trigger')!;
+    expect(statusTrigger).toBeTruthy();
+
+    // Default trigger displays "Verification: All" while Service Categories stays untouched
+    expect(statusTrigger).toHaveTextContent('Verification: All');
+    const categoryTrigger = screen
+      .getByLabelText('Filter by category')
+      .parentElement!.querySelector('button.custom-select-trigger')!;
+    expect(categoryTrigger).toHaveTextContent('All Service Categories');
+
+    // Selecting Pending filters queue and updates trigger display cleanly
+    await user.selectOptions(statusSelect, 'PENDING_REVIEW');
+    await waitFor(() => {
+      expect(statusTrigger).toHaveTextContent('Verification: Pending');
+      expect(screen.queryByText('Rajesh Kumar')).not.toBeInTheDocument();
+    });
+
+    // Clicking dropdown trigger preserves unmodified option labels inside listbox
+    await user.click(statusTrigger);
+    const listbox = await screen.findByRole('listbox', { name: /Filter by verification status/i });
+    const optionTexts = within(listbox)
+      .getAllByRole('option')
+      .map((el) => el.textContent?.trim());
+    expect(optionTexts).toEqual([
+      'All',
+      'Pending',
+      'In Review',
+      'Re-Check Due',
+      'Corrections Required',
+      'Rejected',
+      'Approved',
+    ]);
+
+    // Selecting In Review from listbox updates filter & display label
+    await user.click(within(listbox).getByRole('option', { name: 'In Review' }));
+    await waitFor(() => {
+      expect(statusSelect).toHaveValue('IN_REVIEW');
+      expect(statusTrigger).toHaveTextContent('Verification: In Review');
+    });
+
+    // Resetting filters restores "Verification: All" and full queue
+    await user.click(screen.getByTestId('verification-reset-filters'));
+    await waitFor(() => {
+      expect(statusSelect).toHaveValue('ALL');
+      expect(statusTrigger).toHaveTextContent('Verification: All');
+      expect(screen.getByText('Sunita Devi')).toBeInTheDocument();
+    });
   });
 });

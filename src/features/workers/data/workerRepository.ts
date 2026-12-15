@@ -17,6 +17,11 @@ import {
   UpdateEmergencyContactPayload,
 } from '../domain/types';
 import { httpClient } from '../../../core/api/httpClient';
+import {
+  clearSharedEntityKey,
+  fetchRemainingPagesParallel,
+  mapWithConcurrency,
+} from '../../../core/api/paginatedFetch';
 import { findRecordInPaginatedList } from '../../../core/api/entityResolution';
 import { formatPhoneNumber, getWorkerPhone, setWorkerPhone, setWorkerName, getWorkerLocality, setWorkerLocality, getWorkerExperience, setWorkerExperience, hasWorkerExperience, extractSearchMobileDigits, extractCanonicalMobileDigits, matchesPhoneDigits, fetchWorkerUnmaskedPhone, preloadWorkerPhones } from '../../../core/utils/phoneDirectory';
 import { extractWorkerExperience } from '../../../shared/formatters/experience';
@@ -28,9 +33,21 @@ import {
 } from '../../../shared/formatters/workerProfile';
 import { env } from '../../../core/config/env';
 import { useAuthStore } from '../../../core/auth/authStore';
-import { hasPermission, PERMISSIONS } from '../../../core/rbac/permissions';
+import { hasPermission, hasAnyPermission, PERMISSIONS } from '../../../core/rbac/permissions';
 import { mapHttpErrorToDomainError, readHeaderValue } from '../../../core/errors/errorMapper';
-import { DomainError, ValidationError, NotFoundError, ConcurrencyConflictError } from '../../../core/errors/DomainError';
+import { DomainError, ValidationError, NotFoundError, ConcurrencyConflictError, ForbiddenError } from '../../../core/errors/DomainError';
+
+function assertAuthorizedWorkerVerificationMutation(
+  requiredPermissions: string[],
+  actionLabel: string
+): void {
+  const activeUser = useAuthStore.getState().user;
+  if (!activeUser) return;
+  if (hasAnyPermission(activeUser.permissions, requiredPermissions)) return;
+  throw new ForbiddenError(
+    `Forbidden: Authenticated session lacks required permission (${requiredPermissions.join(' or ')}) to ${actionLabel}.`
+  );
+}
 import { mapToBackendReasonCode } from '../../verification/data/verificationRepository';
 import { deriveWorkerDisplayState, deriveWorkerLifecycleStatus } from '../../verification/domain/statusDerivation';
 import { fetchAllVerificationQueueChecks } from '../../verification/data/verificationQueueClient';
@@ -1876,6 +1893,7 @@ const workerSummaryCache = new Map<string, Record<string, unknown>>();
 
 export function clearWorkerSummaryCache(): void {
   workerSummaryCache.clear();
+  clearSharedEntityKey('workers:all');
 }
 
 function cacheWorkerSummaryRows(rows: Record<string, unknown>[]): void {
@@ -2520,35 +2538,45 @@ export class RealWorkerRepository implements IWorkerRepository {
       }
 
       if (fetchFullList && meta?.total && Number(meta.total) > list.length) {
-        // Fetch remaining worker pages so canonical status filtering never truncates at page 1.
+        // Fetch remaining worker pages in parallel so canonical status filtering never truncates at page 1.
         const seenRawIds = new Set(
           list.map((w) => String(w.id || w.workerId || '')).filter(Boolean)
         );
-        let nextPage = 2;
-        const maxPagesToFetch = 50;
-        while (list.length < Number(meta.total) && nextPage <= maxPagesToFetch) {
-          const nextRes = await httpClient.get<{ items?: Array<Record<string, unknown>>; data?: unknown }>('/admin/workers', {
-            params: { ...params, page: nextPage, limit: 100 },
-          });
-          const nextData = nextRes.data as Record<string, unknown>;
-          const nextItems = Array.isArray(nextRes.data)
-            ? nextRes.data
-            : Array.isArray(nextData?.items)
-              ? (nextData.items as Record<string, unknown>[])
-              : Array.isArray(nextData?.data)
-                ? (nextData.data as Record<string, unknown>[])
-                : [];
-          if (nextItems.length === 0) break;
-          let addedNew = false;
-          for (const item of nextItems) {
-            const wid = String(item.id || item.workerId || '');
-            if (wid && seenRawIds.has(wid)) continue;
-            if (wid) seenRawIds.add(wid);
-            list.push(item);
-            addedNew = true;
+        const totalMeta = Number(meta.total);
+        const pageLimit = Math.max(1, Number(meta?.limit ?? 100) || 100);
+        const totalPagesToFetch = Math.min(50, Math.ceil(totalMeta / pageLimit));
+
+        if (totalPagesToFetch > 1) {
+          const restPages = await fetchRemainingPagesParallel(
+            totalPagesToFetch,
+            async (p) => {
+              const nextRes = await httpClient.get<{ items?: Array<Record<string, unknown>>; data?: unknown }>(
+                '/admin/workers',
+                { params: { ...params, page: p, limit: 100 } }
+              );
+              const nextData = nextRes.data as Record<string, unknown>;
+              return Array.isArray(nextRes.data)
+                ? nextRes.data
+                : Array.isArray(nextData?.items)
+                  ? (nextData.items as Record<string, unknown>[])
+                  : Array.isArray(nextData?.data)
+                    ? (nextData.data as Record<string, unknown>[])
+                    : [];
+            },
+            { maxPages: 50, concurrency: 6 }
+          );
+          for (const nextItems of restPages) {
+            if (nextItems.length === 0) break;
+            let addedNew = false;
+            for (const item of nextItems) {
+              const wid = String(item.id || item.workerId || '');
+              if (wid && seenRawIds.has(wid)) continue;
+              if (wid) seenRawIds.add(wid);
+              list.push(item);
+              addedNew = true;
+            }
+            if (!addedNew) break;
           }
-          if (!addedNew) break;
-          nextPage++;
         }
       }
 
@@ -2607,7 +2635,9 @@ export class RealWorkerRepository implements IWorkerRepository {
       }
 
       // Enrich workers on the current page when phone is masked/missing or experienceMonths is omitted from AdminWorkerSummary
-      if (!fetchFullList) {
+      // Skip detail phone/experience N+1 fan-out for count-only queries (limit === 1 without search).
+      const isCountOnlyQuery = limit === 1 && !trimmedSearch;
+      if (!fetchFullList && !isCountOnlyQuery) {
         const uncachedWorkers = list.filter((item) => {
           const id = String(item.id || item.workerId || '');
           const phone = getWorkerPhone(id);
@@ -2616,20 +2646,14 @@ export class RealWorkerRepository implements IWorkerRepository {
         });
 
         if (uncachedWorkers.length > 0) {
-          const batchSize = 5;
-          for (let i = 0; i < uncachedWorkers.length; i += batchSize) {
-            const batch = uncachedWorkers.slice(i, i + batchSize);
-            await Promise.all(
-              batch.map(async (item) => {
-                const id = String(item.id || item.workerId || '');
-                try {
-                  await fetchWorkerUnmaskedPhone(id);
-                } catch {
-                  // Ignore individual failure
-                }
-              })
-            );
-          }
+          await mapWithConcurrency(uncachedWorkers, 10, async (item) => {
+            const id = String(item.id || item.workerId || '');
+            try {
+              await fetchWorkerUnmaskedPhone(id);
+            } catch {
+              // Ignore individual failure
+            }
+          });
         }
       }
 
@@ -2708,26 +2732,20 @@ export class RealWorkerRepository implements IWorkerRepository {
         const pagedItems = pageItems.slice(startIndex, startIndex + safePageSize);
         const computedHasMore = safePage < computedTotalPages;
 
-        if (isVerifiedDirQuery) {
+        if (isVerifiedDirQuery && !isCountOnlyQuery) {
           const uncachedPaged = pagedItems.filter((w) => {
             const id = w.id;
             const phone = getWorkerPhone(id);
             return id && (!phone || phone.includes('*'));
           });
           if (uncachedPaged.length > 0) {
-            const batchSize = 5;
-            for (let i = 0; i < uncachedPaged.length; i += batchSize) {
-              const batch = uncachedPaged.slice(i, i + batchSize);
-              await Promise.all(
-                batch.map(async (w) => {
-                  try {
-                    await fetchWorkerUnmaskedPhone(w.id);
-                  } catch {
-                    // Ignore individual failure
-                  }
-                })
-              );
-            }
+            await mapWithConcurrency(uncachedPaged, 10, async (w) => {
+              try {
+                await fetchWorkerUnmaskedPhone(w.id);
+              } catch {
+                // Ignore individual failure
+              }
+            });
           }
         }
 
@@ -3038,6 +3056,10 @@ export class RealWorkerRepository implements IWorkerRepository {
   }
 
   async requestReVerification(workerId: string, checkTypes: string[], remarks: string): Promise<void> {
+    assertAuthorizedWorkerVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'request worker re-verification'
+    );
     try {
       const cleanId = workerId.trim();
       // If a checkId is passed directly, trigger check recheck
@@ -3066,6 +3088,10 @@ export class RealWorkerRepository implements IWorkerRepository {
   }
 
   async approveCheck(checkId: string, remarks?: string): Promise<void> {
+    assertAuthorizedWorkerVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'approve a worker verification check'
+    );
     try {
       await httpClient.post(`/admin/verification/checks/${encodeURIComponent(checkId.trim())}/approve`, {
         remarks: remarks || 'Check approved by administrator',
@@ -3076,6 +3102,10 @@ export class RealWorkerRepository implements IWorkerRepository {
   }
 
   async rejectCheck(checkId: string, category: string, remarks: string): Promise<void> {
+    assertAuthorizedWorkerVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'reject a worker verification check'
+    );
     try {
       if (remarks.length < 5) {
         throw new ValidationError('Rejection remarks must be at least 5 characters', undefined, undefined, 'REMARKS_TOO_SHORT');
@@ -3090,6 +3120,10 @@ export class RealWorkerRepository implements IWorkerRepository {
   }
 
   async rejectWorker(workerId: string, category: string, remarks: string): Promise<void> {
+    assertAuthorizedWorkerVerificationMutation(
+      [PERMISSIONS.WORKER_REJECT, PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.WORKER_MANAGE, PERMISSIONS.WORKERS_MANAGE],
+      'reject a worker application'
+    );
     if (!workerId || typeof workerId !== 'string' || workerId.trim() === '') {
       throw new ValidationError('A valid workerId is required for worker rejection.');
     }
@@ -3173,6 +3207,10 @@ export class RealWorkerRepository implements IWorkerRepository {
   }
 
   async activateWorker(workerId: string): Promise<WorkerDetail> {
+    assertAuthorizedWorkerVerificationMutation(
+      [PERMISSIONS.WORKER_ACTIVATE],
+      'activate a worker on the platform'
+    );
     if (!workerId || typeof workerId !== 'string' || workerId.trim() === '') {
       throw new ValidationError('A valid workerId is required for activation.');
     }
@@ -3418,6 +3456,10 @@ export class MockWorkerRepository implements IWorkerRepository {
   }
 
   async requestReVerification(workerId: string, checkTypes: string[], remarks: string): Promise<void> {
+    assertAuthorizedWorkerVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'request worker re-verification'
+    );
     const worker = MOCK_WORKERS.find((w) => w.id === workerId);
     if (worker) {
       worker.internalNotes.push(`[RE-VERIFICATION REQUESTED: ${checkTypes.join(', ')}] ${remarks}`);
@@ -3425,6 +3467,10 @@ export class MockWorkerRepository implements IWorkerRepository {
   }
 
   async approveCheck(checkId: string, remarks?: string): Promise<void> {
+    assertAuthorizedWorkerVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'approve a worker verification check'
+    );
     const worker = MOCK_WORKERS.find((w) => w.id === checkId);
     if (worker) {
       worker.internalNotes.push(`[CHECK APPROVED] ${remarks || 'Check approved by administrator'}`);
@@ -3432,6 +3478,10 @@ export class MockWorkerRepository implements IWorkerRepository {
   }
 
   async rejectCheck(checkId: string, category: string, remarks: string): Promise<void> {
+    assertAuthorizedWorkerVerificationMutation(
+      [PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.VERIFICATION_REVIEW],
+      'reject a worker verification check'
+    );
     const worker = MOCK_WORKERS.find((w) => w.id === checkId);
     if (worker) {
       worker.internalNotes.push(`[CHECK REJECTED: ${category}] ${remarks}`);
@@ -3441,6 +3491,10 @@ export class MockWorkerRepository implements IWorkerRepository {
   public simulateWorkerRejectionSupported = true;
 
   async rejectWorker(workerId: string, category: string, remarks: string): Promise<void> {
+    assertAuthorizedWorkerVerificationMutation(
+      [PERMISSIONS.WORKER_REJECT, PERMISSIONS.VERIFICATION_DECIDE, PERMISSIONS.WORKER_MANAGE, PERMISSIONS.WORKERS_MANAGE],
+      'reject a worker application'
+    );
     if (!workerId || typeof workerId !== 'string' || workerId.trim() === '') {
       throw new ValidationError('A valid workerId is required for rejection.');
     }
@@ -3482,6 +3536,10 @@ export class MockWorkerRepository implements IWorkerRepository {
   }
 
   async activateWorker(workerId: string): Promise<WorkerDetail> {
+    assertAuthorizedWorkerVerificationMutation(
+      [PERMISSIONS.WORKER_ACTIVATE],
+      'activate a worker on the platform'
+    );
     const worker = MOCK_WORKERS.find((w) => w.id === workerId);
     if (!worker) {
       throw new NotFoundError(`Worker ${workerId} not found.`);

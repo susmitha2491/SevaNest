@@ -101,13 +101,13 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ pollInterval
   const { data: unreadCount = 0 } = useQuery({
     queryKey: unreadCountQueryKey,
     queryFn: () => notificationRepository.getUnreadCount(),
-    staleTime: Math.min(5000, effectivePollIntervalMs),
+    staleTime: effectivePollIntervalMs,
     refetchInterval: (query) =>
       hasActiveAuth && !(query.state.error instanceof UnauthorizedError)
         ? effectivePollIntervalMs
         : false,
     refetchIntervalInBackground: false,
-    refetchOnMount: 'always',
+    refetchOnMount: true,
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
     placeholderData: undefined,

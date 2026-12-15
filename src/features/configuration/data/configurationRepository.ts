@@ -13,6 +13,11 @@ import { SUPER_ADMIN_ONLY_PERMISSIONS } from '../../../core/rbac/permissions';
 import { AdminRole } from '../../../core/auth/authTypes';
 import { getDefaultPermissionsForRole } from '../../auth/data/authRepository';
 import { httpClient } from '../../../core/api/httpClient';
+import {
+  clearSharedEntityKey,
+  loadWithSharedCache,
+  mapWithConcurrency,
+} from '../../../core/api/paginatedFetch';
 import { env } from '../../../core/config/env';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
 import {
@@ -946,24 +951,27 @@ export class RealConfigurationRepository implements IConfigurationRepository {
 
   async getOperationalAreas(): Promise<OperationalAreaItem[]> {
     try {
-      const response = await httpClient.get('/admin/service-areas');
-      const data = response.data;
-      let items: unknown[] = [];
-      if (Array.isArray(data)) {
-        items = data;
-      } else if (data && typeof data === 'object') {
-        const rec = data as Record<string, unknown>;
-        if (Array.isArray(rec.items)) items = rec.items;
-        else if (Array.isArray(rec.data)) items = rec.data;
-      }
-      if (items.length > 0) {
-        const areasWithCounts = await Promise.all(
-          items.map(async (area, idx) => {
+      return await loadWithSharedCache(
+        'config:operational-areas',
+        async () => {
+          const response = await httpClient.get('/admin/service-areas');
+          const data = response.data;
+          let items: unknown[] = [];
+          if (Array.isArray(data)) {
+            items = data;
+          } else if (data && typeof data === 'object') {
+            const rec = data as Record<string, unknown>;
+            if (Array.isArray(rec.items)) items = rec.items;
+            else if (Array.isArray(rec.data)) items = rec.data;
+          }
+          if (items.length === 0) return [];
+
+          return await mapWithConcurrency(items, 5, async (area, idx) => {
             const a = area as Record<string, unknown>;
             const areaId = String(a.id || `AREA-${idx + 1}`);
             let activeWorkersCount = typeof a.activeWorkersCount === 'number' ? a.activeWorkersCount : 0;
 
-            if (a.id) {
+            if (a.id && typeof a.activeWorkersCount !== 'number') {
               try {
                 const wRes = await httpClient.get<{
                   items?: unknown[];
@@ -994,11 +1002,10 @@ export class RealConfigurationRepository implements IConfigurationRepository {
               activeWorkersCount,
               etag: typeof a.etag === 'string' ? a.etag : undefined,
             };
-          })
-        );
-        return areasWithCounts;
-      }
-      return [];
+          });
+        },
+        120_000
+      );
     } catch (err: unknown) {
       throw mapHttpErrorToDomainError(err);
     }
@@ -1009,6 +1016,7 @@ export class RealConfigurationRepository implements IConfigurationRepository {
       const validPincodes = normalizePincodes(area.pincodes);
       // Persist the exact PIN codes locally so subsequent query invalidations retain them
       setAreaPincodes(area.id, area.clusterName, validPincodes);
+      clearSharedEntityKey('config:operational-areas');
 
       // Backend contract: PATCH /admin/service-areas/{areaId} with UpdateServiceAreaDto: { name, city, isEnabled, pincodes }
       const response = await httpClient.patch(
