@@ -314,7 +314,7 @@ describe('Worker Verification & Onboarding Wizard (4 Steps & Progress Bubbles)',
 
     // Next button on Step 3 must be disabled while manual checks remain pending
     const step3NextBtn = within(dialog).getByRole('button', { name: /^Next/i });
-    expect(step3NextBtn).toBeDisabled();
+    expect(step3NextBtn).toHaveAttribute('aria-disabled', 'true');
 
     // Clicking Next does NOT advance
     await user.click(step3NextBtn);

@@ -282,12 +282,15 @@ describe('Final Approval Navigation Guard on Rejected / Blocked Dossiers', () =>
     await user.click(await within(dialog).findByRole('button', { name: /^Next$/i }));
     expect(await within(dialog).findByTestId('simplified-kyc-verification-page')).toBeInTheDocument();
 
-    // Next button to Step 4 (Final Review & Approval) must be disabled
+    // Next button to Step 4 (Final Review & Approval) must indicate disabled state and show validation feedback on click
     const nextBtn = within(dialog).getByRole('button', { name: /^Next$/i });
-    expect(nextBtn).toBeDisabled();
+    expect(nextBtn).toHaveAttribute('aria-disabled', 'true');
 
-    // Attempt direct DOM click on disabled Step 3 Next and Step 4 bubble
+    // Attempt click on blocked Step 3 Next and Step 4 bubble -> shows validation alert and stays blocked
     fireEvent.click(nextBtn);
+    expect(await within(dialog).findByTestId('step3-validation-alert')).toHaveTextContent(
+      /Cannot proceed: One or more required KYC checks have been rejected/i
+    );
     const step4Bubble = within(dialog).getByTestId('step-bubble-4');
     expect(step4Bubble).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(step4Bubble);
@@ -373,7 +376,12 @@ describe('Final Approval Navigation Guard on Rejected / Blocked Dossiers', () =>
     await user.click(within(dialog).getByRole('button', { name: /^Next$/i }));
     await user.click(await within(dialog).findByRole('button', { name: /^Next$/i }));
 
-    expect(within(dialog).getByRole('button', { name: /^Next$/i })).toBeDisabled();
+    const step3NextBtn = within(dialog).getByRole('button', { name: /^Next$/i });
+    expect(step3NextBtn).toHaveAttribute('aria-disabled', 'true');
+    await user.click(step3NextBtn);
+    expect(await within(dialog).findByTestId('step3-validation-alert')).toHaveTextContent(
+      /Cannot proceed:/i
+    );
     await user.click(within(dialog).getByTestId('step-bubble-4'));
     expect(within(dialog).queryByTestId('step4-final-review-page')).not.toBeInTheDocument();
   });

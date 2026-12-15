@@ -33,13 +33,14 @@ if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
           const { accessToken, refreshToken, user } = data as { accessToken?: string; refreshToken?: string; user?: AdminUser };
           if (accessToken) {
             const currentAuth = useAuthStore.getState();
-            const isDifferentActivePersona =
-              Boolean(currentAuth.isAuthenticated && currentAuth.user) &&
-              (!user ||
-                user.id !== currentAuth.user?.id ||
-                user.role !== currentAuth.user?.role);
-            if (isDifferentActivePersona) {
-              // Enforce tab-scoped session isolation: another tab's persona must never overwrite this tab's role/permissions
+            if (
+              !currentAuth.isAuthenticated ||
+              !currentAuth.user ||
+              !user ||
+              user.id !== currentAuth.user.id ||
+              user.role !== currentAuth.user.role
+            ) {
+              // Enforce strict tab-scoped session isolation: never overwrite an unauthenticated/restoring tab or another persona
               return;
             }
             if (user) {
@@ -108,13 +109,17 @@ export async function requestTokenRefresh(explicitToken?: string): Promise<Token
     throw new UnauthorizedError('No active refresh token available.');
   }
 
-  // If another tab refreshed within the last 2 seconds and storage token updated, reuse that fresh session
+  // If another refresh completed within the last 2 seconds for the same user session, reuse it safely
   const storedNow = getStoredRefreshToken();
+  const activeUser = useAuthStore.getState().user;
   if (
     lastRefreshResult &&
     Date.now() - lastRefreshedAt < 2000 &&
     storedNow &&
-    storedNow !== tokenToRefresh
+    storedNow !== tokenToRefresh &&
+    (!lastRefreshResult.user ||
+      !activeUser ||
+      (lastRefreshResult.user.id === activeUser.id && lastRefreshResult.user.role === activeUser.role))
   ) {
     return lastRefreshResult;
   }
@@ -128,9 +133,17 @@ export async function requestTokenRefresh(explicitToken?: string): Promise<Token
       typeof navigator.locks.request === 'function'
     ) {
       return navigator.locks.request('sevanest_refresh_token_lock', async () => {
-        // Double-check: Did another tab finish refreshing while we were waiting for the lock?
+        // Double-check: Did a concurrent call finish refreshing while we were waiting for the lock?
         const currentStored = getStoredRefreshToken();
-        if (currentStored && currentStored !== tokenToRefresh && lastRefreshResult) {
+        const lockActiveUser = useAuthStore.getState().user;
+        if (
+          currentStored &&
+          currentStored !== tokenToRefresh &&
+          lastRefreshResult &&
+          (!lastRefreshResult.user ||
+            !lockActiveUser ||
+            (lastRefreshResult.user.id === lockActiveUser.id && lastRefreshResult.user.role === lockActiveUser.role))
+        ) {
           return lastRefreshResult;
         }
         return performHttpRefresh(currentStored || tokenToRefresh);
@@ -188,6 +201,7 @@ async function performHttpRefresh(currentToken: string, hasRetried = false): Pro
 
     // Backend contract: refresh now returns user roles and permissions
     let refreshedUser: AdminUser | undefined;
+    let isMismatchedPersona = false;
     const userSource = payload.user || rawData.user;
     const hasRoleOrPermissions =
       payload.permissions !== undefined ||
@@ -203,20 +217,53 @@ async function performHttpRefresh(currentToken: string, hasRetried = false): Pro
       const incomingUserId = userObj?.id ? String(userObj.id) : undefined;
       if (currentUser?.id && incomingUserId && incomingUserId !== currentUser.id) {
         logger.warn('Ignoring mismatched user identity returned by token refresh.');
+        isMismatchedPersona = true;
       } else {
+        const hasFreshRoleSpec =
+          userObj?.role !== undefined ||
+          userObj?.roles !== undefined ||
+          payload.role !== undefined ||
+          rawData.role !== undefined ||
+          payload.roles !== undefined ||
+          rawData.roles !== undefined;
+        const baseUser = hasFreshRoleSpec && currentUser
+          ? (() => {
+              const { role: _omittedRole, ...rest } = currentUser;
+              void _omittedRole;
+              return rest;
+            })()
+          : (currentUser || {});
         const mergedUserData = {
-          ...(currentUser || {}),
+          ...baseUser,
           ...(userObj || {}),
           ...(payload.permissions !== undefined ? { permissions: payload.permissions } : rawData.permissions !== undefined ? { permissions: rawData.permissions } : {}),
           ...(payload.role !== undefined ? { role: payload.role } : rawData.role !== undefined ? { role: rawData.role } : {}),
           ...(payload.roles !== undefined ? { roles: payload.roles } : rawData.roles !== undefined ? { roles: rawData.roles } : {}),
         };
         try {
-          refreshedUser = mapBackendUserToAdminUser(mergedUserData, currentUser?.email);
+          const candidateUser = mapBackendUserToAdminUser(mergedUserData, currentUser?.email);
+          if (currentUser?.role && candidateUser.role !== currentUser.role) {
+            logger.warn('Ignoring mismatched administrative role returned by token refresh.');
+            isMismatchedPersona = true;
+          } else {
+            refreshedUser = candidateUser;
+          }
         } catch {
           // If mapping fails, keep existing user
         }
       }
+    }
+
+    if (isMismatchedPersona) {
+      const current = useAuthStore.getState();
+      if (current.isAuthenticated && current.accessToken) {
+        return {
+          accessToken: current.accessToken,
+          refreshToken: current.refreshToken || undefined,
+          user: current.user || undefined,
+        };
+      }
+      throw new UnauthorizedError('Refreshed session persona does not match active administrator.');
     }
 
     // Persist new tokens and update Zustand store
@@ -262,7 +309,14 @@ async function performHttpRefresh(currentToken: string, hasRetried = false): Pro
     ) {
       const latestStored = getStoredRefreshToken();
       if (latestStored && latestStored !== currentToken) {
-        if (lastRefreshResult && lastRefreshResult.refreshToken === latestStored) {
+        const retryActiveUser = useAuthStore.getState().user;
+        if (
+          lastRefreshResult &&
+          lastRefreshResult.refreshToken === latestStored &&
+          (!lastRefreshResult.user ||
+            !retryActiveUser ||
+            (lastRefreshResult.user.id === retryActiveUser.id && lastRefreshResult.user.role === retryActiveUser.role))
+        ) {
           return lastRefreshResult;
         }
         return performHttpRefresh(latestStored, true);

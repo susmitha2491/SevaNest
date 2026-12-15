@@ -1,6 +1,6 @@
 import React, { useContext, useState } from 'react';
 import { UNSAFE_NavigationContext } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronLeft,
   ChevronRight,
@@ -135,10 +135,11 @@ export const RatingsReviewsPage: React.FC = () => {
         from: fromDate || undefined,
         to: toDate || undefined,
         page,
-        limit: 15,
+        limit: 10,
       }),
     enabled: canQueryRatings && !hasInvalidDateRange,
     staleTime: 30_000,
+    placeholderData: keepPreviousData,
   });
 
   const { data: detailRating, isLoading: isDetailLoading } = useQuery({
@@ -757,41 +758,83 @@ export const RatingsReviewsPage: React.FC = () => {
         )}
 
         {/* Pagination Footer */}
-        {ratingsData && ratingsData.totalPages > 1 && (
-          <div
-            style={{
-              padding: 'var(--space-3) var(--space-4)',
-              borderTop: '1px solid var(--color-border)',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              backgroundColor: 'var(--color-bg-subtle)',
-              fontSize: 'var(--font-size-xs)',
-            }}
-          >
-            <span>
-              Page {ratingsData.page} of {ratingsData.totalPages} ({ratingsData.total} matching ratings)
-            </span>
-            <div style={{ display: 'flex', gap: '8px' }}>
-              <button
-                type="button"
-                disabled={ratingsData.page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                style={{ padding: '4px 10px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', backgroundColor: '#fff', display: 'inline-flex', alignItems: 'center', gap: '4px', cursor: ratingsData.page <= 1 ? 'not-allowed' : 'pointer' }}
-              >
-                <ChevronLeft size={13} /> Prev
-              </button>
-              <button
-                type="button"
-                disabled={ratingsData.page >= ratingsData.totalPages}
-                onClick={() => setPage((p) => Math.min(ratingsData.totalPages, p + 1))}
-                style={{ padding: '4px 10px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', backgroundColor: '#fff', display: 'inline-flex', alignItems: 'center', gap: '4px', cursor: ratingsData.page >= ratingsData.totalPages ? 'not-allowed' : 'pointer' }}
-              >
-                Next <ChevronRight size={13} />
-              </button>
+        {ratingsData && ratingsData.total > 0 && (() => {
+          const currentPage = ratingsData.page;
+          const totalPages = ratingsData.totalPages;
+          const pageLimit = ratingsData.limit || 10;
+          const startItem = (currentPage - 1) * pageLimit + 1;
+          const endItem = Math.min(currentPage * pageLimit, ratingsData.total);
+          return (
+            <div
+              data-testid="ratings-pagination"
+              style={{
+                padding: 'var(--space-3) var(--space-4)',
+                borderTop: '1px solid var(--color-border)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 'var(--space-2)',
+                backgroundColor: 'var(--color-bg-subtle)',
+                fontSize: 'var(--font-size-xs)',
+                color: 'var(--color-text-secondary)',
+              }}
+            >
+              <span>
+                Showing {startItem}–{endItem} of {ratingsData.total} rating{ratingsData.total === 1 ? '' : 's'}
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                <button
+                  type="button"
+                  aria-label="Previous page"
+                  disabled={currentPage <= 1 || isFetching}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1px solid var(--color-border)',
+                    backgroundColor: currentPage <= 1 || isFetching ? 'var(--color-bg-disabled, #f1f5f9)' : '#ffffff',
+                    color: currentPage <= 1 || isFetching ? 'var(--color-text-disabled, #94a3b8)' : 'var(--color-text-primary)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    fontSize: 'var(--font-size-xs)',
+                    fontWeight: 600,
+                    cursor: currentPage <= 1 || isFetching ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  <ChevronLeft size={14} />
+                  <span>Previous</span>
+                </button>
+                <span style={{ fontWeight: 600, color: 'var(--color-navy)', minWidth: '80px', textAlign: 'center' }}>
+                  Page {currentPage} of {totalPages}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Next page"
+                  disabled={currentPage >= totalPages || isFetching}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1px solid var(--color-border)',
+                    backgroundColor: currentPage >= totalPages || isFetching ? 'var(--color-bg-disabled, #f1f5f9)' : '#ffffff',
+                    color: currentPage >= totalPages || isFetching ? 'var(--color-text-disabled, #94a3b8)' : 'var(--color-text-primary)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    fontSize: 'var(--font-size-xs)',
+                    fontWeight: 600,
+                    cursor: currentPage >= totalPages || isFetching ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  <span>Next</span>
+                  <ChevronRight size={14} />
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* D. Review Details Modal */}

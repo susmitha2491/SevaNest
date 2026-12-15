@@ -413,7 +413,7 @@ describe('Worker Verification, Final Approval & Workers Directory Lifecycle', ()
       expect(await screen.findByText(/Step 3 — KYC & Background Verification/i)).toBeInTheDocument();
 
       const nextBtn = screen.getByRole('button', { name: /^Next$/i });
-      expect(nextBtn).toBeDisabled();
+      expect(nextBtn).toHaveAttribute('aria-disabled', 'true');
       expect(nextBtn).toHaveAttribute('title', expect.stringMatching(/All mandatory KYC checks and mobile OTP must be approved/i));
     });
 

@@ -9,7 +9,13 @@ import {
   clearCustomerDetailAddressCache,
   fetchCustomerBookingCount,
 } from '../data/customerRepository';
-import { Customer } from '../domain/types';
+import { Customer, CustomerPageResult } from '../domain/types';
+import {
+  addCanonicalLocality,
+  matchesLocalityFilterValue,
+  mergeKnownLocalities,
+  resolveLocalityFilterValue,
+} from '../domain/localityOptions';
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
 import { ConfirmDialog } from '../../../shared/components/ConfirmDialog/ConfirmDialog';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
@@ -64,6 +70,7 @@ export const CustomersListPage: React.FC = () => {
     () => (searchParams.get('status') as 'ALL' | 'ACTIVE' | 'SUSPENDED') || 'ALL'
   );
   const [localityFilter, setLocalityFilter] = useState(() => searchParams.get('locality') || 'ALL');
+  const [knownLocalitiesMap, setKnownLocalitiesMap] = useState<Map<string, string>>(() => new Map());
   const [sortField, setSortField] = useState<CustomerSortField>('registeredDate');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState<number>(1);
@@ -228,6 +235,29 @@ export const CustomersListPage: React.FC = () => {
     return list;
   }, [data?.items]);
 
+  // Preserve all discovered locality clusters across unfiltered loads, cached pages, and filter changes
+  useEffect(() => {
+    const candidates: Array<string | null | undefined> = [
+      ...(data?.availableLocalities || []),
+      ...allCustomers.map((c) => c.locality),
+    ];
+    const cachedQueries = queryClient.getQueriesData<CustomerPageResult>({
+      queryKey: ['customers', 'paged'],
+    });
+    for (const [, cachedPage] of cachedQueries) {
+      if (!cachedPage) continue;
+      if (Array.isArray(cachedPage.availableLocalities)) {
+        candidates.push(...cachedPage.availableLocalities);
+      }
+      if (Array.isArray(cachedPage.items)) {
+        for (const item of cachedPage.items) {
+          candidates.push(item.locality);
+        }
+      }
+    }
+    setKnownLocalitiesMap((prev) => mergeKnownLocalities(prev, candidates));
+  }, [allCustomers, data?.availableLocalities, queryClient]);
+
   const [resolvedPhones, setResolvedPhones] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -391,11 +421,8 @@ export const CustomersListPage: React.FC = () => {
     }
 
     if (localityFilter !== 'ALL') {
-      const targetLoc = localityFilter.toLowerCase().trim();
-      result = result.filter(
-        (c) =>
-          c.locality.toLowerCase().includes(targetLoc) ||
-          (c.fullAddress || '').toLowerCase().includes(targetLoc)
+      result = result.filter((c) =>
+        matchesLocalityFilterValue(c.locality, c.fullAddress, localityFilter)
       );
     }
 
@@ -595,30 +622,24 @@ export const CustomersListPage: React.FC = () => {
     }
   };
 
-  const localities = useMemo(() => {
-    const byKey = new Map<string, string>();
-    const addLabel = (rawLabel?: string) => {
-      const cleaned = String(rawLabel || '').trim();
-      if (!cleaned) return;
-      const key = cleaned.toLowerCase();
-      const existing = byKey.get(key);
-      if (!existing) {
-        byKey.set(key, cleaned);
-        return;
-      }
-      // Prefer canonical label with more uppercase initials (e.g. "HITEC City, Hyderabad" over "hitech City, Hyderabad")
-      const upperScore = (s: string) => (s.match(/[A-Z]/g) || []).length;
-      if (upperScore(cleaned) > upperScore(existing)) {
-        byKey.set(key, cleaned);
-      }
-    };
-
-    allCustomers.forEach((c) => addLabel(c.locality));
+  const localityOptionsMap = useMemo(() => {
+    const byKey = new Map<string, string>(knownLocalitiesMap);
+    (data?.availableLocalities || []).forEach((loc) => addCanonicalLocality(byKey, loc));
+    allCustomers.forEach((c) => addCanonicalLocality(byKey, c.locality));
     if (localityFilter !== 'ALL') {
-      addLabel(localityFilter);
+      addCanonicalLocality(byKey, localityFilter);
     }
-    return ['ALL', ...Array.from(byKey.values())];
-  }, [allCustomers, localityFilter]);
+    return byKey;
+  }, [knownLocalitiesMap, data?.availableLocalities, allCustomers, localityFilter]);
+
+  const localities = useMemo(() => {
+    return ['ALL', ...Array.from(localityOptionsMap.values())];
+  }, [localityOptionsMap]);
+
+  const selectedLocalityValue = useMemo(
+    () => resolveLocalityFilterValue(localityFilter, localityOptionsMap),
+    [localityFilter, localityOptionsMap]
+  );
 
   if (!canView) {
     return <NoAccessView moduleName="Customer Accounts & Households" requiredPermission={PERMISSIONS.CUSTOMER_VIEW} />;
@@ -818,7 +839,7 @@ export const CustomersListPage: React.FC = () => {
 
         {/* Locality Filter */}
         <CustomSelect
-          value={localityFilter}
+          value={selectedLocalityValue}
           onChange={(val) => {
             setLocalityFilter(val);
             setPage(1);

@@ -2227,6 +2227,22 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
         ? item.notes.map((n) => typeof n === 'string' ? n : (n as { body?: string })?.body || JSON.stringify(n))
         : undefined,
       history: historyEvents,
+      ...(typeof item.attemptCount === 'number' ? { attemptCount: item.attemptCount } : {}),
+      ...(typeof item.attemptsUsed === 'number' ? { attemptsUsed: item.attemptsUsed } : {}),
+      ...(typeof item.retryCount === 'number' ? { retryCount: item.retryCount } : {}),
+      ...(typeof item.retryLimit === 'number' ? { retryLimit: item.retryLimit } : {}),
+      ...(typeof item.maxAttempts === 'number' ? { maxAttempts: item.maxAttempts } : {}),
+      ...(typeof item.maxRetries === 'number' ? { maxRetries: item.maxRetries } : {}),
+      ...(typeof item.attemptLimit === 'number' ? { attemptLimit: item.attemptLimit } : {}),
+      ...(typeof item.remainingAttempts === 'number' ? { remainingAttempts: item.remainingAttempts } : {}),
+      ...(typeof item.attemptsRemaining === 'number' ? { attemptsRemaining: item.attemptsRemaining } : {}),
+      ...(typeof item.escalationThreshold === 'number' ? { escalationThreshold: item.escalationThreshold } : {}),
+      ...(typeof item.manualReviewThreshold === 'number' ? { manualReviewThreshold: item.manualReviewThreshold } : {}),
+      ...(typeof item.isEscalated === 'boolean' ? { isEscalated: item.isEscalated } : {}),
+      ...(typeof item.escalated === 'boolean' ? { escalated: item.escalated } : {}),
+      ...(typeof item.retryLimitReached === 'boolean' ? { retryLimitReached: item.retryLimitReached } : {}),
+      ...(typeof item.retriesExhausted === 'boolean' ? { retriesExhausted: item.retriesExhausted } : {}),
+      ...(typeof item.resubmissionBlocked === 'boolean' ? { resubmissionBlocked: item.resubmissionBlocked } : {}),
     };
 
     result[typeKey] = checkObj;
@@ -4534,33 +4550,47 @@ export class RealVerificationRepository implements IVerificationRepository {
         success: true,
         workerId: signOffRes.workerId || workerId,
         status: 'VERIFIED',
+        applicationStatus: signOffRes.applicationStatus || 'VERIFIED',
+        level: signOffRes.level || 'VERIFIED',
+        signedOffAt: signOffRes.signedOffAt,
+        signedOffBy: signOffRes.signedOffBy,
         activated: false,
         signedOff: true,
         message: 'Verification sign-off completed cleanly. Platform activation remains a separate lifecycle step.',
-        acceptedAt: new Date().toISOString(),
+        acceptedAt: signOffRes.signedOffAt || new Date().toISOString(),
       };
     }
     try {
-      await this.activateWorker(workerId);
+      const actRes = await this.activateWorker(workerId);
+      const actRecord = actRes as AdminWorkerVerificationResponse | undefined;
       return {
         success: true,
         workerId: signOffRes.workerId || workerId,
         status: 'ACTIVE',
+        applicationStatus: actRecord?.applicationStatus || 'ACTIVE',
+        level: actRecord?.level || signOffRes.level || 'VERIFIED',
+        signedOffAt: signOffRes.signedOffAt || actRecord?.signedOffAt,
+        signedOffBy: signOffRes.signedOffBy || actRecord?.signedOffBy,
+        activatedAt: actRecord?.activatedAt,
         activated: true,
         signedOff: true,
         message: 'Worker verification signed off and worker activated on platform roster.',
-        acceptedAt: new Date().toISOString(),
+        acceptedAt: signOffRes.signedOffAt || new Date().toISOString(),
       };
     } catch (actErr) {
       return {
         success: true,
         workerId: signOffRes.workerId || workerId,
         status: 'VERIFIED',
+        applicationStatus: signOffRes.applicationStatus || 'VERIFIED',
+        level: signOffRes.level || 'VERIFIED',
+        signedOffAt: signOffRes.signedOffAt,
+        signedOffBy: signOffRes.signedOffBy,
         activated: false,
         signedOff: true,
         message: 'Verification signed off successfully, but worker activation could not be completed.',
         activationError: (actErr as Error)?.message || 'Worker activation failed',
-        acceptedAt: new Date().toISOString(),
+        acceptedAt: signOffRes.signedOffAt || new Date().toISOString(),
       };
     }
   }

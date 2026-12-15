@@ -77,6 +77,7 @@ export interface CustomerPageResult {
   page: number;
   limit: number;
   hasMore: boolean;
+  availableLocalities?: string[];
 }
 
 export interface CustomerFilterCriteria {

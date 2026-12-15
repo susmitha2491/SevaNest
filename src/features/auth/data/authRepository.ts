@@ -254,7 +254,7 @@ export function mapBackendUserToAdminUser(data: unknown, emailFallback?: string)
         nested &&
         typeof nested === 'object' &&
         !Array.isArray(nested) &&
-        !('role' in record || 'roleCode' in record || 'roles' in record)
+        !(record.role || record.roleCode || (Array.isArray(record.roles) && record.roles.length > 0))
       ) {
         record = nested as Record<string, unknown>;
         unwrapped = true;
@@ -285,7 +285,32 @@ export function mapBackendUserToAdminUser(data: unknown, emailFallback?: string)
     return undefined;
   };
 
-  // Extract raw role representation supporting strings and structured role objects
+  const normalizeRoleAlias = (value: string): string => {
+    const cleaned = value.toUpperCase().trim();
+    if (cleaned === 'OPERATIONS_MANAGER' || cleaned === 'OPS_MANAGER' || cleaned === 'OPS_ADMIN') {
+      return 'OPERATIONS_ADMIN';
+    }
+    if (cleaned === 'VERIFICATION_OFFICER' || cleaned === 'VERIF_EXEC') {
+      return 'VERIFICATION_EXECUTIVE';
+    }
+    if (cleaned === 'VERIFICATION_SUPERVISOR' || cleaned === 'VERIF_SUPERVISOR' || cleaned === 'VERIFICATION_LEAD') {
+      return 'VERIFICATION_SUPERVISOR';
+    }
+    if (cleaned === 'SUPPORT_EXEC' || cleaned === 'SUPPORT_MANAGER') {
+      return 'SUPPORT_EXECUTIVE';
+    }
+    return cleaned;
+  };
+
+  const validRoles: AdminRole[] = [
+    'SUPER_ADMIN',
+    'OPERATIONS_ADMIN',
+    'VERIFICATION_EXECUTIVE',
+    'VERIFICATION_SUPERVISOR',
+    'SUPPORT_EXECUTIVE',
+  ];
+
+  // Extract raw role representation supporting strings, objects, and multi-entry roles arrays
   let rawRole = '';
   const directRole = getField('role');
   if (typeof directRole === 'string') {
@@ -298,38 +323,33 @@ export function mapBackendUserToAdminUser(data: unknown, emailFallback?: string)
   } else {
     const rolesArr = (getField('roles') || root.roles || record.roles) as unknown;
     if (Array.isArray(rolesArr) && rolesArr.length > 0) {
-      const firstRole = rolesArr[0];
-      if (typeof firstRole === 'string') {
-        rawRole = firstRole;
-      } else if (firstRole && typeof firstRole === 'object') {
-        const roleObj = firstRole as Record<string, unknown>;
-        rawRole = String(roleObj.code || roleObj.role || roleObj.id || roleObj.name || '');
-      }
+      const normalizedEntries = rolesArr
+        .map((entry) => {
+          if (typeof entry === 'string') return normalizeRoleAlias(entry);
+          if (entry && typeof entry === 'object') {
+            const roleObj = entry as Record<string, unknown>;
+            return normalizeRoleAlias(String(roleObj.code || roleObj.role || roleObj.id || roleObj.name || ''));
+          }
+          return '';
+        })
+        .filter(Boolean);
+      const rankOrder: AdminRole[] = [
+        'SUPER_ADMIN',
+        'VERIFICATION_SUPERVISOR',
+        'OPERATIONS_ADMIN',
+        'VERIFICATION_EXECUTIVE',
+        'SUPPORT_EXECUTIVE',
+      ];
+      rawRole =
+        rankOrder.find((r) => normalizedEntries.includes(r)) ||
+        normalizedEntries[0] ||
+        '';
     } else if (getField('roleName', 'role_name')) {
       rawRole = String(getField('roleName', 'role_name'));
     }
   }
 
-  rawRole = rawRole.toUpperCase().trim();
-
-  // Role alias normalization: map backend variations to canonical AdminRole
-  if (rawRole === 'OPERATIONS_MANAGER' || rawRole === 'OPS_MANAGER' || rawRole === 'OPS_ADMIN') {
-    rawRole = 'OPERATIONS_ADMIN';
-  } else if (rawRole === 'VERIFICATION_OFFICER' || rawRole === 'VERIF_EXEC') {
-    rawRole = 'VERIFICATION_EXECUTIVE';
-  } else if (rawRole === 'VERIFICATION_SUPERVISOR' || rawRole === 'VERIF_SUPERVISOR' || rawRole === 'VERIFICATION_LEAD') {
-    rawRole = 'VERIFICATION_SUPERVISOR';
-  } else if (rawRole === 'SUPPORT_EXEC' || rawRole === 'SUPPORT_MANAGER') {
-    rawRole = 'SUPPORT_EXECUTIVE';
-  }
-
-  const validRoles: AdminRole[] = [
-    'SUPER_ADMIN',
-    'OPERATIONS_ADMIN',
-    'VERIFICATION_EXECUTIVE',
-    'VERIFICATION_SUPERVISOR',
-    'SUPPORT_EXECUTIVE',
-  ];
+  rawRole = normalizeRoleAlias(rawRole);
 
   if (!validRoles.includes(rawRole as AdminRole)) {
     throw new ForbiddenError(

@@ -114,7 +114,7 @@ describe('KYC Policy Requirements, Completion & Lifecycle Decoupling', () => {
     expect(screen.queryByText(/Mandatory KYC Verification Criteria Satisfied/i)).not.toBeInTheDocument();
 
     // Step 3 Next & Step 4 bubble remain blocked until mandatory checks are approved
-    expect(screen.getByRole('button', { name: /^Next$/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Next$/i })).toHaveAttribute('aria-disabled', 'true');
     const step4Bubble = await screen.findByTestId('step-bubble-4');
     expect(step4Bubble).toHaveAttribute('title', expect.stringMatching(/Locked: Complete required verification checks/i));
     await user.click(step4Bubble);
@@ -189,7 +189,7 @@ describe('KYC Policy Requirements, Completion & Lifecycle Decoupling', () => {
     const step4Bubble = await screen.findByTestId('step-bubble-4');
     await user.click(step4Bubble);
     expect(screen.queryByText(/Step 4 — Final Review & Approval/i)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Next$/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Next$/i })).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('requires Commercial / Driving License (7 mandatory criteria) for Driver category', async () => {
@@ -221,7 +221,7 @@ describe('KYC Policy Requirements, Completion & Lifecycle Decoupling', () => {
     expect(within(simplifiedPage).getByText(/5 of 6 Checks Approved/i)).toBeInTheDocument();
     expect(screen.getByText(/KYC Level:/i).parentElement).toHaveTextContent('In progress');
 
-    expect(screen.getByRole('button', { name: /^Next$/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Next$/i })).toHaveAttribute('aria-disabled', 'true');
     const step4Bubble = await screen.findByTestId('step-bubble-4');
     expect(step4Bubble).toHaveAttribute('title', expect.stringMatching(/Locked: Complete required verification checks/i));
     await user.click(step4Bubble);

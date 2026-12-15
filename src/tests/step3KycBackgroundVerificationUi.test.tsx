@@ -766,7 +766,7 @@ describe('Step 3 KYC & Background Verification UI Improvement', () => {
       const step3 = await screen.findByTestId('simplified-kyc-verification-page');
 
       expect(within(step3).getByText(/4 of 5 Checks Approved/i)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /^Next$/i })).toBeDisabled();
+      expect(screen.getByRole('button', { name: /^Next$/i })).toHaveAttribute('aria-disabled', 'true');
     });
 
     it('allows reviewing & approving a submitted optional Employer Reference and enforces missing call notes validation', async () => {

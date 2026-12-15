@@ -6,6 +6,7 @@ import { formatPhoneNumber, getCustomerPhone, setCustomerPhone, getCustomerEmail
 import { env } from '../../../core/config/env';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
 import { ServerFailureError, NotFoundError } from '../../../core/errors/DomainError';
+import { addCanonicalLocality, matchesLocalityFilterValue } from '../domain/localityOptions';
 
 const MOCK_CUSTOMERS: CustomerDetail[] = [
   {
@@ -213,9 +214,13 @@ interface CachedCustomerAddressMeta {
 }
 
 const customerDetailAddressCache = new Map<string, CachedCustomerAddressMeta>();
+const cachedCustomerLocalityMap = new Map<string, string>();
+let unfilteredLocalityCatalogWarmed = false;
 
 export function clearCustomerDetailAddressCache(): void {
   customerDetailAddressCache.clear();
+  cachedCustomerLocalityMap.clear();
+  unfilteredLocalityCatalogWarmed = false;
 }
 
 function cacheCustomerAddressesFromDetail(raw: Record<string, unknown>, fallbackId?: string): void {
@@ -727,10 +732,7 @@ function matchesCustomerFilter(customer: Customer, filter?: CustomerFilterCriter
     return false;
   }
   if (filter?.locality && filter.locality !== 'ALL') {
-    const targetLoc = filter.locality.toLowerCase().trim();
-    const custLoc = customer.locality.toLowerCase();
-    const custAddr = (customer.fullAddress || '').toLowerCase();
-    if (!custLoc.includes(targetLoc) && !custAddr.includes(targetLoc)) {
+    if (!matchesLocalityFilterValue(customer.locality, customer.fullAddress, filter.locality)) {
       return false;
     }
   }
@@ -930,6 +932,14 @@ export class RealCustomerRepository implements ICustomerRepository {
 
     // Enrich customer details (including saved addresses/localities & unmasked contacts) before keyword/locality filtering
     await this.enrichUnmaskedPhonesForItems(collected);
+
+    // Preserve all discovered clusters across the scanned dataset before applying active filters
+    collected.forEach((raw) => {
+      addCanonicalLocality(cachedCustomerLocalityMap, mapBackendCustomerToCustomer(raw).locality);
+    });
+    if ((!filter?.status || filter.status === 'ALL') && !termLower && collected.length > 0) {
+      unfilteredLocalityCatalogWarmed = true;
+    }
 
     const matched = collected.filter((raw) => {
       const mapped = mapBackendCustomerToCustomer(raw);
@@ -1131,12 +1141,15 @@ export class RealCustomerRepository implements ICustomerRepository {
         const startIndex = (page - 1) * limit;
         const pageSlice = allMatchedRaw.slice(startIndex, startIndex + limit);
         await this.enrichUnmaskedPhonesForItems(pageSlice);
+        const mappedSlice = pageSlice.map(mapBackendCustomerToCustomer);
+        mappedSlice.forEach((c) => addCanonicalLocality(cachedCustomerLocalityMap, c.locality));
         return {
-          items: pageSlice.map(mapBackendCustomerToCustomer),
+          items: mappedSlice,
           total,
           page,
           limit,
           hasMore: startIndex + limit < total,
+          availableLocalities: Array.from(cachedCustomerLocalityMap.values()),
         };
       }
 
@@ -1262,12 +1275,33 @@ export class RealCustomerRepository implements ICustomerRepository {
         return mapped;
       });
 
+      mappedItems.forEach((c) => addCanonicalLocality(cachedCustomerLocalityMap, c.locality));
+
+      // On unfiltered listing, warm complete cluster catalog once if dataset spans multiple pages
+      const isUnfiltered =
+        !term &&
+        (!filter?.status || filter.status === 'ALL') &&
+        (!filter?.verificationStatus || filter.verificationStatus === 'ALL') &&
+        !hasLocalityFilter;
+      if (isUnfiltered) {
+        if (total <= list.length) {
+          unfilteredLocalityCatalogWarmed = true;
+        } else if (!unfilteredLocalityCatalogWarmed) {
+          try {
+            await this.scanCustomersWithFilters('', undefined);
+          } catch {
+            // Keep localities accumulated from current page if background scan fails
+          }
+        }
+      }
+
       return {
         items: mappedItems.filter((c) => matchesCustomerFilter(c, filter)),
         total,
         page: currentPage,
         limit: currentLimit,
         hasMore,
+        availableLocalities: Array.from(cachedCustomerLocalityMap.values()),
       };
     } catch (err: unknown) {
       const isValidationError =
@@ -1603,12 +1637,15 @@ export class MockCustomerRepository implements ICustomerRepository {
     const startIndex = (page - 1) * limit;
     const items = all.slice(startIndex, startIndex + limit);
     const hasMore = startIndex + limit < total;
+    const localityMap = new Map<string, string>();
+    MOCK_CUSTOMERS.forEach((c) => addCanonicalLocality(localityMap, c.locality));
     return {
       items,
       total,
       page,
       limit,
       hasMore,
+      availableLocalities: Array.from(localityMap.values()),
     };
   }
 

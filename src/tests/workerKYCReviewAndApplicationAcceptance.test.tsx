@@ -177,7 +177,7 @@ describe('Worker KYC Review & Application Acceptance Workflow (Strict Audit Veri
     // Sunita Devi has Emergency Contact unapproved -> Employer Reference is sequentially locked and Next is disabled
     expect(screen.getByTestId('step3-dependency-lock-REFERENCE')).toBeInTheDocument();
     const nextBtn3 = within(dialog).getByRole('button', { name: /^Next/i });
-    expect(nextBtn3).toBeDisabled();
+    expect(nextBtn3).toHaveAttribute('aria-disabled', 'true');
     expect(nextBtn3).toHaveAttribute('title', expect.stringMatching(/All mandatory KYC checks and mobile OTP must be approved/i));
   });
 

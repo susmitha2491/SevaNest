@@ -3,7 +3,7 @@ import { AdminUser, AuthSession } from './authTypes';
 import { getStoredRefreshToken, setStoredRefreshToken, clearStoredRefreshToken } from './tokenStorage';
 import { clearPersistedActivityTime, useSessionSecurityStore } from './sessionSecurityStore';
 import { queryClient } from '../api/queryClient';
-import { broadcastLogout } from './tokenRefreshCoordinator';
+import { broadcastLogout, resetRefreshCoordinator } from './tokenRefreshCoordinator';
 
 export interface AuthState extends AuthSession {
   isInitialized: boolean;
@@ -74,6 +74,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   clearSession: (broadcast = true) => {
+    resetRefreshCoordinator();
     clearStoredRefreshToken();
     clearPersistedActivityTime();
     // Reset in-memory lastActivityTime without writing to storage so a subsequent login starts fresh.

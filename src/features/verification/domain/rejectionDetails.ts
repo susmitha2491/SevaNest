@@ -15,6 +15,25 @@ import {
 } from './recheckHelper';
 import { normalizePolicyCheckType, resolveDocumentPolicyCheckType } from './kycPolicy';
 
+export type AttemptPolicyStatus =
+  | 'TERMINAL_BLOCKED'
+  | 'ESCALATED'
+  | 'LIMIT_REACHED'
+  | 'SERVER_TRACKED'
+  | 'UNBOUNDED_NO_SERVER_POLICY';
+
+export interface AttemptPolicySummary {
+  status: AttemptPolicyStatus;
+  rejectionCount: number;
+  submissionCount: number;
+  maxAttempts?: number;
+  remainingAttempts?: number;
+  escalationThreshold?: number;
+  hasAuthoritativeLimit: boolean;
+  isEscalated: boolean;
+  isResubmissionBlocked: boolean;
+}
+
 export interface CheckRejectionDetails {
   hasRejection: boolean;
   isCurrentlyRejected: boolean;
@@ -26,6 +45,9 @@ export interface CheckRejectionDetails {
   rejectedAt?: string;
   rejectedBy?: string;
   decisionHistory: VerificationCheckEvent[];
+  rejectionCount: number;
+  submissionCount: number;
+  attemptPolicy: AttemptPolicySummary;
 }
 
 function cleanText(val?: string | null): string | undefined {
@@ -45,6 +67,132 @@ export function isRejectionHistoryEvent(ev?: VerificationCheckEvent | null): boo
     eventCode.includes('REJECT') ||
     Boolean(cleanText(ev.rejectionCode))
   );
+}
+
+function readPositiveInteger(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  const floored = Math.floor(value);
+  return floored > 0 ? floored : undefined;
+}
+
+function readNonNegativeInteger(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  const floored = Math.floor(value);
+  return floored >= 0 ? floored : undefined;
+}
+
+function isConfirmedSubmissionDocument(doc?: VerificationDocumentMetadata | null): boolean {
+  if (!doc) return false;
+  if (doc.available === false) return false;
+  if (doc.availability === 'DISCARDED' || doc.availability === 'NOT_UPLOADED') return false;
+  if (doc.status === 'PENDING_UPLOAD') return false;
+  if (doc.submitted === false) return false;
+  return Boolean((doc.documentId || doc.id || '').trim());
+}
+
+function countSubmissionTransitions(history: VerificationCheckEvent[]): number {
+  return history.filter((ev) => {
+    const toStatus = String(ev?.toStatus || '').toUpperCase();
+    return toStatus === 'SUBMITTED' && String(ev?.remarks || '') !== 'AUTO_RELEASED_INACTIVITY';
+  }).length;
+}
+
+export function extractAttemptPolicySummary(
+  check?: VerificationCheck | null,
+  decisionHistoryArg?: VerificationCheckEvent[]
+): AttemptPolicySummary {
+  const decisionHistory: VerificationCheckEvent[] = Array.isArray(decisionHistoryArg)
+    ? decisionHistoryArg
+    : Array.isArray(check?.history)
+      ? [...check.history]
+      : [];
+  const rejectionEvents = decisionHistory.filter(isRejectionHistoryEvent);
+  const rawRecord = (check || {}) as unknown as Record<string, unknown>;
+
+  const serverRejectionCount = readNonNegativeInteger(
+    rawRecord.attemptCount ?? rawRecord.attemptsUsed ?? rawRecord.retryCount
+  );
+  const rejectionCount =
+    serverRejectionCount !== undefined
+      ? serverRejectionCount
+      : rejectionEvents.length > 0
+        ? rejectionEvents.length
+        : check?.status === 'REJECTED'
+          ? 1
+          : 0;
+
+  const { currentDoc, previousDocs } = getCheckSubmissionDocuments(check);
+  const docIds = new Set<string>();
+  if (isConfirmedSubmissionDocument(currentDoc)) {
+    const cid = (currentDoc!.documentId || currentDoc!.id || '').trim();
+    if (cid) docIds.add(cid);
+  }
+  for (const prevDoc of previousDocs) {
+    if (isConfirmedSubmissionDocument(prevDoc)) {
+      const pid = (prevDoc.documentId || prevDoc.id || '').trim();
+      if (pid) docIds.add(pid);
+    }
+  }
+  const submissionCount =
+    docIds.size > 0 ? docIds.size : countSubmissionTransitions(decisionHistory);
+
+  const maxAttempts = readPositiveInteger(
+    rawRecord.maxAttempts ??
+      rawRecord.retryLimit ??
+      rawRecord.maxRetries ??
+      rawRecord.attemptLimit
+  );
+  const escalationThreshold = readPositiveInteger(
+    rawRecord.escalationThreshold ?? rawRecord.manualReviewThreshold
+  );
+  const rawRemaining = readNonNegativeInteger(
+    rawRecord.remainingAttempts ?? rawRecord.attemptsRemaining
+  );
+  const remainingAttempts =
+    rawRemaining !== undefined
+      ? rawRemaining
+      : maxAttempts !== undefined
+        ? Math.max(0, maxAttempts - rejectionCount)
+        : undefined;
+
+  const reasonCode = cleanText(check?.rejectionCode) || cleanText(check?.rejectionCategory);
+  const isApproved = check?.status === 'APPROVED';
+  const isTerminal =
+    !isApproved &&
+    (Boolean(check?.terminal) ||
+      Boolean(rawRecord.resubmissionBlocked) ||
+      isTerminalRejectionCode(reasonCode));
+  const isEscalated =
+    Boolean(rawRecord.isEscalated || rawRecord.escalated) ||
+    (escalationThreshold !== undefined && rejectionCount >= escalationThreshold);
+  const retryLimitReached =
+    Boolean(rawRecord.retryLimitReached || rawRecord.retriesExhausted) ||
+    (maxAttempts !== undefined && (remainingAttempts === 0 || rejectionCount >= maxAttempts));
+
+  const hasAuthoritativeLimit = maxAttempts !== undefined || escalationThreshold !== undefined;
+
+  let status: AttemptPolicyStatus = 'UNBOUNDED_NO_SERVER_POLICY';
+  if (isTerminal) {
+    status = 'TERMINAL_BLOCKED';
+  } else if (isEscalated) {
+    status = 'ESCALATED';
+  } else if (retryLimitReached) {
+    status = 'LIMIT_REACHED';
+  } else if (hasAuthoritativeLimit) {
+    status = 'SERVER_TRACKED';
+  }
+
+  return {
+    status,
+    rejectionCount,
+    submissionCount,
+    maxAttempts,
+    remainingAttempts,
+    escalationThreshold,
+    hasAuthoritativeLimit,
+    isEscalated,
+    isResubmissionBlocked: isTerminal || retryLimitReached,
+  };
 }
 
 /**
@@ -120,6 +268,8 @@ export function extractCheckRejectionDetails(check?: VerificationCheck | null): 
         ? cleanText(check?.verifiedBy) || cleanText(check?.reviewerUserId)
         : undefined);
 
+  const attemptPolicy = extractAttemptPolicySummary(check, decisionHistory);
+
   return {
     hasRejection,
     isCurrentlyRejected,
@@ -131,6 +281,9 @@ export function extractCheckRejectionDetails(check?: VerificationCheck | null): 
     rejectedAt,
     rejectedBy,
     decisionHistory,
+    rejectionCount: attemptPolicy.rejectionCount,
+    submissionCount: attemptPolicy.submissionCount,
+    attemptPolicy,
   };
 }
 
@@ -276,12 +429,14 @@ export function getCheckSubmissionDocuments(
   const prevMap = new Map<string, VerificationDocumentMetadata>();
 
   for (const doc of check?.previousDocuments || []) {
+    if (!isConfirmedSubmissionDocument(doc)) continue;
     const docId = (doc.documentId || doc.id || '').trim();
     if (!docId || docId === currentId) continue;
     prevMap.set(docId, doc);
   }
 
   for (const doc of check?.documents || []) {
+    if (!isConfirmedSubmissionDocument(doc)) continue;
     const docId = (doc.documentId || doc.id || '').trim();
     if (!docId || docId === currentId || prevMap.has(docId)) continue;
     prevMap.set(docId, doc);

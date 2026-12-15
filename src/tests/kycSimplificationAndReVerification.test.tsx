@@ -291,7 +291,7 @@ describe('Simplified KYC Verification Page & Document Re-verification', () => {
       // Previous & Next navigation preserved
       const dialog = screen.getByRole('dialog');
       expect(within(dialog).getByRole('button', { name: /^Previous$/i })).toBeEnabled();
-      expect(within(dialog).getByRole('button', { name: /^Next$/i })).toBeDisabled();
+      expect(within(dialog).getByRole('button', { name: /^Next$/i })).toHaveAttribute('aria-disabled', 'true');
     });
 
     it('preserves functional Approve mutations and footer Reject Application with RBAC enforcement while omitting Step 3 check Reject buttons', async () => {

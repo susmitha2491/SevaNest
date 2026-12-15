@@ -179,6 +179,22 @@ export interface VerificationCheck {
   reviewerUserId?: string | null;
   claimedAt?: string | null;
   history?: VerificationCheckEvent[];
+  attemptCount?: number;
+  attemptsUsed?: number;
+  retryCount?: number;
+  retryLimit?: number;
+  maxAttempts?: number;
+  maxRetries?: number;
+  attemptLimit?: number;
+  remainingAttempts?: number;
+  attemptsRemaining?: number;
+  escalationThreshold?: number;
+  manualReviewThreshold?: number;
+  isEscalated?: boolean;
+  escalated?: boolean;
+  retryLimitReached?: boolean;
+  retriesExhausted?: boolean;
+  resubmissionBlocked?: boolean;
 }
 
 export interface VerificationDossier {
@@ -337,6 +353,22 @@ export interface AdminCheckView {
   history?: Array<Record<string, unknown>>;
   rejectionCode?: string;
   rejectionMessage?: string;
+  attemptCount?: number;
+  attemptsUsed?: number;
+  retryCount?: number;
+  retryLimit?: number;
+  maxAttempts?: number;
+  maxRetries?: number;
+  attemptLimit?: number;
+  remainingAttempts?: number;
+  attemptsRemaining?: number;
+  escalationThreshold?: number;
+  manualReviewThreshold?: number;
+  isEscalated?: boolean;
+  escalated?: boolean;
+  retryLimitReached?: boolean;
+  retriesExhausted?: boolean;
+  resubmissionBlocked?: boolean;
 }
 
 export interface AdminWorkerVerificationResponse {
@@ -435,6 +467,10 @@ export interface FinalOnboardingResult {
   applicationId?: string;
   status: string;
   applicationStatus?: string;
+  level?: string;
+  signedOffAt?: string;
+  signedOffBy?: string;
+  activatedAt?: string;
   activated?: boolean;
   signedOff?: boolean;
   activationError?: string;

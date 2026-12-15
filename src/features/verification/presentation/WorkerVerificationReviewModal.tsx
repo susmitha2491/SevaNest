@@ -302,6 +302,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
   // Wizard navigation state
   const [currentStep, setCurrentStep] = useState<WizardStep>(1);
   const [hasReopenedInSession, setHasReopenedInSession] = useState(false);
+  const [step3NextValidationError, setStep3NextValidationError] = useState<string | null>(null);
+  const step3ValidationAlertRef = useRef<React.ElementRef<'div'> | null>(null);
 
   // Document inspection state for Step 2
   const [activeDocType, setActiveDocType] = useState<VerificationCheckType>('IDENTITY');
@@ -741,6 +743,9 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     setHasReopenedInSession(false);
     setFinalApprovalNotes('');
     setFinalApprovalError(null);
+    setIsOnboardedSuccess(false);
+    setOnboardedResult(null);
+    setStep3NextValidationError(null);
     setCurrentStep(1);
   }, [dossierId]);
 
@@ -972,8 +977,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       !dossier ||
       dossier.status !== 'APPROVED' ||
       dossier.contractInconsistency ||
-      hasPendingOrInReviewChecks ||
-      isApplicationRejected
+      isApplicationRejected ||
+      (isPostApprovalActiveLifecycle && docReverificationSummary.hasActiveReverification)
     ) {
       return false;
     }
@@ -981,7 +986,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       dossier.signedOffAt ||
       dossier.activatedAt ||
       dossier.applicationStatus === 'ACTIVE' ||
-      dossier.applicationStatus === 'VERIFIED'
+      dossier.applicationStatus === 'VERIFIED' ||
+      isOnboardedSuccess
     );
     const keysToValidate =
       hasSignOff && (dossier.requiredChecks?.length ?? 0) > 0
@@ -1002,7 +1008,13 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
         (normKey === 'POLICE_CLEARANCE' ? dossier.checks?.['POLICE_VERIFICATION'] : undefined);
       return chk?.status === 'APPROVED';
     });
-  }, [dossier, hasPendingOrInReviewChecks, isApplicationRejected]);
+  }, [
+    dossier,
+    isApplicationRejected,
+    isOnboardedSuccess,
+    isPostApprovalActiveLifecycle,
+    docReverificationSummary.hasActiveReverification,
+  ]);
 
   const trustExplicitRequiredChecksOnly = useMemo(() => {
     const hasAuthoritativeSignOff = Boolean(
@@ -1280,11 +1292,20 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     return items;
   }, [workflow.steps, dossier?.checks, dossier?.category, dossier?.categories]);
 
+  const hasPendingOrInReviewMandatoryChecks = useMemo(() => {
+    return mandatoryChecks.some(
+      (c) =>
+        !c.isPreCheck &&
+        c.required &&
+        (c.status === 'SUBMITTED' || c.status === 'IN_REVIEW' || c.status === 'RECHECK_DUE')
+    );
+  }, [mandatoryChecks]);
+
   // Authoritative approved status strictly determined from backend response & completed checks
   const isApprovedDossier = useMemo(() => {
     if (isApplicationRejected || dossier?.contractInconsistency) return false;
     if (isPostApprovalActiveLifecycle) return true;
-    if (hasRejectedMandatoryCheck || hasPendingOrInReviewChecks || !allMandatoryPassed) return false;
+    if (hasRejectedMandatoryCheck || hasPendingOrInReviewMandatoryChecks || !allMandatoryPassed) return false;
     return Boolean(
       dossier?.status === 'APPROVED' ||
       dossier?.applicationStatus === 'APPROVED' ||
@@ -1300,7 +1321,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     dossier?.contractInconsistency,
     isPostApprovalActiveLifecycle,
     hasRejectedMandatoryCheck,
-    hasPendingOrInReviewChecks,
+    hasPendingOrInReviewMandatoryChecks,
     allMandatoryPassed,
     dossier?.status,
     dossier?.applicationStatus,
@@ -2089,38 +2110,85 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       }
       return await verificationRepository.approveApplicationAndOnboardWorker(workerId, notes);
     },
-    onSuccess: (data) => {
+    onSuccess: async (data, variables) => {
       setIsConfirmFinalApproveOpen(false);
       setFinalApprovalError(null);
       setFinalApprovalNotes('');
       const workerName = dossier?.workerName || 'Worker';
       const targetWorkerId = dossier?.workerId || dossierId;
+      const isActivated = data.activated !== false;
+      const confirmedSignedOffAt = data.signedOffAt || data.acceptedAt || new Date().toISOString();
+      const confirmedActivatedAt = isActivated
+        ? (data.activatedAt || new Date().toISOString())
+        : undefined;
+      const confirmedAppStatus =
+        data.applicationStatus || data.status || (isActivated ? 'ACTIVE' : 'VERIFIED');
+      const confirmedLevel = data.level || 'VERIFIED';
 
-      // Update query cache optimistically and authoritatively without fabricating activation
-      queryClient.setQueryData(['verification', 'dossier', dossierId], (prev: VerificationDossier | undefined) => {
+      const applyApprovedFields = (prev: VerificationDossier | undefined): VerificationDossier | undefined => {
         if (!prev) return prev;
-        const isActivated = data.activated !== false;
         return {
           ...prev,
           status: 'APPROVED',
-          level: 'VERIFIED',
-          applicationStatus: data.status || (isActivated ? 'ACTIVE' : 'VERIFIED'),
-          signedOffAt: new Date().toISOString(),
+          level: confirmedLevel,
+          applicationStatus: confirmedAppStatus as VerificationDossier['applicationStatus'],
+          signedOffAt: prev.signedOffAt || confirmedSignedOffAt,
+          signedOffBy: prev.signedOffBy || data.signedOffBy || user?.name,
           ...(isActivated
-            ? { accountStatus: 'ACTIVE', activatedAt: new Date().toISOString() }
+            ? {
+                accountStatus: 'ACTIVE',
+                activatedAt: prev.activatedAt || confirmedActivatedAt,
+              }
             : {}),
+          approvalHistory:
+            prev.approvalHistory && prev.approvalHistory.length > 0
+              ? prev.approvalHistory
+              : [
+                  {
+                    approvedAt: confirmedSignedOffAt,
+                    approvedBy: data.signedOffBy || user?.name,
+                    remarks: variables.notes,
+                  },
+                ],
         };
-      });
+      };
 
-      invalidateRelated();
-      queryClient.invalidateQueries({ queryKey: ['verification', 'dossier', dossierId] });
+      // Update query cache immediately with authoritative approval fields
+      queryClient.setQueryData(['verification', 'dossier', dossierId], applyApprovedFields);
+
+      setOnboardedResult({
+        workerName,
+        workerId: targetWorkerId,
+        verificationStatus: 'APPROVED',
+        activationStatus: isActivated ? (data.status || 'ACTIVE') : 'ACTIVATION_PENDING',
+      });
+      setIsOnboardedSuccess(true);
+
+      invalidateRelated({ includeDossier: false });
       queryClient.invalidateQueries({ queryKey: ['verification-dossier', dossierId] });
       queryClient.invalidateQueries({ queryKey: ['verification', 'queue'] });
-      queryClient.invalidateQueries({ queryKey: ['verification'] });
       queryClient.invalidateQueries({ queryKey: ['workers'] });
-      refetchDossier();
 
-      if (data.activated !== false) {
+      try {
+        const refetched = await refetchDossier();
+        const refetchedData = refetched.data;
+        if (
+          !refetchedData ||
+          (refetchedData.status !== 'APPROVED' &&
+            !refetchedData.signedOffAt &&
+            !refetchedData.activatedAt &&
+            refetchedData.applicationStatus !== 'VERIFIED' &&
+            refetchedData.applicationStatus !== 'ACTIVE')
+        ) {
+          queryClient.setQueryData(['verification', 'dossier', dossierId], (curr: VerificationDossier | undefined) =>
+            applyApprovedFields(refetchedData || curr || dossier || undefined)
+          );
+        }
+      } catch {
+        // Keep authoritative approval fields from the confirmed sign-off response
+      }
+
+      if (isActivated) {
         window.dispatchEvent(
           new CustomEvent('sevanest:toast', {
             detail: {
@@ -2129,13 +2197,6 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
             },
           })
         );
-        setOnboardedResult({
-          workerName,
-          workerId: targetWorkerId,
-          verificationStatus: 'APPROVED',
-          activationStatus: data.status || 'ACTIVE',
-        });
-        setIsOnboardedSuccess(true);
       } else {
         // Sign-off completed; activation either skipped (lacks worker.activate) or failed
         window.dispatchEvent(
@@ -2148,13 +2209,6 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
             },
           })
         );
-        setOnboardedResult({
-          workerName,
-          workerId: targetWorkerId,
-          verificationStatus: 'APPROVED',
-          activationStatus: 'ACTIVATION_PENDING',
-        });
-        setIsOnboardedSuccess(true);
       }
     },
     onError: (err: Error) => {
@@ -2610,6 +2664,135 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     hasRejectedMandatoryCheck,
   ]);
 
+  // Step 3 mandatory KYC validation summary (ignores optional checks unless explicitly required)
+  const step3Validation = useMemo(() => {
+    const empty = {
+      isBlocked: false,
+      kind: null as 'rejected' | 'incomplete' | 'in_flight' | null,
+      rejectedRequiredTitles: [] as string[],
+      incompleteRequiredTitles: [] as string[],
+      message: null as string | null,
+    };
+    if (isReadOnly || isHistoricallyVerified || isApplicationRejected || isApprovedDossier) {
+      return empty;
+    }
+
+    const rejectedTitles: string[] = [];
+    const incompleteTitles: string[] = [];
+
+    mandatoryChecks.forEach((item) => {
+      if (!item.required) return;
+      if (item.status === 'REJECTED') {
+        rejectedTitles.push(item.title);
+      } else if (item.isPreCheck ? item.status !== 'PASSED' : item.status !== 'APPROVED') {
+        incompleteTitles.push(item.title);
+      }
+    });
+
+    const upperStatus = String(dossier?.status || '').trim().toUpperCase();
+    const upperAppStatus = String(dossier?.applicationStatus || '').trim().toUpperCase();
+    const hasCorrectionStatus =
+      upperStatus === 'ACTION_REQUIRED' ||
+      upperStatus === 'CORRECTIONS_REQUIRED' ||
+      upperAppStatus === 'ACTION_REQUIRED' ||
+      upperAppStatus === 'CORRECTIONS_REQUIRED';
+
+    const requiredMandatoryTypes = new Set(
+      mandatoryChecks.filter((m) => m.required).map((m) => m.type)
+    );
+    const rejectedDocBlockers = docStepReadiness.rejectedDocumentTypes
+      .filter((t) => !requiredMandatoryTypes.has(t))
+      .map((t) => formatCheckTypeLabel(t));
+    const combinedRejected = Array.from(new Set([...rejectedTitles, ...rejectedDocBlockers]));
+
+    const incompleteDocBlockers = [
+      ...docStepReadiness.missingDocumentTypes,
+      ...docStepReadiness.pendingDocumentTypes,
+      ...docStepReadiness.recheckPendingDocumentTypes,
+    ]
+      .filter((t) => !requiredMandatoryTypes.has(t))
+      .map((t) => formatCheckTypeLabel(t));
+
+    if (
+      combinedRejected.length > 0 ||
+      (hasRejectedMandatoryCheck && incompleteTitles.length === 0) ||
+      (hasCorrectionStatus && incompleteTitles.length === 0 && incompleteDocBlockers.length === 0)
+    ) {
+      const names = combinedRejected.join(', ');
+      return {
+        isBlocked: true,
+        kind: 'rejected' as const,
+        rejectedRequiredTitles: combinedRejected,
+        incompleteRequiredTitles: incompleteTitles,
+        message: names
+          ? `Cannot proceed: One or more required KYC checks have been rejected (${names}). Please review the rejected checks and complete the required corrections.`
+          : 'Cannot proceed: One or more required KYC checks have been rejected or require corrections. Please review the rejected checks and complete the required corrections.',
+      };
+    }
+
+    const combinedIncomplete = Array.from(new Set([...incompleteTitles, ...incompleteDocBlockers]));
+    if (combinedIncomplete.length > 0 || !docStepReadiness.isComplete || !allMandatoryPassed || dossier?.contractInconsistency) {
+      const names = combinedIncomplete.join(', ');
+      return {
+        isBlocked: true,
+        kind: 'incomplete' as const,
+        rejectedRequiredTitles: combinedRejected,
+        incompleteRequiredTitles: combinedIncomplete,
+        message: names
+          ? `Cannot proceed: Some required KYC checks are still pending or incomplete (${names}). Please complete the required verification checks before continuing.`
+          : 'Cannot proceed: Some required KYC checks are still pending or incomplete. Please complete the required verification checks before continuing.',
+      };
+    }
+
+    if (isDocDecisionInFlight) {
+      return {
+        isBlocked: true,
+        kind: 'in_flight' as const,
+        rejectedRequiredTitles: [] as string[],
+        incompleteRequiredTitles: [] as string[],
+        message: 'Cannot proceed yet: Verification check updates are still saving. Please wait a moment before continuing.',
+      };
+    }
+
+    return empty;
+  }, [
+    isReadOnly,
+    isHistoricallyVerified,
+    isApplicationRejected,
+    isApprovedDossier,
+    mandatoryChecks,
+    dossier?.status,
+    dossier?.applicationStatus,
+    dossier?.contractInconsistency,
+    docStepReadiness.rejectedDocumentTypes,
+    docStepReadiness.missingDocumentTypes,
+    docStepReadiness.pendingDocumentTypes,
+    docStepReadiness.recheckPendingDocumentTypes,
+    docStepReadiness.isComplete,
+    hasRejectedMandatoryCheck,
+    allMandatoryPassed,
+    isDocDecisionInFlight,
+  ]);
+
+  // Automatically clear or refresh Step 3 validation alert when check state changes or user leaves Step 3
+  useEffect(() => {
+    if (currentStep !== 3 || !step3Validation.isBlocked) {
+      setStep3NextValidationError(null);
+      return;
+    }
+    setStep3NextValidationError((prev) => (prev ? step3Validation.message : prev));
+  }, [currentStep, step3Validation.isBlocked, step3Validation.message]);
+
+  const triggerStep3BlockedFeedback = () => {
+    const fallbackMsg =
+      step3Validation.message ||
+      'Cannot proceed: Complete all required KYC verification checks before continuing to Step 4.';
+    setStep3NextValidationError(fallbackMsg);
+    if (typeof window !== 'undefined' && step3ValidationAlertRef.current?.scrollIntoView) {
+      step3ValidationAlertRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  };
+
   // Safe navigation handlers (strict 4-step workflow progression)
   const canAdvanceFromStep = (step: WizardStep): boolean => {
     if (isReadOnly || isHistoricallyVerified || isApplicationRejected || isApprovedDossier) return true;
@@ -2653,16 +2836,25 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
       !hasRejectedMandatoryCheck &&
       !isDocDecisionInFlight
     ) {
+      setStep3NextValidationError(null);
       setCurrentStep(4);
+    } else if (targetStep === 4 && currentStep === 3) {
+      triggerStep3BlockedFeedback();
     }
   };
 
   const handleNext = () => {
+    if (currentStep === 3 && !canAdvanceFromStep(3)) {
+      triggerStep3BlockedFeedback();
+      return;
+    }
     if (currentStep < 4 && canAdvanceFromStep(currentStep)) {
       const nextStep = (currentStep + 1) as WizardStep;
       if (nextStep === 4 && !isReadOnly && !isHistoricallyVerified && !isApplicationRejected && !isApprovedDossier && (!allMandatoryPassed || hasRejectedMandatoryCheck)) {
+        triggerStep3BlockedFeedback();
         return;
       }
+      setStep3NextValidationError(null);
       setCurrentStep(nextStep);
     }
   };
@@ -3155,7 +3347,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
             </div>
 
             {/* MANDATORY HORIZONTAL PROGRESS STEPPER (VISUAL PROGRESS BUBBLES) */}
-            {!isOnboardedSuccess && (
+            {(
               <nav
                 aria-label="Verification Progress"
                 style={{
@@ -3344,169 +3536,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                 backgroundColor: 'var(--color-bg-app)',
               }}
             >
-              {/* SUCCESS SCREEN (WORKER SUCCESSFULLY ONBOARDED) */}
-              {isOnboardedSuccess && onboardedResult ? (
-                <div
-                  style={{
-                    backgroundColor: 'var(--color-surface)',
-                    borderRadius: 'var(--radius-lg)',
-                    border: '1px solid var(--color-status-success-border)',
-                    padding: 'var(--space-8)',
-                    textAlign: 'center',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: 'var(--space-4)',
-                    maxWidth: '650px',
-                    margin: 'auto',
-                    boxShadow: '0 4px 12px rgba(0, 0, 0, 0.05)',
-                  }}
-                >
-                  <div
-                    style={{
-                      width: '64px',
-                      height: '64px',
-                      borderRadius: '50%',
-                      backgroundColor: 'var(--color-status-success-bg)',
-                      border: '2px solid var(--color-status-success-border)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: 'var(--color-status-success-text)',
-                    }}
-                  >
-                    <CheckCircle2 size={36} />
-                  </div>
-
-                  <div>
-                    <h2
-                      style={{
-                        fontSize: 'var(--font-size-xl)',
-                        fontWeight: 800,
-                        color: 'var(--color-navy)',
-                        margin: '0 0 var(--space-2) 0',
-                      }}
-                    >
-                      {onboardedResult.activationStatus === 'ACTIVE'
-                        ? 'Worker Successfully Onboarded'
-                        : 'Verification Sign-Off Recorded'}
-                    </h2>
-                    <p
-                      style={{
-                        fontSize: 'var(--font-size-sm)',
-                        color: 'var(--color-text-secondary)',
-                        margin: 0,
-                      }}
-                    >
-                      {onboardedResult.activationStatus === 'ACTIVE'
-                        ? 'The worker application has been formally verified, approved, and the worker is now active on the SevaNest platform roster.'
-                        : 'Final verification sign-off is saved on the backend. Worker activation remains pending until platform activation completes.'}
-                    </p>
-                  </div>
-
-                  <div
-                    style={{
-                      width: '100%',
-                      backgroundColor: 'var(--color-bg-subtle)',
-                      borderRadius: 'var(--radius-md)',
-                      border: '1px solid var(--color-border)',
-                      padding: 'var(--space-4)',
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
-                      gap: 'var(--space-3)',
-                      textAlign: 'left',
-                    }}
-                  >
-                    <div>
-                      <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>
-                        Worker Name
-                      </span>
-                      <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
-                        {onboardedResult.workerName}
-                      </strong>
-                    </div>
-
-                    <div>
-                      <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>
-                        Worker ID
-                      </span>
-                      <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
-                        {onboardedResult.workerId}
-                      </strong>
-                    </div>
-
-                    <div>
-                      <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>
-                        Confirmed Verification Status
-                      </span>
-                      <span
-                        style={{
-                          display: 'inline-block',
-                          padding: '2px 8px',
-                          borderRadius: 'var(--radius-sm)',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          backgroundColor: 'var(--color-status-success-bg)',
-                          color: 'var(--color-status-success-text)',
-                          border: '1px solid var(--color-status-success-border)',
-                        }}
-                      >
-                        {onboardedResult.verificationStatus}
-                      </span>
-                    </div>
-
-                    <div>
-                      <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>
-                        Confirmed Worker Activation Status
-                      </span>
-                      <span
-                        data-testid="confirmed-activation-status"
-                        style={{
-                          display: 'inline-block',
-                          padding: '2px 8px',
-                          borderRadius: 'var(--radius-sm)',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          backgroundColor:
-                            onboardedResult.activationStatus === 'ACTIVE'
-                              ? 'var(--color-status-success-bg)'
-                              : '#fffbeb',
-                          color:
-                            onboardedResult.activationStatus === 'ACTIVE'
-                              ? 'var(--color-status-success-text)'
-                              : '#b45309',
-                          border:
-                            onboardedResult.activationStatus === 'ACTIVE'
-                              ? '1px solid var(--color-status-success-border)'
-                              : '1px solid #fde68a',
-                        }}
-                      >
-                        {onboardedResult.activationStatus}
-                      </span>
-                    </div>
-                  </div>
-
-                  <button
-                    onClick={onClose}
-                    style={{
-                      padding: 'var(--space-3) var(--space-6)',
-                      borderRadius: 'var(--radius-md)',
-                      backgroundColor: 'var(--color-primary)',
-                      color: '#ffffff',
-                      border: 'none',
-                      fontSize: 'var(--font-size-sm)',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      marginTop: 'var(--space-2)',
-                    }}
-                  >
-                    Return to Verification Queue
-                  </button>
-                </div>
-              ) : null}
-
               {/* STEP 1: WORKER APPLICATION DETAILS */}
-              {!isOnboardedSuccess && currentStep === 1 && (
+              {currentStep === 1 && (
                 <div
                   style={{
                     backgroundColor: 'var(--color-surface)',
@@ -4359,7 +4390,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
               )}
 
               {/* STEP 2: DOCUMENTS REVIEW */}
-              {!isOnboardedSuccess && currentStep === 2 && (
+              {currentStep === 2 && (
                 <div
                   style={{
                     backgroundColor: 'var(--color-surface)',
@@ -4497,6 +4528,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         const docCheckId = (relatedCheck?.id || relatedCheck?.checkId || docItem.checkId || '').trim();
                         const canReqRecheck =
                           !isReadOnly &&
+                          (!isApprovedDossier || isPostApprovalActiveLifecycle) &&
                           canDecide &&
                           !isDocNotApplicable &&
                           !isApplicationRejected &&
@@ -4748,13 +4780,13 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                                 View Document
                               </button>
 
-                              {relatedCheck?.status === 'REJECTED' && (relatedCheck.type || docItem.checkType) && (
+                              {(relatedCheck?.status === 'REJECTED' || (isResubmitted && extractCheckRejectionDetails(relatedCheck).hasPriorRejection)) && (relatedCheck?.type || docItem.checkType) && (
                                 <button
                                   type="button"
                                   data-testid={`doc-view-rejection-details-btn-${docItem.documentId || docItem.id}`}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setRejectionDetailsCheckType((relatedCheck.type || docItem.checkType)!);
+                                    setRejectionDetailsCheckType((relatedCheck?.type || docItem.checkType)!);
                                   }}
                                   style={{
                                     padding: '8px 12px',
@@ -4883,7 +4915,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
               )}
 
               {/* STEP 3: KYC & Background Verification */}
-              {!isOnboardedSuccess && currentStep === 3 && (
+              {currentStep === 3 && (
                 <div
                   data-testid="simplified-kyc-verification-page"
                   style={{
@@ -4915,6 +4947,66 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       </span>
                     </div>
                   </div>
+
+                  {step3NextValidationError && (
+                    <div
+                      id="step3-validation-alert"
+                      ref={step3ValidationAlertRef}
+                      role="alert"
+                      aria-live="assertive"
+                      data-testid="step3-validation-alert"
+                      style={{
+                        padding: 'var(--space-3) var(--space-4)',
+                        borderRadius: 'var(--radius-md)',
+                        backgroundColor: step3Validation.kind === 'rejected' ? '#fef2f2' : '#fffbeb',
+                        border: `1px solid ${step3Validation.kind === 'rejected' ? '#fecaca' : '#fde68a'}`,
+                        color: step3Validation.kind === 'rejected' ? '#991b1b' : '#92400e',
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: '8px',
+                        fontSize: 'var(--font-size-xs)',
+                        fontWeight: 600,
+                        lineHeight: 1.5,
+                      }}
+                    >
+                      <AlertTriangle
+                        size={16}
+                        color={step3Validation.kind === 'rejected' ? '#dc2626' : '#d97706'}
+                        style={{ flexShrink: 0, marginTop: '2px' }}
+                      />
+                      <span>{step3NextValidationError}</span>
+                    </div>
+                  )}
+
+                  {!step3NextValidationError && !isApplicationRejected && !isApprovedDossier && !isReadOnly && step3Validation.isBlocked && (
+                    <div
+                      role="status"
+                      data-testid="step3-progression-banner"
+                      style={{
+                        padding: 'var(--space-2) var(--space-3)',
+                        borderRadius: 'var(--radius-md)',
+                        backgroundColor: step3Validation.kind === 'rejected' ? '#fef2f2' : '#fffbeb',
+                        border: `1px solid ${step3Validation.kind === 'rejected' ? '#fecaca' : '#fde68a'}`,
+                        color: step3Validation.kind === 'rejected' ? '#991b1b' : '#92400e',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        fontSize: 'var(--font-size-xs)',
+                        fontWeight: 500,
+                      }}
+                    >
+                      <AlertTriangle
+                        size={15}
+                        color={step3Validation.kind === 'rejected' ? '#dc2626' : '#d97706'}
+                        style={{ flexShrink: 0 }}
+                      />
+                      <span>
+                        {step3Validation.kind === 'rejected'
+                          ? 'Action required: Resolve rejected required KYC checks before advancing to Final Approval.'
+                          : 'Complete all required KYC checks before advancing to Final Approval.'}
+                      </span>
+                    </div>
+                  )}
 
                   {!canDecide && (
                     <div
@@ -5602,7 +5694,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
               )}
 
               {/* STEP 4: FINAL REVIEW & APPROVAL */}
-              {!isOnboardedSuccess && currentStep === 4 && (() => {
+              {currentStep === 4 && (() => {
                 const serviceCategoryLabel =
                   dossier.categories && dossier.categories.length > 0
                     ? dossier.categories.join(', ')
@@ -5744,6 +5836,134 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         Review the worker application and verification outcome before making the final decision.
                       </p>
                     </div>
+
+                    {/* Immediate Post-Approval Confirmation Summary (remains read-only on Step 4) */}
+                    {isOnboardedSuccess && onboardedResult && (
+                      <div
+                        data-testid="step4-approval-confirmation-card"
+                        style={{
+                          backgroundColor: 'var(--color-status-success-bg)',
+                          borderRadius: 'var(--radius-md)',
+                          border: '1px solid var(--color-status-success-border)',
+                          padding: 'var(--space-4)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 'var(--space-3)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 'var(--space-3)' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+                            <CheckCircle2 size={24} color="var(--color-status-success-text)" style={{ flexShrink: 0 }} />
+                            <div>
+                              <strong style={{ fontSize: 'var(--font-size-base)', color: 'var(--color-navy)', display: 'block' }}>
+                                {onboardedResult.activationStatus === 'ACTIVE'
+                                  ? 'Worker Successfully Onboarded'
+                                  : 'Verification Sign-Off Recorded'}
+                              </strong>
+                              <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
+                                {onboardedResult.activationStatus === 'ACTIVE'
+                                  ? 'The worker application has been formally verified, approved, and the worker is now active on the SevaNest platform roster.'
+                                  : 'Final verification sign-off is saved on the backend. Worker activation remains pending until platform activation completes.'}
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={onClose}
+                            style={{
+                              padding: '6px 14px',
+                              borderRadius: 'var(--radius-md)',
+                              backgroundColor: 'var(--color-primary)',
+                              color: '#ffffff',
+                              border: 'none',
+                              fontSize: 'var(--font-size-xs)',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              flexShrink: 0,
+                            }}
+                          >
+                            Return to Verification Queue
+                          </button>
+                        </div>
+
+                        <div
+                          style={{
+                            backgroundColor: 'var(--color-surface)',
+                            borderRadius: 'var(--radius-sm)',
+                            border: '1px solid var(--color-border)',
+                            padding: 'var(--space-3)',
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 170px), 1fr))',
+                            gap: 'var(--space-3)',
+                          }}
+                        >
+                          <div>
+                            <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>
+                              Worker Name
+                            </span>
+                            <strong style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-primary)' }}>
+                              {onboardedResult.workerName}
+                            </strong>
+                          </div>
+                          <div>
+                            <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>
+                              Worker ID
+                            </span>
+                            <strong style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-primary)', fontFamily: 'monospace' }}>
+                              {onboardedResult.workerId}
+                            </strong>
+                          </div>
+                          <div>
+                            <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>
+                              Confirmed Verification Status
+                            </span>
+                            <span
+                              style={{
+                                display: 'inline-block',
+                                padding: '2px 8px',
+                                borderRadius: 'var(--radius-sm)',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                backgroundColor: 'var(--color-status-success-bg)',
+                                color: 'var(--color-status-success-text)',
+                                border: '1px solid var(--color-status-success-border)',
+                              }}
+                            >
+                              {onboardedResult.verificationStatus}
+                            </span>
+                          </div>
+                          <div>
+                            <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>
+                              Confirmed Worker Activation Status
+                            </span>
+                            <span
+                              data-testid="confirmed-activation-status"
+                              style={{
+                                display: 'inline-block',
+                                padding: '2px 8px',
+                                borderRadius: 'var(--radius-sm)',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                backgroundColor:
+                                  onboardedResult.activationStatus === 'ACTIVE'
+                                    ? 'var(--color-status-success-bg)'
+                                    : '#fffbeb',
+                                color:
+                                  onboardedResult.activationStatus === 'ACTIVE'
+                                    ? 'var(--color-status-success-text)'
+                                    : '#b45309',
+                                border:
+                                  onboardedResult.activationStatus === 'ACTIVE'
+                                    ? '1px solid var(--color-status-success-border)'
+                                    : '1px solid #fde68a',
+                              }}
+                            >
+                              {onboardedResult.activationStatus}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Final Approval Error Banner (if mutation failed and dialog closed) */}
                     {!isConfirmFinalApproveOpen && finalApprovalError && (
@@ -6449,7 +6669,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
             </div>
 
             {/* WIZARD NAVIGATION BAR (AT BOTTOM OF EACH STEP) */}
-            {!isOnboardedSuccess && (
+            {(
               <div
                 aria-hidden={Boolean(isDocPreviewOpen && activeDoc) || undefined}
                 style={{
@@ -6614,15 +6834,19 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     </button>
                   )}
 
-                  {/* Step 3: Next (blocked if mandatory KYC checks & OTP are incomplete) */}
+                  {/* Step 3: Next (validates mandatory KYC checks & displays inline feedback when blocked) */}
                   {currentStep === 3 && (
                     <button
                       type="button"
+                      data-testid="step3-next-btn"
                       onClick={handleNext}
-                      disabled={!canAdvanceFromStep(3)}
+                      aria-disabled={!canAdvanceFromStep(3)}
+                      aria-describedby={step3NextValidationError ? 'step3-validation-alert' : undefined}
                       title={
                         !canAdvanceFromStep(3)
-                          ? 'All mandatory KYC checks and mobile OTP must be approved before proceeding'
+                          ? step3Validation.kind === 'rejected'
+                            ? step3Validation.message || 'One or more required KYC checks have been rejected'
+                            : 'All mandatory KYC checks and mobile OTP must be approved before proceeding'
                           : 'Proceed to Step 4 — Final Review & Approval'
                       }
                       style={{
@@ -7711,7 +7935,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                       </button>
                     );
                   })()}
-                  {!isReadOnly && currentStep === 2 && canDecide && (activeDoc.checkType || activeDoc.checkId || resolveDocumentPolicyCheckType(activeDoc, resolveCheckForDocument(activeDoc, dossier?.checks))) && resolveCheckForDocument(activeDoc, dossier?.checks)?.status !== 'APPROVED' && (() => {
+                  {!isReadOnly && (!isApprovedDossier || isPostApprovalActiveLifecycle) && currentStep === 2 && canDecide && (activeDoc.checkType || activeDoc.checkId || resolveDocumentPolicyCheckType(activeDoc, resolveCheckForDocument(activeDoc, dossier?.checks))) && resolveCheckForDocument(activeDoc, dossier?.checks)?.status !== 'APPROVED' && (() => {
                     const chk = resolveCheckForDocument(activeDoc, dossier?.checks);
                     const previewPolicyType = resolveDocumentPolicyCheckType(activeDoc, chk);
                     const previewReq = previewPolicyType
@@ -7926,6 +8150,7 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     const isDocApproved = Boolean(chk?.status === 'APPROVED' || (isHistoricallyVerified && !chk));
                     const canReqRecheckInPreview =
                       !isReadOnly &&
+                      (!isApprovedDossier || isPostApprovalActiveLifecycle) &&
                       currentStep === 2 &&
                       canDecide &&
                       !isApplicationRejected &&
@@ -8582,6 +8807,83 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     </div>
                   </div>
 
+                  {/* Authoritative Attempt & Retry Policy Indicator */}
+                  {(() => {
+                    const policy = details.attemptPolicy;
+                    const policyColors =
+                      policy.status === 'TERMINAL_BLOCKED' || policy.status === 'LIMIT_REACHED'
+                        ? { bg: '#fef2f2', border: '#fecaca', text: '#991b1b', badgeBg: '#fee2e2', label: policy.status === 'TERMINAL_BLOCKED' ? 'Terminal Disqualification — Resubmission Blocked' : 'Server Retry Limit Reached' }
+                        : policy.status === 'ESCALATED'
+                          ? { bg: '#fffbeb', border: '#fde68a', text: '#92400e', badgeBg: '#fef3c7', label: 'Escalated Review Threshold Reached' }
+                          : policy.status === 'SERVER_TRACKED'
+                            ? { bg: '#eff6ff', border: '#bfdbfe', text: '#1e3a8a', badgeBg: '#dbeafe', label: 'Server Retry Policy Active' }
+                            : { bg: '#f8fafc', border: '#cbd5e1', text: '#334155', badgeBg: '#e2e8f0', label: 'No Retry Limit Configured' };
+
+                    return (
+                      <div
+                        data-testid="rejection-details-attempt-policy"
+                        style={{
+                          padding: 'var(--space-3) var(--space-4)',
+                          borderRadius: 'var(--radius-md)',
+                          backgroundColor: policyColors.bg,
+                          border: `1px solid ${policyColors.border}`,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '6px',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                          <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: policyColors.text }}>
+                            Submission & Retry Policy Status
+                          </span>
+                          <span
+                            data-testid="rejection-details-policy-badge"
+                            style={{
+                              padding: '2px 8px',
+                              borderRadius: 'var(--radius-full)',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              backgroundColor: policyColors.badgeBg,
+                              color: policyColors.text,
+                            }}
+                          >
+                            {policyColors.label}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-primary)' }}>
+                          <span data-testid="rejection-details-submission-count">
+                            Recorded Submissions: <strong>{policy.submissionCount}</strong>
+                          </span>
+                          <span data-testid="rejection-details-rejection-count">
+                            Recorded Rejections: <strong>{policy.rejectionCount}</strong>
+                          </span>
+                          {policy.maxAttempts !== undefined && (
+                            <span data-testid="rejection-details-max-attempts">
+                              Configured Retry Limit: <strong>{policy.rejectionCount} / {policy.maxAttempts}</strong>
+                              {policy.remainingAttempts !== undefined ? ` (${policy.remainingAttempts} remaining)` : ''}
+                            </span>
+                          )}
+                          {policy.escalationThreshold !== undefined && (
+                            <span data-testid="rejection-details-escalation-threshold">
+                              Escalation Threshold: <strong>{policy.escalationThreshold} rejections</strong>
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: '11.5px', color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
+                          {policy.status === 'TERMINAL_BLOCKED'
+                            ? 'Backend marked this check as terminally disqualified. Replacement uploads are blocked.'
+                            : policy.status === 'LIMIT_REACHED'
+                              ? 'Backend retry limit has been reached; further replacement uploads are blocked.'
+                              : policy.status === 'ESCALATED'
+                                ? 'Backend escalated this check after reaching the configured rejection threshold.'
+                                : policy.status === 'SERVER_TRACKED'
+                                  ? 'Replacement uploads remain permitted within the server-configured attempt limit.'
+                                  : 'No retry limit or automatic escalation rule is configured in backend policy for non-terminal rejections. Repeated replacement uploads remain permitted until approved or terminally disqualified.'}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {/* Horizontal Submission Documents */}
                   {(subDocs.currentDoc || subDocs.previousDocs.length > 0) && (
                     <div
@@ -8677,7 +8979,11 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                               }}
                             >
                               <div style={{ minWidth: 0 }}>
-                                <strong style={{ color: '#991b1b', display: 'block' }}>Previous Rejected Submission</strong>
+                                <strong style={{ color: '#991b1b', display: 'block' }}>
+                                  {subDocs.previousDocs.length > 1
+                                    ? `Previous Rejected Submission #${pIdx + 1}`
+                                    : 'Previous Rejected Submission'}
+                                </strong>
                                 <div style={{ color: 'var(--color-text-secondary)', fontSize: '11px', overflowWrap: 'anywhere' }}>
                                   Doc ID: <code>{prevId}</code>
                                   {prevDoc.submittedAt ? ` • ${formatDateTimeIST(prevDoc.submittedAt)}` : ''}

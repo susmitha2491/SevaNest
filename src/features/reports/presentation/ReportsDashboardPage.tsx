@@ -8,6 +8,8 @@ import {
   BarChart3,
   Calendar,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Eye,
   Filter,
@@ -151,6 +153,10 @@ interface ReportDataTableProps {
   emptyText: string;
   searchable?: boolean;
   maxHeight?: string;
+  paginated?: boolean;
+  pageSize?: number;
+  paginationTestId?: string;
+  resetKey?: string;
 }
 
 const ReportDataTable: React.FC<ReportDataTableProps> = ({
@@ -161,8 +167,18 @@ const ReportDataTable: React.FC<ReportDataTableProps> = ({
   emptyText,
   searchable = false,
   maxHeight,
+  paginated = false,
+  pageSize = 10,
+  paginationTestId,
+  resetKey,
 }) => {
   const [tableFilter, setTableFilter] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+
+  useEffect(() => {
+    setCurrentPage(1);
+    setTableFilter('');
+  }, [resetKey]);
 
   const filteredRows = useMemo(() => {
     const q = tableFilter.trim().toLowerCase();
@@ -171,6 +187,17 @@ const ReportDataTable: React.FC<ReportDataTableProps> = ({
       columns.some((col) => String(row[col] ?? '').toLowerCase().includes(q))
     );
   }, [rows, columns, tableFilter]);
+
+  const totalPages = paginated ? Math.max(1, Math.ceil(filteredRows.length / pageSize)) : 1;
+  const safePage = paginated ? Math.min(Math.max(1, currentPage), totalPages) : 1;
+  const visibleRows = useMemo(() => {
+    if (!paginated) return filteredRows;
+    const start = (safePage - 1) * pageSize;
+    return filteredRows.slice(start, start + pageSize);
+  }, [filteredRows, paginated, safePage, pageSize]);
+
+  const rangeStart = filteredRows.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const rangeEnd = filteredRows.length === 0 ? 0 : Math.min(safePage * pageSize, filteredRows.length);
 
   return (
     <div
@@ -205,7 +232,10 @@ const ReportDataTable: React.FC<ReportDataTableProps> = ({
         {searchable && rows.length > 0 && (
           <SearchInput
             value={tableFilter}
-            onChange={(val) => setTableFilter(val)}
+            onChange={(val) => {
+              setTableFilter(val);
+              setCurrentPage(1);
+            }}
             placeholder="Filter records..."
             ariaLabel={`Filter ${title}`}
             containerStyle={{ width: 'min(100%, 240px)' }}
@@ -218,20 +248,27 @@ const ReportDataTable: React.FC<ReportDataTableProps> = ({
         tabIndex={0}
         role="region"
         aria-label={`${title} scrollable table`}
-        style={{ overflowX: 'auto', maxHeight, overflowY: maxHeight ? 'auto' : undefined, WebkitOverflowScrolling: 'touch', width: '100%', maxWidth: '100%' }}
+        style={{
+          overflowX: 'auto',
+          maxHeight: paginated ? undefined : maxHeight,
+          overflowY: !paginated && maxHeight ? 'auto' : undefined,
+          WebkitOverflowScrolling: 'touch',
+          width: '100%',
+          maxWidth: '100%',
+        }}
       >
         <table style={{ width: '100%', minWidth: '520px', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--font-size-xs)' }}>
           <thead>
             <tr style={{ backgroundColor: 'var(--color-bg-app)', borderBottom: '1px solid var(--color-border)' }}>
               {columns.map((col, idx) => {
-                const numeric = isNumericHeaderOrValue(col, filteredRows[0]?.[col]);
+                const numeric = isNumericHeaderOrValue(col, visibleRows[0]?.[col]);
                 return (
                   <th
                     key={idx}
                     style={{
-                      position: maxHeight ? 'sticky' : undefined,
-                      top: maxHeight ? 0 : undefined,
-                      backgroundColor: maxHeight ? 'var(--color-bg-app)' : undefined,
+                      position: !paginated && maxHeight ? 'sticky' : undefined,
+                      top: !paginated && maxHeight ? 0 : undefined,
+                      backgroundColor: !paginated && maxHeight ? 'var(--color-bg-app)' : undefined,
                       padding: '9px 14px',
                       fontWeight: 700,
                       color: 'var(--color-text-secondary)',
@@ -248,14 +285,14 @@ const ReportDataTable: React.FC<ReportDataTableProps> = ({
             </tr>
           </thead>
           <tbody>
-            {filteredRows.length === 0 ? (
+            {visibleRows.length === 0 ? (
               <tr>
                 <td colSpan={columns.length} style={{ padding: 'var(--space-6)', textAlign: 'center', color: 'var(--color-text-muted)' }}>
                   {emptyText}
                 </td>
               </tr>
             ) : (
-              filteredRows.map((row, rIdx) => (
+              visibleRows.map((row, rIdx) => (
                 <tr
                   key={rIdx}
                   style={{
@@ -287,6 +324,78 @@ const ReportDataTable: React.FC<ReportDataTableProps> = ({
           </tbody>
         </table>
       </div>
+
+      {paginated && filteredRows.length > 0 && (
+        <div
+          data-testid={paginationTestId}
+          style={{
+            padding: 'var(--space-3) var(--space-4)',
+            borderTop: '1px solid var(--color-border)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '8px',
+            backgroundColor: 'var(--color-bg-subtle)',
+            fontSize: 'var(--font-size-xs)',
+            color: 'var(--color-text-secondary)',
+          }}
+        >
+          <span>
+            Showing {rangeStart}–{rangeEnd} of {filteredRows.length} record{filteredRows.length === 1 ? '' : 's'}
+            {tableFilter.trim() && filteredRows.length !== rows.length ? ` (filtered from ${rows.length} total)` : ''}
+          </span>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            <button
+              type="button"
+              aria-label="Previous page"
+              disabled={safePage <= 1}
+              onClick={() => setCurrentPage((p) => Math.max(1, Math.min(p, totalPages) - 1))}
+              style={{
+                padding: '4px 10px',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid var(--color-border)',
+                backgroundColor: safePage <= 1 ? 'var(--color-bg-disabled, #f1f5f9)' : '#ffffff',
+                color: safePage <= 1 ? 'var(--color-text-disabled, #94a3b8)' : 'var(--color-text-primary)',
+                cursor: safePage <= 1 ? 'not-allowed' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                fontSize: 'var(--font-size-xs)',
+                fontWeight: 600,
+              }}
+            >
+              <ChevronLeft size={14} />
+              <span>Previous</span>
+            </button>
+            <span style={{ fontWeight: 600, color: 'var(--color-navy)' }}>
+              Page {safePage} of {totalPages}
+            </span>
+            <button
+              type="button"
+              aria-label="Next page"
+              disabled={safePage >= totalPages}
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, Math.max(1, p) + 1))}
+              style={{
+                padding: '4px 10px',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid var(--color-border)',
+                backgroundColor: safePage >= totalPages ? 'var(--color-bg-disabled, #f1f5f9)' : '#ffffff',
+                color: safePage >= totalPages ? 'var(--color-text-disabled, #94a3b8)' : 'var(--color-text-primary)',
+                cursor: safePage >= totalPages ? 'not-allowed' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                fontSize: 'var(--font-size-xs)',
+                fontWeight: 600,
+              }}
+            >
+              <span>Next</span>
+              <ChevronRight size={14} />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -1176,6 +1285,10 @@ export const ReportsDashboardPage: React.FC = () => {
                 rows={activeReport.previewRows}
                 emptyText="No telemetry records recorded for the selected period / criteria."
                 searchable={activeReport.previewRows.length > 8}
+                paginated={activeReport.previewRows.length > 10}
+                pageSize={10}
+                paginationTestId="report-summary-pagination"
+                resetKey={`${selectedReportId || ''}:${dateRange.from}:${dateRange.to}:${selectedInterval}:${selectedSubTab}`}
               />
 
               {/* Individual Backend Records Table (when available from OpenAPI detail endpoints) */}
@@ -1187,7 +1300,10 @@ export const ReportsDashboardPage: React.FC = () => {
                   rows={activeReport.detailDataset.rows}
                   emptyText="No individual backend records found in this reporting window."
                   searchable
-                  maxHeight="420px"
+                  paginated
+                  pageSize={10}
+                  paginationTestId="report-detail-pagination"
+                  resetKey={`${selectedReportId || ''}:${dateRange.from}:${dateRange.to}:${selectedInterval}:${selectedSubTab}`}
                 />
               )}
             </>

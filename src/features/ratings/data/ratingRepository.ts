@@ -326,7 +326,67 @@ export class RealRatingRepository implements IRatingRepository {
       if (filter?.workerId) serverParams.workerId = filter.workerId;
       if (filter?.bookingId) serverParams.bookingId = filter.bookingId;
 
+      const page = filter?.page || 1;
+      const limit = filter?.limit || 10;
+      const hasClientOnlyFilter = Boolean(
+        (filter?.score && filter.score !== 'ALL') ||
+        filter?.from ||
+        filter?.to ||
+        filter?.searchTerm?.trim()
+      );
       const hasServerFilter = Object.keys(serverParams).length > 0;
+
+      // Fast server-paginated path when only backend-supported filters (page/limit/status/workerId/bookingId) are used
+      if (!hasClientOnlyFilter) {
+        const [pagedRes] = await Promise.all([
+          httpClient.get<{
+            data?: Array<Record<string, unknown>>;
+            meta?: { page?: number; limit?: number; total?: number };
+          }>('/admin/ratings', { params: { ...serverParams, page, limit } }),
+          this.ensureNameRegistries(),
+        ]);
+
+        const pagedRaw = Array.isArray(pagedRes.data?.data) ? [...pagedRes.data.data] : [];
+        const filteredTotal = Number(pagedRes.data?.meta?.total ?? pagedRaw.length);
+        const serverLimit = Number(pagedRes.data?.meta?.limit ?? limit) || limit;
+        const totalPages = Math.max(1, Math.ceil(filteredTotal / serverLimit));
+
+        const canReusePagedForOverview = !hasServerFilter && page === 1 && pagedRaw.length >= filteredTotal;
+        const allForOverviewRes = canReusePagedForOverview
+          ? { rows: pagedRaw, total: filteredTotal }
+          : await this.fetchAllRawRatings({});
+
+        await this.resolveMissingProfiles(pagedRaw);
+        const items = pagedRaw.map((raw) => mapRawRating(raw, this.workerNameCache, this.customerNameCache));
+        const allOverviewItems = canReusePagedForOverview
+          ? items
+          : allForOverviewRes.rows.map((raw) => mapRawRating(raw, this.workerNameCache, this.customerNameCache));
+
+        let visibleCount = allOverviewItems.filter((r) => r.status === 'VISIBLE').length;
+        let hiddenCount = allOverviewItems.filter((r) => r.status === 'HIDDEN').length;
+        if (allForOverviewRes.total > allForOverviewRes.rows.length) {
+          const [visibleMetaRes, hiddenMetaRes] = await Promise.all([
+            httpClient
+              .get<{ meta?: { total?: number } }>('/admin/ratings', { params: { status: 'VISIBLE', limit: 1 } })
+              .catch(() => null),
+            httpClient
+              .get<{ meta?: { total?: number } }>('/admin/ratings', { params: { status: 'HIDDEN', limit: 1 } })
+              .catch(() => null),
+          ]);
+          if (visibleMetaRes?.data?.meta?.total !== undefined) visibleCount = Number(visibleMetaRes.data.meta.total);
+          if (hiddenMetaRes?.data?.meta?.total !== undefined) hiddenCount = Number(hiddenMetaRes.data.meta.total);
+        }
+
+        return {
+          items,
+          total: filteredTotal,
+          page,
+          limit: serverLimit,
+          totalPages,
+          overview: buildOverview(allOverviewItems, allForOverviewRes.total, visibleCount, hiddenCount),
+        };
+      }
+
       const [allForOverviewRes, filteredRawRes] = await Promise.all([
         this.fetchAllRawRatings({}),
         hasServerFilter ? this.fetchAllRawRatings(serverParams) : Promise.resolve(null),
@@ -382,8 +442,6 @@ export class RealRatingRepository implements IRatingRepository {
         );
       }
 
-      const page = filter?.page || 1;
-      const limit = filter?.limit || 15;
       const filteredTotal = items.length;
       const totalPages = Math.max(1, Math.ceil(filteredTotal / limit));
       const paginated = items.slice((page - 1) * limit, page * limit);
@@ -483,7 +541,7 @@ export class MockRatingRepository implements IRatingRepository {
     }
 
     const page = filter?.page || 1;
-    const limit = filter?.limit || 15;
+    const limit = filter?.limit || 10;
     return {
       items: items.slice((page - 1) * limit, page * limit),
       total: items.length,

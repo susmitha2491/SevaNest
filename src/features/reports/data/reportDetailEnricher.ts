@@ -998,12 +998,14 @@ export async function enrichReportWithBackendRecords(
       ]);
       const UNPAID_PAYMENT_STATUSES = new Set([
         'FAILED',
+        'PAYMENT_FAILED',
         'CANCELLED',
         'CANCELED',
         'CREATED',
         'INITIATED',
         'EXPIRED',
         'PENDING',
+        'VOIDED',
       ]);
       const filtered = dateFiltered.filter((p) => {
         const st = String(p.status || '').trim().toUpperCase();

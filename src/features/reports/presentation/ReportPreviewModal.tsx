@@ -37,7 +37,7 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
     let isSubscribed = true;
     setIsLoading(true);
     reportRepository
-      .getReportById(report.id)
+      .getReportById(report.id, { includeDetailedRecords: true })
       .then((full) => {
         if (isSubscribed && full) {
           setLoadedReport(full);
