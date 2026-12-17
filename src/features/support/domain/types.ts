@@ -31,6 +31,37 @@ export const DISPUTE_CATEGORIES: { key: DisputeCategory; label: string }[] = [
   { key: 'OTHER', label: 'General Support Inquiry' },
 ];
 
+export type TicketHistoryEventType =
+  | 'CREATED'
+  | 'ASSIGNED'
+  | 'PRIORITY_SET'
+  | 'PRIORITY_CHANGED'
+  | 'ESCALATED'
+  | 'CLOSED'
+  | 'STATUS_UPDATE';
+
+export interface TicketHistoryEvent {
+  id: string;
+  type: TicketHistoryEventType | string;
+  fromStatus?: string | null;
+  toStatus?: string | null;
+  createdAt: string;
+  actorUserId?: string | null;
+  actorName?: string | null;
+  actorRole?: string | null;
+  internalNote?: string | null;
+}
+
+export interface SupportEscalationDetails {
+  isEscalated: boolean;
+  escalatedAt?: string;
+  escalatedByUserId?: string | null;
+  escalatedByName?: string | null;
+  escalatedByRole?: string | null;
+  isAutomaticSlaEscalation?: boolean;
+  reason?: string | null;
+}
+
 export interface TicketCaseNote {
   id: string;
   authorName: string;
@@ -71,8 +102,16 @@ export interface SupportTicketDetail {
   assignedToStaffName?: string;
   status: TicketStatus;
   createdAt: string;
+  escalatedAt?: string;
+  closedAt?: string;
+  closedByUserId?: string;
+  resolution?: string;
+  slaBreachedAt?: string;
+  dueAt?: string;
   caseNotes: TicketCaseNote[];
   messages?: SupportMessage[];
+  history?: TicketHistoryEvent[];
+  escalationDetails?: SupportEscalationDetails;
 }
 
 export interface SupportFilterCriteria {

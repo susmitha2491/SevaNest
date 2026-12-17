@@ -17,8 +17,17 @@ import {
   Calendar,
   Eye,
   MessageSquare,
+  ShieldAlert,
+  History,
 } from 'lucide-react';
 import { SupportTicketDetail, SupportMessage } from '../domain/types';
+import {
+  buildEscalationOverview,
+  buildUnifiedTimeline,
+  canUserResolveTicket,
+  getEscalationUiConfig,
+  SupportTimelineEntry,
+} from '../domain/supportTimeline';
 import { supportRepository } from '../data/supportRepository';
 import { workerRepository } from '../../workers/data/workerRepository';
 import { customerRepository } from '../../customers/data/customerRepository';
@@ -49,6 +58,8 @@ interface TicketDetailModalProps {
   onClose: () => void;
   onOpenResolve?: (ticket: SupportTicketDetail) => void;
   onOpenEscalate?: (ticket: SupportTicketDetail) => void;
+  actionFeedback?: { type: 'success' | 'error'; message: string } | null;
+  onDismissActionFeedback?: () => void;
 }
 
 export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
@@ -57,6 +68,8 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
   onClose,
   onOpenResolve,
   onOpenEscalate,
+  actionFeedback,
+  onDismissActionFeedback,
 }) => {
   const queryClient = useQueryClient();
   const navigationContext = useContext(UNSAFE_NavigationContext);
@@ -187,9 +200,9 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
     }
   }, [customerResolvedName, compId]);
 
-  // Fetch Conversation Messages
+  // Fetch Conversation Messages (structured audit history and case notes are merged chronologically below)
   const {
-    data: messages = [],
+    data: fetchedMessages = [],
     isLoading: isLoadingMessages,
     isError: isMessagesError,
   } = useQuery({
@@ -197,35 +210,32 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
     queryFn: async () => {
       if (!ticket) return [];
       const fetched = await supportRepository.getTicketMessages(ticket.id);
-      const list: SupportMessage[] =
-        fetched && fetched.length > 0
-          ? [...fetched]
-          : ticket.messages && ticket.messages.length > 0
-          ? [...ticket.messages]
-          : [];
-
-      if (ticket.caseNotes && ticket.caseNotes.length > 0) {
-        const existingBodies = new Set(list.map((m) => m.body));
-        ticket.caseNotes.forEach((cn, idx) => {
-          if (!existingBodies.has(cn.noteText)) {
-            list.push({
-              id: cn.id || `case-note-${idx}`,
-              ticketId: ticket.id,
-              from: (cn.noteType === 'TELEPHONIC_LOG' ? 'CUSTOMER' : 'ADMIN') as 'CUSTOMER' | 'ADMIN',
-              body: cn.noteText,
-              createdAt: cn.timestamp,
-              authorUserId: cn.authorName,
-              internal: cn.noteType !== 'TELEPHONIC_LOG',
-            });
-            existingBodies.add(cn.noteText);
-          }
-        });
-      }
-      return list;
+      if (fetched && fetched.length > 0) return [...fetched];
+      if (ticket.messages && ticket.messages.length > 0) return [...ticket.messages];
+      return [];
     },
     enabled: isOpen && Boolean(ticket?.id) && canViewSupport,
     refetchInterval: isOpen && canManage ? 6000 : false,
   });
+
+  const timelineEntries: SupportTimelineEntry[] = ticket
+    ? buildUnifiedTimeline(ticket, fetchedMessages, user)
+    : [];
+
+  const detectionMessages: SupportMessage[] = ticket
+    ? [
+        ...(fetchedMessages.length > 0 ? fetchedMessages : ticket.messages || []),
+        ...(ticket.caseNotes || []).map((cn, idx) => ({
+          id: cn.id || `note-${idx}`,
+          ticketId: ticket.id,
+          from: (cn.noteType === 'TELEPHONIC_LOG' ? 'CUSTOMER' : 'ADMIN') as SupportMessage['from'],
+          body: cn.noteText,
+          createdAt: cn.timestamp,
+          authorUserId: cn.authorName,
+          internal: cn.noteType !== 'TELEPHONIC_LOG',
+        })),
+      ]
+    : [];
 
   // Auto-scroll to bottom of conversation
   const scrollToBottom = (smooth = true) => {
@@ -238,7 +248,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
     if (isOpen) {
       scrollToBottom(false);
     }
-  }, [isOpen, messages.length]);
+  }, [isOpen, timelineEntries.length]);
 
   // Send Message / Add Internal Note Mutation
   const sendMutation = useMutation({
@@ -316,7 +326,10 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
 
   const isClosed = ticket.status === 'RESOLVED' || ticket.status === 'CLOSED';
   const isEscalated = ticket.status === 'ESCALATED' || ticket.status === 'REPLACEMENT_INITIATED';
-  const isEmergencyContactRequest = isEmergencyContactUpdateTicket(ticket, messages);
+  const canResolveCurrentTicket = canUserResolveTicket(ticket.status, user?.role, canManage);
+  const escalationConfig = getEscalationUiConfig();
+  const escalationOverview = isEscalated ? buildEscalationOverview(ticket, user) : null;
+  const isEmergencyContactRequest = isEmergencyContactUpdateTicket(ticket, detectionMessages);
 
   // SLA visual tokens
   const slaTheme =
@@ -603,7 +616,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
             )}
 
             {/* Resolve Conversation Button */}
-            {!isClosed && !isEscalated && canManage && onOpenResolve && (
+            {canResolveCurrentTicket && onOpenResolve && (
               <button
                 type="button"
                 aria-label="Mark Resolved"
@@ -635,11 +648,12 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
               </button>
             )}
 
-            {/* Escalate to Operations */}
+            {/* Escalate to Operations Action Button */}
             {!isClosed && !isEscalated && canManage && onOpenEscalate && (
               <button
                 type="button"
-                aria-label="Escalate Ops"
+                data-testid="ticket-detail-escalate-btn"
+                aria-label={escalationConfig.actionAriaLabel}
                 onClick={() => onOpenEscalate(ticket)}
                 style={{
                   padding: '6px 10px',
@@ -654,10 +668,10 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
                   alignItems: 'center',
                   gap: '4px',
                 }}
-                title="Escalate ticket to Operations Admin"
+                title={escalationConfig.actionTitle}
               >
                 <ArrowUpRight size={13} />
-                <span>Escalate Ops</span>
+                <span>{escalationConfig.actionLabel}</span>
               </button>
             )}
           </div>
@@ -775,6 +789,43 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
           </div>
         </div>
 
+        {/* Action Feedback Banner */}
+        {actionFeedback && (
+          <div
+            role={actionFeedback.type === 'error' ? 'alert' : 'status'}
+            data-testid="ticket-modal-action-feedback"
+            style={{
+              padding: '8px 20px',
+              backgroundColor: actionFeedback.type === 'success' ? '#f0fdf4' : '#fef2f2',
+              borderBottom: `1px solid ${actionFeedback.type === 'success' ? '#bbf7d0' : '#fecaca'}`,
+              color: actionFeedback.type === 'success' ? '#166534' : '#b91c1c',
+              fontSize: '12px',
+              fontWeight: 600,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+            }}
+          >
+            <span>{actionFeedback.message}</span>
+            {onDismissActionFeedback && (
+              <button
+                type="button"
+                onClick={onDismissActionFeedback}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: actionFeedback.type === 'success' ? '#166534' : '#b91c1c',
+                  cursor: 'pointer',
+                  fontWeight: 700,
+                }}
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Emergency Contact Update Success Banner */}
         {emergencyUpdateSuccess && (
           <div
@@ -828,7 +879,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
         )}
 
         {/* =========================================================================
-            CHAT CONVERSATION AREA: Chronological Timeline
+            CHAT & AUDIT ACTIVITY AREA: Escalation Summary + Chronological Timeline
             ========================================================================= */}
         <div
           className="modal-scrollable-body"
@@ -844,56 +895,127 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
             overscrollBehavior: 'contain',
           }}
         >
-          {/* 1. Original Grievance Statement from Complainant */}
-          {ticket.description && (
+          {/* Escalation Overview Card when Ticket is Escalated */}
+          {escalationOverview && (
             <div
+              data-testid="escalation-summary-card"
               style={{
+                padding: '14px 16px',
+                borderRadius: '12px',
+                backgroundColor: '#fff5f5',
+                border: '1px solid #fecdd3',
+                boxShadow: '0 1px 3px rgba(190, 18, 60, 0.06)',
                 display: 'flex',
                 flexDirection: 'column',
-                alignItems: 'flex-start',
-                maxWidth: '82%',
+                gap: '10px',
               }}
             >
               <div
                 style={{
-                  fontSize: '11px',
-                  fontWeight: 600,
-                  color: 'var(--color-text-secondary, #64748b)',
-                  marginBottom: '4px',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '6px',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '8px',
+                  borderBottom: '1px solid #ffe4e6',
+                  paddingBottom: '8px',
                 }}
               >
-                <span>{displayName}</span>
-                <span style={{ fontSize: '10px', color: '#94a3b8' }}>•</span>
-                <span style={{ color: '#0369a1', fontWeight: 600 }}>Initial Grievance</span>
-                <span style={{ fontSize: '10px', color: '#94a3b8' }}>•</span>
-                <span>{formatDateTimeIST(ticket.createdAt)}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <ShieldAlert size={16} color="#be123c" />
+                  <span style={{ fontSize: '13px', fontWeight: 700, color: '#9f1239' }}>
+                    Escalation Summary
+                  </span>
+                  <span
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      padding: '2px 8px',
+                      borderRadius: '9999px',
+                      backgroundColor: '#ffe4e6',
+                      color: '#9f1239',
+                      border: '1px solid #fecdd3',
+                    }}
+                  >
+                    {escalationOverview.statusLabel}
+                  </span>
+                </div>
               </div>
 
               <div
                 style={{
-                  padding: '12px 16px',
-                  backgroundColor: '#ffffff',
-                  color: '#0f172a',
-                  borderRadius: '16px 16px 16px 4px',
-                  border: '1px solid #e2e8f0',
-                  boxShadow: '0 1px 3px rgba(0, 0, 0, 0.04)',
-                  fontSize: '13px',
-                  lineHeight: 1.55,
-                  whiteSpace: 'pre-wrap',
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                  gap: '10px',
+                  fontSize: '12px',
                 }}
               >
-                {ticket.description}
+                <div>
+                  <div style={{ fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', color: '#9f1239', letterSpacing: '0.04em' }}>
+                    Initiated By
+                  </div>
+                  <div style={{ fontWeight: 600, color: '#0f172a', marginTop: '2px' }}>
+                    {escalationOverview.initiatedByName}
+                    {escalationOverview.initiatedByRole && (
+                      <span style={{ color: '#64748b', fontWeight: 500 }}>
+                        {' '}• {escalationOverview.initiatedByRole}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <div style={{ fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', color: '#9f1239', letterSpacing: '0.04em' }}>
+                    Escalated Time
+                  </div>
+                  <div style={{ fontWeight: 600, color: '#0f172a', marginTop: '2px' }}>
+                    {escalationOverview.escalatedAt ? formatDateTimeIST(escalationOverview.escalatedAt) : 'Not recorded'}
+                  </div>
+                </div>
+
+                <div>
+                  <div style={{ fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', color: '#9f1239', letterSpacing: '0.04em' }}>
+                    Current Ticket Owner
+                  </div>
+                  <div style={{ fontWeight: 600, color: '#0f172a', marginTop: '2px' }}>
+                    {escalationOverview.currentTicketOwner}
+                  </div>
+                </div>
               </div>
+
+              <div
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: '8px',
+                  backgroundColor: '#ffffff',
+                  border: '1px solid #ffe4e6',
+                  fontSize: '12px',
+                  color: '#1e293b',
+                  lineHeight: 1.5,
+                }}
+              >
+                <span style={{ fontWeight: 700, color: '#9f1239' }}>Escalation Reason: </span>
+                <span>{escalationOverview.reason}</span>
+              </div>
+
+              {!escalationOverview.hasAssignedOwner && (
+                <div
+                  style={{
+                    fontSize: '11px',
+                    color: '#881337',
+                    lineHeight: 1.45,
+                  }}
+                >
+                  Status is Escalated; no specific Operations owner is assigned in the backend ticket record.
+                </div>
+              )}
             </div>
           )}
 
           {/* Loading Indicator */}
-          {isLoadingMessages && messages.length === 0 && (
-            <div style={{ display: 'flex', justifyContent: 'center', padding: '20px 0' }}>
-              <Loader2 size={24} className="animate-spin" color="var(--color-primary, #0f766e)" />
+          {isLoadingMessages && timelineEntries.length <= 1 && (
+            <div style={{ display: 'flex', justifyContent: 'center', padding: '12px 0' }}>
+              <Loader2 size={22} className="animate-spin" color="var(--color-primary, #0f766e)" />
             </div>
           )}
 
@@ -914,18 +1036,258 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
             </div>
           )}
 
-          {/* 2. Chronological Conversation Messages */}
-          {messages.map((msg: SupportMessage) => {
-            // Case A: Internal Staff Note (Staff Only)
-            if (msg.internal) {
+          {/* Chronological Unified Timeline */}
+          {timelineEntries.map((entry) => {
+            if (entry.kind === 'GRIEVANCE') {
               return (
                 <div
-                  key={msg.id}
+                  key={entry.id}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'flex-start',
+                    maxWidth: '82%',
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      color: 'var(--color-text-secondary, #64748b)',
+                      marginBottom: '4px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <span>{entry.actorName}</span>
+                    <span style={{ fontSize: '10px', color: '#94a3b8' }}>•</span>
+                    <span style={{ color: '#0369a1', fontWeight: 600 }}>{entry.title}</span>
+                    <span style={{ fontSize: '10px', color: '#94a3b8' }}>•</span>
+                    <span>{formatDateTimeIST(entry.createdAt)}</span>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: '12px 16px',
+                      backgroundColor: '#ffffff',
+                      color: '#0f172a',
+                      borderRadius: '16px 16px 16px 4px',
+                      border: '1px solid #e2e8f0',
+                      boxShadow: '0 1px 3px rgba(0, 0, 0, 0.04)',
+                      fontSize: '13px',
+                      lineHeight: 1.55,
+                      whiteSpace: 'pre-wrap',
+                    }}
+                  >
+                    {entry.body}
+                  </div>
+                </div>
+              );
+            }
+
+            if (entry.kind === 'ESCALATION_EVENT') {
+              return (
+                <div
+                  key={entry.id}
+                  data-testid="timeline-escalation-event"
                   style={{
                     alignSelf: 'center',
-                    maxWidth: '85%',
+                    maxWidth: '88%',
                     width: '100%',
-                    margin: '6px 0',
+                    margin: '4px 0',
+                    padding: '10px 14px',
+                    borderRadius: '10px',
+                    backgroundColor: '#fff1f2',
+                    border: '1px solid #fecdd3',
+                    boxShadow: '0 1px 2px rgba(190, 18, 60, 0.05)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '6px',
+                      marginBottom: '4px',
+                      fontSize: '11px',
+                      color: '#9f1239',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, flexWrap: 'wrap' }}>
+                      <ShieldAlert size={13} color="#be123c" />
+                      <span>{entry.title}</span>
+                      <span
+                        style={{
+                          fontSize: '10px',
+                          padding: '1px 6px',
+                          borderRadius: '4px',
+                          backgroundColor: '#ffe4e6',
+                          color: '#9f1239',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {entry.badgeLabel || 'Escalated'}
+                      </span>
+                      {entry.isPrivate && (
+                        <span style={{ fontSize: '10px', color: '#be123c', fontWeight: 600 }}>
+                          • Private • Staff-Only
+                        </span>
+                      )}
+                    </div>
+                    <span>{formatDateTimeIST(entry.createdAt)}</span>
+                  </div>
+
+                  <div style={{ fontSize: '12px', color: '#881337', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
+                    {entry.body}
+                  </div>
+                  <div style={{ marginTop: '4px', fontSize: '11px', color: '#9f1239', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                    <span>
+                      Actor: <strong>{entry.actorName}</strong>
+                      {entry.actorRole ? ` (${entry.actorRole})` : ''}
+                    </span>
+                    {entry.secondaryText && <span>• {entry.secondaryText}</span>}
+                  </div>
+                </div>
+              );
+            }
+
+            if (entry.kind === 'RESOLUTION_EVENT') {
+              return (
+                <div
+                  key={entry.id}
+                  style={{
+                    alignSelf: 'center',
+                    maxWidth: '88%',
+                    width: '100%',
+                    margin: '4px 0',
+                    padding: '10px 14px',
+                    borderRadius: '10px',
+                    backgroundColor: '#f0fdf4',
+                    border: '1px solid #bbf7d0',
+                    boxShadow: '0 1px 2px rgba(22, 163, 74, 0.04)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '6px',
+                      marginBottom: '4px',
+                      fontSize: '11px',
+                      color: '#166534',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, flexWrap: 'wrap' }}>
+                      <Lock size={12} color="#15803d" />
+                      <span>{entry.title}</span>
+                      <span
+                        style={{
+                          fontSize: '10px',
+                          padding: '1px 6px',
+                          borderRadius: '4px',
+                          backgroundColor: '#dcfce7',
+                          color: '#166534',
+                          fontWeight: 600,
+                        }}
+                      >
+                        Private • Staff-Only
+                      </span>
+                    </div>
+                    <span>{formatDateTimeIST(entry.createdAt)}</span>
+                  </div>
+
+                  <div style={{ fontSize: '12px', color: '#14532d', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
+                    {entry.body}
+                  </div>
+                  <div style={{ marginTop: '4px', fontSize: '11px', color: '#15803d', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                    <span>
+                      By: <strong>{entry.actorName}</strong>
+                      {entry.actorRole ? ` (${entry.actorRole})` : ''}
+                    </span>
+                    {entry.secondaryText && <span>• {entry.secondaryText}</span>}
+                  </div>
+                </div>
+              );
+            }
+
+            if (entry.kind === 'LIFECYCLE_EVENT') {
+              return (
+                <div
+                  key={entry.id}
+                  data-testid="timeline-lifecycle-event"
+                  style={{
+                    alignSelf: 'center',
+                    maxWidth: '88%',
+                    width: '100%',
+                    margin: '2px 0',
+                    padding: '8px 14px',
+                    borderRadius: '10px',
+                    backgroundColor: '#ffffff',
+                    border: '1px solid #e2e8f0',
+                    boxShadow: '0 1px 2px rgba(15, 23, 42, 0.02)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '6px',
+                      fontSize: '11px',
+                      color: '#475569',
+                      marginBottom: '3px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, flexWrap: 'wrap' }}>
+                      <History size={12} color="#64748b" />
+                      <span>{entry.title}</span>
+                      {entry.badgeLabel && (
+                        <span
+                          style={{
+                            fontSize: '10px',
+                            padding: '1px 6px',
+                            borderRadius: '4px',
+                            backgroundColor: '#f1f5f9',
+                            color: '#334155',
+                            fontWeight: 600,
+                          }}
+                        >
+                          {entry.badgeLabel}
+                        </span>
+                      )}
+                    </div>
+                    <span>{formatDateTimeIST(entry.createdAt)}</span>
+                  </div>
+
+                  <div style={{ fontSize: '12px', color: '#1e293b', lineHeight: 1.45 }}>
+                    {entry.body}
+                  </div>
+                  <div style={{ marginTop: '3px', fontSize: '11px', color: '#64748b', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                    <span>
+                      Actor: <strong>{entry.actorName}</strong>
+                      {entry.actorRole ? ` (${entry.actorRole})` : ''}
+                    </span>
+                    {entry.secondaryText && <span>• {entry.secondaryText}</span>}
+                  </div>
+                </div>
+              );
+            }
+
+            if (entry.kind === 'INTERNAL_NOTE') {
+              return (
+                <div
+                  key={entry.id}
+                  style={{
+                    alignSelf: 'center',
+                    maxWidth: '88%',
+                    width: '100%',
+                    margin: '4px 0',
                     padding: '10px 14px',
                     borderRadius: '10px',
                     backgroundColor: '#fffbeb',
@@ -938,14 +1300,16 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '6px',
                       marginBottom: '4px',
                       fontSize: '11px',
                       color: '#92400e',
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontWeight: 700 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, flexWrap: 'wrap' }}>
                       <Lock size={12} color="#b45309" />
-                      <span>{msg.body.startsWith('Case Resolved:') ? 'Resolution Record (Internal)' : 'Internal Staff Note'}</span>
+                      <span>{entry.title}</span>
                       <span
                         style={{
                           fontSize: '10px',
@@ -958,22 +1322,30 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
                       >
                         Private • Staff-Only
                       </span>
+                      {entry.secondaryText && (
+                        <span style={{ fontSize: '10px', fontWeight: 600, color: '#92400e' }}>
+                          • {entry.secondaryText}
+                        </span>
+                      )}
                     </div>
-                    <span>{formatDateTimeIST(msg.createdAt)}</span>
+                    <span>{formatDateTimeIST(entry.createdAt)}</span>
                   </div>
 
                   <div style={{ fontSize: '12px', color: '#78350f', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
-                    {msg.body}
+                    {entry.body}
+                  </div>
+                  <div style={{ marginTop: '4px', fontSize: '11px', color: '#92400e' }}>
+                    Staff: <strong>{entry.actorName}</strong>
+                    {entry.actorRole ? ` (${entry.actorRole})` : ''}
                   </div>
                 </div>
               );
             }
 
-            // Case B: Public Outgoing Reply from Support Executive
-            if (msg.from === 'ADMIN') {
+            if (entry.kind === 'STAFF_REPLY') {
               return (
                 <div
-                  key={msg.id}
+                  key={entry.id}
                   style={{
                     display: 'flex',
                     flexDirection: 'column',
@@ -993,8 +1365,20 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
                     }}
                   >
                     <span style={{ fontWeight: 600, color: '#0f766e' }}>Support Team</span>
+                    <span
+                      style={{
+                        fontSize: '10px',
+                        padding: '1px 5px',
+                        borderRadius: '4px',
+                        backgroundColor: '#f0fdfa',
+                        color: '#0f766e',
+                        fontWeight: 600,
+                      }}
+                    >
+                      Staff Reply
+                    </span>
                     <span style={{ fontSize: '10px', color: '#94a3b8' }}>•</span>
-                    <span>{formatDateTimeIST(msg.createdAt)}</span>
+                    <span>{formatDateTimeIST(entry.createdAt)}</span>
                   </div>
 
                   <div
@@ -1010,16 +1394,15 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
                       wordBreak: 'break-word',
                     }}
                   >
-                    {msg.body}
+                    {entry.body}
                   </div>
                 </div>
               );
             }
 
-            // Case C: Public Incoming Message from Customer or Worker
             return (
               <div
-                key={msg.id}
+                key={entry.id}
                 style={{
                   display: 'flex',
                   flexDirection: 'column',
@@ -1036,13 +1419,26 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
                     display: 'flex',
                     alignItems: 'center',
                     gap: '6px',
+                    flexWrap: 'wrap',
                   }}
                 >
-                  <span style={{ fontWeight: 600 }}>
-                    {ticket.complainantName} ({msg.from === 'WORKER' ? 'Worker' : 'Customer'})
-                  </span>
+                  <span style={{ fontWeight: 600 }}>{entry.title}</span>
+                  {entry.badgeLabel && (
+                    <span
+                      style={{
+                        fontSize: '10px',
+                        padding: '1px 5px',
+                        borderRadius: '4px',
+                        backgroundColor: entry.kind === 'WORKER_MESSAGE' ? '#f3e8ff' : '#e0f2fe',
+                        color: entry.kind === 'WORKER_MESSAGE' ? '#7e22ce' : '#0369a1',
+                        fontWeight: 600,
+                      }}
+                    >
+                      {entry.badgeLabel}
+                    </span>
+                  )}
                   <span style={{ fontSize: '10px', color: '#94a3b8' }}>•</span>
-                  <span>{formatDateTimeIST(msg.createdAt)}</span>
+                  <span>{formatDateTimeIST(entry.createdAt)}</span>
                 </div>
 
                 <div
@@ -1059,7 +1455,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
                     wordBreak: 'break-word',
                   }}
                 >
-                  {msg.body}
+                  {entry.body}
                 </div>
               </div>
             );
@@ -1333,7 +1729,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
 
       <UpdateEmergencyContactModal
         ticket={ticket}
-        messages={messages}
+        messages={detectionMessages}
         isOpen={isEmergencyUpdateOpen}
         onClose={() => setIsEmergencyUpdateOpen(false)}
         onSuccess={(msg) => {

@@ -20,6 +20,7 @@ import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge'
 import { ConfirmDialog } from '../../../shared/components/ConfirmDialog/ConfirmDialog';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import { SupportTicketDetail } from '../domain/types';
+import { canUserResolveTicket, getEscalationUiConfig } from '../domain/supportTimeline';
 import { supportRepository } from '../data/supportRepository';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
@@ -142,9 +143,12 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [isResolveOpen, setIsResolveOpen] = useState(false);
   const [isEscalateOpen, setIsEscalateOpen] = useState(false);
+  const [actionFeedback, setActionFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const reopenDetailAfterActionRef = useRef(false);
 
   const canView = hasPermission(user?.permissions, PERMISSIONS.SUPPORT_VIEW);
   const canManage = hasPermission(user?.permissions, PERMISSIONS.SUPPORT_MANAGE);
+  const escalationConfig = getEscalationUiConfig();
 
   // Query tickets with debounced queryKey and keepPreviousData
   const { data: supportData, isLoading, isFetching, isError, error, isPlaceholderData, refetch } = useQuery({
@@ -219,6 +223,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
   const handleCloseDetailModal = () => {
     setIsDetailOpen(false);
     setSelectedTicket(null);
+    reopenDetailAfterActionRef.current = false;
     if (searchParams.has('ticketId')) {
       handledTicketIdRef.current = searchParams.get('ticketId');
       setSearchParams((prev) => {
@@ -230,9 +235,10 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
   };
 
   const handleOpenResolveFromDetail = (tkt: SupportTicketDetail) => {
-    if (tkt.status === 'ESCALATED' || tkt.status === 'REPLACEMENT_INITIATED') {
+    if (!canUserResolveTicket(tkt.status, user?.role, canManage)) {
       return;
     }
+    reopenDetailAfterActionRef.current = true;
     setIsDetailOpen(false);
     setSelectedTicket(tkt);
     setResolveError(null);
@@ -251,6 +257,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
     if (tkt.status === 'ESCALATED' || tkt.status === 'REPLACEMENT_INITIATED') {
       return;
     }
+    reopenDetailAfterActionRef.current = true;
     setIsDetailOpen(false);
     setSelectedTicket(tkt);
     setEscalateError(null);
@@ -297,10 +304,15 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
     mutationFn: async ({ ticketId, remarks, etag }: { ticketId: string; remarks: string; etag?: string }) => {
       await supportRepository.resolveTicket(ticketId, remarks, etag);
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['support'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       setIsResolveOpen(false);
+      setActionFeedback({
+        type: 'success',
+        message: `Ticket ${variables.ticketId} marked as Resolved.`,
+      });
+      reopenDetailAfterActionRef.current = false;
       setSelectedTicket(null);
       setStaleError(null);
       setResolveError(null);
@@ -325,13 +337,29 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
     mutationFn: async ({ ticketId, rationale, etag }: { ticketId: string; rationale: string; etag?: string }) => {
       await supportRepository.escalateToOperations(ticketId, rationale, etag);
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['support'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    onSuccess: async (_data, variables) => {
+      const feedbackMsg = escalationConfig.successMessage(variables.ticketId);
+      setActionFeedback({ type: 'success', message: feedbackMsg });
       setIsEscalateOpen(false);
-      setSelectedTicket(null);
       setStaleError(null);
       setEscalateError(null);
+      queryClient.invalidateQueries({ queryKey: ['support'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+
+      if (reopenDetailAfterActionRef.current) {
+        try {
+          const refreshed = await supportRepository.getTicketById(variables.ticketId);
+          if (refreshed) {
+            setSelectedTicket(refreshed);
+          }
+        } catch {
+          // Keep current selectedTicket if detail refresh is unavailable; query invalidation will hydrate
+        }
+        reopenDetailAfterActionRef.current = false;
+        setIsDetailOpen(true);
+      } else {
+        setSelectedTicket(null);
+      }
     },
     onError: (err: unknown, variables) => {
       if (err instanceof ConcurrencyConflictError || (err as { statusCode?: number })?.statusCode === 412 || (err as { statusCode?: number })?.statusCode === 428) {
@@ -340,11 +368,12 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
           'Ticket version was missing or stale. Latest ticket version has been refreshed—please retry.';
         setStaleError(msg);
         setEscalateError(msg);
+        (supportRepository as { invalidateCache?: () => void }).invalidateCache?.();
         queryClient.invalidateQueries({ queryKey: ['support'] });
         queryClient.invalidateQueries({ queryKey: ['support', 'ticket', variables.ticketId] });
         queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       } else {
-        setEscalateError((err as Error)?.message || 'Failed to escalate ticket. Please try again.');
+        setEscalateError((err as Error)?.message || 'Failed to process escalation. Please try again.');
       }
     },
   });
@@ -658,6 +687,42 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
           <span>{isFetching ? 'Refreshing...' : 'Refresh'}</span>
         </button>
       </div>
+
+      {/* Action Success / Error Banner */}
+      {actionFeedback && (
+        <div
+          role={actionFeedback.type === 'error' ? 'alert' : 'status'}
+          data-testid="support-action-feedback"
+          style={{
+            padding: '10px 14px',
+            borderRadius: 'var(--radius-md)',
+            backgroundColor: actionFeedback.type === 'success' ? '#f0fdf4' : '#fef2f2',
+            border: `1px solid ${actionFeedback.type === 'success' ? '#bbf7d0' : '#fecaca'}`,
+            color: actionFeedback.type === 'success' ? '#166534' : '#b91c1c',
+            fontSize: 'var(--font-size-xs, 12px)',
+            fontWeight: 600,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+          }}
+        >
+          <span>{actionFeedback.message}</span>
+          <button
+            type="button"
+            onClick={() => setActionFeedback(null)}
+            style={{
+              background: 'none',
+              border: 'none',
+              color: actionFeedback.type === 'success' ? '#166534' : '#b91c1c',
+              cursor: 'pointer',
+              fontWeight: 700,
+            }}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Stale Concurrency Error Banner */}
       {staleError && (
@@ -982,61 +1047,64 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
                       <MessageSquare size={13} color="var(--color-primary, #0f766e)" />
                       <span>View Chat</span>
                     </button>
+                    {canUserResolveTicket(tkt.status, user?.role, canManage) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          reopenDetailAfterActionRef.current = false;
+                          setSelectedTicket(tkt);
+                          setResolveError(null);
+                          setIsResolveOpen(true);
+                        }}
+                        style={{
+                          padding: '6px 10px',
+                          borderRadius: 'var(--radius-md)',
+                          border: '1px solid var(--color-success-border)',
+                          backgroundColor: 'var(--color-success-bg)',
+                          color: 'var(--color-success-dark)',
+                          fontSize: 'var(--font-size-xs)',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          minHeight: '34px',
+                        }}
+                      >
+                        <CheckCircle2 size={12} /> Resolve
+                      </button>
+                    )}
                     {canManage &&
                       tkt.status !== 'RESOLVED' &&
                       tkt.status !== 'CLOSED' &&
                       tkt.status !== 'ESCALATED' &&
                       tkt.status !== 'REPLACEMENT_INITIATED' && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedTicket(tkt);
-                              setResolveError(null);
-                              setIsResolveOpen(true);
-                            }}
-                            style={{
-                              padding: '6px 10px',
-                              borderRadius: 'var(--radius-md)',
-                              border: '1px solid var(--color-success-border)',
-                              backgroundColor: 'var(--color-success-bg)',
-                              color: 'var(--color-success-dark)',
-                              fontSize: 'var(--font-size-xs)',
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              minHeight: '34px',
-                            }}
-                          >
-                            <CheckCircle2 size={12} /> Resolve
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedTicket(tkt);
-                              setEscalateError(null);
-                              setIsEscalateOpen(true);
-                            }}
-                            style={{
-                              padding: '6px 10px',
-                              borderRadius: 'var(--radius-md)',
-                              border: '1px solid var(--color-border)',
-                              backgroundColor: 'var(--color-surface)',
-                              color: 'var(--color-error-dark)',
-                              fontSize: 'var(--font-size-xs)',
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              minHeight: '34px',
-                            }}
-                          >
-                            <ArrowUpRight size={12} /> Escalate
-                          </button>
-                        </>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            reopenDetailAfterActionRef.current = false;
+                            setSelectedTicket(tkt);
+                            setEscalateError(null);
+                            setIsEscalateOpen(true);
+                          }}
+                          title={escalationConfig.actionTitle}
+                          style={{
+                            padding: '6px 10px',
+                            borderRadius: 'var(--radius-md)',
+                            border: '1px solid var(--color-border)',
+                            backgroundColor: 'var(--color-surface)',
+                            color: 'var(--color-error-dark)',
+                            fontSize: 'var(--font-size-xs)',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            minHeight: '34px',
+                          }}
+                        >
+                          <ArrowUpRight size={12} /> {escalationConfig.rowActionLabel}
+                        </button>
                       )}
                   </div>
                 </div>
@@ -1242,58 +1310,61 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
                           <span>View Chat</span>
                         </button>
 
+                        {canUserResolveTicket(tkt.status, user?.role, canManage) && (
+                          <button
+                            onClick={() => {
+                              reopenDetailAfterActionRef.current = false;
+                              setSelectedTicket(tkt);
+                              setResolveError(null);
+                              setIsResolveOpen(true);
+                            }}
+                            style={{
+                              padding: '4px 8px',
+                              borderRadius: 'var(--radius-md)',
+                              border: '1px solid var(--color-success-border)',
+                              backgroundColor: 'var(--color-success-bg)',
+                              color: 'var(--color-success-dark)',
+                              fontSize: 'var(--font-size-xs)',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                            }}
+                          >
+                            <CheckCircle2 size={12} /> Resolve
+                          </button>
+                        )}
+
                         {canManage &&
                           tkt.status !== 'RESOLVED' &&
                           tkt.status !== 'CLOSED' &&
                           tkt.status !== 'ESCALATED' &&
                           tkt.status !== 'REPLACEMENT_INITIATED' && (
-                          <>
-                            <button
-                              onClick={() => {
-                                setSelectedTicket(tkt);
-                                setResolveError(null);
-                                setIsResolveOpen(true);
-                              }}
-                              style={{
-                                padding: '4px 8px',
-                                borderRadius: 'var(--radius-md)',
-                                border: '1px solid var(--color-success-border)',
-                                backgroundColor: 'var(--color-success-bg)',
-                                color: 'var(--color-success-dark)',
-                                fontSize: 'var(--font-size-xs)',
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '4px',
-                              }}
-                            >
-                              <CheckCircle2 size={12} /> Resolve
-                            </button>
-
-                            <button
-                              onClick={() => {
-                                setSelectedTicket(tkt);
-                                setEscalateError(null);
-                                setIsEscalateOpen(true);
-                              }}
-                              style={{
-                                padding: '4px 8px',
-                                borderRadius: 'var(--radius-md)',
-                                border: '1px solid var(--color-border)',
-                                backgroundColor: 'var(--color-surface)',
-                                color: 'var(--color-error-dark)',
-                                fontSize: 'var(--font-size-xs)',
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '4px',
-                              }}
-                            >
-                              <ArrowUpRight size={12} /> Escalate
-                            </button>
-                          </>
+                          <button
+                            onClick={() => {
+                              reopenDetailAfterActionRef.current = false;
+                              setSelectedTicket(tkt);
+                              setEscalateError(null);
+                              setIsEscalateOpen(true);
+                            }}
+                            title={escalationConfig.actionTitle}
+                            style={{
+                              padding: '4px 8px',
+                              borderRadius: 'var(--radius-md)',
+                              border: '1px solid var(--color-border)',
+                              backgroundColor: 'var(--color-surface)',
+                              color: 'var(--color-error-dark)',
+                              fontSize: 'var(--font-size-xs)',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                            }}
+                          >
+                            <ArrowUpRight size={12} /> {escalationConfig.rowActionLabel}
+                          </button>
                         )}
                       </div>
                     </td>
@@ -1367,6 +1438,8 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
         onClose={handleCloseDetailModal}
         onOpenResolve={handleOpenResolveFromDetail}
         onOpenEscalate={handleOpenEscalateFromDetail}
+        actionFeedback={actionFeedback}
+        onDismissActionFeedback={() => setActionFeedback(null)}
       />
 
       {/* Resolve Confirmation Dialog */}
@@ -1383,7 +1456,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
         onConfirm={(remarks) => {
           const trimmedRemarks = remarks?.trim();
           const targetTicket = activeSelectedTicket || selectedTicket;
-          if (targetTicket?.status === 'ESCALATED' || targetTicket?.status === 'REPLACEMENT_INITIATED') {
+          if (targetTicket && !canUserResolveTicket(targetTicket.status, user?.role, canManage)) {
             setResolveError('Tickets in Escalated status cannot be resolved directly from the support queue.');
             return;
           }
@@ -1398,27 +1471,29 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
         }}
         onCancel={() => {
           setIsResolveOpen(false);
+          reopenDetailAfterActionRef.current = false;
           setSelectedTicket(null);
           setResolveError(null);
         }}
       />
 
-      {/* Escalate to Operations Dialog */}
+      {/* Role-Aware Escalate / Flag Action Dialog */}
       <ConfirmDialog
         isOpen={isEscalateOpen}
-        title={`Escalate Ticket ${activeSelectedTicket?.id} to Operations`}
-        description="Escalate this grievance to Operations Admins for replacement rematching, financial refund review, or disciplinary arbitration."
-        confirmLabel="Escalate to Operations"
+        title={escalationConfig.dialogTitle(activeSelectedTicket?.id || selectedTicket?.id || '')}
+        description={escalationConfig.dialogDescription}
+        confirmLabel={escalationConfig.dialogConfirmLabel}
         isDestructive={true}
         requireRemarks={true}
-        remarksPlaceholder="Enter mandatory escalation rationale for Operations Admin..."
+        remarksLabel={escalationConfig.remarksLabel}
+        remarksPlaceholder={escalationConfig.remarksPlaceholder}
         isLoading={escalateMutation.isPending}
         errorMessage={escalateError}
         onConfirm={(remarks) => {
           const trimmedRemarks = remarks?.trim();
           const targetTicket = activeSelectedTicket || selectedTicket;
           if (targetTicket?.status === 'ESCALATED' || targetTicket?.status === 'REPLACEMENT_INITIATED') {
-            setEscalateError('This ticket has already been escalated to Operations and cannot be escalated again.');
+            setEscalateError(escalationConfig.duplicateErrorMessage);
             return;
           }
           if (targetTicket && trimmedRemarks) {
@@ -1432,6 +1507,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
         }}
         onCancel={() => {
           setIsEscalateOpen(false);
+          reopenDetailAfterActionRef.current = false;
           setSelectedTicket(null);
           setEscalateError(null);
         }}

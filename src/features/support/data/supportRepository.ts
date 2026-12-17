@@ -6,7 +6,11 @@ import {
   TicketCaseNote,
   DisputeCategory,
   SupportMessage,
+  TicketHistoryEvent,
+  SupportEscalationDetails,
 } from '../domain/types';
+import { getRoleDisplayLabel } from '../domain/supportTimeline';
+import { useAuthStore } from '../../../core/auth/authStore';
 import { httpClient } from '../../../core/api/httpClient';
 import {
   getCustomerPhone,
@@ -406,14 +410,44 @@ export class MockSupportRepository implements ISupportRepository {
   async escalateToOperations(ticketId: string, rationale: string, _etag?: string): Promise<void> {
     const item = this.tickets.find((t) => t.id === ticketId);
     if (item) {
+      const currentUser = useAuthStore.getState().user;
+      const actorName = currentUser?.name || 'Support Executive';
+      const actorRole = getRoleDisplayLabel(currentUser?.role) || 'Support Executive';
+      const nowIso = new Date().toISOString();
+      const previousStatus = item.status;
+
       item.status = 'ESCALATED';
+      item.escalatedAt = nowIso;
       item.etag = `"mock-v${Date.now()}"`;
+      item.history = [
+        ...(item.history || []),
+        {
+          id: `HIST-ESC-${Date.now()}`,
+          type: 'ESCALATED',
+          fromStatus: previousStatus,
+          toStatus: 'ESCALATED',
+          createdAt: nowIso,
+          actorUserId: currentUser?.id || null,
+          actorName,
+          actorRole: currentUser?.role || 'SUPPORT_EXECUTIVE',
+          internalNote: rationale,
+        },
+      ];
+      item.escalationDetails = {
+        isEscalated: true,
+        escalatedAt: nowIso,
+        escalatedByUserId: currentUser?.id || null,
+        escalatedByName: actorName,
+        escalatedByRole: currentUser?.role || 'SUPPORT_EXECUTIVE',
+        isAutomaticSlaEscalation: false,
+        reason: rationale,
+      };
       item.caseNotes.push({
         id: `NOTE-${Date.now()}`,
-        authorName: 'Support Executive',
-        authorRole: 'Support Executive',
-        timestamp: 'Recent Event',
-        noteText: `Escalated to Operations Admin: ${rationale}`,
+        authorName: actorName,
+        authorRole: actorRole,
+        timestamp: nowIso,
+        noteText: rationale,
         noteType: 'ESCALATION_SUMMARY',
       });
     }
@@ -585,16 +619,62 @@ function mapBackendSupportTicketToDomain(raw: Record<string, unknown>, etag?: st
     };
   });
 
-  const historyNotes: TicketCaseNote[] = historyEvents.map((h: Record<string, unknown>, idx: number) => ({
-    id: `HIST-${idx}-${h.createdAt || Date.now()}`,
-    authorName: String(h.actorUserId || 'Staff'),
-    authorRole: 'Audit Timeline',
-    timestamp: String(h.createdAt || 'Recent Event'),
-    noteText: String(h.internalNote || `Event: ${h.type || 'STATUS_UPDATE'} (${h.fromStatus || 'START'} -> ${h.toStatus || 'END'})`),
-    noteType: h.type === 'ESCALATED' ? 'ESCALATION_SUMMARY' : h.type === 'CLOSED' ? 'RESOLUTION_SUMMARY' : 'INTERNAL_NOTE',
+  const history: TicketHistoryEvent[] = historyEvents.map((h: Record<string, unknown>, idx: number) => ({
+    id: String(h.id || `HIST-${idx}-${h.createdAt || idx}`),
+    type: String(h.type || 'STATUS_UPDATE'),
+    fromStatus: h.fromStatus !== undefined && h.fromStatus !== null ? String(h.fromStatus) : null,
+    toStatus: h.toStatus !== undefined && h.toStatus !== null ? String(h.toStatus) : null,
+    createdAt: String(h.createdAt || raw.createdAt || ''),
+    actorUserId:
+      h.actorUserId !== undefined && h.actorUserId !== null
+        ? String(h.actorUserId)
+        : h.actorUserId === null
+          ? null
+          : undefined,
+    actorName: typeof h.actorName === 'string' && h.actorName.trim() ? h.actorName.trim() : null,
+    actorRole: typeof h.actorRole === 'string' && h.actorRole.trim() ? h.actorRole.trim() : null,
+    internalNote: h.internalNote !== undefined && h.internalNote !== null ? String(h.internalNote) : null,
   }));
 
-  const allNotes = [...messageNotes, ...historyNotes];
+  const latestEscalatedEvent = [...history]
+    .reverse()
+    .find((h) => String(h.type).toUpperCase() === 'ESCALATED');
+  const resolvedEscalatedAt =
+    (typeof raw.escalatedAt === 'string' && raw.escalatedAt ? raw.escalatedAt : undefined) ||
+    (latestEscalatedEvent?.createdAt ? latestEscalatedEvent.createdAt : undefined);
+
+  const isEscalatedState =
+    rawStatusUpper === 'ESCALATED' ||
+    rawStatusUpper === 'REPLACEMENT_INITIATED' ||
+    Boolean(resolvedEscalatedAt);
+
+  const escalationDetails: SupportEscalationDetails | undefined = isEscalatedState
+    ? {
+        isEscalated: true,
+        escalatedAt: resolvedEscalatedAt,
+        escalatedByUserId:
+          latestEscalatedEvent?.actorUserId !== undefined
+            ? latestEscalatedEvent.actorUserId
+            : typeof raw.escalatedByUserId === 'string'
+              ? raw.escalatedByUserId
+              : undefined,
+        escalatedByName:
+          latestEscalatedEvent?.actorName ||
+          (typeof raw.escalatedByName === 'string' ? raw.escalatedByName : undefined),
+        escalatedByRole:
+          latestEscalatedEvent?.actorRole ||
+          (typeof raw.escalatedByRole === 'string' ? raw.escalatedByRole : undefined),
+        isAutomaticSlaEscalation: Boolean(
+          (latestEscalatedEvent && latestEscalatedEvent.actorUserId === null) ||
+            (!latestEscalatedEvent && raw.slaBreachedAt && resolvedEscalatedAt)
+        ),
+        reason:
+          latestEscalatedEvent?.internalNote ||
+          (typeof raw.escalationReason === 'string' ? raw.escalationReason : null),
+      }
+    : undefined;
+
+  const allNotes = [...messageNotes];
   const mappedMessages: SupportMessage[] = messages.map((m: Record<string, unknown>) => ({
     id: String(m.id || `msg-${Math.random()}`),
     ticketId: String(raw.id || raw.ticketId || ''),
@@ -682,8 +762,16 @@ function mapBackendSupportTicketToDomain(raw: Record<string, unknown>, etag?: st
     assignedToStaffName: (raw.assignedToStaffName || assignee?.name) ? String(raw.assignedToStaffName || assignee?.name) : undefined,
     status: (raw.status as SupportTicketDetail['status']) || 'OPEN',
     createdAt: String(raw.createdAt || 'Recent Intake'),
+    escalatedAt: resolvedEscalatedAt,
+    closedAt: typeof raw.closedAt === 'string' ? raw.closedAt : undefined,
+    closedByUserId: typeof raw.closedByUserId === 'string' ? raw.closedByUserId : undefined,
+    resolution: typeof raw.resolution === 'string' ? raw.resolution : undefined,
+    slaBreachedAt: typeof raw.slaBreachedAt === 'string' ? raw.slaBreachedAt : undefined,
+    dueAt: typeof raw.dueAt === 'string' ? raw.dueAt : undefined,
     caseNotes: allNotes,
     messages: mappedMessages,
+    history,
+    escalationDetails,
   };
 }
 
@@ -1018,7 +1106,16 @@ export class RealSupportRepository implements ISupportRepository {
           replacementHandoffs: escalatedItemsFull.filter((t) => t.status === 'REPLACEMENT_INITIATED').length,
           criticalEscalations: escalatedItemsFull.filter((t) => t.priority === 'CRITICAL').length,
           resolvedEscalations: allRawTickets
-            .filter((t) => isResolvedRawTicket(t) && (Boolean(t.escalatedAt) || getMapped(t).caseNotes.some((n) => n.noteType === 'ESCALATION_SUMMARY')))
+            .filter((t) => {
+              if (!isResolvedRawTicket(t)) return false;
+              const mapped = getMapped(t);
+              return (
+                Boolean(t.escalatedAt) ||
+                Boolean(mapped.escalationDetails?.isEscalated) ||
+                Boolean(mapped.history?.some((h) => String(h.type).toUpperCase() === 'ESCALATED')) ||
+                mapped.caseNotes.some((n) => n.noteType === 'ESCALATION_SUMMARY')
+              );
+            })
             .length,
         },
         resolvedBreakdown: {
