@@ -552,6 +552,11 @@ export class MockSupportRepository implements ISupportRepository {
     return newMsg;
   }
 
+  async getAllTickets(): Promise<{ items: SupportTicketDetail[]; totalCount: number }> {
+    const cloned = JSON.parse(JSON.stringify(this.tickets)) as SupportTicketDetail[];
+    return { items: cloned, totalCount: cloned.length };
+  }
+
   async initiateReplacementHandoff(ticketId: string, remarks: string, _etag?: string): Promise<void> {
     const item = this.tickets.find((t) => t.id === ticketId);
     if (item) {
@@ -762,6 +767,8 @@ function mapBackendSupportTicketToDomain(raw: Record<string, unknown>, etag?: st
     assignedToStaffName: (raw.assignedToStaffName || assignee?.name) ? String(raw.assignedToStaffName || assignee?.name) : undefined,
     status: (raw.status as SupportTicketDetail['status']) || 'OPEN',
     createdAt: String(raw.createdAt || 'Recent Intake'),
+    assignedAt: typeof raw.assignedAt === 'string' ? raw.assignedAt : undefined,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
     escalatedAt: resolvedEscalatedAt,
     closedAt: typeof raw.closedAt === 'string' ? raw.closedAt : undefined,
     closedByUserId: typeof raw.closedByUserId === 'string' ? raw.closedByUserId : undefined,
@@ -1349,6 +1356,68 @@ export class RealSupportRepository implements ISupportRepository {
         });
       }
       this.invalidateCache();
+    } catch (err) {
+      throw mapHttpErrorToDomainError(err);
+    }
+  }
+
+  async getAllTickets(): Promise<{ items: SupportTicketDetail[]; totalCount: number }> {
+    try {
+      const nowMs = Date.now();
+      if (nowMs - this.lastPhonePreloadAt > 60_000) {
+        this.lastPhonePreloadAt = nowMs;
+        preloadCustomerPhones().catch(() => { });
+        preloadWorkerPhones().catch(() => { });
+      }
+
+      if (this.fullPopulationCache && nowMs - this.fullPopulationCache.fetchedAt < 30_000) {
+        const cachedItems = this.fullPopulationCache.rawTickets.map((raw) => mapBackendSupportTicketToDomain(raw));
+        return { items: cachedItems, totalCount: cachedItems.length };
+      }
+
+      const firstRes = await httpClient.get<{
+        success?: boolean;
+        data?: Record<string, unknown>[];
+        meta?: { total?: number; totalItems?: number; totalPages?: number; limit?: number };
+      }>('/admin/support/tickets', { params: { page: 1, limit: 100 } });
+
+      const firstItems = Array.isArray(firstRes.data?.data) ? firstRes.data.data : [];
+      const allRawTickets: Record<string, unknown>[] = [...firstItems];
+      const metaTotal = Number(firstRes.data?.meta?.total ?? firstRes.data?.meta?.totalItems ?? firstItems.length);
+      const totalPages = Number.isFinite(firstRes.data?.meta?.totalPages) && (firstRes.data?.meta?.totalPages ?? 1) > 1
+        ? Number(firstRes.data?.meta?.totalPages)
+        : Number.isFinite(metaTotal) && metaTotal > firstItems.length
+          ? Math.ceil(metaTotal / 100)
+          : 1;
+
+      if (totalPages > 1) {
+        const seenIds = new Set(firstItems.map((t) => String(t.id || t.ticketId || '')));
+        for (let p = 2; p <= totalPages; p += 1) {
+          const nextRes = await httpClient.get<{ data?: Record<string, unknown>[] }>('/admin/support/tickets', {
+            params: { page: p, limit: 100 },
+          });
+          const nextItems = Array.isArray(nextRes?.data?.data) ? nextRes.data.data : [];
+          if (nextItems.length === 0) break;
+          for (const item of nextItems) {
+            const key = String(item.id || item.ticketId || '');
+            if (!key || !seenIds.has(key)) {
+              if (key) seenIds.add(key);
+              allRawTickets.push(item);
+            }
+          }
+        }
+      }
+
+      this.fullPopulationCache = {
+        rawTickets: allRawTickets,
+        fetchedAt: Date.now(),
+      };
+
+      const mapped = allRawTickets.map((raw) => mapBackendSupportTicketToDomain(raw));
+      return {
+        items: mapped,
+        totalCount: Number.isFinite(metaTotal) && metaTotal >= mapped.length ? metaTotal : mapped.length,
+      };
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
     }

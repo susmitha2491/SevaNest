@@ -6,7 +6,17 @@ import { AdminUser } from '../../../core/auth/authTypes';
 import { hasPermission, PERMISSIONS } from '../../../core/rbac/permissions';
 import { NotFoundError, ForbiddenError, UnauthorizedError } from '../../../core/errors/DomainError';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
+import {
+  getCustomerName,
+  getWorkerName,
+  preloadCustomerPhones,
+  preloadWorkerPhones,
+  setCustomerName,
+  setWorkerName,
+} from '../../../core/utils/phoneDirectory';
 import { formatCheckTypeLabel } from '../../verification/domain/verificationHistory';
+import { formatBookingReference } from '../../attendance/utils/attendanceHelpers';
+import { formatDateIST } from '../../../shared/formatters/dateTime';
 import {
   INotificationRepository,
   NotificationCategory,
@@ -20,6 +30,7 @@ interface WorkerLookupEntry {
   workerId: string;
   userId?: string;
   name: string;
+  status?: string;
 }
 
 const WORKER_LOOKUP_CACHE_TTL_MS = 30_000;
@@ -32,10 +43,135 @@ export function clearNotificationWorkerLookupCache(): void {
   workerLookupCache = null;
 }
 
+interface CustomerLookupEntry {
+  customerId: string;
+  userId?: string;
+  name: string;
+  verificationStatus?: string;
+  accountStatus?: string;
+}
+
+let customerLookupCache: {
+  expiresAt: number;
+  byId: Map<string, CustomerLookupEntry>;
+} | null = null;
+
+export function clearNotificationCustomerLookupCache(): void {
+  customerLookupCache = null;
+}
+
+interface BookingLookupEntry {
+  id: string;
+  bookingRef: string;
+  customerUserId?: string;
+  customerName?: string;
+  workerId?: string;
+  workerName?: string;
+  serviceCategory?: string;
+  status?: string;
+}
+
+let bookingLookupCache: {
+  expiresAt: number;
+  byId: Map<string, BookingLookupEntry>;
+} | null = null;
+
+export function clearNotificationBookingLookupCache(): void {
+  bookingLookupCache = null;
+}
+
+interface PaymentLookupEntry {
+  id: string;
+  bookingId?: string;
+  bookingRef?: string;
+  transactionRef?: string;
+  amountText?: string;
+  status?: string;
+  customerName?: string;
+  workerName?: string;
+}
+
+let paymentLookupCache: {
+  expiresAt: number;
+  byId: Map<string, PaymentLookupEntry>;
+} | null = null;
+
+export function clearNotificationPaymentLookupCache(): void {
+  paymentLookupCache = null;
+}
+
+interface RatingLookupEntry {
+  id: string;
+  bookingId?: string;
+  bookingRef?: string;
+  workerId?: string;
+  workerName?: string;
+  customerUserId?: string;
+  customerName?: string;
+  score?: number;
+  review?: string;
+}
+
+let ratingLookupCache: {
+  expiresAt: number;
+  byId: Map<string, RatingLookupEntry>;
+} | null = null;
+
+export function clearNotificationRatingLookupCache(): void {
+  ratingLookupCache = null;
+}
+
+export function clearNotificationAllEntityCaches(): void {
+  workerLookupCache = null;
+  customerLookupCache = null;
+  bookingLookupCache = null;
+  paymentLookupCache = null;
+  ratingLookupCache = null;
+  supportTicketLookupCache = null;
+}
+
+interface SupportTicketLookupEntry {
+  id: string;
+  complainantName?: string;
+  complainantType?: 'CUSTOMER' | 'WORKER';
+  subject?: string;
+  description?: string;
+  priority?: string;
+  creatorUserId?: string;
+}
+
+const SUPPORT_LOOKUP_CACHE_TTL_MS = 30_000;
+let supportTicketLookupCache: {
+  expiresAt: number;
+  byId: Map<string, SupportTicketLookupEntry>;
+} | null = null;
+
+export function clearNotificationSupportLookupCache(): void {
+  supportTicketLookupCache = null;
+}
+
 function normalizeText(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+const GENERIC_PERSON_NAMES = new Set([
+  'customer',
+  'worker',
+  'user',
+  'unknown',
+  'not provided',
+  'n/a',
+  'na',
+  '—',
+  '-',
+]);
+
+function sanitizeRealName(value: unknown): string | undefined {
+  const s = normalizeText(value);
+  if (!s) return undefined;
+  return GENERIC_PERSON_NAMES.has(s.toLowerCase()) ? undefined : s;
 }
 
 function extractInlineWorkerName(raw: Record<string, unknown>, metadata?: Record<string, unknown>): string | undefined {
@@ -43,16 +179,16 @@ function extractInlineWorkerName(raw: Record<string, unknown>, metadata?: Record
   const nestedApplicant =
     raw.applicant && typeof raw.applicant === 'object' ? (raw.applicant as Record<string, unknown>) : undefined;
   return (
-    normalizeText(raw.workerName) ||
-    normalizeText(raw.applicantName) ||
-    normalizeText(raw.fullName) ||
-    normalizeText(nestedWorker?.name) ||
-    normalizeText(nestedWorker?.fullName) ||
-    normalizeText(nestedApplicant?.name) ||
-    normalizeText(metadata?.workerName) ||
-    normalizeText(metadata?.applicantName) ||
-    normalizeText(metadata?.fullName) ||
-    normalizeText(metadata?.name)
+    sanitizeRealName(raw.workerName) ||
+    sanitizeRealName(raw.applicantName) ||
+    sanitizeRealName(raw.fullName) ||
+    sanitizeRealName(nestedWorker?.name) ||
+    sanitizeRealName(nestedWorker?.fullName) ||
+    sanitizeRealName(nestedApplicant?.name) ||
+    sanitizeRealName(metadata?.workerName) ||
+    sanitizeRealName(metadata?.applicantName) ||
+    sanitizeRealName(metadata?.fullName) ||
+    sanitizeRealName(metadata?.name)
   );
 }
 
@@ -67,7 +203,7 @@ function extractCheckType(
   const patterns = [
     /\bA\s+([A-Z_]+)\s+verification\s+check\s+was\s+submitted/i,
     /\bsubmitted\s+for\s+([A-Z_]+)\s+verification/i,
-    /\b([A-Z_]{3,})\s+verification\s+(?:check|documents?)/i,
+    /\b(?:worker(?:'s|s)?\s+)?([A-Z][A-Z_]{2,})\s+verification\s+(?:check|documents?|is\s+due|re-?check|approved|rejected)/i,
   ];
   for (const re of patterns) {
     const match = rawBody.match(re);
@@ -124,11 +260,16 @@ function isWorkerOrVerificationEvent(eventUpper: string, routeType?: string): bo
     eventUpper === 'CORRECTIONS_SUBMITTED' ||
     eventUpper === 'CHECK_SUBMITTED' ||
     eventUpper === 'VERIFICATION_CHECK_SUBMITTED' ||
+    eventUpper === 'VERIFICATION_APPROVED' ||
+    eventUpper === 'VERIFICATION_REJECTED' ||
+    eventUpper === 'WORKER_VERIFIED' ||
+    eventUpper === 'WORKER_ACTIVATED' ||
     eventUpper === 'APPLICATION_REJECTED' ||
     eventUpper === 'WORKER_REJECTED' ||
     eventUpper === 'WORKER_APPLICATION_REJECTED' ||
     isApplicationReopenedEvent(eventUpper) ||
-    eventUpper === 'RECHECK_DUE'
+    eventUpper === 'RECHECK_DUE' ||
+    eventUpper === 'WORKER_RECHECK_DUE'
   );
 }
 
@@ -148,7 +289,8 @@ function extractWorkerRowsFromPayload(payload: unknown): Array<Record<string, un
       Boolean(item) &&
       typeof item === 'object' &&
       typeof (item as Record<string, unknown>).id === 'string' &&
-      typeof (item as Record<string, unknown>).name === 'string' &&
+      (typeof (item as Record<string, unknown>).name === 'string' ||
+        typeof (item as Record<string, unknown>).fullName === 'string') &&
       !('event' in (item as Record<string, unknown>))
   );
 }
@@ -175,9 +317,15 @@ async function resolveWorkerLookupMap(targetIds: string[]): Promise<Map<string, 
     for (const row of firstRows) {
       const workerId = String(row.id);
       const userId = typeof row.userId === 'string' ? row.userId : undefined;
-      const name = String(row.name).trim();
+      const name = sanitizeRealName(row.name ?? row.fullName);
       if (!name) continue;
-      const entry: WorkerLookupEntry = { workerId, userId, name };
+      const rawStatus =
+        normalizeText(row.activationStatus) ||
+        normalizeText(row.onboardingStatus) ||
+        normalizeText(row.status);
+      setWorkerName(workerId, name);
+      if (userId) setWorkerName(userId, name);
+      const entry: WorkerLookupEntry = { workerId, userId, name, status: rawStatus };
       byId.set(workerId, entry);
       if (userId) byId.set(userId, entry);
     }
@@ -202,9 +350,15 @@ async function resolveWorkerLookupMap(targetIds: string[]): Promise<Map<string, 
         for (const row of rows) {
           const workerId = String(row.id);
           const userId = typeof row.userId === 'string' ? row.userId : undefined;
-          const name = String(row.name).trim();
+          const name = sanitizeRealName(row.name ?? row.fullName);
           if (!name) continue;
-          const entry: WorkerLookupEntry = { workerId, userId, name };
+          const rawStatus =
+            normalizeText(row.activationStatus) ||
+            normalizeText(row.onboardingStatus) ||
+            normalizeText(row.status);
+          setWorkerName(workerId, name);
+          if (userId) setWorkerName(userId, name);
+          const entry: WorkerLookupEntry = { workerId, userId, name, status: rawStatus };
           byId.set(workerId, entry);
           if (userId) byId.set(userId, entry);
         }
@@ -221,11 +375,745 @@ async function resolveWorkerLookupMap(targetIds: string[]): Promise<Map<string, 
   return byId;
 }
 
+function sanitizeComplainantName(value: unknown): string | undefined {
+  return sanitizeRealName(value);
+}
+
+function normalizeComplainantType(value: unknown): 'CUSTOMER' | 'WORKER' | undefined {
+  const upper = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  if (upper === 'CUSTOMER' || upper === 'WORKER') return upper;
+  return undefined;
+}
+
+function normalizeTicketPriority(value: unknown): string | undefined {
+  const upper = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  if (upper === 'LOW' || upper === 'MEDIUM' || upper === 'HIGH' || upper === 'CRITICAL') {
+    return upper;
+  }
+  return undefined;
+}
+
+function isSupportTicketEvent(eventUpper: string, routeType?: string): boolean {
+  return (
+    routeType === 'ticket' ||
+    eventUpper.includes('TICKET') ||
+    eventUpper === 'CUSTOMER_COMPLAINT' ||
+    eventUpper === 'SUPPORT_SLA_BREACH' ||
+    eventUpper === 'SLA_BREACH' ||
+    eventUpper === 'SLA_BREACHED' ||
+    eventUpper === 'TICKET_SLA_AT_RISK' ||
+    eventUpper === 'SUPPORT_SLA_AT_RISK'
+  );
+}
+
+function extractInlineTicketContext(
+  raw: Record<string, unknown>,
+  metadata?: Record<string, unknown>
+): {
+  ticketId?: string;
+  complainantName?: string;
+  complainantType?: 'CUSTOMER' | 'WORKER';
+  subject?: string;
+  description?: string;
+  priority?: string;
+} {
+  const nestedTicket =
+    raw.ticket && typeof raw.ticket === 'object' ? (raw.ticket as Record<string, unknown>) : undefined;
+  const nestedCreator =
+    raw.creator && typeof raw.creator === 'object'
+      ? (raw.creator as Record<string, unknown>)
+      : nestedTicket?.creator && typeof nestedTicket.creator === 'object'
+        ? (nestedTicket.creator as Record<string, unknown>)
+        : undefined;
+  const nestedCreatorProfile =
+    nestedCreator?.profile && typeof nestedCreator.profile === 'object'
+      ? (nestedCreator.profile as Record<string, unknown>)
+      : undefined;
+  const nestedCustomer =
+    raw.customer && typeof raw.customer === 'object'
+      ? (raw.customer as Record<string, unknown>)
+      : nestedTicket?.customer && typeof nestedTicket.customer === 'object'
+        ? (nestedTicket.customer as Record<string, unknown>)
+        : undefined;
+  const nestedWorker =
+    raw.worker && typeof raw.worker === 'object'
+      ? (raw.worker as Record<string, unknown>)
+      : nestedTicket?.worker && typeof nestedTicket.worker === 'object'
+        ? (nestedTicket.worker as Record<string, unknown>)
+        : undefined;
+  const routeObj =
+    raw.route && typeof raw.route === 'object' ? (raw.route as { type?: string; id?: string }) : null;
+
+  const ticketId = normalizeText(
+    (routeObj?.type === 'ticket' ? routeObj.id : undefined) ??
+      raw.ticketId ??
+      nestedTicket?.id ??
+      metadata?.ticketId ??
+      (isSupportTicketEvent(String(raw.event || '').toUpperCase(), routeObj?.type) ? raw.entityId : undefined)
+  );
+
+  const complainantType =
+    normalizeComplainantType(raw.complainantType) ||
+    normalizeComplainantType(raw.creatorKind) ||
+    normalizeComplainantType(nestedTicket?.creatorKind) ||
+    normalizeComplainantType(nestedTicket?.complainantType) ||
+    normalizeComplainantType(metadata?.complainantType) ||
+    normalizeComplainantType(metadata?.creatorKind) ||
+    (raw.customerUserId || nestedCustomer ? 'CUSTOMER' : undefined) ||
+    (raw.workerId || nestedWorker ? 'WORKER' : undefined);
+
+  const complainantName =
+    sanitizeComplainantName(raw.complainantName) ||
+    sanitizeComplainantName(raw.creatorName) ||
+    sanitizeComplainantName(nestedTicket?.complainantName) ||
+    sanitizeComplainantName(nestedTicket?.creatorName) ||
+    sanitizeComplainantName(nestedCreator?.fullName) ||
+    sanitizeComplainantName(nestedCreator?.name) ||
+    sanitizeComplainantName(nestedCreatorProfile?.fullName) ||
+    sanitizeComplainantName(nestedCreatorProfile?.name) ||
+    sanitizeComplainantName(metadata?.complainantName) ||
+    sanitizeComplainantName(metadata?.creatorName) ||
+    sanitizeComplainantName(metadata?.customerName) ||
+    (complainantType === 'WORKER'
+      ? sanitizeComplainantName(nestedWorker?.fullName) ||
+        sanitizeComplainantName(nestedWorker?.name) ||
+        sanitizeComplainantName(raw.workerName) ||
+        sanitizeComplainantName(metadata?.workerName)
+      : undefined) ||
+    (complainantType === 'CUSTOMER'
+      ? sanitizeComplainantName(nestedCustomer?.fullName) ||
+        sanitizeComplainantName(nestedCustomer?.name) ||
+        sanitizeComplainantName(raw.customerName)
+      : undefined);
+
+  const subject =
+    normalizeText(raw.ticketSubject) ||
+    normalizeText(raw.subject) ||
+    normalizeText(nestedTicket?.subject) ||
+    normalizeText(metadata?.ticketSubject) ||
+    normalizeText(metadata?.subject);
+
+  const description =
+    normalizeText(raw.ticketDescription) ||
+    normalizeText(raw.description) ||
+    normalizeText(raw.grievance) ||
+    normalizeText(nestedTicket?.description) ||
+    normalizeText(metadata?.ticketDescription) ||
+    normalizeText(metadata?.description) ||
+    normalizeText(metadata?.grievance);
+
+  const priority =
+    normalizeTicketPriority(raw.ticketPriority) ||
+    normalizeTicketPriority(raw.priority) ||
+    normalizeTicketPriority(nestedTicket?.priority) ||
+    normalizeTicketPriority(metadata?.ticketPriority) ||
+    normalizeTicketPriority(metadata?.priority);
+
+  return { ticketId, complainantName, complainantType, subject, description, priority };
+}
+
+function extractSupportTicketRowsFromPayload(payload: unknown): Array<Record<string, unknown>> {
+  const list = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === 'object'
+      ? Array.isArray((payload as Record<string, unknown>).data)
+        ? ((payload as Record<string, unknown>).data as unknown[])
+        : Array.isArray((payload as Record<string, unknown>).items)
+          ? ((payload as Record<string, unknown>).items as unknown[])
+          : []
+      : [];
+
+  return list.filter(
+    (item): item is Record<string, unknown> =>
+      Boolean(item) &&
+      typeof item === 'object' &&
+      typeof (item as Record<string, unknown>).id === 'string' &&
+      !('event' in (item as Record<string, unknown>)) &&
+      ('description' in (item as Record<string, unknown>) ||
+        'subject' in (item as Record<string, unknown>) ||
+        'creatorKind' in (item as Record<string, unknown>) ||
+        'creatorUserId' in (item as Record<string, unknown>) ||
+        'complainantName' in (item as Record<string, unknown>) ||
+        'status' in (item as Record<string, unknown>))
+  );
+}
+
+function mapRawRowToSupportLookupEntry(row: Record<string, unknown>): SupportTicketLookupEntry | null {
+  const ticketId = normalizeText(row.id ?? row.ticketId);
+  if (!ticketId) return null;
+
+  const creator = row.creator && typeof row.creator === 'object' ? (row.creator as Record<string, unknown>) : undefined;
+  const creatorProfile =
+    creator?.profile && typeof creator.profile === 'object' ? (creator.profile as Record<string, unknown>) : undefined;
+  const customerObj =
+    row.customer && typeof row.customer === 'object' ? (row.customer as Record<string, unknown>) : undefined;
+  const workerObj =
+    row.worker && typeof row.worker === 'object' ? (row.worker as Record<string, unknown>) : undefined;
+
+  const creatorUserId = normalizeText(
+    row.creatorUserId ?? row.complainantId ?? row.customerUserId ?? row.workerId ?? row.creatorId ?? creator?.id
+  );
+  const complainantType =
+    normalizeComplainantType(row.creatorKind ?? row.complainantType) ||
+    (row.customerUserId || customerObj ? 'CUSTOMER' : row.workerId || workerObj ? 'WORKER' : undefined);
+
+  const inlineName =
+    sanitizeComplainantName(row.complainantName) ||
+    sanitizeComplainantName(row.creatorName) ||
+    sanitizeComplainantName(creator?.fullName) ||
+    sanitizeComplainantName(creator?.name) ||
+    sanitizeComplainantName(creatorProfile?.fullName) ||
+    sanitizeComplainantName(creatorProfile?.name) ||
+    (creator?.firstName ? sanitizeComplainantName(`${creator.firstName} ${creator.lastName || ''}`) : undefined) ||
+    (complainantType === 'WORKER'
+      ? sanitizeComplainantName(workerObj?.fullName) ||
+        sanitizeComplainantName(workerObj?.name) ||
+        sanitizeComplainantName(row.workerName)
+      : undefined) ||
+    (complainantType === 'CUSTOMER'
+      ? sanitizeComplainantName(customerObj?.fullName) ||
+        sanitizeComplainantName(customerObj?.name) ||
+        sanitizeComplainantName(row.customerName)
+      : undefined);
+
+  let directoryName: string | undefined;
+  if (!inlineName && creatorUserId) {
+    directoryName = sanitizeComplainantName(
+      complainantType === 'WORKER' ? getWorkerName(creatorUserId) : getCustomerName(creatorUserId)
+    );
+  }
+
+  const complainantName = inlineName || directoryName;
+  if (inlineName && creatorUserId) {
+    if (complainantType === 'WORKER') {
+      setWorkerName(creatorUserId, inlineName);
+    } else if (complainantType === 'CUSTOMER') {
+      setCustomerName(creatorUserId, inlineName);
+    }
+  }
+
+  return {
+    id: ticketId,
+    complainantName,
+    complainantType,
+    subject: normalizeText(row.subject),
+    description: normalizeText(row.description),
+    priority: normalizeTicketPriority(row.priority),
+    creatorUserId,
+  };
+}
+
+async function resolveSupportTicketLookupMap(
+  targetTicketIds: string[],
+  options: { canLookupCustomers: boolean; canLookupWorkers: boolean; skipDirectoryPreloads?: boolean }
+): Promise<Map<string, SupportTicketLookupEntry>> {
+  const uniqueIds = [...new Set(targetTicketIds.map((id) => id.trim()).filter(Boolean))];
+  if (uniqueIds.length === 0) return new Map();
+
+  const now = Date.now();
+  const byId = new Map<string, SupportTicketLookupEntry>();
+  if (supportTicketLookupCache && supportTicketLookupCache.expiresAt > now) {
+    for (const [k, v] of supportTicketLookupCache.byId.entries()) {
+      byId.set(k, { ...v });
+    }
+  }
+
+  const hasCompleteTargets = () =>
+    uniqueIds.every((id) => {
+      const entry = byId.get(id);
+      return Boolean(entry && (entry.subject || entry.description) && (entry.complainantName || !entry.creatorUserId));
+    });
+
+  if (!hasCompleteTargets()) {
+    try {
+      const limit = 100;
+      const firstRes = await httpClient.get<unknown>('/admin/support/tickets', { params: { limit, page: 1 } });
+      const firstRows = extractSupportTicketRowsFromPayload(firstRes?.data);
+      for (const row of firstRows) {
+        const mapped = mapRawRowToSupportLookupEntry(row);
+        if (mapped) byId.set(mapped.id, mapped);
+      }
+
+      if (!hasCompleteTargets() && firstRows.length > 0 && firstRes?.data && typeof firstRes.data === 'object') {
+        const root = firstRes.data as Record<string, unknown>;
+        const meta = (root.meta && typeof root.meta === 'object' ? root.meta : {}) as Record<string, unknown>;
+        const totalPagesRaw = Number(meta.totalPages ?? root.totalPages);
+        const totalRaw = Number(meta.total ?? meta.totalItems ?? root.total);
+        const totalPages =
+          Number.isFinite(totalPagesRaw) && totalPagesRaw >= 1
+            ? Math.min(totalPagesRaw, 10)
+            : Number.isFinite(totalRaw) && totalRaw > 0
+              ? Math.min(Math.ceil(totalRaw / limit), 10)
+              : 1;
+
+        for (let page = 2; page <= totalPages && !uniqueIds.every((id) => byId.has(id)); page++) {
+          const pageRes = await httpClient
+            .get<unknown>('/admin/support/tickets', { params: { limit, page } })
+            .catch(() => null);
+          const rows = extractSupportTicketRowsFromPayload(pageRes?.data);
+          if (rows.length === 0) break;
+          for (const row of rows) {
+            const mapped = mapRawRowToSupportLookupEntry(row);
+            if (mapped) byId.set(mapped.id, mapped);
+          }
+        }
+
+        // Targeted fallback only if list returned valid ticket rows and an older ticket fell past page 10
+        const stillMissingIds = uniqueIds.filter((id) => !byId.has(id));
+        if (stillMissingIds.length > 0 && stillMissingIds.length <= 5) {
+          await Promise.all(
+            stillMissingIds.map(async (ticketId) => {
+              const detailRes = await httpClient
+                .get<unknown>(`/admin/support/tickets/${encodeURIComponent(ticketId)}`)
+                .catch(() => null);
+              const payload = detailRes?.data;
+              const rawObj =
+                payload && typeof payload === 'object' && 'data' in (payload as Record<string, unknown>)
+                  ? ((payload as Record<string, unknown>).data as Record<string, unknown>)
+                  : (payload as Record<string, unknown>);
+              if (rawObj && typeof rawObj === 'object' && !('event' in rawObj)) {
+                const mapped = mapRawRowToSupportLookupEntry({ id: ticketId, ...rawObj });
+                if (mapped) byId.set(mapped.id, mapped);
+              }
+            })
+          );
+        }
+      }
+    } catch {
+      // Preserve notification payload cleanly if /admin/support/tickets is unavailable
+    }
+  }
+
+  // Batch resolve complainant names via directory preloads if AdminTicketView omitted creator name
+  let needCustomerNames = false;
+  let needWorkerNames = false;
+  for (const id of uniqueIds) {
+    const entry = byId.get(id);
+    if (!entry || entry.complainantName || !entry.creatorUserId) continue;
+    const fromDir = sanitizeComplainantName(
+      entry.complainantType === 'WORKER'
+        ? getWorkerName(entry.creatorUserId)
+        : getCustomerName(entry.creatorUserId)
+    );
+    if (fromDir) {
+      entry.complainantName = fromDir;
+    } else if (entry.complainantType === 'WORKER') {
+      needWorkerNames = true;
+    } else {
+      needCustomerNames = true;
+    }
+  }
+
+  const preloads: Promise<void>[] = [];
+  if (!options.skipDirectoryPreloads && needCustomerNames && options.canLookupCustomers) {
+    preloads.push(preloadCustomerPhones().catch(() => {}));
+  }
+  if (!options.skipDirectoryPreloads && needWorkerNames && options.canLookupWorkers) {
+    preloads.push(preloadWorkerPhones().catch(() => {}));
+  }
+  if (preloads.length > 0) {
+    await Promise.all(preloads);
+    for (const id of uniqueIds) {
+      const entry = byId.get(id);
+      if (!entry || entry.complainantName || !entry.creatorUserId) continue;
+      entry.complainantName = sanitizeComplainantName(
+        entry.complainantType === 'WORKER'
+          ? getWorkerName(entry.creatorUserId)
+          : getCustomerName(entry.creatorUserId)
+      );
+    }
+  }
+
+  if (byId.size > 0) {
+    supportTicketLookupCache = { expiresAt: Date.now() + SUPPORT_LOOKUP_CACHE_TTL_MS, byId };
+  }
+
+  return byId;
+}
+
+function extractRawArrayFromPayload(payload: unknown): unknown[] {
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== 'object') return [];
+  const root = payload as Record<string, unknown>;
+  if (Array.isArray(root.data)) return root.data;
+  if (Array.isArray(root.items)) return root.items;
+  return [];
+}
+
+function readTotalPagesFromMeta(payload: unknown, limit: number): number {
+  if (!payload || typeof payload !== 'object') return 1;
+  const root = payload as Record<string, unknown>;
+  const meta = (root.meta && typeof root.meta === 'object' ? root.meta : {}) as Record<string, unknown>;
+  const totalPagesRaw = Number(meta.totalPages ?? root.totalPages);
+  const totalRaw = Number(meta.total ?? meta.totalItems ?? root.total);
+  if (Number.isFinite(totalPagesRaw) && totalPagesRaw >= 1) return Math.min(totalPagesRaw, 10);
+  if (Number.isFinite(totalRaw) && totalRaw > 0) return Math.min(Math.ceil(totalRaw / limit), 10);
+  return 1;
+}
+
+export function formatNotificationStatusLabel(rawStatus?: string | null): string | undefined {
+  const s = normalizeText(rawStatus);
+  if (!s) return undefined;
+  return s
+    .split(/[_\s-]+/)
+    .filter(Boolean)
+    .map((p) => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase())
+    .join(' ');
+}
+
+function formatAmountInrFromMinor(amountMinor: unknown, amountMajor?: unknown): string | undefined {
+  const minorNum = typeof amountMinor === 'number' ? amountMinor : Number(amountMinor);
+  if (Number.isFinite(minorNum) && minorNum > 0) {
+    return `₹${(minorNum / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+  const majorNum = typeof amountMajor === 'number' ? amountMajor : Number(amountMajor);
+  if (Number.isFinite(majorNum) && majorNum > 0) {
+    return `₹${majorNum.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+  return undefined;
+}
+
+async function resolveCustomerLookupMap(targetIds: string[]): Promise<Map<string, CustomerLookupEntry>> {
+  const uniqueIds = [...new Set(targetIds.map((id) => id.trim()).filter(Boolean))];
+  if (uniqueIds.length === 0) return new Map();
+
+  const now = Date.now();
+  if (customerLookupCache && customerLookupCache.expiresAt > now) {
+    if (uniqueIds.every((id) => customerLookupCache!.byId.has(id))) {
+      return customerLookupCache.byId;
+    }
+  }
+
+  const byId = new Map<string, CustomerLookupEntry>(customerLookupCache?.byId);
+  const parseRows = (payload: unknown): Array<Record<string, unknown>> =>
+    extractRawArrayFromPayload(payload).filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as Record<string, unknown>).id === 'string' &&
+        !('event' in (item as Record<string, unknown>)) &&
+        ('name' in (item as Record<string, unknown>) || 'fullName' in (item as Record<string, unknown>))
+    );
+
+  const ingest = (rows: Array<Record<string, unknown>>) => {
+    for (const row of rows) {
+      const customerId = String(row.id);
+      const userId = normalizeText(row.userId);
+      const name = sanitizeRealName(row.name ?? row.fullName);
+      if (!name) continue;
+      setCustomerName(customerId, name);
+      if (userId) setCustomerName(userId, name);
+      const entry: CustomerLookupEntry = {
+        customerId,
+        userId,
+        name,
+        verificationStatus: formatNotificationStatusLabel(
+          normalizeText(row.verificationStatus ?? row.kycStatus)
+        ),
+        accountStatus: formatNotificationStatusLabel(normalizeText(row.accountStatus ?? row.status)),
+      };
+      byId.set(customerId, entry);
+      if (userId) byId.set(userId, entry);
+    }
+  };
+
+  try {
+    const limit = 100;
+    const firstRes = await httpClient.get<unknown>('/admin/customers', { params: { limit, page: 1 } });
+    const firstRows = parseRows(firstRes?.data);
+    ingest(firstRows);
+
+    if (firstRows.length > 0 && !uniqueIds.every((id) => byId.has(id))) {
+      const totalPages = readTotalPagesFromMeta(firstRes?.data, limit);
+      for (let page = 2; page <= totalPages && !uniqueIds.every((id) => byId.has(id)); page++) {
+        const pageRes = await httpClient
+          .get<unknown>('/admin/customers', { params: { limit, page } })
+          .catch(() => null);
+        const rows = parseRows(pageRes?.data);
+        if (rows.length === 0) break;
+        ingest(rows);
+      }
+    }
+
+    if (byId.size > 0) {
+      customerLookupCache = { expiresAt: Date.now() + WORKER_LOOKUP_CACHE_TTL_MS, byId };
+    }
+  } catch {
+    // Graceful omission if /admin/customers is unavailable or unauthorized
+  }
+
+  return byId;
+}
+
+async function resolveBookingLookupMap(
+  targetIds: string[],
+  options: { canLookupCustomers: boolean; canLookupWorkers: boolean; skipDirectoryPreloads?: boolean }
+): Promise<Map<string, BookingLookupEntry>> {
+  const uniqueIds = [...new Set(targetIds.map((id) => id.trim()).filter(Boolean))];
+  if (uniqueIds.length === 0) return new Map();
+
+  const now = Date.now();
+  const byId = new Map<string, BookingLookupEntry>();
+  if (bookingLookupCache && bookingLookupCache.expiresAt > now) {
+    for (const [k, v] of bookingLookupCache.byId.entries()) {
+      byId.set(k, { ...v });
+    }
+  }
+
+  const parseRows = (payload: unknown): Array<Record<string, unknown>> =>
+    extractRawArrayFromPayload(payload).filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as Record<string, unknown>).id === 'string' &&
+        !('event' in (item as Record<string, unknown>)) &&
+        ('status' in (item as Record<string, unknown>) ||
+          'category' in (item as Record<string, unknown>) ||
+          'customerUserId' in (item as Record<string, unknown>) ||
+          'engagement' in (item as Record<string, unknown>))
+    );
+
+  const ingest = (rows: Array<Record<string, unknown>>) => {
+    for (const row of rows) {
+      const id = String(row.id);
+      const catObj = row.category && typeof row.category === 'object' ? (row.category as Record<string, unknown>) : undefined;
+      const custObj = row.customer && typeof row.customer === 'object' ? (row.customer as Record<string, unknown>) : undefined;
+      const workObj = row.worker && typeof row.worker === 'object' ? (row.worker as Record<string, unknown>) : undefined;
+      const customerUserId = normalizeText(row.customerUserId ?? row.customerId ?? custObj?.id);
+      const workerId = normalizeText(row.workerId ?? workObj?.id);
+      const serviceCategory =
+        normalizeText(catObj?.name ?? catObj?.label ?? (typeof row.category === 'string' ? row.category : undefined)) ||
+        normalizeText(row.serviceCategory);
+      const customerName =
+        sanitizeRealName(row.customerName ?? custObj?.fullName ?? custObj?.name) ||
+        (customerUserId ? sanitizeRealName(getCustomerName(customerUserId)) : undefined);
+      const workerName =
+        sanitizeRealName(row.workerName ?? workObj?.fullName ?? workObj?.name) ||
+        (workerId ? sanitizeRealName(getWorkerName(workerId)) : undefined);
+
+      if (customerName && customerUserId) setCustomerName(customerUserId, customerName);
+      if (workerName && workerId) setWorkerName(workerId, workerName);
+
+      byId.set(id, {
+        id,
+        bookingRef: normalizeText(row.bookingRef) || formatBookingReference(id),
+        customerUserId,
+        customerName,
+        workerId,
+        workerName,
+        serviceCategory,
+        status: formatNotificationStatusLabel(normalizeText(row.status)),
+      });
+    }
+  };
+
+  if (!uniqueIds.every((id) => byId.has(id))) {
+    try {
+      const limit = 100;
+      const firstRes = await httpClient.get<unknown>('/admin/bookings', { params: { limit, page: 1 } });
+      const firstRows = parseRows(firstRes?.data);
+      ingest(firstRows);
+
+      if (firstRows.length > 0 && !uniqueIds.every((id) => byId.has(id))) {
+        const totalPages = readTotalPagesFromMeta(firstRes?.data, limit);
+        for (let page = 2; page <= totalPages && !uniqueIds.every((id) => byId.has(id)); page++) {
+          const pageRes = await httpClient
+            .get<unknown>('/admin/bookings', { params: { limit, page } })
+            .catch(() => null);
+          const rows = parseRows(pageRes?.data);
+          if (rows.length === 0) break;
+          ingest(rows);
+        }
+      }
+    } catch {
+      // Graceful omission if /admin/bookings is unavailable
+    }
+  }
+
+  let needCustomers = false;
+  let needWorkers = false;
+  for (const id of uniqueIds) {
+    const entry = byId.get(id);
+    if (!entry) continue;
+    if (entry.customerUserId && !entry.customerName) needCustomers = true;
+    if (entry.workerId && !entry.workerName) needWorkers = true;
+  }
+
+  const preloads: Promise<void>[] = [];
+  if (!options.skipDirectoryPreloads && needCustomers && options.canLookupCustomers) {
+    preloads.push(preloadCustomerPhones().catch(() => {}));
+  }
+  if (!options.skipDirectoryPreloads && needWorkers && options.canLookupWorkers) {
+    preloads.push(preloadWorkerPhones().catch(() => {}));
+  }
+  if (preloads.length > 0) {
+    await Promise.all(preloads);
+    for (const entry of byId.values()) {
+      if (!entry.customerName && entry.customerUserId) {
+        entry.customerName = sanitizeRealName(getCustomerName(entry.customerUserId));
+      }
+      if (!entry.workerName && entry.workerId) {
+        entry.workerName = sanitizeRealName(getWorkerName(entry.workerId));
+      }
+    }
+  }
+
+  if (byId.size > 0) {
+    bookingLookupCache = { expiresAt: Date.now() + WORKER_LOOKUP_CACHE_TTL_MS, byId };
+  }
+
+  return byId;
+}
+
+async function resolvePaymentLookupMap(targetIds: string[]): Promise<Map<string, PaymentLookupEntry>> {
+  const uniqueIds = [...new Set(targetIds.map((id) => id.trim()).filter(Boolean))];
+  if (uniqueIds.length === 0) return new Map();
+
+  const now = Date.now();
+  if (paymentLookupCache && paymentLookupCache.expiresAt > now) {
+    if (uniqueIds.every((id) => paymentLookupCache!.byId.has(id))) {
+      return paymentLookupCache.byId;
+    }
+  }
+
+  const byId = new Map<string, PaymentLookupEntry>(paymentLookupCache?.byId);
+  const parseRows = (payload: unknown): Array<Record<string, unknown>> =>
+    extractRawArrayFromPayload(payload).filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as Record<string, unknown>).id === 'string' &&
+        !('event' in (item as Record<string, unknown>)) &&
+        ('amountMinor' in (item as Record<string, unknown>) ||
+          'amount' in (item as Record<string, unknown>) ||
+          'gatewayReference' in (item as Record<string, unknown>) ||
+          'bookingId' in (item as Record<string, unknown>))
+    );
+
+  const ingest = (rows: Array<Record<string, unknown>>) => {
+    for (const row of rows) {
+      const id = String(row.id);
+      const bookingId = normalizeText(row.bookingId);
+      const transactionRef = normalizeText(row.receiptNumber ?? row.gatewayReference ?? row.transactionRef);
+      const amountText = formatAmountInrFromMinor(row.amountMinor, row.amount);
+      const status = formatNotificationStatusLabel(normalizeText(row.refundStatus ?? row.status));
+      const custObj = row.customer && typeof row.customer === 'object' ? (row.customer as Record<string, unknown>) : undefined;
+      const customerId = normalizeText(row.customerUserId ?? row.customerId ?? custObj?.id);
+      const customerName =
+        sanitizeRealName(row.customerName ?? custObj?.fullName ?? custObj?.name) ||
+        (customerId ? sanitizeRealName(getCustomerName(customerId)) : undefined);
+      const workerName = sanitizeRealName(row.workerName);
+      byId.set(id, {
+        id,
+        bookingId,
+        bookingRef: bookingId ? formatBookingReference(bookingId) : undefined,
+        transactionRef,
+        amountText,
+        status,
+        customerName,
+        workerName,
+      });
+    }
+  };
+
+  try {
+    const limit = 100;
+    const firstRes = await httpClient.get<unknown>('/admin/payments', { params: { limit, page: 1 } });
+    const firstRows = parseRows(firstRes?.data);
+    ingest(firstRows);
+
+    if (firstRows.length > 0 && !uniqueIds.every((id) => byId.has(id))) {
+      const totalPages = readTotalPagesFromMeta(firstRes?.data, limit);
+      for (let page = 2; page <= totalPages && !uniqueIds.every((id) => byId.has(id)); page++) {
+        const pageRes = await httpClient
+          .get<unknown>('/admin/payments', { params: { limit, page } })
+          .catch(() => null);
+        const rows = parseRows(pageRes?.data);
+        if (rows.length === 0) break;
+        ingest(rows);
+      }
+    }
+
+    if (byId.size > 0) {
+      paymentLookupCache = { expiresAt: Date.now() + WORKER_LOOKUP_CACHE_TTL_MS, byId };
+    }
+  } catch {
+    // Graceful omission if /admin/payments is unavailable
+  }
+
+  return byId;
+}
+
+async function resolveRatingLookupMap(targetIds: string[]): Promise<Map<string, RatingLookupEntry>> {
+  const uniqueIds = [...new Set(targetIds.map((id) => id.trim()).filter(Boolean))];
+  if (uniqueIds.length === 0) return new Map();
+
+  const now = Date.now();
+  if (ratingLookupCache && ratingLookupCache.expiresAt > now) {
+    if (uniqueIds.every((id) => ratingLookupCache!.byId.has(id))) {
+      return ratingLookupCache.byId;
+    }
+  }
+
+  const byId = new Map<string, RatingLookupEntry>(ratingLookupCache?.byId);
+  const parseRows = (payload: unknown): Array<Record<string, unknown>> =>
+    extractRawArrayFromPayload(payload).filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as Record<string, unknown>).id === 'string' &&
+        !('event' in (item as Record<string, unknown>)) &&
+        ('score' in (item as Record<string, unknown>) || 'rating' in (item as Record<string, unknown>))
+    );
+
+  const ingest = (rows: Array<Record<string, unknown>>) => {
+    for (const row of rows) {
+      const id = String(row.id);
+      const bookingId = normalizeText(row.bookingId);
+      const workerId = normalizeText(row.workerId);
+      const customerUserId = normalizeText(row.customerUserId);
+      const rawScore = Number(row.score ?? row.rating);
+      const entry: RatingLookupEntry = {
+        id,
+        bookingId,
+        bookingRef: bookingId ? formatBookingReference(bookingId) : undefined,
+        workerId,
+        workerName:
+          sanitizeRealName(row.workerName) || (workerId ? sanitizeRealName(getWorkerName(workerId)) : undefined),
+        customerUserId,
+        customerName:
+          sanitizeRealName(row.customerName) ||
+          (customerUserId ? sanitizeRealName(getCustomerName(customerUserId)) : undefined),
+        score: Number.isFinite(rawScore) && rawScore > 0 ? rawScore : undefined,
+        review: normalizeText(row.review ?? row.comment),
+      };
+      byId.set(id, entry);
+      if (bookingId) byId.set(bookingId, entry);
+    }
+  };
+
+  try {
+    const firstRes = await httpClient.get<unknown>('/admin/ratings', { params: { limit: 100, page: 1 } });
+    const firstRows = parseRows(firstRes?.data);
+    ingest(firstRows);
+    if (byId.size > 0) {
+      ratingLookupCache = { expiresAt: Date.now() + WORKER_LOOKUP_CACHE_TTL_MS, byId };
+    }
+  } catch {
+    // Graceful omission if /admin/ratings is unavailable
+  }
+
+  return byId;
+}
+
 /**
  * Derives a functional notification category from event code or route type.
  */
 function deriveCategory(event: string, route?: NotificationRoute | null): NotificationCategory {
   const ev = (event || '').toUpperCase();
+  if (isSupportTicketEvent(ev, route?.type)) return 'SUPPORT';
+  if (route?.type === 'attendance' || ev.includes('ATTENDANCE')) return 'ATTENDANCE';
+  if (route?.type === 'rating' || ev.includes('RATING') || ev.includes('REVIEW')) return 'RATING';
   if (route?.type === 'customer' || ev.includes('CUSTOMER')) return 'CUSTOMER';
   if (
     ev === 'WORKER_REGISTERED' ||
@@ -257,17 +1145,16 @@ function deriveCategory(event: string, route?: NotificationRoute | null): Notifi
   if (route?.type === 'worker' || ev.includes('WORKER')) return 'WORKER';
   if (
     route?.type === 'booking' ||
+    route?.type === 'replacement' ||
     ev.includes('BOOKING') ||
     ev.includes('INTERVIEW') ||
     ev.includes('JOB_OPPORTUNITY') ||
-    ev.includes('ATTENDANCE') ||
     ev.includes('REPLACEMENT') ||
     ev.includes('FIND_ANOTHER_WORKER')
   ) {
     return 'BOOKING';
   }
-  if (route?.type === 'ticket' || ev.includes('TICKET') || ev.includes('SUPPORT') || ev.includes('COMPLAINT') || ev.includes('SLA')) return 'SUPPORT';
-  if (route?.type === 'payment' || ev.includes('PAYMENT')) return 'PAYMENT';
+  if (route?.type === 'payment' || ev.includes('PAYMENT') || ev.includes('REFUND')) return 'PAYMENT';
   return 'SYSTEM';
 }
 
@@ -317,11 +1204,17 @@ function deriveTitle(event: string, category: NotificationCategory): string {
   if (ev === 'WORKER_DECLINED') return 'Worker declined booking';
   if (ev === 'VERIFICATION_APPROVED') return 'Verification check approved';
   if (ev === 'VERIFICATION_REJECTED') return 'Verification check rejected';
-  if (ev === 'TICKET_CREATED') return 'New customer support ticket';
-  if (ev === 'TICKET_UPDATE') return 'Support ticket updated';
-  if (ev === 'TICKET_MESSAGE') return 'New ticket message';
-  if (ev === 'CUSTOMER_COMPLAINT') return 'Customer complaint escalated';
-  if (ev === 'SUPPORT_SLA_BREACH') return 'Support SLA breach warning';
+  if (ev === 'SUPPORT_SLA_BREACH' || ev === 'TICKET_SLA_BREACH' || ev === 'TICKET_SLA_BREACHED' || ev === 'SLA_BREACHED' || ev === 'SLA_BREACH') {
+    return 'SLA target breached';
+  }
+  if (ev === 'TICKET_ASSIGNED' || ev === 'SUPPORT_TICKET_ASSIGNED') return 'Ticket assigned to you';
+  if (ev === 'TICKET_ESCALATED' || ev === 'SUPPORT_TICKET_ESCALATED') return 'Ticket escalated';
+  if (ev === 'TICKET_CREATED' || ev === 'SUPPORT_TICKET_CREATED' || ev === 'NEW_TICKET' || ev === 'TICKET_OPENED') {
+    return 'New support ticket';
+  }
+  if (ev === 'TICKET_UPDATE' || ev === 'SUPPORT_TICKET_UPDATED') return 'Support ticket updated';
+  if (ev === 'TICKET_MESSAGE' || ev === 'TICKET_REPLY') return 'New ticket message';
+  if (ev === 'CUSTOMER_COMPLAINT') return 'Ticket escalated';
   if (ev === 'PAYMENT_SUCCEEDED') return 'Payment received successfully';
   if (ev === 'PAYMENT_FAILED') return 'Payment processing failed';
   if (ev === 'PAYMENT_UNDER_REVIEW') return 'Payment under review';
@@ -431,6 +1324,50 @@ function formatNormalizedWorkerEventCopy(params: {
     return { title, body: rawBody || 'A worker application has been rejected.' };
   }
 
+  if (eventUpper === 'RECHECK_DUE' || eventUpper === 'WORKER_RECHECK_DUE') {
+    const title = rawTitle || 'Periodic re-check due';
+    if (workerName) {
+      return {
+        title,
+        body: checkLabel
+          ? `${workerName}'s ${checkLabel} verification is due for a re-check.`
+          : `${workerName}'s verification is due for a re-check.`,
+      };
+    }
+    return {
+      title,
+      body: rawBody || 'A verification check is due for a re-check.',
+    };
+  }
+
+  if (eventUpper === 'VERIFICATION_APPROVED' || eventUpper === 'WORKER_VERIFIED') {
+    const title =
+      rawTitle ||
+      (eventUpper === 'WORKER_VERIFIED' ? 'Worker verification complete' : 'Verification check approved');
+    if (workerName) {
+      return {
+        title,
+        body: checkLabel
+          ? `${workerName}'s ${checkLabel} check was approved.`
+          : `${workerName}'s verification was approved.`,
+      };
+    }
+    return { title, body: rawBody };
+  }
+
+  if (eventUpper === 'VERIFICATION_REJECTED') {
+    const title = rawTitle || 'Verification check rejected';
+    if (workerName) {
+      return {
+        title,
+        body: checkLabel
+          ? `${workerName}'s ${checkLabel} check was rejected.`
+          : `${workerName}'s verification was rejected.`,
+      };
+    }
+    return { title, body: rawBody };
+  }
+
   if (isApplicationReopenedEvent(eventUpper)) {
     const title = 'Application Reopened for Verification';
     if (workerName) {
@@ -451,6 +1388,238 @@ function formatNormalizedWorkerEventCopy(params: {
   };
 }
 
+export interface VerificationNotificationMeta {
+  eventLabel: string;
+  tone: 'warning' | 'success' | 'danger' | 'info' | 'primary' | 'neutral';
+  actionRequired: string | null;
+}
+
+export function formatVerificationCheckDisplayLabel(checkType?: string | null): string | undefined {
+  if (!checkType || !String(checkType).trim()) return undefined;
+  const upper = String(checkType).trim().toUpperCase();
+  if (upper === 'AADHAAR' || upper === 'AADHAR') return 'Aadhaar';
+  if (upper === 'ADDRESS_VERIFICATION') return 'Address Verification';
+  return formatCheckTypeLabel(upper);
+}
+
+export function getVerificationNotificationMeta(
+  item: Pick<NotificationItem, 'event'> &
+    Partial<Pick<NotificationItem, 'isCorrection' | 'title' | 'body'>>
+): VerificationNotificationMeta {
+  const ev = (item.event || '').toUpperCase();
+  const isCorr = Boolean(
+    item.isCorrection ||
+      ev === 'DOCUMENTS_RESUBMITTED' ||
+      ev === 'DOCUMENT_REUPLOADED' ||
+      ev === 'CORRECTIONS_SUBMITTED'
+  );
+
+  if (ev === 'RECHECK_DUE' || ev === 'WORKER_RECHECK_DUE') {
+    return {
+      eventLabel: 'Re-check Due',
+      tone: 'warning',
+      actionRequired: 'Re-check required',
+    };
+  }
+  if (ev === 'VERIFICATION_APPROVED' || ev === 'WORKER_VERIFIED') {
+    return {
+      eventLabel: 'Verification Approved',
+      tone: 'success',
+      actionRequired: null,
+    };
+  }
+  if (
+    ev === 'VERIFICATION_REJECTED' ||
+    ev === 'APPLICATION_REJECTED' ||
+    ev === 'WORKER_REJECTED' ||
+    ev === 'WORKER_APPLICATION_REJECTED'
+  ) {
+    return {
+      eventLabel: 'Verification Rejected',
+      tone: 'danger',
+      actionRequired: 'Review rejection details',
+    };
+  }
+  if (isApplicationReopenedEvent(ev)) {
+    return {
+      eventLabel: 'Application Reopened',
+      tone: 'info',
+      actionRequired: 'Reopened dossier review',
+    };
+  }
+  if (isCorr) {
+    return {
+      eventLabel: 'Corrections Submitted',
+      tone: 'info',
+      actionRequired: 'Correction review pending',
+    };
+  }
+  if (ev === 'DOCUMENTS_SUBMITTED' || ev === 'CHECK_SUBMITTED' || ev === 'VERIFICATION_CHECK_SUBMITTED') {
+    return {
+      eventLabel: 'Verification Pending',
+      tone: 'primary',
+      actionRequired: 'Document review pending',
+    };
+  }
+  if (ev === 'APPLICATION_SUBMITTED' || ev === 'WORKER_APPLICATION_SUBMITTED') {
+    return {
+      eventLabel: 'Verification Pending',
+      tone: 'primary',
+      actionRequired: 'Application review pending',
+    };
+  }
+  return {
+    eventLabel: 'Verification Update',
+    tone: 'neutral',
+    actionRequired: null,
+  };
+}
+
+export type SupportNotificationEventKind =
+  | 'NEW_TICKET'
+  | 'TICKET_ASSIGNED'
+  | 'SLA_BREACHED'
+  | 'SLA_WARNING'
+  | 'TICKET_ESCALATED'
+  | 'TICKET_MESSAGE'
+  | 'TICKET_UPDATED';
+
+export function classifySupportNotificationEvent(
+  eventUpper: string,
+  rawTitle?: string,
+  rawBody?: string
+): SupportNotificationEventKind {
+  if (
+    eventUpper === 'TICKET_CREATED' ||
+    eventUpper === 'SUPPORT_TICKET_CREATED' ||
+    eventUpper === 'NEW_TICKET' ||
+    eventUpper === 'TICKET_OPENED'
+  ) {
+    return 'NEW_TICKET';
+  }
+  if (eventUpper === 'TICKET_ASSIGNED' || eventUpper === 'SUPPORT_TICKET_ASSIGNED') {
+    return 'TICKET_ASSIGNED';
+  }
+  if (
+    eventUpper === 'TICKET_SLA_BREACH' ||
+    eventUpper === 'TICKET_SLA_BREACHED' ||
+    eventUpper === 'SUPPORT_SLA_BREACH' ||
+    eventUpper === 'SLA_BREACH' ||
+    eventUpper === 'SLA_BREACHED'
+  ) {
+    return 'SLA_BREACHED';
+  }
+  if (eventUpper === 'TICKET_SLA_AT_RISK' || eventUpper === 'SUPPORT_SLA_AT_RISK' || eventUpper === 'SLA_AT_RISK') {
+    return 'SLA_WARNING';
+  }
+  if (
+    eventUpper === 'TICKET_ESCALATED' ||
+    eventUpper === 'SUPPORT_TICKET_ESCALATED' ||
+    eventUpper === 'CUSTOMER_COMPLAINT'
+  ) {
+    return 'TICKET_ESCALATED';
+  }
+  if (eventUpper === 'TICKET_MESSAGE' || evUpperIsReply(eventUpper)) {
+    return 'TICKET_MESSAGE';
+  }
+
+  const combinedLower = `${rawTitle || ''} ${rawBody || ''}`.toLowerCase();
+  if (combinedLower.includes('missed its resolution target') || (combinedLower.includes('sla') && combinedLower.includes('breach'))) {
+    return 'SLA_BREACHED';
+  }
+  if (combinedLower.includes('escalated')) return 'TICKET_ESCALATED';
+  if (combinedLower.includes('assigned to you') || combinedLower.includes('assigned')) return 'TICKET_ASSIGNED';
+  if (combinedLower.includes('new ticket') || combinedLower.includes('raised a ticket')) return 'NEW_TICKET';
+  return 'TICKET_UPDATED';
+}
+
+function evUpperIsReply(eventUpper: string): boolean {
+  return eventUpper === 'TICKET_REPLY' || eventUpper === 'TICKET_NEW_MESSAGE';
+}
+
+export function getSupportNotificationEventLabel(
+  event: string,
+  title?: string,
+  body?: string
+): string {
+  switch (classifySupportNotificationEvent((event || '').toUpperCase(), title, body)) {
+    case 'NEW_TICKET':
+      return 'New Ticket';
+    case 'TICKET_ASSIGNED':
+      return 'Ticket Assigned';
+    case 'SLA_BREACHED':
+      return 'SLA Breached';
+    case 'SLA_WARNING':
+      return 'SLA At Risk';
+    case 'TICKET_ESCALATED':
+      return 'Ticket Escalated';
+    case 'TICKET_MESSAGE':
+      return 'New Message';
+    case 'TICKET_UPDATED':
+    default:
+      return 'Ticket Updated';
+  }
+}
+
+function formatNormalizedSupportEventCopy(params: {
+  eventUpper: string;
+  rawTitle: string;
+  rawBody: string;
+  complainantName?: string;
+  issueText?: string;
+  category: NotificationCategory;
+}): { title: string; body: string } {
+  const { eventUpper, rawTitle, rawBody, complainantName, issueText, category } = params;
+  const kind = classifySupportNotificationEvent(eventUpper, rawTitle, rawBody);
+
+  // If neither complainantName nor issueText could be resolved, preserve existing non-empty copy cleanly.
+  if (!complainantName && !issueText) {
+    return {
+      title: rawTitle || deriveTitle(eventUpper, category),
+      body: rawBody,
+    };
+  }
+
+  let title: string;
+  switch (kind) {
+    case 'NEW_TICKET':
+      title = complainantName ? `New ticket raised by ${complainantName}` : rawTitle || 'New support ticket';
+      break;
+    case 'TICKET_ASSIGNED':
+      title = 'Ticket assigned to you';
+      break;
+    case 'SLA_BREACHED':
+      title = 'SLA target breached';
+      break;
+    case 'SLA_WARNING':
+      title = 'SLA target at risk';
+      break;
+    case 'TICKET_ESCALATED':
+      title = 'Ticket escalated';
+      break;
+    case 'TICKET_MESSAGE':
+      title = 'New ticket message';
+      break;
+    case 'TICKET_UPDATED':
+    default:
+      title = rawTitle || 'Support ticket updated';
+      break;
+  }
+
+  const bodyParts: string[] = [];
+  if (kind !== 'NEW_TICKET' && complainantName) {
+    bodyParts.push(`Raised by: ${complainantName}`);
+  }
+  if (issueText) {
+    bodyParts.push(`Issue: ${issueText}`);
+  }
+
+  return {
+    title,
+    body: bodyParts.length > 0 ? bodyParts.join(' · ') : rawBody,
+  };
+}
+
 /**
  * Returns a human-friendly action CTA label tailored to the notification event and route.
  */
@@ -459,30 +1628,50 @@ export function getNotificationActionLabel(
     Partial<Pick<NotificationItem, 'isCorrection' | 'title' | 'body'>>
 ): string {
   if (!item.route) return '';
+  if (item.route.type === 'ticket') return 'View Ticket';
   const ev = (item.event || '').toUpperCase();
   if (ev === 'WORKER_REGISTERED') return 'View worker profile';
-  if (ev === 'APPLICATION_SUBMITTED' || ev === 'WORKER_APPLICATION_SUBMITTED') {
-    return 'Review application';
-  }
-  if (
-    item.isCorrection ||
-    ev === 'DOCUMENTS_RESUBMITTED' ||
-    ev === 'DOCUMENT_REUPLOADED' ||
-    ev === 'CORRECTIONS_SUBMITTED'
-  ) {
-    return 'Review corrections';
-  }
-  if (ev === 'DOCUMENTS_SUBMITTED') return 'View verification dossier';
-  if (ev === 'CHECK_SUBMITTED' || ev === 'VERIFICATION_CHECK_SUBMITTED') {
-    return 'Review verification check';
-  }
-  if (ev === 'APPLICATION_REJECTED' || ev === 'WORKER_REJECTED' || ev === 'WORKER_APPLICATION_REJECTED') {
-    return 'View rejection details';
-  }
   if (isApplicationReopenedEvent(ev)) {
     return 'Open verification dossier';
   }
-  return `View ${item.route.type}`;
+  if (
+    item.route.type === 'verification' ||
+    ev === 'APPLICATION_SUBMITTED' ||
+    ev === 'WORKER_APPLICATION_SUBMITTED' ||
+    item.isCorrection ||
+    ev === 'DOCUMENTS_RESUBMITTED' ||
+    ev === 'DOCUMENT_REUPLOADED' ||
+    ev === 'CORRECTIONS_SUBMITTED' ||
+    ev === 'DOCUMENTS_SUBMITTED' ||
+    ev === 'CHECK_SUBMITTED' ||
+    ev === 'VERIFICATION_CHECK_SUBMITTED' ||
+    ev === 'RECHECK_DUE' ||
+    ev === 'WORKER_RECHECK_DUE' ||
+    ev === 'VERIFICATION_APPROVED' ||
+    ev === 'VERIFICATION_REJECTED' ||
+    ev === 'APPLICATION_REJECTED' ||
+    ev === 'WORKER_REJECTED' ||
+    ev === 'WORKER_APPLICATION_REJECTED'
+  ) {
+    return 'View Verification';
+  }
+  switch (item.route.type) {
+    case 'booking':
+    case 'replacement':
+      return 'View Booking';
+    case 'customer':
+      return 'View Customer';
+    case 'worker':
+      return 'View Worker';
+    case 'payment':
+      return 'View Payment';
+    case 'attendance':
+      return 'View Attendance';
+    case 'rating':
+      return 'View Review';
+    default:
+      return `View ${item.route.type}`;
+  }
 }
 
 /**
@@ -589,11 +1778,16 @@ export function resolveNotificationUrl(
     case 'verification':
       return `/verification?workerId=${encodeURIComponent(cleanId)}`;
     case 'booking':
+    case 'replacement':
       return `/bookings?bookingId=${encodeURIComponent(cleanId)}&search=${encodeURIComponent(cleanId)}`;
     case 'ticket':
       return `/support?ticketId=${encodeURIComponent(cleanId)}`;
     case 'payment':
       return `/payments?search=${encodeURIComponent(cleanId)}`;
+    case 'attendance':
+      return '/attendance';
+    case 'rating':
+      return '/ratings';
     default:
       return null;
   }
@@ -630,7 +1824,16 @@ function isUserAuthorizedForNotificationRoute(
     case 'verification':
       return hasPermsArray ? hasPermission(user.permissions, PERMISSIONS.VERIFICATION_REVIEW) : isVerificationRole;
     case 'booking':
+    case 'replacement':
       return hasPermsArray ? hasPermission(user.permissions, PERMISSIONS.BOOKINGS_VIEW) : !isVerificationRole;
+    case 'attendance':
+      return hasPermsArray
+        ? hasPermission(user.permissions, PERMISSIONS.ATTENDANCE_VIEW)
+        : !isVerificationRole;
+    case 'rating':
+      return hasPermsArray
+        ? hasPermission(user.permissions, PERMISSIONS.RATING_VIEW)
+        : !isVerificationRole;
     case 'ticket':
       return hasPermsArray ? hasPermission(user.permissions, PERMISSIONS.SUPPORT_VIEW) : !isVerificationRole;
     case 'payment':
@@ -822,6 +2025,9 @@ function createInitialMockNotifications(): NotificationItem[] {
       createdAt: new Date(now - 10 * 60 * 1000).toISOString(),
       readAt: null,
       targetRoles: ['OPERATIONS_ADMIN', 'SUPER_ADMIN'],
+      customerId: 'C-1092',
+      customerName: 'Anand Sharma',
+      customerStatus: 'Verified',
     },
     {
       id: 'notif-ops-02',
@@ -833,6 +2039,9 @@ function createInitialMockNotifications(): NotificationItem[] {
       createdAt: new Date(now - 25 * 60 * 1000).toISOString(),
       readAt: null,
       targetRoles: ['OPERATIONS_ADMIN', 'VERIFICATION_EXECUTIVE', 'SUPER_ADMIN'],
+      workerId: 'W-10482',
+      workerName: 'Ravi Kumar',
+      workerStatus: 'Pending Verification',
     },
     {
       id: 'notif-ops-03',
@@ -844,6 +2053,10 @@ function createInitialMockNotifications(): NotificationItem[] {
       createdAt: new Date(now - 45 * 60 * 1000).toISOString(),
       readAt: null,
       targetRoles: ['OPERATIONS_ADMIN', 'SUPER_ADMIN'],
+      customerName: 'Anand Sharma',
+      bookingRef: 'B-90210',
+      serviceCategory: 'Elderly Care Helper',
+      bookingStatus: 'Confirmed',
     },
     {
       id: 'notif-ops-04',
@@ -855,6 +2068,9 @@ function createInitialMockNotifications(): NotificationItem[] {
       createdAt: new Date(now - 90 * 60 * 1000).toISOString(),
       readAt: null,
       targetRoles: ['OPERATIONS_ADMIN', 'SUPER_ADMIN'],
+      workerId: 'W-20491',
+      workerName: 'Sunita Devi',
+      workerStatus: 'Verified',
     },
     {
       id: 'notif-ops-05',
@@ -866,6 +2082,9 @@ function createInitialMockNotifications(): NotificationItem[] {
       createdAt: new Date(now - 180 * 60 * 1000).toISOString(),
       readAt: null,
       targetRoles: ['OPERATIONS_ADMIN', 'SUPER_ADMIN'],
+      customerName: 'Deepak Verma',
+      bookingRef: 'B-90211',
+      bookingStatus: 'Cancelled',
     },
     {
       id: 'notif-verif-01',
@@ -877,6 +2096,8 @@ function createInitialMockNotifications(): NotificationItem[] {
       createdAt: new Date(now - 20 * 60 * 1000).toISOString(),
       readAt: null,
       targetRoles: ['VERIFICATION_EXECUTIVE', 'SUPER_ADMIN'],
+      workerId: 'W-10482',
+      workerName: 'Ravi Kumar',
     },
     {
       id: 'notif-verif-02',
@@ -888,6 +2109,9 @@ function createInitialMockNotifications(): NotificationItem[] {
       createdAt: new Date(now - 60 * 60 * 1000).toISOString(),
       readAt: null,
       targetRoles: ['VERIFICATION_EXECUTIVE', 'SUPER_ADMIN'],
+      workerId: 'W-101',
+      workerName: 'Zoya Khan',
+      checkType: 'IDENTITY',
     },
     {
       id: 'notif-verif-03',
@@ -899,39 +2123,57 @@ function createInitialMockNotifications(): NotificationItem[] {
       createdAt: new Date(now - 120 * 60 * 1000).toISOString(),
       readAt: null,
       targetRoles: ['VERIFICATION_EXECUTIVE', 'SUPER_ADMIN'],
+      workerId: 'W-104',
+      workerName: 'Rekha Sharma',
+      checkType: 'POLICE_VERIFICATION',
     },
     {
       id: 'notif-supp-01',
       event: 'TICKET_CREATED',
       title: 'New customer support ticket',
-      body: 'Customer Anand Sharma opened ticket TKT-1082 regarding service feedback.',
+      body: 'Issue: Worker did not arrive for scheduled morning cleaning shift (07:00 AM).',
       category: 'SUPPORT',
       route: { type: 'ticket', id: 'TKT-1082' },
       createdAt: new Date(now - 15 * 60 * 1000).toISOString(),
       readAt: null,
       targetRoles: ['SUPPORT_EXECUTIVE', 'SUPER_ADMIN'],
+      ticketId: 'TKT-1082',
+      complainantName: 'Anand Sharma',
+      complainantType: 'CUSTOMER',
+      ticketSubject: 'Worker did not arrive for scheduled morning cleaning shift',
+      ticketPriority: 'HIGH',
     },
     {
       id: 'notif-supp-02',
       event: 'CUSTOMER_COMPLAINT',
       title: 'Customer complaint escalated',
-      body: 'Urgent dispute resolution requested for cleaning ticket TKT-1082.',
+      body: 'Issue: Urgent replacement cook requested due to ongoing dietary preparation mismatches.',
       category: 'SUPPORT',
       route: { type: 'ticket', id: 'TKT-1082' },
       createdAt: new Date(now - 50 * 60 * 1000).toISOString(),
       readAt: null,
       targetRoles: ['SUPPORT_EXECUTIVE', 'SUPER_ADMIN'],
+      ticketId: 'TKT-1082',
+      complainantName: 'Priya Reddy',
+      complainantType: 'CUSTOMER',
+      ticketSubject: 'Urgent replacement cook requested due to dietary preparation mismatches',
+      ticketPriority: 'CRITICAL',
     },
     {
       id: 'notif-supp-03',
       event: 'SUPPORT_SLA_BREACH',
       title: 'Support SLA breach warning',
-      body: 'High-priority complaint TKT-1082 response window expiring in 15 minutes.',
+      body: 'Issue: High-priority response window approaching deadline for House Maid grievance.',
       category: 'SUPPORT',
       route: { type: 'ticket', id: 'TKT-1082' },
       createdAt: new Date(now - 80 * 60 * 1000).toISOString(),
       readAt: null,
       targetRoles: ['SUPPORT_EXECUTIVE', 'OPERATIONS_ADMIN', 'SUPER_ADMIN'],
+      ticketId: 'TKT-1082',
+      complainantName: 'Rajesh Kumar',
+      complainantType: 'CUSTOMER',
+      ticketSubject: 'Driver route knowledge discrepancy on airport pickup',
+      ticketPriority: 'HIGH',
     },
     {
       id: 'notif-sys-01',
@@ -983,14 +2225,98 @@ export class RealNotificationRepository implements INotificationRepository {
           : userRole === 'VERIFICATION_EXECUTIVE' ||
           userRole === 'VERIFICATION_SUPERVISOR' ||
           userRole === 'OPERATIONS_ADMIN');
+      const canLookupCustomers =
+        hasWildcard ||
+        !userRole ||
+        (hasPermsArray
+          ? hasPermission(userPermissions, PERMISSIONS.CUSTOMER_VIEW)
+          : userRole === 'SUPPORT_EXECUTIVE' || userRole === 'OPERATIONS_ADMIN');
+      const canLookupSupport =
+        hasWildcard ||
+        !userRole ||
+        (hasPermsArray
+          ? hasPermission(userPermissions, PERMISSIONS.SUPPORT_VIEW)
+          : userRole === 'SUPPORT_EXECUTIVE' || userRole === 'OPERATIONS_ADMIN');
+
+      const canLookupBookings =
+        hasWildcard ||
+        !userRole ||
+        (hasPermsArray
+          ? hasPermission(userPermissions, PERMISSIONS.BOOKINGS_VIEW)
+          : userRole === 'OPERATIONS_ADMIN');
+      const canLookupPayments =
+        hasWildcard ||
+        !userRole ||
+        (hasPermsArray
+          ? hasPermission(userPermissions, PERMISSIONS.PAYMENTS_VIEW)
+          : userRole === 'OPERATIONS_ADMIN');
+      const canLookupRatings =
+        hasWildcard ||
+        !userRole ||
+        (hasPermsArray
+          ? hasPermission(userPermissions, PERMISSIONS.RATING_VIEW)
+          : userRole === 'OPERATIONS_ADMIN');
 
       const idsNeedingWorkerResolution: string[] = [];
+      const idsNeedingSupportResolution: string[] = [];
+      const idsNeedingCustomerResolution: string[] = [];
+      const idsNeedingBookingResolution: string[] = [];
+      const idsNeedingPaymentResolution: string[] = [];
+      const idsNeedingRatingResolution: string[] = [];
+
       for (const raw of rawList) {
         const eventUpper = String(raw.event || '').toUpperCase();
         const routeObj =
           raw.route && typeof raw.route === 'object' ? (raw.route as { type?: string; id?: string }) : null;
         const metadata =
           raw.metadata && typeof raw.metadata === 'object' ? (raw.metadata as Record<string, unknown>) : undefined;
+        const provisionalCategory = deriveCategory(
+          eventUpper,
+          routeObj?.type && routeObj?.id
+            ? { type: routeObj.type as NotificationRoute['type'], id: String(routeObj.id) }
+            : null
+        );
+
+        if (isSupportTicketEvent(eventUpper, routeObj?.type)) {
+          const inlineTicket = extractInlineTicketContext(raw, metadata);
+          if (
+            inlineTicket.ticketId &&
+            (!inlineTicket.complainantName ||
+              (!inlineTicket.subject && !inlineTicket.description) ||
+              !inlineTicket.priority)
+          ) {
+            idsNeedingSupportResolution.push(inlineTicket.ticketId);
+          }
+        }
+
+        if (provisionalCategory === 'CUSTOMER') {
+          const cid = normalizeText(routeObj?.id ?? raw.customerId ?? metadata?.customerId ?? metadata?.userId ?? raw.userId ?? raw.entityId);
+          if (cid && !sanitizeRealName(raw.customerName ?? metadata?.customerName)) {
+            idsNeedingCustomerResolution.push(cid);
+          }
+        }
+
+        if (provisionalCategory === 'BOOKING' || provisionalCategory === 'ATTENDANCE') {
+          const bid = normalizeText(
+            (routeObj?.type === 'booking' || routeObj?.type === 'replacement' ? routeObj.id : undefined) ??
+              raw.bookingId ??
+              metadata?.bookingId
+          );
+          if (bid) idsNeedingBookingResolution.push(bid);
+        }
+
+        if (provisionalCategory === 'PAYMENT') {
+          const pid = normalizeText((routeObj?.type === 'payment' ? routeObj.id : undefined) ?? raw.paymentId ?? metadata?.paymentId ?? raw.entityId);
+          if (pid) idsNeedingPaymentResolution.push(pid);
+          const pbid = normalizeText(raw.bookingId ?? metadata?.bookingId);
+          if (pbid) idsNeedingBookingResolution.push(pbid);
+        }
+
+        if (provisionalCategory === 'RATING') {
+          const rid = normalizeText(routeObj?.id ?? raw.ratingId ?? metadata?.ratingId ?? raw.bookingId ?? metadata?.bookingId);
+          if (rid) idsNeedingRatingResolution.push(rid);
+        }
+
         if (!isWorkerOrVerificationEvent(eventUpper, routeObj?.type)) continue;
         const inlineName = extractInlineWorkerName(raw, metadata);
         const refId = normalizeText(
@@ -1008,10 +2334,101 @@ export class RealNotificationRepository implements INotificationRepository {
         }
       }
 
-      const workerLookup =
+      // Phase 1: Batch entity endpoints (skipping directory preloads so customer/worker lookups stay single-batch in Phase 2)
+      const [supportLookup, bookingLookup, paymentLookup, ratingLookup] = await Promise.all([
+        canLookupSupport && idsNeedingSupportResolution.length > 0
+          ? resolveSupportTicketLookupMap(idsNeedingSupportResolution, {
+              canLookupCustomers,
+              canLookupWorkers,
+              skipDirectoryPreloads: true,
+            })
+          : Promise.resolve(new Map<string, SupportTicketLookupEntry>()),
+        canLookupBookings && idsNeedingBookingResolution.length > 0
+          ? resolveBookingLookupMap(idsNeedingBookingResolution, {
+              canLookupCustomers,
+              canLookupWorkers,
+              skipDirectoryPreloads: true,
+            })
+          : Promise.resolve(new Map<string, BookingLookupEntry>()),
+        canLookupPayments && idsNeedingPaymentResolution.length > 0
+          ? resolvePaymentLookupMap(idsNeedingPaymentResolution)
+          : Promise.resolve(new Map<string, PaymentLookupEntry>()),
+        canLookupRatings && idsNeedingRatingResolution.length > 0
+          ? resolveRatingLookupMap(idsNeedingRatingResolution)
+          : Promise.resolve(new Map<string, RatingLookupEntry>()),
+      ]);
+
+      // If any matched payment or rating references a booking not yet in bookingLookup, do one batched fill
+      if (canLookupBookings) {
+        const extraBookingIds: string[] = [];
+        for (const p of paymentLookup.values()) {
+          if (p.bookingId && !bookingLookup.has(p.bookingId)) extraBookingIds.push(p.bookingId);
+        }
+        for (const r of ratingLookup.values()) {
+          if (r.bookingId && !bookingLookup.has(r.bookingId)) extraBookingIds.push(r.bookingId);
+        }
+        if (extraBookingIds.length > 0) {
+          const extraBookings = await resolveBookingLookupMap(extraBookingIds, {
+            canLookupCustomers,
+            canLookupWorkers,
+            skipDirectoryPreloads: true,
+          });
+          for (const [k, v] of extraBookings.entries()) {
+            bookingLookup.set(k, v);
+          }
+        }
+      }
+
+      // Phase 2: Collect all unresolved customer and worker IDs across all entities in ONE batched pair of lookups
+      for (const s of supportLookup.values()) {
+        if (!s.complainantName && s.creatorUserId) {
+          if (s.complainantType === 'WORKER') idsNeedingWorkerResolution.push(s.creatorUserId);
+          else idsNeedingCustomerResolution.push(s.creatorUserId);
+        }
+      }
+      for (const b of bookingLookup.values()) {
+        if (b.customerUserId && !b.customerName) idsNeedingCustomerResolution.push(b.customerUserId);
+        if (b.workerId && !b.workerName) idsNeedingWorkerResolution.push(b.workerId);
+      }
+      for (const r of ratingLookup.values()) {
+        if (r.customerUserId && !r.customerName) idsNeedingCustomerResolution.push(r.customerUserId);
+        if (r.workerId && !r.workerName) idsNeedingWorkerResolution.push(r.workerId);
+      }
+
+      const [workerLookup, customerLookup] = await Promise.all([
         canLookupWorkers && idsNeedingWorkerResolution.length > 0
-          ? await resolveWorkerLookupMap(idsNeedingWorkerResolution)
-          : new Map<string, WorkerLookupEntry>();
+          ? resolveWorkerLookupMap(idsNeedingWorkerResolution)
+          : Promise.resolve(new Map<string, WorkerLookupEntry>()),
+        canLookupCustomers && idsNeedingCustomerResolution.length > 0
+          ? resolveCustomerLookupMap(idsNeedingCustomerResolution)
+          : Promise.resolve(new Map<string, CustomerLookupEntry>()),
+      ]);
+
+      // Propagate resolved names back into ticket, booking, and rating maps
+      for (const s of supportLookup.values()) {
+        if (!s.complainantName && s.creatorUserId) {
+          s.complainantName =
+            s.complainantType === 'WORKER'
+              ? sanitizeRealName(workerLookup.get(s.creatorUserId)?.name ?? getWorkerName(s.creatorUserId))
+              : sanitizeRealName(customerLookup.get(s.creatorUserId)?.name ?? getCustomerName(s.creatorUserId));
+        }
+      }
+      for (const b of bookingLookup.values()) {
+        if (!b.customerName && b.customerUserId) {
+          b.customerName = sanitizeRealName(customerLookup.get(b.customerUserId)?.name ?? getCustomerName(b.customerUserId));
+        }
+        if (!b.workerName && b.workerId) {
+          b.workerName = sanitizeRealName(workerLookup.get(b.workerId)?.name ?? getWorkerName(b.workerId));
+        }
+      }
+      for (const r of ratingLookup.values()) {
+        if (!r.customerName && r.customerUserId) {
+          r.customerName = sanitizeRealName(customerLookup.get(r.customerUserId)?.name ?? getCustomerName(r.customerUserId));
+        }
+        if (!r.workerName && r.workerId) {
+          r.workerName = sanitizeRealName(workerLookup.get(r.workerId)?.name ?? getWorkerName(r.workerId));
+        }
+      }
 
       const mappedItems: NotificationItem[] = rawList.map((raw) => {
         const id = String(raw.id || '');
@@ -1032,6 +2449,11 @@ export class RealNotificationRepository implements INotificationRepository {
         let route: NotificationRoute | null = routeObj && routeObj.type && routeObj.id
           ? { type: routeObj.type as NotificationRoute['type'], id: String(routeObj.id) }
           : null;
+
+        const inlineTicket = extractInlineTicketContext(raw, metadata);
+        if (!route && inlineTicket.ticketId && isSupportTicketEvent(evUpper, routeObj?.type)) {
+          route = { type: 'ticket', id: inlineTicket.ticketId };
+        }
 
         const fallbackWorkerId =
           raw.workerId ||
@@ -1062,33 +2484,223 @@ export class RealNotificationRepository implements INotificationRepository {
           route = { type: 'verification', id: route.id };
         }
 
-        const lookupKey = route?.id || (fallbackWorkerId ? String(fallbackWorkerId) : undefined);
+        const isWorkerVerif = isWorkerOrVerificationEvent(evUpper, route?.type);
+        const lookupKey = isWorkerVerif
+          ? route?.id || (fallbackWorkerId ? String(fallbackWorkerId) : undefined)
+          : undefined;
         const matchedWorker = lookupKey ? workerLookup.get(lookupKey) : undefined;
         const resolvedWorkerId = matchedWorker?.workerId || lookupKey;
-        const resolvedWorkerName = extractInlineWorkerName(raw, metadata) || matchedWorker?.name;
+        const resolvedWorkerName = isWorkerVerif
+          ? extractInlineWorkerName(raw, metadata) || sanitizeRealName(matchedWorker?.name)
+          : undefined;
 
         if (route && (route.type === 'worker' || route.type === 'verification') && matchedWorker?.workerId) {
           route = { ...route, id: matchedWorker.workerId };
         }
 
+        const isTicketNotif = isSupportTicketEvent(evUpper, route?.type);
+        const matchedTicket = isTicketNotif && inlineTicket.ticketId ? supportLookup.get(inlineTicket.ticketId) : undefined;
+        const resolvedTicketId = inlineTicket.ticketId || (route?.type === 'ticket' ? route.id : undefined);
+        const resolvedComplainantName = inlineTicket.complainantName || matchedTicket?.complainantName;
+        const resolvedComplainantType = inlineTicket.complainantType || matchedTicket?.complainantType;
+        const resolvedTicketSubject = inlineTicket.subject || matchedTicket?.subject;
+        const resolvedTicketDescription = inlineTicket.description || matchedTicket?.description;
+        const resolvedTicketPriority = inlineTicket.priority || matchedTicket?.priority;
+        const issueText = resolvedTicketSubject || resolvedTicketDescription;
+
         const category = deriveCategory(event, route);
-        const formatted = isWorkerOrVerificationEvent(evUpper, route?.type)
-          ? formatNormalizedWorkerEventCopy({
+        const formatted = isTicketNotif
+          ? formatNormalizedSupportEventCopy({
             eventUpper: evUpper,
             rawTitle,
             rawBody,
-            workerName: resolvedWorkerName,
-            checkType,
-            isCorrection,
+            complainantName: resolvedComplainantName,
+            issueText,
             category,
           })
-          : {
-            title: rawTitle || deriveTitle(event, category),
-            body: rawBody,
-          };
+          : isWorkerOrVerificationEvent(evUpper, route?.type)
+            ? formatNormalizedWorkerEventCopy({
+              eventUpper: evUpper,
+              rawTitle,
+              rawBody,
+              workerName: resolvedWorkerName,
+              checkType,
+              isCorrection,
+              category,
+            })
+            : {
+              title: rawTitle || deriveTitle(event, category),
+              body: rawBody,
+            };
 
         const readAt = raw.readAt ? String(raw.readAt) : null;
         const createdAt = raw.createdAt ? String(raw.createdAt) : new Date().toISOString();
+
+        // Populate structured context for Bookings, Customers, Workers, Payments, Attendance, and Ratings
+        let resolvedCustomerId: string | undefined;
+        let resolvedCustomerName: string | undefined;
+        let resolvedCustomerStatus: string | undefined;
+        let resolvedWorkerStatus: string | undefined = matchedWorker?.status
+          ? formatNotificationStatusLabel(matchedWorker.status)
+          : undefined;
+        let resolvedBookingRef: string | undefined;
+        let resolvedServiceCategory: string | undefined;
+        let resolvedBookingStatus: string | undefined;
+        let resolvedPaymentAmountText: string | undefined;
+        let resolvedTransactionRef: string | undefined;
+        let resolvedPaymentStatus: string | undefined;
+        let resolvedAttendanceDate: string | undefined;
+        let resolvedAttendanceStatus: string | undefined;
+        let resolvedRatingScore: number | undefined;
+        let resolvedReviewText: string | undefined;
+        let extraWorkerName = resolvedWorkerName;
+        let extraWorkerId = resolvedWorkerId;
+
+        if (category === 'CUSTOMER') {
+          const cid =
+            normalizeText(
+              (route?.type === 'customer' ? route.id : undefined) ??
+                raw.customerId ??
+                metadata?.customerId ??
+                metadata?.userId ??
+                raw.userId ??
+                raw.entityId
+            ) || undefined;
+          const matchedCust = cid ? customerLookup.get(cid) : undefined;
+          resolvedCustomerId = matchedCust?.customerId || cid;
+          resolvedCustomerName =
+            sanitizeRealName(raw.customerName ?? metadata?.customerName) || matchedCust?.name;
+          resolvedCustomerStatus =
+            formatNotificationStatusLabel(
+              normalizeText(raw.verificationStatus ?? raw.kycStatus ?? metadata?.verificationStatus ?? metadata?.kycStatus)
+            ) ||
+            matchedCust?.verificationStatus ||
+            matchedCust?.accountStatus;
+          if (!route && resolvedCustomerId) {
+            route = { type: 'customer', id: resolvedCustomerId };
+          } else if (route?.type === 'customer' && matchedCust?.customerId) {
+            route = { ...route, id: matchedCust.customerId };
+          }
+        } else if (category === 'BOOKING') {
+          const bid = normalizeText(
+            (route?.type === 'booking' || route?.type === 'replacement' ? route.id : undefined) ??
+              raw.bookingId ??
+              metadata?.bookingId
+          );
+          const matchedBooking = bid ? bookingLookup.get(bid) : undefined;
+          resolvedBookingRef =
+            normalizeText(raw.bookingRef ?? metadata?.bookingRef) ||
+            matchedBooking?.bookingRef ||
+            (bid ? formatBookingReference(bid) : undefined);
+          resolvedServiceCategory =
+            normalizeText(raw.serviceCategory ?? metadata?.serviceCategory) || matchedBooking?.serviceCategory;
+          resolvedBookingStatus =
+            formatNotificationStatusLabel(normalizeText(raw.status ?? metadata?.bookingStatus)) ||
+            matchedBooking?.status;
+          resolvedCustomerName =
+            sanitizeRealName(raw.customerName ?? metadata?.customerName) || matchedBooking?.customerName;
+          extraWorkerName =
+            sanitizeRealName(raw.workerName ?? metadata?.workerName) ||
+            matchedBooking?.workerName ||
+            extraWorkerName;
+          extraWorkerId = matchedBooking?.workerId || extraWorkerId;
+        } else if (category === 'PAYMENT') {
+          const pid = normalizeText(
+            (route?.type === 'payment' ? route.id : undefined) ?? raw.paymentId ?? metadata?.paymentId ?? raw.entityId
+          );
+          const matchedPay = pid ? paymentLookup.get(pid) : undefined;
+          const pBookingId = normalizeText(raw.bookingId ?? metadata?.bookingId) || matchedPay?.bookingId;
+          const matchedPayBooking = pBookingId ? bookingLookup.get(pBookingId) : undefined;
+          resolvedBookingRef =
+            normalizeText(raw.bookingRef ?? metadata?.bookingRef) ||
+            matchedPay?.bookingRef ||
+            matchedPayBooking?.bookingRef;
+          resolvedPaymentAmountText =
+            formatAmountInrFromMinor(raw.amountMinor ?? metadata?.amountMinor, raw.amount ?? metadata?.amount) ||
+            matchedPay?.amountText;
+          resolvedTransactionRef =
+            normalizeText(
+              raw.receiptNumber ?? raw.gatewayReference ?? raw.transactionRef ?? metadata?.transactionRef
+            ) || matchedPay?.transactionRef;
+          resolvedPaymentStatus =
+            formatNotificationStatusLabel(
+              normalizeText(raw.refundStatus ?? raw.paymentStatus ?? metadata?.paymentStatus)
+            ) || matchedPay?.status;
+          resolvedCustomerName =
+            sanitizeRealName(raw.customerName ?? metadata?.customerName) ||
+            matchedPay?.customerName ||
+            matchedPayBooking?.customerName;
+          extraWorkerName =
+            sanitizeRealName(raw.workerName ?? metadata?.workerName) ||
+            matchedPay?.workerName ||
+            matchedPayBooking?.workerName ||
+            extraWorkerName;
+        } else if (category === 'ATTENDANCE') {
+          const bid = normalizeText(
+            (route?.type === 'booking' ? route.id : undefined) ?? raw.bookingId ?? metadata?.bookingId
+          );
+          const matchedBooking = bid ? bookingLookup.get(bid) : undefined;
+          resolvedBookingRef =
+            normalizeText(raw.bookingRef ?? metadata?.bookingRef) ||
+            matchedBooking?.bookingRef ||
+            (bid ? formatBookingReference(bid) : undefined);
+          resolvedServiceCategory =
+            normalizeText(raw.serviceCategory ?? metadata?.serviceCategory) || matchedBooking?.serviceCategory;
+          extraWorkerName =
+            sanitizeRealName(raw.workerName ?? metadata?.workerName) ||
+            matchedBooking?.workerName ||
+            extraWorkerName;
+          resolvedCustomerName =
+            sanitizeRealName(raw.customerName ?? metadata?.customerName) || matchedBooking?.customerName;
+          const rawAttDate = normalizeText(raw.attendanceDate ?? raw.date ?? metadata?.attendanceDate ?? metadata?.date);
+          if (rawAttDate) {
+            const formattedAttDate = formatDateIST(rawAttDate);
+            resolvedAttendanceDate = formattedAttDate !== '—' ? formattedAttDate : rawAttDate;
+          }
+          resolvedAttendanceStatus = formatNotificationStatusLabel(
+            normalizeText(raw.attendanceStatus ?? raw.status ?? metadata?.attendanceStatus ?? metadata?.status)
+          );
+          if (!route) {
+            route = bid ? { type: 'booking', id: bid } : { type: 'attendance', id: id || 'attendance' };
+          }
+        } else if (category === 'RATING') {
+          const rid = normalizeText(route?.id ?? raw.ratingId ?? metadata?.ratingId ?? raw.bookingId ?? metadata?.bookingId);
+          const matchedRating = rid ? ratingLookup.get(rid) : undefined;
+          const rBookingId =
+            normalizeText(raw.bookingId ?? metadata?.bookingId) || matchedRating?.bookingId;
+          const matchedRatingBooking = rBookingId ? bookingLookup.get(rBookingId) : undefined;
+          resolvedBookingRef =
+            normalizeText(raw.bookingRef ?? metadata?.bookingRef) ||
+            matchedRating?.bookingRef ||
+            matchedRatingBooking?.bookingRef;
+          resolvedServiceCategory =
+            normalizeText(raw.serviceCategory ?? metadata?.serviceCategory) ||
+            matchedRatingBooking?.serviceCategory;
+          resolvedCustomerName =
+            sanitizeRealName(raw.customerName ?? metadata?.customerName) ||
+            matchedRating?.customerName ||
+            matchedRatingBooking?.customerName;
+          extraWorkerName =
+            sanitizeRealName(raw.workerName ?? metadata?.workerName) ||
+            matchedRating?.workerName ||
+            matchedRatingBooking?.workerName ||
+            extraWorkerName;
+          const rawScore = Number(raw.score ?? raw.rating ?? metadata?.score ?? metadata?.rating);
+          resolvedRatingScore =
+            Number.isFinite(rawScore) && rawScore > 0 ? rawScore : matchedRating?.score;
+          resolvedReviewText =
+            normalizeText(raw.review ?? raw.comment ?? metadata?.review ?? metadata?.comment) ||
+            matchedRating?.review;
+          if (!route) {
+            route = { type: 'rating', id: rid || id || 'ratings' };
+          }
+        } else if (category === 'WORKER') {
+          if (!resolvedWorkerStatus) {
+            resolvedWorkerStatus = formatNotificationStatusLabel(
+              normalizeText(raw.workerStatus ?? raw.activationStatus ?? raw.onboardingStatus ?? metadata?.workerStatus)
+            );
+          }
+        }
 
         return {
           id,
@@ -1100,10 +2712,34 @@ export class RealNotificationRepository implements INotificationRepository {
           createdAt,
           category,
           targetRoles: [],
-          workerId: resolvedWorkerId,
-          workerName: resolvedWorkerName,
+          workerId: extraWorkerId,
+          workerName: extraWorkerName,
+          workerStatus: resolvedWorkerStatus,
           checkType,
           isCorrection,
+          customerId: resolvedCustomerId,
+          customerName: resolvedCustomerName,
+          customerStatus: resolvedCustomerStatus,
+          bookingRef: resolvedBookingRef,
+          serviceCategory: resolvedServiceCategory,
+          bookingStatus: resolvedBookingStatus,
+          paymentAmountText: resolvedPaymentAmountText,
+          transactionRef: resolvedTransactionRef,
+          paymentStatus: resolvedPaymentStatus,
+          attendanceDate: resolvedAttendanceDate,
+          attendanceStatus: resolvedAttendanceStatus,
+          ratingScore: resolvedRatingScore,
+          reviewText: resolvedReviewText,
+          ...(isTicketNotif
+            ? {
+                ticketId: resolvedTicketId,
+                complainantName: resolvedComplainantName,
+                complainantType: resolvedComplainantType,
+                ticketSubject: resolvedTicketSubject,
+                ticketDescription: resolvedTicketDescription,
+                ticketPriority: resolvedTicketPriority,
+              }
+            : {}),
         };
       });
 
@@ -1127,6 +2763,8 @@ export class RealNotificationRepository implements INotificationRepository {
             }
             if (item.category === 'CUSTOMER') return hasPermission(userPermissions, PERMISSIONS.CUSTOMER_VIEW);
             if (item.category === 'BOOKING') return hasPermission(userPermissions, PERMISSIONS.BOOKINGS_VIEW);
+            if (item.category === 'ATTENDANCE') return hasPermission(userPermissions, PERMISSIONS.ATTENDANCE_VIEW);
+            if (item.category === 'RATING') return hasPermission(userPermissions, PERMISSIONS.RATING_VIEW);
             if (item.category === 'SUPPORT') return hasPermission(userPermissions, PERMISSIONS.SUPPORT_VIEW);
             if (item.category === 'PAYMENT') return hasPermission(userPermissions, PERMISSIONS.PAYMENTS_VIEW);
           }

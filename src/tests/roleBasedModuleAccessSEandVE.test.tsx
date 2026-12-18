@@ -376,9 +376,13 @@ describe('Role-Based Module Access Audit & Correction: Support Executive & Verif
       expect(navLinks).toEqual([
         'Dashboard',
         'Support',
+        'Reports',
         'Worker Management',
         'Customer Management',
       ]);
+
+      // Support Reports points to /support/reports while enterprise /reports remains inaccessible
+      expect(screen.getByRole('link', { name: /^Reports$/i })).toHaveAttribute('href', '/support/reports');
 
       // Prohibited modules strictly omitted
       expect(screen.queryByRole('link', { name: /Support Dashboard/i })).not.toBeInTheDocument();
@@ -386,7 +390,6 @@ describe('Role-Based Module Access Audit & Correction: Support Executive & Verif
       expect(screen.queryByRole('link', { name: /Booking Management/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /Verification/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /Payments/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: /Reports/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /Configuration/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /Audit/i })).not.toBeInTheDocument();
     });

@@ -76,6 +76,14 @@ export function getAccessibleNavigation(user: AdminUser | null | undefined): Nav
         requiredPermission: PERMISSIONS.SUPPORT_VIEW,
         end: false,
       });
+      modules.push({
+        id: 'support-reports',
+        name: 'Reports',
+        path: '/support/reports',
+        icon: BarChart3,
+        requiredPermission: PERMISSIONS.SUPPORT_VIEW,
+        end: true,
+      });
     }
     if (hasPermission(permissions, PERMISSIONS.WORKER_VIEW)) {
       modules.push({

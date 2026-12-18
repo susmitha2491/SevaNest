@@ -592,4 +592,99 @@ describe('Verification Notification Classification, Accuracy & Deduplication', (
       expect(screen.getByTestId('route-display')).toHaveTextContent(`/verification?workerId=${reopenedWorkerId}`);
     });
   });
+
+  it('13. enriches generic RECHECK_DUE / VERIFICATION notifications with worker name, type label, action required, and renders View Verification', async () => {
+    const repo = new RealNotificationRepository();
+    const workerId = 'wrk-recheck-99';
+
+    vi.spyOn(httpClient, 'get').mockImplementation(async (url: string) => {
+      if (url === '/notifications') {
+        return {
+          data: {
+            data: [
+              {
+                id: 'notif-recheck-generic',
+                event: 'RECHECK_DUE',
+                title: 'Periodic re-check due',
+                body: "A worker's POLICE_VERIFICATION verification is due for a re-check.",
+                route: { type: 'verification', id: workerId },
+                readAt: null,
+                createdAt: new Date(Date.now() - 8 * 60_000).toISOString(),
+              },
+              {
+                id: 'notif-aadhaar-pending',
+                event: 'DOCUMENTS_SUBMITTED',
+                title: 'Verification documents submitted',
+                body: 'New documents submitted for AADHAAR verification.',
+                route: { type: 'verification', id: 'wrk-aadhaar-1' },
+                metadata: { checkType: 'AADHAAR', workerName: 'Kavitha Rao' },
+                readAt: null,
+                createdAt: new Date(Date.now() - 12 * 60_000).toISOString(),
+              },
+              {
+                id: 'notif-approved-1',
+                event: 'VERIFICATION_APPROVED',
+                title: 'Verification check approved',
+                body: 'Verification check was approved.',
+                route: { type: 'verification', id: 'wrk-unknown-name' },
+                metadata: { checkType: 'ADDRESS_VERIFICATION', workerName: 'Worker' },
+                readAt: new Date().toISOString(),
+                createdAt: new Date(Date.now() - 30 * 60_000).toISOString(),
+              },
+            ],
+            meta: { total: 3 },
+          },
+        } as never;
+      }
+      if (url === '/admin/workers') {
+        return {
+          data: {
+            data: [{ id: workerId, userId: 'usr-recheck-99', name: 'Rekha Sharma', onboardingStatus: 'VERIFIED' }],
+            meta: { page: 1, limit: 100, total: 1, totalPages: 1 },
+          },
+        } as never;
+      }
+      return { data: { data: [] } } as never;
+    });
+
+    const res = await repo.getNotifications();
+    expect(res.items).toHaveLength(3);
+
+    const recheckItem = res.items.find((i) => i.id === 'notif-recheck-generic')!;
+    expect(recheckItem.workerName).toBe('Rekha Sharma');
+    expect(recheckItem.checkType).toBe('POLICE_VERIFICATION');
+    expect(recheckItem.body).toBe("Rekha Sharma's Police Verification verification is due for a re-check.");
+
+    const approvedItem = res.items.find((i) => i.id === 'notif-approved-1')!;
+    // Generic placeholder "Worker" must never be accepted as real workerName
+    expect(approvedItem.workerName).toBeUndefined();
+
+    vi.spyOn(notificationRepository, 'getUnreadCount').mockResolvedValue(2);
+    vi.spyOn(notificationRepository, 'getNotifications').mockResolvedValue(res);
+
+    renderBell();
+    fireEvent.click(await screen.findByTestId('notification-bell-button'));
+
+    const recheckCard = await screen.findByTestId('notification-item-notif-recheck-generic');
+    expect(recheckCard).toHaveTextContent('Re-check Due');
+    expect(recheckCard).toHaveTextContent('Periodic re-check due');
+    expect(recheckCard).toHaveTextContent('Rekha Sharma');
+    expect(recheckCard).toHaveTextContent('Police Verification');
+    expect(recheckCard).toHaveTextContent('Action: Re-check required');
+    expect(recheckCard).toHaveTextContent('View Verification');
+    expect(recheckCard.textContent).not.toContain("A worker's POLICE_VERIFICATION");
+
+    const pendingCard = screen.getByTestId('notification-item-notif-aadhaar-pending');
+    expect(pendingCard).toHaveTextContent('Verification Pending');
+    expect(pendingCard).toHaveTextContent('Kavitha Rao');
+    expect(pendingCard).toHaveTextContent('Aadhaar');
+    expect(pendingCard).toHaveTextContent('Action: Document review pending');
+    expect(pendingCard).toHaveTextContent('View Verification');
+
+    const approvedCard = screen.getByTestId('notification-item-notif-approved-1');
+    expect(approvedCard).toHaveTextContent('Verification Approved');
+    expect(approvedCard).toHaveTextContent('Address Verification');
+    expect(approvedCard).toHaveTextContent('View Verification');
+    expect(approvedCard).not.toHaveTextContent(/Worker:\s*Worker\b/i);
+  });
 });

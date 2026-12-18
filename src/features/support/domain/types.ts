@@ -102,6 +102,8 @@ export interface SupportTicketDetail {
   assignedToStaffName?: string;
   status: TicketStatus;
   createdAt: string;
+  assignedAt?: string;
+  updatedAt?: string;
   escalatedAt?: string;
   closedAt?: string;
   closedByUserId?: string;
@@ -151,6 +153,7 @@ export interface PaginatedSupportTickets {
 
 export interface ISupportRepository {
   getTickets(filter?: SupportFilterCriteria): Promise<PaginatedSupportTickets>;
+  getAllTickets?(): Promise<{ items: SupportTicketDetail[]; totalCount: number }>;
   getTicketById(id: string): Promise<SupportTicketDetail | null>;
   getTicketMessages(ticketId: string): Promise<SupportMessage[]>;
   sendTicketMessage(ticketId: string, body: string, isInternal?: boolean): Promise<SupportMessage>;

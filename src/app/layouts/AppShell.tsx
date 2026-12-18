@@ -248,7 +248,10 @@ export const AppShell: React.FC = () => {
                   (mod.path === '/verification/history' &&
                     (location.pathname.startsWith('/verification/history') || location.pathname.startsWith('/reviews-history'))) ||
                   (mod.path === '/bookings' && (location.pathname.startsWith('/bookings') || location.pathname.startsWith('/replacements'))) ||
-                  (mod.path === '/support' && (location.pathname.startsWith('/support') || location.pathname === '/support')) ||
+                  (mod.path === '/support' &&
+                    (location.pathname === '/support' ||
+                      (location.pathname.startsWith('/support') && !location.pathname.startsWith('/support/reports')))) ||
+                  (mod.path === '/support/reports' && location.pathname.startsWith('/support/reports')) ||
                   (mod.path === '/workers' && (location.pathname === '/workers' || location.pathname.startsWith('/workers'))) ||
                   (mod.path === '/customers' && location.pathname.startsWith('/customers')) ||
                   (mod.path === '/payments' && location.pathname.startsWith('/payments')) ||
@@ -268,7 +271,11 @@ export const AppShell: React.FC = () => {
                         ? (location.pathname === '/verification' || (location.pathname.startsWith('/verification') && !location.pathname.startsWith('/verification/history')))
                         : mod.path === '/verification/history'
                           ? (location.pathname.startsWith('/verification/history') || location.pathname.startsWith('/reviews-history'))
-                          : (!hasSubItems && (isActive || isItemActive));
+                          : mod.path === '/support'
+                            ? (location.pathname === '/support' || (location.pathname.startsWith('/support') && !location.pathname.startsWith('/support/reports')))
+                            : mod.path === '/support/reports'
+                              ? location.pathname.startsWith('/support/reports')
+                              : (!hasSubItems && (isActive || isItemActive));
                       return active ? 'active' : '';
                     }}
                     onClick={(e) => {
@@ -300,7 +307,11 @@ export const AppShell: React.FC = () => {
                         ? (location.pathname === '/verification' || (location.pathname.startsWith('/verification') && !location.pathname.startsWith('/verification/history')))
                         : mod.path === '/verification/history'
                           ? (location.pathname.startsWith('/verification/history') || location.pathname.startsWith('/reviews-history'))
-                          : (!hasSubItems && (isActive || isItemActive));
+                          : mod.path === '/support'
+                            ? (location.pathname === '/support' || (location.pathname.startsWith('/support') && !location.pathname.startsWith('/support/reports')))
+                            : mod.path === '/support/reports'
+                              ? location.pathname.startsWith('/support/reports')
+                              : (!hasSubItems && (isActive || isItemActive));
                       const bg = active
                         ? 'var(--color-primary-subtle)'
                         : isSubmenuRouteActive

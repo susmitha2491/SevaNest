@@ -16,11 +16,17 @@ import {
   RotateCw,
   X,
   ExternalLink,
+  Clock,
+  Star,
 } from 'lucide-react';
 import {
   notificationRepository,
   resolveNotificationNavigation,
   getNotificationActionLabel,
+  classifySupportNotificationEvent,
+  getSupportNotificationEventLabel,
+  formatVerificationCheckDisplayLabel,
+  getVerificationNotificationMeta,
 } from '../data/notificationRepository';
 import {
   NotificationCategory,
@@ -48,6 +54,283 @@ function formatRelativeTime(isoString: string): string {
   }
 }
 
+function isSupportTicketItem(item: NotificationItem): boolean {
+  return (
+    item.category === 'SUPPORT' ||
+    item.route?.type === 'ticket' ||
+    Boolean(item.ticketId)
+  );
+}
+
+function isWorkerVerificationItem(item: NotificationItem): boolean {
+  return item.category === 'VERIFICATION' || item.route?.type === 'verification';
+}
+
+interface BadgeColors {
+  bg: string;
+  color: string;
+  border: string;
+}
+
+function getTonePalette(tone: 'warning' | 'success' | 'danger' | 'info' | 'primary' | 'neutral'): BadgeColors {
+  switch (tone) {
+    case 'danger':
+      return { bg: '#fef2f2', color: '#b91c1c', border: '#fecaca' };
+    case 'warning':
+      return { bg: '#fffbeb', color: '#b45309', border: '#fde68a' };
+    case 'success':
+      return { bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' };
+    case 'info':
+      return { bg: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe' };
+    case 'primary':
+      return { bg: '#f0fdfa', color: '#0f766e', border: '#99f6e4' };
+    case 'neutral':
+    default:
+      return { bg: '#f1f5f9', color: '#334155', border: '#cbd5e1' };
+  }
+}
+
+function getSupportPriorityBadge(priority?: string): ({ label: string } & BadgeColors) | null {
+  switch ((priority || '').toUpperCase()) {
+    case 'CRITICAL':
+      return { label: 'Critical', ...getTonePalette('danger') };
+    case 'HIGH':
+      return { label: 'High', bg: '#fff7ed', color: '#c2410c', border: '#fed7aa' };
+    case 'MEDIUM':
+      return { label: 'Medium', ...getTonePalette('warning') };
+    case 'LOW':
+      return { label: 'Low', ...getTonePalette('neutral') };
+    default:
+      return null;
+  }
+}
+
+function getSupportEventBadge(item: NotificationItem): { label: string } & BadgeColors {
+  const kind = classifySupportNotificationEvent(
+    (item.event || '').toUpperCase(),
+    item.title,
+    item.body
+  );
+  const label = getSupportNotificationEventLabel(item.event, item.title, item.body);
+  switch (kind) {
+    case 'SLA_BREACHED':
+    case 'TICKET_ESCALATED':
+      return { label, ...getTonePalette('danger') };
+    case 'SLA_WARNING':
+      return { label, ...getTonePalette('warning') };
+    case 'TICKET_ASSIGNED':
+    case 'NEW_TICKET':
+      return { label, ...getTonePalette('primary') };
+    case 'TICKET_MESSAGE':
+    case 'TICKET_UPDATED':
+    default:
+      return { label, ...getTonePalette('neutral') };
+  }
+}
+
+function sanitizeCardWorkerName(name?: string): string | undefined {
+  const trimmed = typeof name === 'string' ? name.trim() : '';
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'worker' || lower === 'user' || lower === 'unknown' || lower === 'n/a') {
+    return undefined;
+  }
+  return trimmed;
+}
+
+function formatCompactWorkerId(workerId?: string): string | undefined {
+  const trimmed = typeof workerId === 'string' ? workerId.trim() : '';
+  if (!trimmed || /^(null|undefined|nan)$/i.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+interface GeneralNotificationMeta {
+  eventLabel: string;
+  tone: 'warning' | 'success' | 'danger' | 'info' | 'primary' | 'neutral';
+  statusBadge?: { label: string; tone: 'warning' | 'success' | 'danger' | 'info' | 'primary' | 'neutral' };
+  actionRequired: string | null;
+}
+
+function getGeneralNotificationMeta(item: NotificationItem): GeneralNotificationMeta {
+  const ev = (item.event || '').toUpperCase();
+
+  if (item.category === 'BOOKING') {
+    if (ev === 'BOOKING_CANCELLED') {
+      return {
+        eventLabel: 'Booking Cancelled',
+        tone: 'danger',
+        actionRequired: 'Review cancellation reason',
+      };
+    }
+    if (ev === 'BOOKING_PAYMENT_DUE') {
+      return {
+        eventLabel: 'Payment Due',
+        tone: 'warning',
+        actionRequired: 'Follow up on pending payment',
+      };
+    }
+    if (ev === 'REPLACEMENT_UPDATE' || ev === 'REPLACEMENT_REQUESTED' || ev === 'FIND_ANOTHER_WORKER') {
+      return {
+        eventLabel: 'Replacement Update',
+        tone: 'warning',
+        statusBadge: item.bookingStatus ? { label: item.bookingStatus, tone: 'warning' } : undefined,
+        actionRequired: 'Review replacement request',
+      };
+    }
+    if (ev.startsWith('INTERVIEW_')) {
+      return {
+        eventLabel: 'Interview Update',
+        tone: 'info',
+        statusBadge: item.bookingStatus ? { label: item.bookingStatus, tone: 'info' } : undefined,
+        actionRequired: 'Review interview status',
+      };
+    }
+    if (ev === 'BOOKING_CONFIRMED' || ev === 'BOOKING_COMPLETED' || ev === 'BOOKING_MATCHED') {
+      const label =
+        ev === 'BOOKING_CONFIRMED'
+          ? 'Booking Confirmed'
+          : ev === 'BOOKING_COMPLETED'
+            ? 'Booking Completed'
+            : 'Worker Matched';
+      return {
+        eventLabel: label,
+        tone: 'success',
+        actionRequired: ev === 'BOOKING_MATCHED' ? 'Track customer confirmation' : null,
+      };
+    }
+    return {
+      eventLabel: 'Booking Update',
+      tone: 'info',
+      statusBadge: item.bookingStatus ? { label: item.bookingStatus, tone: 'neutral' } : undefined,
+      actionRequired: null,
+    };
+  }
+
+  if (item.category === 'CUSTOMER') {
+    const isSuspended = ev.includes('SUSPEND');
+    const isKyc = ev.includes('KYC') || ev.includes('VERIF');
+    const statusTone =
+      item.customerStatus?.toLowerCase().includes('pending')
+        ? 'warning'
+        : item.customerStatus?.toLowerCase().includes('verified')
+          ? 'success'
+          : 'neutral';
+    return {
+      eventLabel: isSuspended ? 'Account Suspended' : isKyc ? 'Customer KYC' : 'New Customer',
+      tone: isSuspended ? 'danger' : 'primary',
+      statusBadge: item.customerStatus ? { label: `KYC: ${item.customerStatus}`, tone: statusTone } : undefined,
+      actionRequired:
+        item.customerStatus?.toLowerCase().includes('pending')
+          ? 'Customer verification pending'
+          : isSuspended
+            ? 'Review customer account'
+            : 'Review customer profile',
+    };
+  }
+
+  if (item.category === 'WORKER') {
+    if (ev === 'WORKER_REGISTERED') {
+      return {
+        eventLabel: 'New Worker',
+        tone: 'primary',
+        statusBadge: item.workerStatus ? { label: item.workerStatus, tone: 'info' } : undefined,
+        actionRequired: 'Review onboarding progress',
+      };
+    }
+    if (ev === 'WORKER_ACTIVATED' || ev === 'WORKER_VERIFIED') {
+      return {
+        eventLabel: ev === 'WORKER_VERIFIED' ? 'Worker Verified' : 'Worker Activated',
+        tone: 'success',
+        statusBadge: item.workerStatus ? { label: item.workerStatus, tone: 'success' } : undefined,
+        actionRequired: ev === 'WORKER_ACTIVATED' ? 'Confirm operational availability' : null,
+      };
+    }
+    if (ev === 'WORKER_DECLINED' || ev.includes('REJECTED')) {
+      return {
+        eventLabel: ev === 'WORKER_DECLINED' ? 'Booking Declined' : 'Application Rejected',
+        tone: 'warning',
+        actionRequired: ev === 'WORKER_DECLINED' ? 'Reassign replacement candidate' : 'Review worker record',
+      };
+    }
+    return {
+      eventLabel: ev === 'WORKER_ACCEPTED' ? 'Booking Accepted' : 'Worker Update',
+      tone: ev === 'WORKER_ACCEPTED' ? 'success' : 'neutral',
+      statusBadge: item.workerStatus ? { label: item.workerStatus, tone: 'neutral' } : undefined,
+      actionRequired: null,
+    };
+  }
+
+  if (item.category === 'PAYMENT') {
+    const isFailed = ev === 'PAYMENT_FAILED' || ev === 'PAYMENT_EXCEPTION_ALERT' || item.paymentStatus?.toLowerCase().includes('failed');
+    const isPending = ev === 'PAYMENT_UNDER_REVIEW' || ev === 'PAYMENT_REFUND_INITIATED' || item.paymentStatus?.toLowerCase().includes('pending');
+    const eventLabel =
+      ev === 'PAYMENT_FAILED'
+        ? 'Payment Failed'
+        : ev === 'PAYMENT_EXCEPTION_ALERT'
+          ? 'Payment Exception'
+          : ev === 'PAYMENT_REFUND_INITIATED'
+            ? 'Refund Initiated'
+            : ev === 'PAYMENT_REFUNDED'
+              ? 'Refund Completed'
+              : ev === 'PAYMENT_UNDER_REVIEW'
+                ? 'Under Review'
+                : 'Payment Succeeded';
+    return {
+      eventLabel,
+      tone: isFailed ? 'danger' : isPending ? 'warning' : 'success',
+      statusBadge: item.paymentStatus ? { label: item.paymentStatus, tone: isFailed ? 'danger' : isPending ? 'warning' : 'success' } : undefined,
+      actionRequired: isFailed
+        ? 'Investigate payment failure'
+        : isPending
+          ? 'Monitor payment settlement'
+          : null,
+    };
+  }
+
+  if (item.category === 'ATTENDANCE') {
+    const isAlert =
+      ev.includes('EXCEPTION') ||
+      ev.includes('ABSENT') ||
+      ev.includes('LATE') ||
+      item.attendanceStatus?.toLowerCase() === 'absent' ||
+      item.attendanceStatus?.toLowerCase() === 'late' ||
+      item.attendanceStatus?.toLowerCase() === 'exception';
+    return {
+      eventLabel: ev.includes('ABSENT')
+        ? 'Worker Absent'
+        : ev.includes('LATE')
+          ? 'Late Check-in'
+          : ev.includes('EXCEPTION')
+            ? 'Attendance Exception'
+            : 'Attendance Log',
+      tone: isAlert ? 'warning' : 'info',
+      statusBadge: item.attendanceStatus
+        ? { label: item.attendanceStatus, tone: isAlert ? 'warning' : 'success' }
+        : undefined,
+      actionRequired: isAlert ? 'Review attendance exception' : 'Verify attendance log',
+    };
+  }
+
+  if (item.category === 'RATING') {
+    const isLow = typeof item.ratingScore === 'number' && item.ratingScore <= 2;
+    return {
+      eventLabel: 'Rating & Review',
+      tone: isLow ? 'warning' : 'info',
+      statusBadge:
+        typeof item.ratingScore === 'number'
+          ? { label: `${item.ratingScore.toFixed(1)} ★`, tone: isLow ? 'warning' : 'success' }
+          : undefined,
+      actionRequired: isLow ? 'Review low customer feedback' : 'Inspect customer review',
+    };
+  }
+
+  return {
+    eventLabel: 'System Alert',
+    tone: 'neutral',
+    actionRequired: null,
+  };
+}
+
 function getCategoryIcon(category: NotificationCategory): React.ReactElement {
   switch (category) {
     case 'CUSTOMER':
@@ -58,6 +341,10 @@ function getCategoryIcon(category: NotificationCategory): React.ReactElement {
       return <ShieldCheck size={15} color="#0284c7" />;
     case 'BOOKING':
       return <Calendar size={15} color="#059669" />;
+    case 'ATTENDANCE':
+      return <Clock size={15} color="#0284c7" />;
+    case 'RATING':
+      return <Star size={15} color="#d97706" />;
     case 'SUPPORT':
       return <Headphones size={15} color="#ea580c" />;
     case 'PAYMENT':
@@ -687,74 +974,645 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ pollInterval
                     </div>
 
                     {/* Content */}
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: '6px',
-                        }}
-                      >
-                        <span
-                          style={{
-                            fontSize: 'var(--font-size-xs, 12px)',
-                            fontWeight: isUnread ? 700 : 500,
-                            color: 'var(--color-text-primary, #0f172a)',
-                            lineHeight: 1.3,
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {item.title}
-                        </span>
-                        <span
-                          style={{
-                            fontSize: '10px',
-                            color: 'var(--color-text-muted, #94a3b8)',
-                            whiteSpace: 'nowrap',
-                            flexShrink: 0,
-                          }}
-                        >
-                          {formatRelativeTime(item.createdAt)}
-                        </span>
-                      </div>
+                    {isSupportTicketItem(item) ? (
+                      (() => {
+                        const eventBadge = getSupportEventBadge(item);
+                        const priorityBadge = getSupportPriorityBadge(item.ticketPriority);
+                        const issueText = item.ticketSubject || item.ticketDescription;
+                        const isNewTicketWithInlineName =
+                          Boolean(item.complainantName) &&
+                          item.title.toLowerCase().startsWith('new ticket raised by ');
+                        const roleTag =
+                          item.complainantType === 'WORKER'
+                            ? 'Worker'
+                            : item.complainantType === 'CUSTOMER'
+                              ? 'Customer'
+                              : null;
 
-                      <p
-                        style={{
-                          margin: '3px 0 0 0',
-                          fontSize: '11px',
-                          color: isUnread
-                            ? 'var(--color-text-secondary, #475569)'
-                            : 'var(--color-text-muted, #94a3b8)',
-                          lineHeight: 1.4,
-                          display: '-webkit-box',
-                          WebkitLineClamp: 2,
-                          WebkitBoxOrient: 'vertical',
-                          overflow: 'hidden',
-                        }}
-                      >
-                        {item.body}
-                      </p>
+                        return (
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            {/* Top Meta Row: Event Type, Priority, Timestamp */}
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '6px',
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              <div
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                  flexWrap: 'wrap',
+                                  minWidth: 0,
+                                }}
+                              >
+                                <span
+                                  data-testid="notification-event-type"
+                                  style={{
+                                    fontSize: '10px',
+                                    fontWeight: 700,
+                                    padding: '1px 6px',
+                                    borderRadius: '4px',
+                                    backgroundColor: eventBadge.bg,
+                                    color: eventBadge.color,
+                                    border: `1px solid ${eventBadge.border}`,
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {eventBadge.label}
+                                </span>
+                                {priorityBadge && (
+                                  <span
+                                    data-testid="notification-priority"
+                                    style={{
+                                      fontSize: '10px',
+                                      fontWeight: 700,
+                                      padding: '1px 6px',
+                                      borderRadius: '4px',
+                                      backgroundColor: priorityBadge.bg,
+                                      color: priorityBadge.color,
+                                      border: `1px solid ${priorityBadge.border}`,
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {priorityBadge.label}
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                data-testid="notification-timestamp"
+                                style={{
+                                  fontSize: '10px',
+                                  color: 'var(--color-text-muted, #94a3b8)',
+                                  whiteSpace: 'nowrap',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {formatRelativeTime(item.createdAt)}
+                              </span>
+                            </div>
 
-                      {item.route && (
-                        <div
-                          style={{
-                            marginTop: '6px',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '3px',
-                            fontSize: '10px',
-                            fontWeight: 600,
-                            color: 'var(--color-primary, #0d9488)',
-                          }}
-                        >
-                          <span>{getNotificationActionLabel(item)}</span>
-                          <ExternalLink size={10} />
-                        </div>
-                      )}
-                    </div>
+                            {/* Event Headline (with inline complainant role tag for New Ticket) */}
+                            <div
+                              style={{
+                                marginTop: '4px',
+                                fontSize: 'var(--font-size-xs, 12px)',
+                                fontWeight: isUnread ? 700 : 600,
+                                color: 'var(--color-text-primary, #0f172a)',
+                                lineHeight: 1.35,
+                                overflowWrap: 'anywhere',
+                                wordBreak: 'break-word',
+                              }}
+                            >
+                              {isNewTicketWithInlineName ? (
+                                <>
+                                  <span>New ticket raised by </span>
+                                  <strong data-testid="notification-complainant-name">
+                                    {item.complainantName}
+                                  </strong>
+                                  {roleTag && (
+                                    <span
+                                      style={{
+                                        fontSize: '10.5px',
+                                        fontWeight: 500,
+                                        color: 'var(--color-text-muted, #64748b)',
+                                      }}
+                                    >
+                                      {' '}({roleTag})
+                                    </span>
+                                  )}
+                                </>
+                              ) : (
+                                item.title
+                              )}
+                            </div>
+
+                            {/* Prominent Complainant Name Row */}
+                            {item.complainantName && !isNewTicketWithInlineName && (
+                              <div
+                                data-testid="notification-complainant"
+                                style={{
+                                  marginTop: '3px',
+                                  fontSize: '11.5px',
+                                  color: 'var(--color-text-secondary, #334155)',
+                                  lineHeight: 1.35,
+                                  overflowWrap: 'anywhere',
+                                  wordBreak: 'break-word',
+                                }}
+                              >
+                                <span>Raised by: </span>
+                                <strong
+                                  data-testid="notification-complainant-name"
+                                  style={{ fontWeight: 700, color: 'var(--color-text-primary, #0f172a)' }}
+                                >
+                                  {item.complainantName}
+                                </strong>
+                                {roleTag && (
+                                  <span
+                                    style={{
+                                      fontSize: '10.5px',
+                                      color: 'var(--color-text-muted, #64748b)',
+                                    }}
+                                  >
+                                    {' '}({roleTag})
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Grievance Subject / Description */}
+                            {(issueText || item.body) && (
+                              <p
+                                data-testid="notification-issue-text"
+                                style={{
+                                  margin: '3px 0 0 0',
+                                  fontSize: '11px',
+                                  color: isUnread
+                                    ? 'var(--color-text-secondary, #475569)'
+                                    : 'var(--color-text-muted, #94a3b8)',
+                                  lineHeight: 1.4,
+                                  display: '-webkit-box',
+                                  WebkitLineClamp: 2,
+                                  WebkitBoxOrient: 'vertical',
+                                  overflow: 'hidden',
+                                  overflowWrap: 'anywhere',
+                                  wordBreak: 'break-word',
+                                }}
+                              >
+                                {issueText ? `Issue: ${issueText}` : item.body}
+                              </p>
+                            )}
+
+                            {/* Footer Row: View Ticket CTA aligned bottom-right */}
+                            {item.route && (
+                              <div
+                                style={{
+                                  marginTop: '6px',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'flex-end',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '3px',
+                                    fontSize: '10px',
+                                    fontWeight: 600,
+                                    color: 'var(--color-primary, #0d9488)',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  <span>{getNotificationActionLabel(item)}</span>
+                                  <ExternalLink size={10} />
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()
+                    ) : isWorkerVerificationItem(item) ? (
+                      (() => {
+                        const meta = getVerificationNotificationMeta(item);
+                        const eventColors = getTonePalette(meta.tone);
+                        const verificationTypeLabel = formatVerificationCheckDisplayLabel(item.checkType);
+                        const workerName = sanitizeCardWorkerName(item.workerName);
+                        const workerId = formatCompactWorkerId(
+                          item.workerId || (item.route?.type === 'verification' ? item.route.id : undefined)
+                        );
+                        const hasStructuredDetails = Boolean(
+                          workerName || verificationTypeLabel || meta.actionRequired
+                        );
+
+                        return (
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            {/* Top Meta Row: Event Badge + Timestamp */}
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '6px',
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              <div
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                  flexWrap: 'wrap',
+                                  minWidth: 0,
+                                }}
+                              >
+                                <span
+                                  data-testid="verification-event-badge"
+                                  style={{
+                                    fontSize: '10px',
+                                    fontWeight: 700,
+                                    padding: '1px 6px',
+                                    borderRadius: '4px',
+                                    backgroundColor: eventColors.bg,
+                                    color: eventColors.color,
+                                    border: `1px solid ${eventColors.border}`,
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {meta.eventLabel}
+                                </span>
+                              </div>
+                              <span
+                                data-testid="notification-timestamp"
+                                style={{
+                                  fontSize: '10px',
+                                  color: 'var(--color-text-muted, #94a3b8)',
+                                  whiteSpace: 'nowrap',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {formatRelativeTime(item.createdAt)}
+                              </span>
+                            </div>
+
+                            {/* Notification Title */}
+                            <div
+                              style={{
+                                marginTop: '4px',
+                                fontSize: 'var(--font-size-xs, 12px)',
+                                fontWeight: isUnread ? 700 : 600,
+                                color: 'var(--color-text-primary, #0f172a)',
+                                lineHeight: 1.35,
+                                overflowWrap: 'anywhere',
+                                wordBreak: 'break-word',
+                              }}
+                            >
+                              {item.title}
+                            </div>
+
+                            {/* Prominent Worker Name + optional compact Worker ID */}
+                            {(workerName || workerId) && (
+                              <div
+                                data-testid="notification-worker-row"
+                                style={{
+                                  marginTop: '3px',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '6px',
+                                  flexWrap: 'wrap',
+                                  fontSize: '11.5px',
+                                  color: 'var(--color-text-secondary, #334155)',
+                                  lineHeight: 1.35,
+                                }}
+                              >
+                                {workerName && (
+                                  <span>
+                                    <span>Worker: </span>
+                                    <strong
+                                      data-testid="notification-worker-name"
+                                      style={{ fontWeight: 700, color: 'var(--color-text-primary, #0f172a)' }}
+                                    >
+                                      {workerName}
+                                    </strong>
+                                  </span>
+                                )}
+                                {workerId && (
+                                  <span
+                                    data-testid="notification-worker-id"
+                                    title={workerId}
+                                    style={{
+                                      fontFamily: 'monospace',
+                                      fontSize: '10px',
+                                      fontWeight: 600,
+                                      padding: '0 5px',
+                                      borderRadius: '4px',
+                                      backgroundColor: 'var(--color-bg-subtle, #f1f5f9)',
+                                      color: 'var(--color-text-secondary, #475569)',
+                                      maxWidth: '140px',
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {workerId}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Verification Type + Action Required */}
+                            {(verificationTypeLabel || meta.actionRequired) && (
+                              <div
+                                style={{
+                                  marginTop: '3px',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '1px',
+                                  fontSize: '11px',
+                                  color: isUnread
+                                    ? 'var(--color-text-secondary, #475569)'
+                                    : 'var(--color-text-muted, #64748b)',
+                                  lineHeight: 1.4,
+                                  overflowWrap: 'anywhere',
+                                  wordBreak: 'break-word',
+                                }}
+                              >
+                                {verificationTypeLabel && (
+                                  <div data-testid="notification-verification-type">
+                                    Verification: <strong style={{ fontWeight: 600 }}>{verificationTypeLabel}</strong>
+                                  </div>
+                                )}
+                                {meta.actionRequired && (
+                                  <div data-testid="notification-action-required">
+                                    Action: {meta.actionRequired}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Fallback body only when structured details are unavailable */}
+                            {!hasStructuredDetails && item.body && (
+                              <p
+                                style={{
+                                  margin: '3px 0 0 0',
+                                  fontSize: '11px',
+                                  color: isUnread
+                                    ? 'var(--color-text-secondary, #475569)'
+                                    : 'var(--color-text-muted, #94a3b8)',
+                                  lineHeight: 1.4,
+                                  display: '-webkit-box',
+                                  WebkitLineClamp: 2,
+                                  WebkitBoxOrient: 'vertical',
+                                  overflow: 'hidden',
+                                  overflowWrap: 'anywhere',
+                                  wordBreak: 'break-word',
+                                }}
+                              >
+                                {item.body}
+                              </p>
+                            )}
+
+                            {/* Bottom-Right Action CTA */}
+                            {item.route && (
+                              <div
+                                style={{
+                                  marginTop: '6px',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'flex-end',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '3px',
+                                    fontSize: '10px',
+                                    fontWeight: 600,
+                                    color: 'var(--color-primary, #0d9488)',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  <span>{getNotificationActionLabel(item)}</span>
+                                  <ExternalLink size={10} />
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()
+                    ) : (
+                      (() => {
+                        const meta = getGeneralNotificationMeta(item);
+                        const eventColors = getTonePalette(meta.tone);
+                        const statusColors = meta.statusBadge ? getTonePalette(meta.statusBadge.tone) : null;
+                        const entityDetails: string[] = [];
+                        if (item.bookingRef) entityDetails.push(`Booking: ${item.bookingRef}`);
+                        if (item.serviceCategory) entityDetails.push(`Service: ${item.serviceCategory}`);
+                        if (item.paymentAmountText) entityDetails.push(`Amount: ${item.paymentAmountText}`);
+                        if (item.transactionRef) entityDetails.push(`Ref: ${item.transactionRef}`);
+                        if (item.attendanceDate) entityDetails.push(`Date: ${item.attendanceDate}`);
+
+                        return (
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            {/* 1. Event Badge, Optional Status Badge, and Timestamp */}
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '6px',
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              <div
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                  flexWrap: 'wrap',
+                                  minWidth: 0,
+                                }}
+                              >
+                                <span
+                                  data-testid="notification-event-type"
+                                  style={{
+                                    fontSize: '10px',
+                                    fontWeight: 700,
+                                    padding: '1px 6px',
+                                    borderRadius: '4px',
+                                    backgroundColor: eventColors.bg,
+                                    color: eventColors.color,
+                                    border: `1px solid ${eventColors.border}`,
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {meta.eventLabel}
+                                </span>
+                                {meta.statusBadge && statusColors && (
+                                  <span
+                                    data-testid="notification-status-badge"
+                                    style={{
+                                      fontSize: '10px',
+                                      fontWeight: 700,
+                                      padding: '1px 6px',
+                                      borderRadius: '4px',
+                                      backgroundColor: statusColors.bg,
+                                      color: statusColors.color,
+                                      border: `1px solid ${statusColors.border}`,
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {meta.statusBadge.label}
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                data-testid="notification-timestamp"
+                                style={{
+                                  fontSize: '10px',
+                                  color: 'var(--color-text-muted, #94a3b8)',
+                                  whiteSpace: 'nowrap',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {formatRelativeTime(item.createdAt)}
+                              </span>
+                            </div>
+
+                            {/* 2. Clear Notification Title */}
+                            <div
+                              style={{
+                                marginTop: '4px',
+                                fontSize: 'var(--font-size-xs, 12px)',
+                                fontWeight: isUnread ? 700 : 600,
+                                color: 'var(--color-text-primary, #0f172a)',
+                                lineHeight: 1.35,
+                                overflowWrap: 'anywhere',
+                                wordBreak: 'break-word',
+                              }}
+                            >
+                              {item.title}
+                            </div>
+
+                            {/* 3. Relevant Person Name(s) & Role */}
+                            {(item.customerName || item.workerName) && (
+                              <div
+                                data-testid="notification-person-summary"
+                                style={{
+                                  marginTop: '3px',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '1px',
+                                  fontSize: '11.5px',
+                                  color: 'var(--color-text-secondary, #334155)',
+                                  lineHeight: 1.35,
+                                  overflowWrap: 'anywhere',
+                                  wordBreak: 'break-word',
+                                }}
+                              >
+                                {item.customerName && (
+                                  <div>
+                                    Customer: <strong style={{ fontWeight: 700, color: '#0f172a' }}>{item.customerName}</strong>
+                                  </div>
+                                )}
+                                {item.workerName && (
+                                  <div>
+                                    Worker: <strong style={{ fontWeight: 700, color: '#0f172a' }}>{item.workerName}</strong>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* 4. Related Entity Details (Booking, Payment, Attendance, Review) */}
+                            {entityDetails.length > 0 && (
+                              <div
+                                data-testid="notification-entity-details"
+                                style={{
+                                  marginTop: '3px',
+                                  fontSize: '11px',
+                                  fontWeight: 500,
+                                  color: 'var(--color-text-secondary, #475569)',
+                                  lineHeight: 1.35,
+                                  overflowWrap: 'anywhere',
+                                  wordBreak: 'break-word',
+                                }}
+                              >
+                                {entityDetails.join(' · ')}
+                              </div>
+                            )}
+
+                            {item.reviewText && (
+                              <p
+                                data-testid="notification-review-text"
+                                style={{
+                                  margin: '3px 0 0 0',
+                                  fontSize: '11px',
+                                  fontStyle: 'italic',
+                                  color: 'var(--color-text-secondary, #475569)',
+                                  lineHeight: 1.4,
+                                  display: '-webkit-box',
+                                  WebkitLineClamp: 2,
+                                  WebkitBoxOrient: 'vertical',
+                                  overflow: 'hidden',
+                                  overflowWrap: 'anywhere',
+                                  wordBreak: 'break-word',
+                                }}
+                              >
+                                &ldquo;{item.reviewText}&rdquo;
+                              </p>
+                            )}
+
+                            {/* 5. Short Description & Optional Action Required */}
+                            {item.body && (
+                              <p
+                                style={{
+                                  margin: '3px 0 0 0',
+                                  fontSize: '11px',
+                                  color: isUnread
+                                    ? 'var(--color-text-secondary, #475569)'
+                                    : 'var(--color-text-muted, #94a3b8)',
+                                  lineHeight: 1.4,
+                                  display: '-webkit-box',
+                                  WebkitLineClamp: 2,
+                                  WebkitBoxOrient: 'vertical',
+                                  overflow: 'hidden',
+                                  overflowWrap: 'anywhere',
+                                  wordBreak: 'break-word',
+                                }}
+                              >
+                                {item.body}
+                              </p>
+                            )}
+
+                            {meta.actionRequired && (
+                              <div
+                                data-testid="notification-action-required"
+                                style={{
+                                  marginTop: '3px',
+                                  fontSize: '10.5px',
+                                  fontWeight: 600,
+                                  color: eventColors.color,
+                                }}
+                              >
+                                Action: {meta.actionRequired}
+                              </div>
+                            )}
+
+                            {/* 6. Relevant Action Link (Aligned Bottom-Right, No Bottom IDs) */}
+                            {item.route && (
+                              <div
+                                style={{
+                                  marginTop: '6px',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'flex-end',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '3px',
+                                    fontSize: '10px',
+                                    fontWeight: 600,
+                                    color: 'var(--color-primary, #0d9488)',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  <span>{getNotificationActionLabel(item)}</span>
+                                  <ExternalLink size={10} />
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()
+                    )}
 
                     {/* Unread dot */}
                     {isUnread && (

@@ -163,6 +163,7 @@ describe('Support Executive: Unified Workers & Customers Directory Specification
       expect(navLinks).toEqual([
         'Dashboard',
         'Support',
+        'Reports',
         'Worker Management',
         'Customer Management',
       ]);

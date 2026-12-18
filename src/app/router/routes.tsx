@@ -45,6 +45,9 @@ const PaymentsListPage = React.lazy(() =>
 const SupportTicketsPage = React.lazy(() =>
   import('../../features/support/presentation/SupportTicketsPage').then((m) => ({ default: m.SupportTicketsPage }))
 );
+const SupportReportsPage = React.lazy(() =>
+  import('../../features/support/presentation/SupportReportsPage').then((m) => ({ default: m.SupportReportsPage }))
+);
 const ReportsDashboardPage = React.lazy(() =>
   import('../../features/reports/presentation/ReportsDashboardPage').then((m) => ({ default: m.ReportsDashboardPage }))
 );
@@ -366,6 +369,16 @@ export const routes: RouteObject[] = [
           <ProtectedRoute permission={PERMISSIONS.SUPPORT_VIEW}>
             <LazyRoute label="Loading support dashboard...">
               <DashboardPage />
+            </LazyRoute>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: 'support/reports',
+        element: (
+          <ProtectedRoute permission={PERMISSIONS.SUPPORT_VIEW}>
+            <LazyRoute label="Loading support reports...">
+              <SupportReportsPage />
             </LazyRoute>
           </ProtectedRoute>
         ),

@@ -10,10 +10,21 @@ export type NotificationCategory =
   | 'VERIFICATION'
   | 'SUPPORT'
   | 'PAYMENT'
+  | 'ATTENDANCE'
+  | 'RATING'
   | 'SYSTEM';
 
 export interface NotificationRoute {
-  type: 'worker' | 'customer' | 'booking' | 'ticket' | 'verification' | 'payment';
+  type:
+    | 'worker'
+    | 'customer'
+    | 'booking'
+    | 'ticket'
+    | 'verification'
+    | 'payment'
+    | 'replacement'
+    | 'attendance'
+    | 'rating';
   id: string;
 }
 
@@ -30,8 +41,28 @@ export interface NotificationItem {
   targetPermissions?: string[];
   workerId?: string;
   workerName?: string;
+  workerStatus?: string;
   checkType?: string;
   isCorrection?: boolean;
+  ticketId?: string;
+  complainantName?: string;
+  complainantType?: 'CUSTOMER' | 'WORKER';
+  ticketSubject?: string;
+  ticketDescription?: string;
+  ticketPriority?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL' | string;
+  customerId?: string;
+  customerName?: string;
+  customerStatus?: string;
+  bookingRef?: string;
+  serviceCategory?: string;
+  bookingStatus?: string;
+  paymentAmountText?: string;
+  transactionRef?: string;
+  paymentStatus?: string;
+  attendanceDate?: string;
+  attendanceStatus?: string;
+  ratingScore?: number;
+  reviewText?: string;
 }
 
 export interface NotificationFilter {
