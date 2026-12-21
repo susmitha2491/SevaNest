@@ -592,10 +592,8 @@ export const VerificationExecutiveDashboard: React.FC = () => {
                 {recentAttentionApplications.map((app) => (
                   <tr
                     key={app.id || app.workerId}
-                    onClick={() => handleOpenDossier(app.workerId)}
                     style={{
                       borderBottom: '1px solid var(--color-border)',
-                      cursor: 'pointer',
                       transition: 'background-color 0.15s ease',
                     }}
                     onMouseEnter={(e) => {

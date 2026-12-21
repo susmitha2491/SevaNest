@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, ExternalLink, X } from 'lucide-react';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
@@ -12,6 +12,7 @@ import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge'
 import { formatDateIST, formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import {
   ATTENDANCE_STATUS_OPTIONS,
+  formatAdminRoleLabel,
   formatAttendanceTimestamp,
   formatBookingReference,
   formatRecordedBy,
@@ -355,6 +356,9 @@ export const AttendanceDetailModal: React.FC<AttendanceDetailModalProps> = ({
                           {h.actorKind ? (
                             <span style={{ color: 'var(--color-text-muted)' }}>
                               {' '}· By {h.actorKind}
+                              {h.actorKind.toUpperCase() === 'ADMIN' && formatAdminRoleLabel(h.actorRole)
+                                ? ` (${formatAdminRoleLabel(h.actorRole)})`
+                                : ''}
                             </span>
                           ) : null}
                         </div>
@@ -445,10 +449,24 @@ export const RecordAttendanceModal: React.FC<RecordAttendanceModalProps> = ({
   const [confirmChecked, setConfirmChecked] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    setDate(initialDate || getTodayISTDate());
+    setStatus('PRESENT');
+    setNote('');
+    setConfirmChecked(false);
+    setValidationError(null);
+  }, [isOpen, booking?.id, initialDate]);
+
   if (!isOpen || !booking) return null;
 
   const todayIST = getTodayISTDate();
-  const minDate = booking.serviceStartDate?.slice(0, 10);
+  const minDateSource =
+    booking.actualStartDate ??
+    (booking.serviceStartDate && booking.serviceStartDate !== booking.requestedStartDate
+      ? booking.serviceStartDate
+      : booking.serviceStartDate);
+  const minDate = minDateSource?.slice(0, 10);
   const displayError = validationError || serverError;
 
   const handleSubmit = () => {
@@ -565,10 +583,11 @@ export const RecordAttendanceModal: React.FC<RecordAttendanceModalProps> = ({
               <StatusBadge status={booking.status} />
             </div>
             <div style={{ color: 'var(--color-text-primary)', fontWeight: 600 }}>
-              {booking.customerName} → {booking.assignedWorkerName || 'Assigned Worker'}
+              {booking.customerName} → {booking.assignedWorkerName || formatWorkerReference(booking.assignedWorkerId)}
             </div>
             <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
-              {booking.serviceStartDate ? `Service Start: ${formatDateIST(booking.serviceStartDate)}` : 'Active Service'}
+              {booking.assignedWorkerId ? `Worker ID: ${formatWorkerReference(booking.assignedWorkerId)} · ` : ''}
+              {minDate ? `Service Start: ${formatDateIST(minDate)}` : 'Active Service'}
               {scheduledWindowLabel ? ` · Shift: ${scheduledWindowLabel}` : ''}
             </div>
           </div>
@@ -600,7 +619,10 @@ export const RecordAttendanceModal: React.FC<RecordAttendanceModalProps> = ({
               min={minDate && /^\d{4}-\d{2}-\d{2}$/.test(minDate) ? minDate : undefined}
               max={todayIST}
               disabled={isSubmitting}
-              onChange={(e) => setDate(e.target.value)}
+              onChange={(e) => {
+                setDate(e.target.value);
+                if (validationError) setValidationError(null);
+              }}
               style={fieldControlStyle}
             />
           </div>
@@ -613,7 +635,10 @@ export const RecordAttendanceModal: React.FC<RecordAttendanceModalProps> = ({
               id="att-record-status"
               value={status}
               disabled={isSubmitting}
-              onChange={(e) => setStatus(e.target.value as BackendAttendanceStatus)}
+              onChange={(e) => {
+                setStatus(e.target.value as BackendAttendanceStatus);
+                if (validationError) setValidationError(null);
+              }}
               style={fieldControlStyle}
             >
               {ATTENDANCE_STATUS_OPTIONS.map((opt) => (
@@ -639,7 +664,10 @@ export const RecordAttendanceModal: React.FC<RecordAttendanceModalProps> = ({
               maxLength={500}
               value={note}
               disabled={isSubmitting}
-              onChange={(e) => setNote(e.target.value)}
+              onChange={(e) => {
+                setNote(e.target.value);
+                if (validationError) setValidationError(null);
+              }}
               placeholder={status === 'EXCEPTION' ? 'Required note explaining exception...' : 'Shift or arrival details...'}
               style={fieldControlStyle}
             />
@@ -650,7 +678,10 @@ export const RecordAttendanceModal: React.FC<RecordAttendanceModalProps> = ({
               type="checkbox"
               checked={confirmChecked}
               disabled={isSubmitting}
-              onChange={(e) => setConfirmChecked(e.target.checked)}
+              onChange={(e) => {
+                setConfirmChecked(e.target.checked);
+                if (validationError) setValidationError(null);
+              }}
             />
             <span>I confirm this attendance entry reflects verified service delivery.</span>
           </label>

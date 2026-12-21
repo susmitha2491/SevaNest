@@ -186,6 +186,11 @@ export function hasPendingReVerification(
 
   if (check.status === 'RECHECK_DUE') return true;
 
+  // Authoritative backend signal when re-verification flag was explicitly cleared
+  if (check.status === 'IN_REVIEW' && check.isRecheckRequested === false) {
+    return false;
+  }
+
   const recheckEvent = getLatestReVerificationEvent(check);
   if (recheckEvent) {
     const recheckMs = toTimestampMs(recheckEvent.createdAt);
@@ -217,6 +222,10 @@ export function hasPendingReVerification(
       return false;
     }
 
+    return true;
+  }
+
+  if (check.status === 'IN_REVIEW' && check.isRecheckRequested === true && !check.claimedAt) {
     return true;
   }
 

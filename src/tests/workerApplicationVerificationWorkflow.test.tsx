@@ -146,7 +146,7 @@ describe('Worker Application & Verification Complete Workflow', () => {
 
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectButtons[0]);
 
       // Navigate to Step 2 Document Viewer to approve Identity Proof check
@@ -173,7 +173,7 @@ describe('Worker Application & Verification Complete Workflow', () => {
 
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectButtons[0]);
 
       // Navigate to Step 2: Documents Review -> View Document Overlay
@@ -213,7 +213,7 @@ describe('Worker Application & Verification Complete Workflow', () => {
 
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectButtons[0]);
 
       // Approve Identity Proof in Step 2 Document Viewer so its document becomes eligible (APPROVED) for re-verification
@@ -273,7 +273,7 @@ describe('Worker Application & Verification Complete Workflow', () => {
       renderWithProviders(<VerificationQueuePage />);
 
       // Can view queue and inspect dossier
-      const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectButtons[0]);
 
       // Navigate to Step 2 and inspect Document Preview
@@ -336,7 +336,7 @@ describe('Worker Application & Verification Complete Workflow', () => {
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectButtons[0]);
 
       // Move to Step 2: Documents Review
@@ -365,7 +365,7 @@ describe('Worker Application & Verification Complete Workflow', () => {
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectButtons[0]);
 
       // Move to Step 2: Documents Review

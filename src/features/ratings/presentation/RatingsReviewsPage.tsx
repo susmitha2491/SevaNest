@@ -633,13 +633,7 @@ export const RatingsReviewsPage: React.FC = () => {
                     return (
                       <tr
                         key={item.id}
-                        tabIndex={0}
-                        className="clickable-table-row"
-                        onClick={(e) => {
-                          const target = e.target as { closest?: (s: string) => unknown };
-                          if (target?.closest && target.closest('button') && target !== e.currentTarget) return;
-                          setDetailRatingId(item.id);
-                        }}
+                        className="table-data-row"
                         style={{ borderBottom: '1px solid var(--color-border)' }}
                       >
                         <td style={{ padding: '12px 14px', fontFamily: 'monospace', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
@@ -662,7 +656,10 @@ export const RatingsReviewsPage: React.FC = () => {
                           {canViewBookings ? (
                             <button
                               type="button"
-                              onClick={() => navigateTo(`/bookings?search=${encodeURIComponent(item.bookingId)}`)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                navigateTo(`/bookings?search=${encodeURIComponent(item.bookingId)}`);
+                              }}
                               title={item.bookingId}
                               style={{
                                 background: 'none',
@@ -708,7 +705,10 @@ export const RatingsReviewsPage: React.FC = () => {
                           <div style={{ display: 'inline-flex', gap: '6px' }}>
                             <button
                               type="button"
-                              onClick={() => setDetailRatingId(item.id)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDetailRatingId(item.id);
+                              }}
                               style={{
                                 padding: '4px 10px',
                                 borderRadius: 'var(--radius-md)',

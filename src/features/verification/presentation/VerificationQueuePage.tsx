@@ -1231,31 +1231,10 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                       return (
                         <tr
                           key={item.id}
-                          tabIndex={0}
-                          role="button"
-                          aria-label={`Open verification dossier for ${item.workerName}`}
-                          className={`verification-queue-row clickable-table-row ${isSelected ? 'selected' : ''}`}
-                          onClick={(e) => {
-                            const target = e.target as { closest?: (selector: string) => unknown };
-                            if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                              return;
-                            }
-                            handleSelectDossier(targetWorkerId);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              const target = e.target as { closest?: (selector: string) => unknown };
-                              if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                                return;
-                              }
-                              e.preventDefault();
-                              handleSelectDossier(targetWorkerId);
-                            }
-                          }}
+                          className={`verification-queue-row ${isSelected ? 'selected' : ''}`}
                           style={{
                             borderBottom: '1px solid var(--color-border)',
                             backgroundColor: isSelected ? 'var(--color-brand-50)' : 'transparent',
-                            cursor: 'pointer',
                           }}
                         >
                           <td style={{ padding: 'var(--space-4)' }}>
@@ -1351,6 +1330,32 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                                     >
                                       <ShieldCheck size={13} />
                                       <span>{isClaimingThisItem ? 'Starting...' : 'Start Review'}</span>
+                                    </button>
+                                  )}
+                                  {!canDecide && (
+                                    <button
+                                      aria-label={`View Dossier (read-only mode) for ${item.workerName}`}
+                                      title="View verification dossier in read-only mode"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleSelectDossier(targetWorkerId);
+                                      }}
+                                      style={{
+                                        padding: '4px 10px',
+                                        borderRadius: 'var(--radius-md)',
+                                        border: '1px solid var(--color-border)',
+                                        backgroundColor: isSelected ? 'var(--color-navy)' : 'var(--color-surface)',
+                                        color: isSelected ? '#ffffff' : 'var(--color-text-secondary)',
+                                        fontSize: 'var(--font-size-xs)',
+                                        fontWeight: 600,
+                                        cursor: 'pointer',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '4px',
+                                      }}
+                                    >
+                                      <CheckCircle2 size={13} />
+                                      <span>View Dossier</span>
                                     </button>
                                   )}
                                 </>

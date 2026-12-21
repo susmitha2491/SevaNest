@@ -2273,6 +2273,12 @@ export function mapChecks(raw: unknown): Record<VerificationCheckType, Verificat
       title: String(item.title || result[typeKey].title),
       status: mappedStatus,
       required: typeof item.required === 'boolean' ? item.required : undefined,
+      ...(typeof item.applicability === 'string' && item.applicability.trim() !== ''
+        ? { applicability: item.applicability.trim().toUpperCase() }
+        : {}),
+      ...(typeof item.isRecheckRequested === 'boolean'
+        ? { isRecheckRequested: item.isRecheckRequested }
+        : {}),
       evaluationMethod: (item.evaluationMethod as VerificationCheck['evaluationMethod']) || result[typeKey].evaluationMethod,
       documentMetadata: docMeta,
       documents: checkDocs.length > 0 ? deduplicateSubmittedDocuments(checkDocs) : (docMeta?.documentId ? [docMeta] : undefined),

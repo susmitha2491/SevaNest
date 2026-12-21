@@ -1216,30 +1216,9 @@ export const WorkersListPage: React.FC = () => {
                   return (
                     <tr
                       key={worker.id}
-                      tabIndex={0}
-                      role="button"
-                      aria-label={`View profile for ${worker.name} (${worker.id})`}
                       className="worker-directory-row"
-                      onClick={(e) => {
-                        const target = e.target as { closest?: (selector: string) => unknown };
-                        if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                          return;
-                        }
-                        handleOpenDetailModal(worker.id);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          const target = e.target as { closest?: (selector: string) => unknown };
-                          if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                            return;
-                          }
-                          e.preventDefault();
-                          handleOpenDetailModal(worker.id);
-                        }
-                      }}
                       style={{
                         borderBottom: '1px solid var(--color-border-subtle)',
-                        cursor: 'pointer',
                         transition: 'background-color 0.15s ease',
                       }}
                     >

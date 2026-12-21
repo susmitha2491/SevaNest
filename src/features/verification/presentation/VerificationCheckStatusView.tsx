@@ -416,28 +416,8 @@ export const VerificationCheckStatusView: React.FC<VerificationCheckStatusViewPr
                   return (
                     <tr
                       key={item.id}
-                      tabIndex={0}
-                      role="button"
-                      aria-label={`Inspect checks for ${item.workerName}`}
-                      className="clickable-table-row"
-                      onClick={(e) => {
-                        const target = e.target as { closest?: (selector: string) => unknown };
-                        if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                          return;
-                        }
-                        onSelectDossier(targetWorkerId);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          const target = e.target as { closest?: (selector: string) => unknown };
-                          if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                            return;
-                          }
-                          e.preventDefault();
-                          onSelectDossier(targetWorkerId);
-                        }
-                      }}
-                      style={{ borderBottom: '1px solid var(--color-border)', cursor: 'pointer' }}
+                      className="table-data-row"
+                      style={{ borderBottom: '1px solid var(--color-border)' }}
                     >
                       <td style={{ padding: '12px 14px' }}>
                         <div style={{ fontWeight: 700, color: 'var(--color-text-primary)' }}>{item.workerName}</div>
@@ -559,7 +539,10 @@ export const VerificationCheckStatusView: React.FC<VerificationCheckStatusViewPr
                       <td style={{ padding: '12px 14px', textAlign: 'right' }}>
                         <button
                           type="button"
-                          onClick={() => onSelectDossier(targetWorkerId)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectDossier(targetWorkerId);
+                          }}
                           style={{
                             padding: '4px 10px',
                             borderRadius: 'var(--radius-md)',

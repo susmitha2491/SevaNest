@@ -136,6 +136,7 @@ export interface BookingDetail {
   trialOutcome?: TrialOutcome;
   replacement?: ReplacementDetail;
   serviceStartDate?: string;
+  actualStartDate?: string;
   contractPeriod?: string;
   platformFeePaid: boolean;
   platformFeeAmount: number;
@@ -321,6 +322,7 @@ export interface BookingAttendanceHistoryItem {
   reason?: string | null;
   changedByUserId?: string | null;
   actorKind?: string | null;
+  actorRole?: string | null;
   changedAt: string;
 }
 
@@ -335,6 +337,8 @@ export interface BookingAttendanceEntry {
   note?: string | null;
   markedByRole?: string;
   recordedByUserId?: string | null;
+  recordedByAdminRole?: string | null;
+  recordedByAdminName?: string | null;
   createdAt?: string;
   updatedAt?: string;
   etag?: string;

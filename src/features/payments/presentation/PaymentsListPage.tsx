@@ -1259,24 +1259,9 @@ export const PaymentsListPage: React.FC = () => {
                       return (
                         <tr
                           key={txn.id}
-                          className="clickable-table-row"
-                          role="button"
-                          tabIndex={0}
-                          aria-label={`View transaction details for ${txn.id}`}
-                          onClick={() => {
-                            setSelectedTxn(txn);
-                            setIsDetailOpen(true);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              setSelectedTxn(txn);
-                              setIsDetailOpen(true);
-                            }
-                          }}
+                          className="table-data-row"
                           style={{
                             borderBottom: '1px solid var(--color-border)',
-                            cursor: 'pointer',
                             backgroundColor: 'var(--color-surface)',
                             transition: 'background-color 150ms ease',
                           }}

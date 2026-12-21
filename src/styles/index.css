@@ -934,7 +934,6 @@ main.app-main-viewport > * {
 
 /* Interactive Table Rows (Worker Verification Queue) */
 .verification-queue-row {
-  cursor: pointer;
   transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
@@ -953,6 +952,11 @@ main.app-main-viewport > * {
   border-left: 3px solid var(--color-primary);
 }
 
+.table-data-row {
+  transition: background-color var(--transition-fast);
+}
+
+.table-data-row:hover,
 .worker-directory-row:hover,
 .clickable-table-row:hover {
   background-color: var(--color-brand-50) !important;

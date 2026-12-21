@@ -30,10 +30,9 @@ function renderApp(initialEntry: string) {
   };
 }
 
-describe('Worker Directory — Consistent Worker Profile Navigation & Interaction', () => {
+describe('Worker Directory — Consistent Worker Profile Navigation & Row-Click Isolation', () => {
   beforeEach(() => {
     useAuthStore.getState().clearSession();
-    // Default session: Operations Admin with view workers permission
     useAuthStore.getState().setSession(
       {
         id: 'ops-01',
@@ -53,33 +52,27 @@ describe('Worker Directory — Consistent Worker Profile Navigation & Interactio
     );
   });
 
-  it('renders worker rows with accessible role, tabIndex, aria-label, and hover class for profile inspection', async () => {
+  it('renders worker rows with visual hover class and without conflicting row button semantics', async () => {
     renderApp('/workers');
 
     expect(await screen.findByText('Domestic Worker Roster & Profiles', {}, { timeout: 10000 })).toBeInTheDocument();
-    const rows = await screen.findAllByRole('button', { name: /View profile for .+ \(W-\d+\)/i });
-    expect(rows.length).toBeGreaterThan(0);
-
-    const firstRow = rows[0];
-    expect(firstRow.tagName).toBe('TR');
-    expect(firstRow).toHaveAttribute('tabindex', '0');
-    expect(firstRow.className).toContain('worker-directory-row');
-    expect(firstRow).toHaveAttribute('aria-label', expect.stringMatching(/View profile for .+ \(W-\d+\)/));
+    const sunitaCell = await screen.findByText('Sunita Devi');
+    const firstRow = sunitaCell.closest('tr')!;
+    expect(firstRow).toHaveClass('worker-directory-row');
+    expect(firstRow).not.toHaveAttribute('role', 'button');
+    expect(firstRow).not.toHaveAttribute('tabindex');
   });
 
-  it('clicking a worker row opens the worker profile view (WorkerDetailModal)', async () => {
+  it('clicking informational cells or empty space on a worker row does not open WorkerDetailModal', async () => {
     renderApp('/workers');
 
-    expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
-    const sunitaRow = screen.getByRole('button', { name: /View profile for Sunita Devi \(W-10482\)/i });
-
-    // Click anywhere on the table row
+    const sunitaName = await screen.findByText('Sunita Devi');
+    const sunitaRow = sunitaName.closest('tr')!;
+    fireEvent.click(sunitaName);
     fireEvent.click(sunitaRow);
 
-    // Profile modal opens with worker profile details
-    expect(await screen.findByRole('heading', { level: 2, name: 'Sunita Devi' })).toBeInTheDocument();
-    expect(screen.getByText('ID: W-10482')).toBeInTheDocument();
-    expect(screen.getByText(/• House Maid •/i)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 2, name: 'Sunita Devi' })).not.toBeInTheDocument();
   });
 
   it('clicking View Profile button opens the worker profile (WorkerDetailModal)', async () => {
@@ -91,30 +84,23 @@ describe('Worker Directory — Consistent Worker Profile Navigation & Interactio
 
     fireEvent.click(viewProfileButton);
 
-    // Identical WorkerDetailModal opens with identical elements
     expect(await screen.findByRole('heading', { level: 2, name: 'Ramesh Yadav' })).toBeInTheDocument();
     expect(screen.getAllByText(/Gachibowli/i).length).toBeGreaterThan(0);
   });
 
-  it('both navigation paths (row click and View Profile button) preserve the selected worker ID and do not mix up worker data', async () => {
+  it('View Profile buttons preserve each selected worker ID and do not mix up worker data', async () => {
     renderApp('/workers');
 
-    // 1. Click row for Sunita Devi (W-10482)
     expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
-    const sunitaRow = screen.getByRole('button', { name: /View profile for Sunita Devi \(W-10482\)/i });
-    fireEvent.click(sunitaRow);
+    fireEvent.click(screen.getByRole('button', { name: 'View profile for Sunita Devi' }));
 
     expect(await screen.findByRole('heading', { level: 2, name: 'Sunita Devi' })).toBeInTheDocument();
     expect(screen.getByText('ID: W-10482')).toBeInTheDocument();
     expect(screen.getByText(/• House Maid •/i)).toBeInTheDocument();
 
-    // Close modal
-    const closeBtn = screen.getByRole('button', { name: 'Close dossier' });
-    fireEvent.click(closeBtn);
+    fireEvent.click(screen.getByRole('button', { name: 'Close dossier' }));
 
-    // 2. Click View Profile button for Ramesh Yadav (W-10483)
-    const rameshViewBtn = screen.getByRole('button', { name: 'View profile for Ramesh Yadav' });
-    fireEvent.click(rameshViewBtn);
+    fireEvent.click(screen.getByRole('button', { name: 'View profile for Ramesh Yadav' }));
 
     expect(await screen.findByRole('heading', { level: 2, name: 'Ramesh Yadav' })).toBeInTheDocument();
     expect(screen.getByText('ID: W-10483')).toBeInTheDocument();
@@ -129,54 +115,37 @@ describe('Worker Directory — Consistent Worker Profile Navigation & Interactio
     expect(screen.queryByRole('button', { name: 'Reject verification for Ramesh Yadav' })).not.toBeInTheDocument();
   });
 
-  it('clicking action buttons inside a row does not accidentally trigger multiple modal openings', async () => {
+  it('clicking action buttons inside a row opens exactly one modal without triggering a parent row handler', async () => {
     renderApp('/workers');
 
     expect(await screen.findByText('Ramesh Yadav')).toBeInTheDocument();
     const viewProfileBtn = screen.getByRole('button', { name: 'View profile for Ramesh Yadav' });
 
-    // Click the button inside the row
     fireEvent.click(viewProfileBtn);
 
-    // Exactly one profile modal opens
+    expect(await screen.findAllByRole('dialog')).toHaveLength(1);
     expect(await screen.findByRole('heading', { level: 2, name: 'Ramesh Yadav' })).toBeInTheDocument();
     expect(screen.getAllByText('ID: W-10483').length).toBeGreaterThan(0);
   });
 
-  it('supports keyboard navigation (Enter key on row opens profile)', async () => {
+  it('pressing Enter or Space on non-interactive row cells does not unexpectedly open profile', async () => {
     renderApp('/workers');
 
-    expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
-    const sunitaRow = screen.getByRole('button', { name: /View profile for Sunita Devi \(W-10482\)/i });
+    const sunitaCell = await screen.findByText('Sunita Devi');
+    const sunitaRow = sunitaCell.closest('tr')!;
 
-    // Press Enter on the table row
     fireEvent.keyDown(sunitaRow, { key: 'Enter', code: 'Enter' });
-
-    expect(await screen.findByRole('heading', { level: 2, name: 'Sunita Devi' })).toBeInTheDocument();
-    expect(screen.getByText('ID: W-10482')).toBeInTheDocument();
-  });
-
-  it('supports keyboard navigation (Space key on row opens profile)', async () => {
-    renderApp('/workers');
-
-    expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
-    const sunitaRow = screen.getByRole('button', { name: /View profile for Sunita Devi \(W-10482\)/i });
-
-    // Press Space on the table row
     fireEvent.keyDown(sunitaRow, { key: ' ', code: 'Space' });
 
-    expect(await screen.findByRole('heading', { level: 2, name: 'Sunita Devi' })).toBeInTheDocument();
-    expect(screen.getByText('ID: W-10482')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 2, name: 'Sunita Devi' })).not.toBeInTheDocument();
   });
 
   it('preserves URL search params when workerId query parameter is present', async () => {
     const { router } = renderApp('/workers?workerId=W-10482');
 
-    // Modal opens automatically from URL state
     expect(await screen.findByRole('heading', { level: 2, name: 'Sunita Devi' })).toBeInTheDocument();
     expect(screen.getByText('ID: W-10482')).toBeInTheDocument();
 
-    // Closing modal removes workerId param cleanly
     const closeBtn = screen.getByRole('button', { name: 'Close dossier' });
     fireEvent.click(closeBtn);
 
@@ -188,7 +157,6 @@ describe('Worker Directory — Consistent Worker Profile Navigation & Interactio
   it('maps legacy applicationId query parameter to worker profile modal seamlessly', async () => {
     renderApp('/workers?applicationId=W-10483');
 
-    // Opens profile for W-10483
     expect(await screen.findByRole('heading', { level: 2, name: 'Ramesh Yadav' })).toBeInTheDocument();
     expect(screen.getByText('ID: W-10483')).toBeInTheDocument();
   });

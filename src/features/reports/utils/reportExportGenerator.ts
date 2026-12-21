@@ -456,6 +456,14 @@ export async function generateProfessionalExcel(
         bold: true,
         color: { argb: 'FF334155' },
       });
+      if (extra.note) {
+        addMergedBannerRow(extraSheet, extra.note, extraSpan, 22, {
+          name: 'Calibri',
+          size: 9,
+          italic: true,
+          color: { argb: 'FF92400E' },
+        });
+      }
       extraSheet.addRow([]);
       populateWorksheetDataTable(extraSheet, extra.columns, extra.rows);
     }

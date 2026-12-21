@@ -4493,385 +4493,438 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                     </div>
                   )}
 
-                  {/* Document Selection Grid */}
-                  {submittedDocs.length > 0 ? (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: 'var(--space-4)', minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
-                      {submittedDocs.map((docItem, docIdx) => {
-                        const relatedCheck = resolveCheckForDocument(docItem, dossier.checks);
-                        const effectiveDocCheckType = resolveDocumentPolicyCheckType(docItem, relatedCheck);
-                        const docRequirement = effectiveDocCheckType
-                          ? classifyCheckRequirement(effectiveDocCheckType, {
-                            check: relatedCheck,
-                            backendRequiredChecks: dossier?.requiredChecks,
-                            category: dossier?.category,
-                            categories: dossier?.categories,
-                            trustExplicitRequiredChecksOnly,
-                          })
-                          : 'REQUIRED';
-                        const isDocNotApplicable = docRequirement === 'NOT_APPLICABLE';
-                        const docRequirementBadgeLabel =
-                          docRequirement === 'NOT_APPLICABLE'
-                            ? '(Not Required for Category)'
-                            : getCheckRequirementLabel(docRequirement);
-                        const isRecheckPending = !isDocNotApplicable && hasPendingReVerification(relatedCheck, [docItem]);
-                        const pendingRecheckReason = getPendingReVerificationReason(relatedCheck);
-                        const isResubmitted = !isDocNotApplicable && isResubmittedCheck(relatedCheck, docItem);
-                        const submissionDocs = getCheckSubmissionDocuments(relatedCheck, docItem);
-                        const rawDisplayTitle = getDocumentTypeDisplayName(docItem.documentTypeName || docItem.checkType);
-                        const sameTitleDocs = submittedDocs.filter(
-                          (d) => getDocumentTypeDisplayName(d.documentTypeName || d.checkType) === rawDisplayTitle
-                        );
-                        const docDisplayTitle =
-                          sameTitleDocs.length > 1
-                            ? `${rawDisplayTitle} (#${sameTitleDocs.findIndex((d) => (d.documentId || d.id) === (docItem.documentId || docItem.id)) + 1 || docIdx + 1})`
-                            : rawDisplayTitle;
-                        const docCheckId = (relatedCheck?.id || relatedCheck?.checkId || docItem.checkId || '').trim();
-                        const canReqRecheck =
-                          !isReadOnly &&
-                          (!isApprovedDossier || isPostApprovalActiveLifecycle) &&
-                          canDecide &&
-                          !isDocNotApplicable &&
-                          !isApplicationRejected &&
-                          Boolean(docCheckId) &&
-                          canRequestReVerification(relatedCheck);
-                        const cardBadge = resolveDocumentCardBadge(relatedCheck, docItem, isRecheckPending);
-                        return (
+                  {/* Document Selection Grid (Applicable vs Non-Applicable separated cleanly) */}
+                  {submittedDocs.length > 0 ? (() => {
+                    const annotatedDocs = submittedDocs.map((docItem, docIdx) => {
+                      const relatedCheck = resolveCheckForDocument(docItem, dossier.checks);
+                      const effectiveDocCheckType = resolveDocumentPolicyCheckType(docItem, relatedCheck);
+                      const docRequirement = effectiveDocCheckType
+                        ? classifyCheckRequirement(effectiveDocCheckType, {
+                          check: relatedCheck,
+                          backendRequiredChecks: dossier?.requiredChecks,
+                          category: dossier?.category,
+                          categories: dossier?.categories,
+                          trustExplicitRequiredChecksOnly,
+                        })
+                        : 'REQUIRED';
+                      return { docItem, docIdx, relatedCheck, docRequirement };
+                    });
+                    const applicableDocs = annotatedDocs.filter((entry) => entry.docRequirement !== 'NOT_APPLICABLE');
+                    const notApplicableDocs = annotatedDocs.filter((entry) => entry.docRequirement === 'NOT_APPLICABLE');
+
+                    const renderStep2DocCard = ({
+                      docItem,
+                      docIdx,
+                      relatedCheck,
+                      docRequirement,
+                    }: (typeof annotatedDocs)[number]) => {
+                      const isDocNotApplicable = docRequirement === 'NOT_APPLICABLE';
+                      const docRequirementBadgeLabel =
+                        docRequirement === 'NOT_APPLICABLE'
+                          ? '(Not Required for Category)'
+                          : getCheckRequirementLabel(docRequirement);
+                      const isRecheckPending = !isDocNotApplicable && hasPendingReVerification(relatedCheck, [docItem]);
+                      const pendingRecheckReason = getPendingReVerificationReason(relatedCheck);
+                      const isResubmitted = !isDocNotApplicable && isResubmittedCheck(relatedCheck, docItem);
+                      const submissionDocs = getCheckSubmissionDocuments(relatedCheck, docItem);
+                      const rawDisplayTitle = getDocumentTypeDisplayName(docItem.documentTypeName || docItem.checkType);
+                      const sameTitleDocs = submittedDocs.filter(
+                        (d) => getDocumentTypeDisplayName(d.documentTypeName || d.checkType) === rawDisplayTitle
+                      );
+                      const docDisplayTitle =
+                        sameTitleDocs.length > 1
+                          ? `${rawDisplayTitle} (#${sameTitleDocs.findIndex((d) => (d.documentId || d.id) === (docItem.documentId || docItem.id)) + 1 || docIdx + 1})`
+                          : rawDisplayTitle;
+                      const docCheckId = (relatedCheck?.id || relatedCheck?.checkId || docItem.checkId || '').trim();
+                      const canReqRecheck =
+                        !isReadOnly &&
+                        (!isApprovedDossier || isPostApprovalActiveLifecycle) &&
+                        canDecide &&
+                        !isDocNotApplicable &&
+                        !isApplicationRejected &&
+                        Boolean(docCheckId) &&
+                        canRequestReVerification(relatedCheck);
+                      const cardBadge = resolveDocumentCardBadge(relatedCheck, docItem, isRecheckPending);
+                      return (
+                        <div
+                          key={docItem.documentId || docItem.id}
+                          data-testid={`document-box-${docItem.documentId || docItem.id}`}
+                          style={{
+                            padding: 'var(--space-4)',
+                            borderRadius: 'var(--radius-md)',
+                            border: '1px solid var(--color-border)',
+                            backgroundColor: 'var(--color-surface)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 'var(--space-3)',
+                            boxShadow: 'var(--shadow-sm)',
+                            transition: 'all 0.15s ease',
+                            minWidth: 0,
+                            maxWidth: '100%',
+                            overflow: 'hidden',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: '8px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', minWidth: 0, flex: 1 }}>
+                              <FileText size={18} color="var(--color-primary)" style={{ flexShrink: 0 }} />
+                              <strong
+                                style={{
+                                  fontSize: 'var(--font-size-sm)',
+                                  color: 'var(--color-text-primary)',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                                title={docDisplayTitle}
+                              >
+                                {docDisplayTitle}
+                              </strong>
+                              <span
+                                data-testid={`doc-requirement-badge-${docItem.documentId || docItem.id}`}
+                                style={{
+                                  fontSize: '10.5px',
+                                  fontWeight: docRequirement === 'REQUIRED' ? 600 : 500,
+                                  color:
+                                    docRequirement === 'REQUIRED'
+                                      ? 'var(--color-navy)'
+                                      : 'var(--color-text-secondary)',
+                                  whiteSpace: 'nowrap',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {docRequirementBadgeLabel}
+                              </span>
+                            </div>
+                            {isDocNotApplicable ? (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                                <StatusBadge status="NOT_APPLICABLE" />
+                              </div>
+                            ) : cardBadge.kind === 'reverification_pending' ? (
+                              <span
+                                data-testid={`recheck-pending-badge-${docItem.checkType || docItem.documentId}`}
+                                style={{
+                                  padding: '2px 8px',
+                                  borderRadius: 'var(--radius-full)',
+                                  fontSize: '11px',
+                                  fontWeight: 700,
+                                  backgroundColor: 'var(--color-status-warning-bg, #fffbeb)',
+                                  color: 'var(--color-status-warning-text, #92400e)',
+                                  border: '1px solid var(--color-status-warning-border, #fde68a)',
+                                  whiteSpace: 'nowrap',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {cardBadge.label}
+                              </span>
+                            ) : cardBadge.kind === 'resubmitted' || cardBadge.kind === 'recheck_in_review' ? (
+                              <span
+                                data-testid={`doc-recheck-submitted-badge-${docItem.checkType || docItem.documentId}`}
+                                role="status"
+                                aria-label={`Status: ${cardBadge.label}`}
+                                style={{
+                                  padding: '2px 8px',
+                                  borderRadius: 'var(--radius-full)',
+                                  fontSize: '10px',
+                                  fontWeight: 700,
+                                  backgroundColor: '#eff6ff',
+                                  color: '#1d4ed8',
+                                  border: '1px solid #bfdbfe',
+                                  whiteSpace: 'nowrap',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {cardBadge.label}
+                              </span>
+                            ) : (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                                <StatusBadge status={cardBadge.status} />
+                              </div>
+                            )}
+                          </div>
+
                           <div
-                            key={docItem.documentId || docItem.id}
-                            data-testid={`document-box-${docItem.documentId || docItem.id}`}
                             style={{
-                              padding: 'var(--space-4)',
-                              borderRadius: 'var(--radius-md)',
-                              border: '1px solid var(--color-border)',
-                              backgroundColor: 'var(--color-surface)',
+                              fontSize: '11px',
+                              color: 'var(--color-text-secondary)',
                               display: 'flex',
                               flexDirection: 'column',
-                              gap: 'var(--space-3)',
-                              boxShadow: 'var(--shadow-sm)',
-                              transition: 'all 0.15s ease',
+                              gap: '4px',
+                              backgroundColor: 'var(--color-bg-subtle)',
+                              padding: 'var(--space-2) var(--space-3)',
+                              borderRadius: 'var(--radius-sm)',
                               minWidth: 0,
                               maxWidth: '100%',
                               overflow: 'hidden',
+                              overflowWrap: 'anywhere',
+                              wordBreak: 'break-all',
                             }}
                           >
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: '8px' }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', minWidth: 0, flex: 1 }}>
-                                <FileText size={18} color="var(--color-primary)" style={{ flexShrink: 0 }} />
+                            <div style={{ minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+                              <span>Check: </span>
+                              <strong style={{ color: 'var(--color-text-primary)' }}>
+                                {getDocumentTypeDisplayName(docItem.checkTitle || docItem.checkType || 'KYC Attachment')}
+                              </strong>
+                            </div>
+                            <div style={{ minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-all' }}>
+                              <span>Doc ID: </span>
+                              <span style={{ fontFamily: 'monospace', color: 'var(--color-text-primary)' }}>
+                                {docItem.documentId || docItem.id || 'Pending'}
+                              </span>
+                            </div>
+                            {docItem.docNumberMasked && (
+                              <div style={{ minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-all' }}>
+                                <span>Doc Number: </span>
+                                <strong style={{ color: 'var(--color-text-primary)' }}>
+                                  {docItem.docNumberMasked}
+                                </strong>
+                              </div>
+                            )}
+                            <div style={{ minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+                              <span>Format: </span>
+                              <span>
+                                {docItem.contentType || docItem.mimeType || 'application/pdf'}
+                                {docItem.sizeBytes !== undefined && docItem.sizeBytes !== null
+                                  ? ` • ${formatDocumentSize(docItem.sizeBytes)}`
+                                  : ''}
+                              </span>
+                            </div>
+                            {(docItem.submittedAt || docItem.createdAt) && (
+                              <div style={{ minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+                                <span>Uploaded: </span>
+                                <strong style={{ color: 'var(--color-text-primary)' }}>
+                                  {formatDateTimeIST(docItem.submittedAt || docItem.createdAt)}
+                                </strong>
+                              </div>
+                            )}
+                            {isRecheckPending && pendingRecheckReason && (
+                              <div
+                                data-testid={`recheck-reason-${docItem.documentId || docItem.id}`}
+                                style={{
+                                  marginTop: '2px',
+                                  paddingTop: '4px',
+                                  borderTop: '1px dashed var(--color-border)',
+                                  minWidth: 0,
+                                  maxWidth: '100%',
+                                  overflowWrap: 'anywhere',
+                                  wordBreak: 'break-word',
+                                  whiteSpace: 'pre-wrap',
+                                  lineHeight: 1.4,
+                                }}
+                              >
+                                <span style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>Re-verification Reason: </span>
                                 <strong
                                   style={{
-                                    fontSize: 'var(--font-size-sm)',
-                                    color: 'var(--color-text-primary)',
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis',
-                                    whiteSpace: 'nowrap',
-                                  }}
-                                  title={docDisplayTitle}
-                                >
-                                  {docDisplayTitle}
-                                </strong>
-                                <span
-                                  data-testid={`doc-requirement-badge-${docItem.documentId || docItem.id}`}
-                                  style={{
-                                    fontSize: '10.5px',
-                                    fontWeight: docRequirement === 'REQUIRED' ? 600 : 500,
-                                    color:
-                                      docRequirement === 'REQUIRED'
-                                        ? 'var(--color-navy)'
-                                        : 'var(--color-text-secondary)',
-                                    whiteSpace: 'nowrap',
-                                    flexShrink: 0,
-                                  }}
-                                >
-                                  {docRequirementBadgeLabel}
-                                </span>
-                              </div>
-                              {isDocNotApplicable ? (
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-                                  <StatusBadge status="NOT_APPLICABLE" />
-                                </div>
-                              ) : cardBadge.kind === 'reverification_pending' ? (
-                                <span
-                                  data-testid={`recheck-pending-badge-${docItem.checkType || docItem.documentId}`}
-                                  style={{
-                                    padding: '2px 8px',
-                                    borderRadius: 'var(--radius-full)',
-                                    fontSize: '11px',
-                                    fontWeight: 700,
-                                    backgroundColor: 'var(--color-status-warning-bg, #fffbeb)',
                                     color: 'var(--color-status-warning-text, #92400e)',
-                                    border: '1px solid var(--color-status-warning-border, #fde68a)',
-                                    whiteSpace: 'nowrap',
-                                    flexShrink: 0,
+                                    fontWeight: 600,
+                                    wordBreak: 'break-word',
+                                    overflowWrap: 'anywhere',
                                   }}
                                 >
-                                  {cardBadge.label}
-                                </span>
-                              ) : cardBadge.kind === 'resubmitted' || cardBadge.kind === 'recheck_in_review' ? (
-                                <span
-                                  data-testid={`doc-recheck-submitted-badge-${docItem.checkType || docItem.documentId}`}
-                                  role="status"
-                                  aria-label={`Status: ${cardBadge.label}`}
-                                  style={{
-                                    padding: '2px 8px',
-                                    borderRadius: 'var(--radius-full)',
-                                    fontSize: '10px',
-                                    fontWeight: 700,
-                                    backgroundColor: '#eff6ff',
-                                    color: '#1d4ed8',
-                                    border: '1px solid #bfdbfe',
-                                    whiteSpace: 'nowrap',
-                                    flexShrink: 0,
-                                  }}
-                                >
-                                  {cardBadge.label}
-                                </span>
-                              ) : (
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-                                  <StatusBadge status={cardBadge.status} />
-                                </div>
-                              )}
-                            </div>
+                                  {pendingRecheckReason}
+                                </strong>
+                              </div>
+                            )}
+                            {isResubmitted && submissionDocs.previousDocs.length > 0 && (
+                              <div
+                                data-testid={`doc-submission-lineage-${docItem.documentId || docItem.id}`}
+                                style={{
+                                  marginTop: '2px',
+                                  paddingTop: '4px',
+                                  borderTop: '1px dashed var(--color-border)',
+                                  color: '#1d4ed8',
+                                  fontWeight: 600,
+                                }}
+                              >
+                                Current Resubmission • Replaces previous doc ({submissionDocs.previousDocs[0].documentId || submissionDocs.previousDocs[0].id})
+                              </div>
+                            )}
+                            {isDocNotApplicable && (
+                              <div
+                                data-testid={`doc-not-applicable-note-${docItem.documentId || docItem.id}`}
+                                style={{
+                                  marginTop: '2px',
+                                  paddingTop: '4px',
+                                  borderTop: '1px dashed var(--color-border)',
+                                  color: 'var(--color-text-secondary)',
+                                  fontWeight: 500,
+                                  whiteSpace: 'normal',
+                                  wordBreak: 'break-word',
+                                }}
+                              >
+                                Not required for {dossier?.category || 'this service category'} — retained read-only without verification action.
+                              </div>
+                            )}
+                          </div>
 
-                            <div
+                          <div style={{ display: 'flex', gap: 'var(--space-2)', marginTop: 'auto', flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              data-testid={`view-document-btn-${docItem.documentId || docItem.id}`}
+                              aria-label={`View Document — ${getDocumentTypeDisplayName(docItem.documentTypeName || docItem.checkType)} (${getDocumentTypeDisplayName(docItem.checkTitle || docItem.checkType || '')})`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDocZoom(1);
+                                setDocRotation(0);
+                                setSelectedDocId(docItem.documentId || docItem.id || null);
+                                if (docItem.checkType) setActiveDocType(docItem.checkType);
+                                setIsDocPreviewOpen(true);
+                              }}
                               style={{
-                                fontSize: '11px',
-                                color: 'var(--color-text-secondary)',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '4px',
-                                backgroundColor: 'var(--color-bg-subtle)',
-                                padding: 'var(--space-2) var(--space-3)',
-                                borderRadius: 'var(--radius-sm)',
-                                minWidth: 0,
-                                maxWidth: '100%',
-                                overflow: 'hidden',
-                                overflowWrap: 'anywhere',
-                                wordBreak: 'break-all',
+                                flex: 1,
+                                padding: '8px 14px',
+                                borderRadius: 'var(--radius-md)',
+                                backgroundColor: 'var(--color-primary)',
+                                color: '#ffffff',
+                                border: 'none',
+                                fontSize: 'var(--font-size-xs)',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '6px',
+                                transition: 'opacity 0.15s ease',
                               }}
                             >
-                              <div style={{ minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
-                                <span>Check: </span>
-                                <strong style={{ color: 'var(--color-text-primary)' }}>
-                                  {getDocumentTypeDisplayName(docItem.checkTitle || docItem.checkType || 'KYC Attachment')}
-                                </strong>
-                              </div>
-                              <div style={{ minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-all' }}>
-                                <span>Doc ID: </span>
-                                <span style={{ fontFamily: 'monospace', color: 'var(--color-text-primary)' }}>
-                                  {docItem.documentId || docItem.id || 'Pending'}
-                                </span>
-                              </div>
-                              {docItem.docNumberMasked && (
-                                <div style={{ minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-all' }}>
-                                  <span>Doc Number: </span>
-                                  <strong style={{ color: 'var(--color-text-primary)' }}>
-                                    {docItem.docNumberMasked}
-                                  </strong>
-                                </div>
-                              )}
-                              <div style={{ minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
-                                <span>Format: </span>
-                                <span>
-                                  {docItem.contentType || docItem.mimeType || 'application/pdf'}
-                                  {docItem.sizeBytes !== undefined && docItem.sizeBytes !== null
-                                    ? ` • ${formatDocumentSize(docItem.sizeBytes)}`
-                                    : ''}
-                                </span>
-                              </div>
-                              {(docItem.submittedAt || docItem.createdAt) && (
-                                <div style={{ minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
-                                  <span>Uploaded: </span>
-                                  <strong style={{ color: 'var(--color-text-primary)' }}>
-                                    {formatDateTimeIST(docItem.submittedAt || docItem.createdAt)}
-                                  </strong>
-                                </div>
-                              )}
-                              {isRecheckPending && pendingRecheckReason && (
-                                <div
-                                  data-testid={`recheck-reason-${docItem.documentId || docItem.id}`}
-                                  style={{
-                                    marginTop: '2px',
-                                    paddingTop: '4px',
-                                    borderTop: '1px dashed var(--color-border)',
-                                    minWidth: 0,
-                                    maxWidth: '100%',
-                                    overflowWrap: 'anywhere',
-                                    wordBreak: 'break-word',
-                                    whiteSpace: 'pre-wrap',
-                                    lineHeight: 1.4,
-                                  }}
-                                >
-                                  <span style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>Re-verification Reason: </span>
-                                  <strong
-                                    style={{
-                                      color: 'var(--color-status-warning-text, #92400e)',
-                                      fontWeight: 600,
-                                      wordBreak: 'break-word',
-                                      overflowWrap: 'anywhere',
-                                    }}
-                                  >
-                                    {pendingRecheckReason}
-                                  </strong>
-                                </div>
-                              )}
-                              {isResubmitted && submissionDocs.previousDocs.length > 0 && (
-                                <div
-                                  data-testid={`doc-submission-lineage-${docItem.documentId || docItem.id}`}
-                                  style={{
-                                    marginTop: '2px',
-                                    paddingTop: '4px',
-                                    borderTop: '1px dashed var(--color-border)',
-                                    color: '#1d4ed8',
-                                    fontWeight: 600,
-                                  }}
-                                >
-                                  Current Resubmission • Replaces previous doc ({submissionDocs.previousDocs[0].documentId || submissionDocs.previousDocs[0].id})
-                                </div>
-                              )}
-                              {isDocNotApplicable && (
-                                <div
-                                  data-testid={`doc-not-applicable-note-${docItem.documentId || docItem.id}`}
-                                  style={{
-                                    marginTop: '2px',
-                                    paddingTop: '4px',
-                                    borderTop: '1px dashed var(--color-border)',
-                                    color: 'var(--color-text-secondary)',
-                                    fontWeight: 500,
-                                    whiteSpace: 'normal',
-                                    wordBreak: 'break-word',
-                                  }}
-                                >
-                                  Not required for {dossier?.category || 'this service category'} — retained read-only without verification action.
-                                </div>
-                              )}
-                            </div>
+                              <Eye size={14} />
+                              View Document
+                            </button>
 
-                            <div style={{ display: 'flex', gap: 'var(--space-2)', marginTop: 'auto', flexWrap: 'wrap' }}>
+                            {(relatedCheck?.status === 'REJECTED' || (isResubmitted && extractCheckRejectionDetails(relatedCheck).hasPriorRejection)) && (relatedCheck?.type || docItem.checkType) && (
                               <button
                                 type="button"
-                                data-testid={`view-document-btn-${docItem.documentId || docItem.id}`}
-                                aria-label={`View Document — ${getDocumentTypeDisplayName(docItem.documentTypeName || docItem.checkType)} (${getDocumentTypeDisplayName(docItem.checkTitle || docItem.checkType || '')})`}
+                                data-testid={`doc-view-rejection-details-btn-${docItem.documentId || docItem.id}`}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setDocZoom(1);
-                                  setDocRotation(0);
-                                  setSelectedDocId(docItem.documentId || docItem.id || null);
-                                  if (docItem.checkType) setActiveDocType(docItem.checkType);
-                                  setIsDocPreviewOpen(true);
+                                  setRejectionDetailsCheckType((relatedCheck?.type || docItem.checkType)!);
                                 }}
                                 style={{
-                                  flex: 1,
-                                  padding: '8px 14px',
+                                  padding: '8px 12px',
                                   borderRadius: 'var(--radius-md)',
-                                  backgroundColor: 'var(--color-primary)',
-                                  color: '#ffffff',
-                                  border: 'none',
+                                  backgroundColor: 'var(--color-error-bg)',
+                                  color: 'var(--color-error-dark)',
+                                  border: '1px solid var(--color-error)',
                                   fontSize: 'var(--font-size-xs)',
                                   fontWeight: 600,
                                   cursor: 'pointer',
                                   display: 'inline-flex',
                                   alignItems: 'center',
                                   justifyContent: 'center',
-                                  gap: '6px',
-                                  transition: 'opacity 0.15s ease',
+                                  gap: '5px',
                                 }}
                               >
-                                <Eye size={14} />
-                                View Document
+                                <XCircle size={13} />
+                                View Rejection Details
                               </button>
+                            )}
 
-                              {(relatedCheck?.status === 'REJECTED' || (isResubmitted && extractCheckRejectionDetails(relatedCheck).hasPriorRejection)) && (relatedCheck?.type || docItem.checkType) && (
-                                <button
-                                  type="button"
-                                  data-testid={`doc-view-rejection-details-btn-${docItem.documentId || docItem.id}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setRejectionDetailsCheckType((relatedCheck?.type || docItem.checkType)!);
-                                  }}
-                                  style={{
-                                    padding: '8px 12px',
-                                    borderRadius: 'var(--radius-md)',
-                                    backgroundColor: 'var(--color-error-bg)',
-                                    color: 'var(--color-error-dark)',
-                                    border: '1px solid var(--color-error)',
-                                    fontSize: 'var(--font-size-xs)',
-                                    fontWeight: 600,
-                                    cursor: 'pointer',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    gap: '5px',
-                                  }}
-                                >
-                                  <XCircle size={13} />
-                                  View Rejection Details
-                                </button>
-                              )}
+                            {canReqRecheck && (
+                              <button
+                                type="button"
+                                data-testid={`request-reverification-doc-${docItem.documentId || docItem.id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setRecheckCheckId(docCheckId);
+                                  setRecheckCheckType(relatedCheck?.type || docItem.checkType || 'IDENTITY');
+                                  setRecheckDocTitle(docItem.documentTypeName || formatCheckTypeLabel(docItem.checkType));
+                                  setRecheckError(null);
+                                  setIsRecheckDialogOpen(true);
+                                }}
+                                disabled={requestRecheckMutation.isPending}
+                                style={{
+                                  padding: '8px 12px',
+                                  borderRadius: 'var(--radius-md)',
+                                  backgroundColor: 'var(--color-warning-bg, #fffbeb)',
+                                  color: 'var(--color-warning-dark, #b45309)',
+                                  border: '1px solid var(--color-warning-border, #fcd34d)',
+                                  fontSize: 'var(--font-size-xs)',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  gap: '5px',
+                                }}
+                              >
+                                <RefreshCw size={13} />
+                                Request Re-verification
+                              </button>
+                            )}
 
-                              {canReqRecheck && (
-                                <button
-                                  type="button"
-                                  data-testid={`request-reverification-doc-${docItem.documentId || docItem.id}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setRecheckCheckId(docCheckId);
-                                    setRecheckCheckType(relatedCheck?.type || docItem.checkType || 'IDENTITY');
-                                    setRecheckDocTitle(docItem.documentTypeName || formatCheckTypeLabel(docItem.checkType));
-                                    setRecheckError(null);
-                                    setIsRecheckDialogOpen(true);
-                                  }}
-                                  disabled={requestRecheckMutation.isPending}
-                                  style={{
-                                    padding: '8px 12px',
-                                    borderRadius: 'var(--radius-md)',
-                                    backgroundColor: 'var(--color-warning-bg, #fffbeb)',
-                                    color: 'var(--color-warning-dark, #b45309)',
-                                    border: '1px solid var(--color-warning-border, #fcd34d)',
-                                    fontSize: 'var(--font-size-xs)',
-                                    fontWeight: 600,
-                                    cursor: 'pointer',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    gap: '5px',
-                                  }}
-                                >
-                                  <RefreshCw size={13} />
-                                  Request Re-verification
-                                </button>
-                              )}
+                            {!isReadOnly && canDecide && isRecheckPending && (
+                              <button
+                                type="button"
+                                disabled
+                                data-testid={`recheck-pending-btn-${docItem.documentId || docItem.id}`}
+                                title="Re-verification is already pending for this document"
+                                style={{
+                                  padding: '8px 12px',
+                                  borderRadius: 'var(--radius-md)',
+                                  backgroundColor: 'var(--color-bg-disabled, #f1f5f9)',
+                                  color: 'var(--color-text-muted, #64748b)',
+                                  border: '1px solid var(--color-border)',
+                                  fontSize: 'var(--font-size-xs)',
+                                  fontWeight: 600,
+                                  cursor: 'not-allowed',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  gap: '5px',
+                                }}
+                              >
+                                <Clock size={13} />
+                                Re-verification Pending
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    };
 
-                              {!isReadOnly && canDecide && isRecheckPending && (
-                                <button
-                                  type="button"
-                                  disabled
-                                  data-testid={`recheck-pending-btn-${docItem.documentId || docItem.id}`}
-                                  title="Re-verification is already pending for this document"
-                                  style={{
-                                    padding: '8px 12px',
-                                    borderRadius: 'var(--radius-md)',
-                                    backgroundColor: 'var(--color-bg-disabled, #f1f5f9)',
-                                    color: 'var(--color-text-muted, #64748b)',
-                                    border: '1px solid var(--color-border)',
-                                    fontSize: 'var(--font-size-xs)',
-                                    fontWeight: 600,
-                                    cursor: 'not-allowed',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    gap: '5px',
-                                  }}
-                                >
-                                  <Clock size={13} />
-                                  Re-verification Pending
-                                </button>
-                              )}
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+                        {applicableDocs.length > 0 ? (
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: 'var(--space-4)', minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
+                            {applicableDocs.map(renderStep2DocCard)}
+                          </div>
+                        ) : (
+                          <div
+                            data-testid="step2-no-applicable-docs"
+                            style={{
+                              padding: 'var(--space-4)',
+                              backgroundColor: 'var(--color-bg-subtle)',
+                              borderRadius: 'var(--radius-md)',
+                              border: '1px solid var(--color-border)',
+                              color: 'var(--color-text-secondary)',
+                              fontSize: 'var(--font-size-xs)',
+                            }}
+                          >
+                            No applicable digital KYC documents uploaded by this worker yet.
+                          </div>
+                        )}
+
+                        {notApplicableDocs.length > 0 && (
+                          <div
+                            data-testid="step2-not-applicable-docs-section"
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 'var(--space-2)',
+                              paddingTop: 'var(--space-3)',
+                              borderTop: '1px dashed var(--color-border)',
+                            }}
+                          >
+                            <div style={{ fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                              Other Uploaded Files (Not Applicable for {dossier?.category || 'this service category'})
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: 'var(--space-4)', minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
+                              {notApplicableDocs.map(renderStep2DocCard)}
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
+                        )}
+                      </div>
+                    );
+                  })() : (
                     <div
                       data-testid="verification-doc-missing-id"
                       style={{

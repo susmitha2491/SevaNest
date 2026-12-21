@@ -64,7 +64,7 @@ describe('Worker Verification & Trust Workstation', () => {
     const user = userEvent.setup();
     renderWithProviders(<VerificationQueuePage />);
 
-    const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+    const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
     expect(inspectButtons.length).toBeGreaterThan(0);
     await user.click(inspectButtons[0]);
 
@@ -101,7 +101,7 @@ describe('Worker Verification & Trust Workstation', () => {
     const user = userEvent.setup();
     renderWithProviders(<VerificationQueuePage />);
 
-    const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+    const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
     await user.click(inspectButtons[0]);
 
     const dialog = await screen.findByRole('dialog');
@@ -138,7 +138,7 @@ describe('Worker Verification & Trust Workstation', () => {
     const user = userEvent.setup();
     renderWithProviders(<VerificationQueuePage />);
 
-    const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+    const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
     await user.click(inspectButtons[0]);
 
     const dialog = await screen.findByRole('dialog');
@@ -173,7 +173,7 @@ describe('Worker Verification & Trust Workstation', () => {
     const user = userEvent.setup();
     renderWithProviders(<VerificationQueuePage />);
 
-    const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+    const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
     await user.click(inspectButtons[0]);
 
     const dialog = await screen.findByRole('dialog');

@@ -1168,29 +1168,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
                 displayItems.map((tkt) => (
                   <tr
                     key={tkt.id}
-                    tabIndex={0}
-                    role="button"
-                    aria-label={`View support ticket details for ${tkt.id}`}
-                    className="clickable-table-row"
-                    onClick={(e) => {
-                      const target = e.target as { closest?: (selector: string) => unknown };
-                      if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                        return;
-                      }
-                      setSelectedTicket(tkt);
-                      setIsDetailOpen(true);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        const target = e.target as { closest?: (selector: string) => unknown };
-                        if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                          return;
-                        }
-                        e.preventDefault();
-                        setSelectedTicket(tkt);
-                        setIsDetailOpen(true);
-                      }
-                    }}
+                    className="table-data-row"
                     style={{ borderBottom: '1px solid var(--color-border)' }}
                   >
                     {/* Ticket ID */}

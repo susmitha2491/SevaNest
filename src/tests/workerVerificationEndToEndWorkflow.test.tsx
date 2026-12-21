@@ -69,7 +69,7 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       expect(inspectButtons.length).toBeGreaterThan(0);
       await user.click(inspectButtons[0]);
 
@@ -92,7 +92,7 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectButtons[0]);
 
       // Step 1 fields
@@ -129,7 +129,7 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
 
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectButtons[0]);
 
       expect(await screen.findByText(/Verification Dossier: Sunita Devi/i)).toBeInTheDocument();
@@ -150,7 +150,7 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectButtons[0]);
 
       expect(await screen.findByText(/Verification Dossier: Sunita Devi/i)).toBeInTheDocument();
@@ -185,7 +185,7 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
 
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectButtons[0]);
 
       expect(await screen.findByText(/Verification Dossier: Sunita Devi/i)).toBeInTheDocument();
@@ -209,7 +209,7 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectButtons[0]);
 
       expect(await screen.findByText(/Verification Dossier: Sunita Devi/i)).toBeInTheDocument();
@@ -226,7 +226,7 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
 
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectButtons[0]);
 
       expect(await screen.findByText(/Verification Dossier: Sunita Devi/i)).toBeInTheDocument();

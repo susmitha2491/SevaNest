@@ -63,7 +63,7 @@ function isWithinDateRangeIST(rawDate: unknown, from?: string | null, to?: strin
   return true;
 }
 
-function extractListAndTotal(data: unknown): { items: Record<string, unknown>[]; total: number; limit: number } {
+function extractListAndTotal(data: unknown): { items: Record<string, unknown>[]; total: number; limit: number; totalPages?: number } {
   if (Array.isArray(data)) {
     const items = data as Record<string, unknown>[];
     return { items, total: items.length, limit: items.length || 100 };
@@ -75,7 +75,9 @@ function extractListAndTotal(data: unknown): { items: Record<string, unknown>[];
   const nested = obj.data && typeof obj.data === 'object' && !Array.isArray(obj.data)
     ? (obj.data as Record<string, unknown>)
     : undefined;
-  const meta = (obj.meta || nested?.meta) as { total?: number; totalItems?: number; limit?: number } | undefined;
+  const meta = (obj.meta || nested?.meta) as
+    | { total?: number; totalItems?: number; totalCount?: number; limit?: number; totalPages?: number }
+    | undefined;
 
   const items = Array.isArray(obj.items)
     ? (obj.items as Record<string, unknown>[])
@@ -87,9 +89,11 @@ function extractListAndTotal(data: unknown): { items: Record<string, unknown>[];
     ? (nested.data as Record<string, unknown>[])
     : [];
 
-  const total = Number(meta?.total ?? meta?.totalItems ?? items.length);
+  const rawTotal = meta?.total ?? meta?.totalItems ?? meta?.totalCount ?? (typeof obj.total === 'number' ? obj.total : undefined);
+  const total = Number(rawTotal ?? items.length);
   const limit = Number(meta?.limit ?? 100);
-  return { items, total, limit };
+  const totalPages = typeof meta?.totalPages === 'number' && meta.totalPages > 0 ? meta.totalPages : undefined;
+  return { items, total, limit, totalPages };
 }
 
 async function fetchAllPaginatedRecords(
@@ -117,7 +121,7 @@ async function fetchAllPaginatedRecords(
     const rows: Record<string, unknown>[] = [];
     const appendUnique = (items: Record<string, unknown>[]) => {
       for (const item of items) {
-        const rawId = item?.id ?? item?.paymentId ?? item?.bookingId ?? item?.ticketId;
+        const rawId = item?.id ?? item?.customerId ?? item?.workerId ?? item?.paymentId ?? item?.bookingId ?? item?.ticketId;
         const idStr = rawId ? String(rawId) : '';
         if (idStr) {
           if (seenIds.has(idStr)) continue;
@@ -129,7 +133,8 @@ async function fetchAllPaginatedRecords(
 
     appendUnique(first.items);
     const effectiveLimit = first.limit > 0 ? first.limit : pageLimit;
-    const totalPages = Math.min(maxPages, Math.ceil(first.total / effectiveLimit));
+    const computedPages = Math.ceil(first.total / effectiveLimit);
+    const totalPages = Math.min(maxPages, Math.max(first.totalPages ?? 0, computedPages));
 
     for (let page = 2; page <= totalPages; page += 1) {
       const nextRes = await httpClient.get<unknown>(endpoint, {
@@ -517,9 +522,17 @@ function buildDetailDataset(
   columns: string[],
   rows: Array<Record<string, string | number>>,
   sourceEndpoint?: string,
-  subtitle?: string
+  subtitle?: string,
+  missingFieldsNote?: string
 ): ReportDetailDataset {
-  return { title, columns, rows, sourceEndpoint, ...(subtitle ? { subtitle } : {}) };
+  return {
+    title,
+    columns,
+    rows,
+    sourceEndpoint,
+    ...(subtitle ? { subtitle } : {}),
+    ...(missingFieldsNote ? { missingFieldsNote } : {}),
+  };
 }
 
 async function enrichRepeatCustomersReport(report: ReportItem): Promise<ReportItem> {
@@ -599,49 +612,147 @@ export async function enrichReportWithBackendRecords(
 
   switch (slug) {
     case 'new-customers': {
-      const rawCustomers = await fetchAllPaginatedRecords('/admin/customers', dateParams);
-      if (rawCustomers.length === 0 && report.previewRows.length > 0) return report;
+      const [rawCustomers, rawCustomerUsers] = await Promise.all([
+        fetchAllPaginatedRecords('/admin/customers', dateParams),
+        fetchAllPaginatedRecords('/admin/users', { type: 'CUSTOMER' }),
+      ]);
 
-      const dateScopedCustomers =
-        from || to
-          ? rawCustomers.filter((c) => {
-              const dt = c.createdAt || c.registeredDate;
-              return Boolean(dt) && isWithinDateRangeIST(dt, from, to);
-            })
-          : rawCustomers;
+      const validCustomerUsers = rawCustomerUsers.filter(
+        (u) => !u.type || String(u.type).toUpperCase() === 'CUSTOMER'
+      );
 
-      const customerIds = dateScopedCustomers.map((c) => String(c.id || c.customerId || '')).filter(Boolean);
-      const custDetails = await fetchEntityDetailsBatched('/admin/customers', customerIds, customerDetailCache);
-      const customerMap = buildCustomerLookup(dateScopedCustomers, custDetails);
+      let rows: Array<Record<string, string | number>> = [];
+      let accountOnlyCount = 0;
+
+      if (validCustomerUsers.length > 0) {
+        const dateScopedUsers =
+          from || to
+            ? validCustomerUsers.filter((u) => {
+                const dt = u.createdAt;
+                return Boolean(dt) && isWithinDateRangeIST(dt, from, to);
+              })
+            : validCustomerUsers;
+
+        const profileByUserId = new Map<string, Record<string, unknown>>();
+        for (const c of rawCustomers) {
+          const uid = String(c.userId || c.id || c.customerId || '');
+          if (uid && !profileByUserId.has(uid)) profileByUserId.set(uid, c);
+        }
+
+        // Recover profiles created on a later date than the user account (profile.createdAt != user.createdAt)
+        const hasMissingInDateScope =
+          (Boolean(from) || Boolean(to)) &&
+          dateScopedUsers.some((u) => {
+            const uid = String(u.id || '');
+            return Boolean(uid) && !profileByUserId.has(uid);
+          });
+        if (hasMissingInDateScope) {
+          const allCustomers = await fetchAllPaginatedRecords('/admin/customers', {});
+          for (const c of allCustomers) {
+            const uid = String(c.userId || c.id || c.customerId || '');
+            if (uid && !profileByUserId.has(uid)) profileByUserId.set(uid, c);
+          }
+        }
+
+        const matchedProfiles = dateScopedUsers
+          .map((u) => profileByUserId.get(String(u.id || '')))
+          .filter((c): c is Record<string, unknown> => Boolean(c));
+
+        const customerIds = matchedProfiles.map((c) => String(c.id || c.customerId || '')).filter(Boolean);
+        const custDetails = await fetchEntityDetailsBatched('/admin/customers', customerIds, customerDetailCache);
+        const customerMap = buildCustomerLookup(matchedProfiles, custDetails);
+
+        rows = dateScopedUsers.map((u) => {
+          const uid = String(u.id || '');
+          const matchedProfile = profileByUserId.get(uid);
+          if (matchedProfile) {
+            const pid = String(matchedProfile.id || matchedProfile.customerId || uid);
+            const entry = customerMap.get(pid);
+            const fallbackMobile = u.mobile ? formatPhoneNumber(String(u.mobile)) : 'Unavailable';
+            return {
+              'Customer ID': pid,
+              'Customer Name': entry?.name || String(matchedProfile.name || matchedProfile.fullName || 'Unnamed Customer'),
+              'Mobile Number': entry?.mobile && entry.mobile !== 'Unavailable' ? entry.mobile : fallbackMobile,
+              Locality: entry?.locality || 'No Address Added',
+              'Account Status': entry?.accountStatus || String(matchedProfile.accountStatus || u.status || 'ACTIVE'),
+              'Verification Status': entry?.verificationStatus || String(matchedProfile.verificationStatus || 'PENDING'),
+              'Registration Date': formatExportDateTimeIST(u.createdAt || matchedProfile.createdAt),
+            };
+          }
+
+          accountOnlyCount += 1;
+          return {
+            'Customer ID': uid,
+            'Customer Name': 'Profile Not Created',
+            'Mobile Number': u.mobile ? formatPhoneNumber(String(u.mobile)) : 'Unavailable',
+            Locality: 'Not Available',
+            'Account Status': String(u.status || 'ACTIVE'),
+            'Verification Status': 'Not Available',
+            'Registration Date': formatExportDateTimeIST(u.createdAt),
+          };
+        });
+      } else {
+        if (rawCustomers.length === 0 && report.previewRows.length > 0) return report;
+
+        const dateScopedCustomers =
+          from || to
+            ? rawCustomers.filter((c) => {
+                const dt = c.createdAt || c.registeredDate;
+                return Boolean(dt) && isWithinDateRangeIST(dt, from, to);
+              })
+            : rawCustomers;
+
+        const customerIds = dateScopedCustomers.map((c) => String(c.id || c.customerId || '')).filter(Boolean);
+        const custDetails = await fetchEntityDetailsBatched('/admin/customers', customerIds, customerDetailCache);
+        const customerMap = buildCustomerLookup(dateScopedCustomers, custDetails);
+
+        rows = dateScopedCustomers.map((c) => {
+          const id = String(c.id || c.customerId || '');
+          const entry = customerMap.get(id);
+          return {
+            'Customer ID': id,
+            'Customer Name': entry?.name || String(c.name || c.fullName || 'Unnamed Customer'),
+            'Mobile Number': entry?.mobile || String(c.mobile || c.phone || 'Unavailable'),
+            Locality: entry?.locality || 'No Address Added',
+            'Account Status': entry?.accountStatus || String(c.accountStatus || c.status || 'ACTIVE'),
+            'Verification Status': entry?.verificationStatus || String(c.verificationStatus || 'PENDING'),
+            'Registration Date': formatExportDateTimeIST(c.createdAt || c.registeredDate),
+          };
+        });
+      }
 
       const columns = ['Customer ID', 'Customer Name', 'Mobile Number', 'Locality', 'Account Status', 'Verification Status', 'Registration Date'];
-      const rows = dateScopedCustomers.map((c) => {
-        const id = String(c.id || c.customerId || '');
-        const entry = customerMap.get(id);
-        return {
-          'Customer ID': id,
-          'Customer Name': entry?.name || String(c.name || c.fullName || 'Unnamed Customer'),
-          'Mobile Number': entry?.mobile || String(c.mobile || c.phone || 'Unavailable'),
-          Locality: entry?.locality || 'No Address Added',
-          'Account Status': entry?.accountStatus || String(c.accountStatus || c.status || 'ACTIVE'),
-          'Verification Status': entry?.verificationStatus || String(c.verificationStatus || 'PENDING'),
-          'Registration Date': formatExportDateTimeIST(c.createdAt || c.registeredDate),
-        };
-      });
-
       const summaryTotalRaw = report.metricsSummary.find((m) =>
         m.label.toLowerCase().includes('new customers')
       )?.value;
       const summaryTotal = typeof summaryTotalRaw === 'number' ? summaryTotalRaw : Number(summaryTotalRaw);
       const profileGap = Number.isFinite(summaryTotal) && summaryTotal > rows.length ? summaryTotal - rows.length : 0;
+      const directorySurplus = Number.isFinite(summaryTotal) && rows.length > summaryTotal ? rows.length - summaryTotal : 0;
       const detailSubtitle =
         profileGap > 0
-          ? `${rows.length} directory profiles for ${summaryTotal} OTP accounts (${profileGap} OTP-verified account${profileGap === 1 ? '' : 's'} without completed customer profile)`
+          ? `${rows.length} directory records for ${summaryTotal} reported customer accounts (${profileGap} not present in directory results)`
+          : directorySurplus > 0
+          ? `${rows.length} directory records retrieved vs ${summaryTotal} reported accounts`
+          : accountOnlyCount > 0
+          ? `Customer Accounts & Directory (${accountOnlyCount} account${accountOnlyCount === 1 ? '' : 's'} without directory profile)`
           : 'Customer Directory';
+      const missingFieldsNote =
+        profileGap > 0
+          ? `Report telemetry counts ${summaryTotal} customer accounts in this period, while the customer directory returned ${rows.length} records (${profileGap} account${profileGap === 1 ? '' : 's'} not returned by the directory endpoint for this date filter).`
+          : directorySurplus > 0
+          ? `Detailed customer records returned ${rows.length} rows while telemetry reported ${summaryTotal} accounts for the selected period.`
+          : undefined;
 
       return {
         ...report,
-        detailDataset: buildDetailDataset('Customer Registrations', columns, rows, 'Customer Directory', detailSubtitle),
+        detailDataset: buildDetailDataset(
+          'Customer Registrations',
+          columns,
+          rows,
+          'Customer Directory',
+          detailSubtitle,
+          missingFieldsNote
+        ),
       };
     }
 

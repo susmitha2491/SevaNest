@@ -10,6 +10,7 @@ import {
   ATTENDANCE_STATUS_OPTIONS,
   formatAttendanceTimestamp,
   formatBookingReference,
+  formatRecordedBy,
   generateIdempotencyKey,
   getCurrentISTMonth,
   getTodayISTDate,
@@ -423,8 +424,8 @@ export const BookingAttendanceSection: React.FC<BookingAttendanceSectionProps> =
                         {formatAttendanceTimestamp(entry.checkOutTime)}
                       </span>
                     )}
-                    {entry.markedByRole && (
-                      <span style={{ fontSize: '11px', color: '#64748b' }}>By: {entry.markedByRole}</span>
+                    {(entry.markedByRole || entry.recordedByAdminRole || (entry.history && entry.history.length > 0)) && (
+                      <span style={{ fontSize: '11px', color: '#64748b' }}>By: {formatRecordedBy(entry)}</span>
                     )}
                   </div>
                   {entry.note && (

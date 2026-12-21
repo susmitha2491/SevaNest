@@ -85,11 +85,40 @@ export function getCurrentISTMonth(): string {
 }
 
 /**
+ * Identifies bookings that have started or had a confirmed start date / attendance lifecycle
+ * without needlessly fanning out over pre-service CANCELLED/MATCHED requests that only carry requestedStartDate.
+ */
+export function isAttendanceCandidateBooking(
+  booking?: Pick<
+    BookingDetail,
+    'assignedWorkerId' | 'status' | 'actualStartDate' | 'serviceStartDate' | 'requestedStartDate'
+  > | null
+): boolean {
+  if (!booking?.assignedWorkerId) return false;
+  const confirmedStart =
+    booking.actualStartDate ??
+    (booking.serviceStartDate && booking.serviceStartDate !== booking.requestedStartDate
+      ? booking.serviceStartDate
+      : undefined);
+  return (
+    Boolean(confirmedStart) ||
+    [
+      'SERVICE_ACTIVE',
+      'ACTIVE',
+      'COMPLETED',
+      'REPLACED',
+      'REPLACEMENT_REQUESTED',
+      'CONFIRMED',
+    ].includes(String(booking.status || '').toUpperCase())
+  );
+}
+
+/**
  * Evaluates whether a booking supports recording new daily attendance (POST) vs view/correction only.
  * Backend OpenAPI rejects non-active bookings with 409 BOOKING_NOT_ACTIVE on POST.
  */
 export function evaluateBookingAttendanceEligibility(
-  booking?: Pick<BookingDetail, 'status' | 'assignedWorkerId' | 'serviceStartDate'> | null
+  booking?: Pick<BookingDetail, 'status' | 'assignedWorkerId' | 'serviceStartDate' | 'actualStartDate'> | null
 ): BookingAttendanceEligibility {
   if (!booking) {
     return {
@@ -135,7 +164,10 @@ export function evaluateBookingAttendanceEligibility(
 }
 
 export function validateRecordAttendanceInput(params: {
-  booking?: Pick<BookingDetail, 'status' | 'assignedWorkerId' | 'serviceStartDate'> | null;
+  booking?: Pick<
+    BookingDetail,
+    'status' | 'assignedWorkerId' | 'serviceStartDate' | 'actualStartDate' | 'requestedStartDate'
+  > | null;
   date: string;
   status: BackendAttendanceStatus;
   note: string;
@@ -149,12 +181,22 @@ export function validateRecordAttendanceInput(params: {
     return 'Service date is required.';
   }
 
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(params.date) || !toISTCalendarDate(params.date)) {
+    return 'Enter a valid service date in YYYY-MM-DD format.';
+  }
+
   const todayIST = getTodayISTDate();
   if (params.date > todayIST) {
     return `Future attendance cannot be recorded (latest allowed date: ${todayIST}).`;
   }
 
-  const minDate = params.booking?.serviceStartDate?.slice(0, 10);
+  const startCandidate =
+    params.booking?.actualStartDate ??
+    (params.booking?.serviceStartDate &&
+    params.booking.serviceStartDate !== params.booking.requestedStartDate
+      ? params.booking.serviceStartDate
+      : params.booking?.serviceStartDate);
+  const minDate = startCandidate?.slice(0, 10);
   if (minDate && /^\d{4}-\d{2}-\d{2}$/.test(minDate) && params.date < minDate) {
     return `Attendance date cannot be earlier than the service start date (${minDate}).`;
   }
@@ -364,28 +406,75 @@ export function getAttendanceUpdateDelayDays(
 }
 
 /**
- * Maps the recordedBy role or actor from the backend into human-readable label:
+ * Maps an explicit backend RBAC admin role string to its human-readable portal label.
+ * Returns null if the string is not a recognized specific admin role.
+ */
+export function formatAdminRoleLabel(rawRole?: string | null): string | null {
+  const normalized = String(rawRole || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_');
+
+  if (normalized === 'SUPER_ADMIN') return 'Super Admin';
+  if (normalized === 'OPERATIONS_ADMIN') return 'Operations Admin';
+  if (normalized === 'VERIFICATION_EXECUTIVE') return 'Verification Executive';
+  if (normalized === 'SUPPORT_EXECUTIVE') return 'Support Executive';
+  return null;
+}
+
+function resolveAdminActorLabel(
+  entry?: Pick<BookingAttendanceEntry, 'recordedByAdminRole' | 'history'> | null
+): string {
+  const direct = formatAdminRoleLabel(entry?.recordedByAdminRole);
+  if (direct) return direct;
+
+  if (Array.isArray(entry?.history)) {
+    for (const hist of entry.history) {
+      if (hist?.actorKind?.trim().toUpperCase() === 'ADMIN' || !hist?.actorKind) {
+        const histRole = formatAdminRoleLabel(hist?.actorRole);
+        if (histRole) return histRole;
+      }
+    }
+  }
+
+  // Never guess 'Operations Admin' when specific backend admin attribution is unavailable.
+  return 'Admin';
+}
+
+/**
+ * Maps the recordedBy role/actor and resolved admin role from the backend into
+ * an accurate human-readable label:
  * - WORKER -> 'Worker App'
- * - ADMIN -> 'Operations Admin'
+ * - SUPER_ADMIN / ADMIN + SUPER_ADMIN -> 'Super Admin'
+ * - OPERATIONS_ADMIN / ADMIN + OPERATIONS_ADMIN -> 'Operations Admin'
+ * - ADMIN (without resolvable specific admin role) -> 'Admin'
  * - CUSTOMER -> 'Customer'
  * - SYSTEM -> 'System'
  * If omitted/null, falls back to audit history actorKind or 'Not captured'.
  */
 export function formatRecordedBy(
-  entry?: Pick<BookingAttendanceEntry, 'markedByRole' | 'history'> | null
+  entry?: Pick<BookingAttendanceEntry, 'markedByRole' | 'recordedByAdminRole' | 'history'> | null
 ): string {
   if (!entry) return 'Not captured';
 
+  const explicitAdminRole = formatAdminRoleLabel(entry.markedByRole);
+  if (explicitAdminRole) return explicitAdminRole;
+
   const role = String(entry.markedByRole || '').trim().toUpperCase();
   if (role === 'WORKER') return 'Worker App';
-  if (role === 'ADMIN') return 'Operations Admin';
+  if (role === 'ADMIN') return resolveAdminActorLabel(entry);
   if (role === 'CUSTOMER') return 'Customer';
   if (role === 'SYSTEM') return 'System';
 
   if (Array.isArray(entry.history) && entry.history.length > 0) {
-    const firstActor = entry.history[0]?.actorKind?.toUpperCase();
+    const firstHistory = entry.history[0];
+    const firstHistoryRole = formatAdminRoleLabel(firstHistory?.actorKind) || formatAdminRoleLabel(firstHistory?.actorRole);
+    if (firstHistoryRole && firstHistory?.actorKind?.trim().toUpperCase() === 'ADMIN') {
+      return firstHistoryRole;
+    }
+    const firstActor = firstHistory?.actorKind?.trim().toUpperCase();
     if (firstActor === 'WORKER') return 'Worker App';
-    if (firstActor === 'ADMIN') return 'Operations Admin';
+    if (firstActor === 'ADMIN') return resolveAdminActorLabel(entry);
     if (firstActor === 'CUSTOMER') return 'Customer';
     if (firstActor === 'SYSTEM') return 'System';
   }
@@ -429,20 +518,37 @@ export interface AttendanceSummaryMetrics {
   leave: number;
 }
 
+function scopeAttendanceEntriesByDate(
+  entries: BookingAttendanceEntry[],
+  serviceDateOrRange?: string | { from?: string; to?: string }
+): BookingAttendanceEntry[] {
+  const deduped = deduplicateAttendanceEntries(entries);
+  if (typeof serviceDateOrRange === 'string') {
+    const targetDate = serviceDateOrRange.trim();
+    return targetDate ? deduped.filter((e) => e.date === targetDate) : deduped;
+  }
+  if (serviceDateOrRange && (serviceDateOrRange.from || serviceDateOrRange.to)) {
+    const from = serviceDateOrRange.from?.trim() || '';
+    const to = serviceDateOrRange.to?.trim() || '';
+    if (from && to && from > to) return [];
+    return deduped.filter((e) => {
+      if (from && e.date < from) return false;
+      if (to && e.date > to) return false;
+      return true;
+    });
+  }
+  return deduped;
+}
+
 /**
- * Calculates the five standard attendance summary metrics for the selected scope.
+ * Calculates the five standard attendance summary metrics for the selected date or date range.
  * Guarantees that all 5 categories use the exact same deduplicated dataset and filter scope.
  */
 export function calculateAttendanceSummary(
   entries: BookingAttendanceEntry[],
-  serviceDate?: string
+  serviceDateOrRange?: string | { from?: string; to?: string }
 ): AttendanceSummaryMetrics {
-  const deduped = deduplicateAttendanceEntries(entries);
-  const targetDate = serviceDate?.trim();
-
-  const scoped = targetDate
-    ? deduped.filter((e) => e.date === targetDate)
-    : deduped;
+  const scoped = scopeAttendanceEntriesByDate(entries, serviceDateOrRange);
 
   return {
     totalRecorded: scoped.length,
@@ -451,6 +557,15 @@ export function calculateAttendanceSummary(
     absent: scoped.filter((e) => String(e.status).toUpperCase() === 'ABSENT').length,
     leave: scoped.filter((e) => String(e.status).toUpperCase() === 'LEAVE').length,
   };
+}
+
+/** Counts EXCEPTION attendance records in the exact same deduplicated date scope for Total Recorded reconciliation. */
+export function countExceptionAttendanceEntries(
+  entries: BookingAttendanceEntry[],
+  serviceDateOrRange?: string | { from?: string; to?: string }
+): number {
+  const scoped = scopeAttendanceEntriesByDate(entries, serviceDateOrRange);
+  return scoped.filter((e) => String(e.status).toUpperCase() === 'EXCEPTION').length;
 }
 
 

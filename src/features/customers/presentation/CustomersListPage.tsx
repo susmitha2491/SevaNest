@@ -1162,32 +1162,9 @@ export const CustomersListPage: React.FC = () => {
                 filteredAndSortedCustomers.map((customer: Customer) => (
                   <tr
                     key={customer.id}
-                    tabIndex={canView ? 0 : undefined}
-                    role={canView ? "button" : undefined}
-                    aria-label={canView ? `View profile for ${customer.name} (${customer.id})` : undefined}
-                    className={canView ? "clickable-table-row" : undefined}
-                    onClick={(e) => {
-                      if (!canView) return;
-                      const target = e.target as { closest?: (selector: string) => unknown };
-                      if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                        return;
-                      }
-                      handleOpenDetailModal(customer.id);
-                    }}
-                    onKeyDown={(e) => {
-                      if (!canView) return;
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        const target = e.target as { closest?: (selector: string) => unknown };
-                        if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                          return;
-                        }
-                        e.preventDefault();
-                        handleOpenDetailModal(customer.id);
-                      }
-                    }}
+                    className="table-data-row"
                     style={{
                       borderBottom: '1px solid var(--color-border-subtle)',
-                      cursor: canView ? 'pointer' : 'default',
                     }}
                   >
                     <td

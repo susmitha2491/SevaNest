@@ -148,6 +148,7 @@ const ExportButton: React.FC<ExportButtonProps> = ({
 interface ReportDataTableProps {
   title: string;
   subtitle: string;
+  notice?: string;
   columns: string[];
   rows: Array<Record<string, string | number>>;
   emptyText: string;
@@ -162,6 +163,7 @@ interface ReportDataTableProps {
 const ReportDataTable: React.FC<ReportDataTableProps> = ({
   title,
   subtitle,
+  notice,
   columns,
   rows,
   emptyText,
@@ -242,6 +244,27 @@ const ReportDataTable: React.FC<ReportDataTableProps> = ({
           />
         )}
       </div>
+
+      {notice && (
+        <div
+          data-testid="report-detail-discrepancy-notice"
+          role="status"
+          style={{
+            padding: 'var(--space-2) var(--space-4)',
+            borderBottom: '1px solid #fde68a',
+            backgroundColor: '#fffbeb',
+            color: '#92400e',
+            fontSize: '11.5px',
+            fontWeight: 500,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+          }}
+        >
+          <Info size={14} style={{ flexShrink: 0 }} />
+          <span>{notice}</span>
+        </div>
+      )}
 
       <div
         className="table-responsive-container"
@@ -1296,6 +1319,7 @@ export const ReportsDashboardPage: React.FC = () => {
                 <ReportDataTable
                   title={activeReport.detailDataset.title}
                   subtitle={activeReport.detailDataset.subtitle || 'Detailed Records'}
+                  notice={activeReport.detailDataset.missingFieldsNote}
                   columns={activeReport.detailDataset.columns}
                   rows={activeReport.detailDataset.rows}
                   emptyText="No individual backend records found in this reporting window."

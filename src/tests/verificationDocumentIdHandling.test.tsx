@@ -174,11 +174,12 @@ describe('Phase 4: Verification Document ID Handling & Safe Link Resolution', ()
       });
 
       const getSignedUrlSpy = vi.spyOn(verificationRepository, 'getSignedDocumentUrl');
+      vi.spyOn(verificationRepository, 'claimCheck').mockResolvedValueOnce();
 
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectButton = await screen.findByRole('button', { name: /Open verification dossier for/i });
+      const inspectButton = await screen.findByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectButton);
 
       // Navigate to Step 2 where missing digital uploads state is rendered without requesting signed URLs
@@ -235,7 +236,7 @@ describe('Phase 4: Verification Document ID Handling & Safe Link Resolution', ()
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectButtons[0]);
 
       // Navigate to Step 2: Documents Review
@@ -370,7 +371,7 @@ describe('Phase 4: Verification Document ID Handling & Safe Link Resolution', ()
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectButtons[0]);
 
       // Move to Step 2: Documents Review
@@ -408,7 +409,7 @@ describe('Phase 4: Verification Document ID Handling & Safe Link Resolution', ()
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectButtons = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectButtons = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectButtons[0]);
 
       // Move to Step 2: Documents Review
@@ -443,7 +444,7 @@ describe('Phase 4: Verification Document ID Handling & Safe Link Resolution', ()
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectDossierBtns = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectDossierBtns = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectDossierBtns[0]);
 
       // Move to Step 2: Documents Review
@@ -495,7 +496,7 @@ describe('Phase 4: Verification Document ID Handling & Safe Link Resolution', ()
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectDossierBtns = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectDossierBtns = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectDossierBtns[0]);
 
       // Move to Step 2: Documents Review
@@ -573,7 +574,7 @@ describe('Phase 4: Verification Document ID Handling & Safe Link Resolution', ()
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectDossierBtns = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectDossierBtns = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectDossierBtns[0]);
 
       const dialog = await screen.findByRole('dialog');
@@ -593,7 +594,7 @@ describe('Phase 4: Verification Document ID Handling & Safe Link Resolution', ()
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectDossierBtns = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectDossierBtns = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectDossierBtns[0]);
 
       // Move to Step 2: Documents Review
@@ -634,7 +635,7 @@ describe('Phase 4: Verification Document ID Handling & Safe Link Resolution', ()
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />);
 
-      const inspectDossierBtns = await screen.findAllByRole('button', { name: /Open verification dossier for/i });
+      const inspectDossierBtns = await screen.findAllByRole('button', { name: /Start Review|Continue Review|Review Corrections|View Dossier/i });
       await user.click(inspectDossierBtns[0]);
 
       // Move to Step 2: Documents Review

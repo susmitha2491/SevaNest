@@ -26,6 +26,7 @@ import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
 import {
   ATTENDANCE_STATUS_OPTIONS,
   calculateAttendanceSummary,
+  countExceptionAttendanceEntries,
   deduplicateAttendanceEntries,
   evaluateBookingAttendanceEligibility,
   formatAttendanceTimestamp,
@@ -36,6 +37,7 @@ import {
   getAttendanceUpdateDelayDays,
   getTodayISTDate,
   hasAuditedCorrection,
+  isAttendanceCandidateBooking,
   matchesBookingSearchQuery,
 } from '../utils/attendanceHelpers';
 import {
@@ -125,20 +127,36 @@ export const AttendanceLogsPage: React.FC = () => {
         return bookingRepository.getAllAttendanceOverview();
       }
       // Fallback for mocked repositories implementing per-booking methods only
-      const bookingRes = await bookingRepository.getBookings({ page: 1, pageSize: 100 });
-      const candidates = bookingRes.items.filter(
-        (b) =>
-          Boolean(b.assignedWorkerId) &&
-          (Boolean(b.serviceStartDate) ||
-            ['SERVICE_ACTIVE', 'ACTIVE', 'COMPLETED', 'REPLACED', 'REPLACEMENT_REQUESTED'].includes(b.status))
-      );
+      const firstPage = await bookingRepository.getBookings({ page: 1, pageSize: 100 });
+      const allBookings = [...firstPage.items];
+      const totalBookingPages = Math.max(1, firstPage.totalPages || 1);
+      if (totalBookingPages > 1) {
+        const restPages = await Promise.all(
+          Array.from({ length: totalBookingPages - 1 }, (_, idx) =>
+            bookingRepository.getBookings({ page: idx + 2, pageSize: 100 })
+          )
+        );
+        for (const p of restPages) {
+          allBookings.push(...p.items);
+        }
+      }
+      const candidates = allBookings.filter((b) => isAttendanceCandidateBooking(b));
       const entries: BookingAttendanceEntry[] = [];
       let failedBookingsCount = 0;
       const settled = await Promise.allSettled(
         candidates.map(async (b) => {
           if (bookingRepository.getBookingAttendancePage) {
-            const p = await bookingRepository.getBookingAttendancePage(b.id, { page: 1, limit: 100 });
-            return p.items;
+            const firstAtt = await bookingRepository.getBookingAttendancePage(b.id, { page: 1, limit: 100 });
+            const rows = [...firstAtt.items];
+            if (firstAtt.meta.totalPages > 1) {
+              const restAtt = await Promise.all(
+                Array.from({ length: firstAtt.meta.totalPages - 1 }, (_, idx) =>
+                  bookingRepository.getBookingAttendancePage!(b.id, { page: idx + 2, limit: 100 })
+                )
+              );
+              for (const p of restAtt) rows.push(...p.items);
+            }
+            return rows;
           }
           return (await bookingRepository.getBookingAttendance?.(b.id)) || [];
         })
@@ -154,7 +172,7 @@ export const AttendanceLogsPage: React.FC = () => {
       });
       return {
         entries,
-        bookings: bookingRes.items,
+        bookings: allBookings,
         isComplete: failedBookingsCount === 0,
         failedBookingsCount,
         incompleteReason:
@@ -211,12 +229,29 @@ export const AttendanceLogsPage: React.FC = () => {
     return deduplicateAttendanceEntries(overview?.entries ?? []);
   }, [overview?.entries]);
 
-  // Summary counts: exactly 5 metrics derived from deduplicated records in date scope.
+  // Summary counts: derived from deduplicated records in active date/range scope.
   // Note: decoupled from search term and status filters so summary remains true to date scope.
   const summaryCounts = useMemo(() => {
     if (overview && !overview.isComplete) return null;
-    return calculateAttendanceSummary(deduplicatedEntries, effectiveDateScope || undefined);
-  }, [overview, deduplicatedEntries, effectiveDateScope]);
+    if (hasInvalidDateRange) {
+      return { totalRecorded: 0, present: 0, late: 0, absent: 0, leave: 0 };
+    }
+    if (serviceDate) {
+      return calculateAttendanceSummary(deduplicatedEntries, serviceDate);
+    }
+    if (fromDate || toDate) {
+      return calculateAttendanceSummary(deduplicatedEntries, { from: fromDate, to: toDate });
+    }
+    return calculateAttendanceSummary(deduplicatedEntries);
+  }, [overview, hasInvalidDateRange, deduplicatedEntries, serviceDate, fromDate, toDate]);
+
+  const exceptionCount = useMemo(() => {
+    if (overview && !overview.isComplete) return 0;
+    if (hasInvalidDateRange) return 0;
+    if (serviceDate) return countExceptionAttendanceEntries(deduplicatedEntries, serviceDate);
+    if (fromDate || toDate) return countExceptionAttendanceEntries(deduplicatedEntries, { from: fromDate, to: toDate });
+    return countExceptionAttendanceEntries(deduplicatedEntries);
+  }, [overview, hasInvalidDateRange, deduplicatedEntries, serviceDate, fromDate, toDate]);
 
   // Filter entries for the table based on search, status filter, and date boundaries
   const filteredEntries = useMemo(() => {
@@ -238,7 +273,9 @@ export const AttendanceLogsPage: React.FC = () => {
         workerRefStr.includes(q) ||
         entry.date.toLowerCase().includes(q) ||
         (entry.note || '').toLowerCase().includes(q) ||
-        (entry.markedByRole || '').toLowerCase().includes(q)
+        (entry.markedByRole || '').toLowerCase().includes(q) ||
+        (entry.recordedByAdminRole || '').toLowerCase().includes(q) ||
+        formatRecordedBy(entry).toLowerCase().includes(q)
       );
     });
   }, [
@@ -267,7 +304,12 @@ export const AttendanceLogsPage: React.FC = () => {
           const eligibility = evaluateBookingAttendanceEligibility(booking);
           if (!eligibility.recordEligible) continue;
 
-          const minDate = booking.serviceStartDate?.slice(0, 10);
+          const startCandidate =
+            booking.actualStartDate ??
+            (booking.serviceStartDate && booking.serviceStartDate !== booking.requestedStartDate
+              ? booking.serviceStartDate
+              : booking.serviceStartDate);
+          const minDate = startCandidate?.slice(0, 10);
           const hasValidMin = Boolean(minDate && /^\d{4}-\d{2}-\d{2}$/.test(minDate));
           if (targetServiceDate > todayIST) continue;
           if (hasValidMin && targetServiceDate < minDate!) continue;
@@ -386,6 +428,7 @@ export const AttendanceLogsPage: React.FC = () => {
 
   const resetFilters = () => {
     setSearchTerm('');
+    setServiceDate('');
     setFromDate('');
     setToDate('');
     setStatusFilter('ALL');
@@ -570,7 +613,10 @@ export const AttendanceLogsPage: React.FC = () => {
               label: 'Total Recorded',
               filterStatus: 'ALL' as const,
               value: summaryCounts ? summaryCounts.totalRecorded : null,
-              subtitle: 'Completed & logged entries',
+              subtitle:
+                exceptionCount > 0
+                  ? `Completed & logged entries (+${exceptionCount} exception)`
+                  : 'Completed & logged entries',
               accent: 'var(--color-navy)',
               selectedBg: '#f8fafc',
               selectedBorder: 'var(--color-navy)',
@@ -1108,19 +1154,7 @@ export const AttendanceLogsPage: React.FC = () => {
                     return (
                       <tr
                         key={row.key}
-                        tabIndex={0}
-                        className="clickable-table-row"
-                        onClick={(e) => {
-                          const target = e.target as { closest?: (s: string) => unknown };
-                          if (target?.closest && target.closest('button') && target !== e.currentTarget) return;
-                          setDetailEntry(entry);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            setDetailEntry(entry);
-                          }
-                        }}
+                        className="table-data-row"
                         style={{ borderBottom: '1px solid var(--color-border)' }}
                       >
                         <td style={{ padding: '10px 8px 10px 14px', fontFamily: 'monospace', fontSize: 'var(--font-size-xs)', whiteSpace: 'nowrap' }}>
@@ -1128,7 +1162,10 @@ export const AttendanceLogsPage: React.FC = () => {
                             <button
                               type="button"
                               title={`Booking ID: ${entry.bookingId}`}
-                              onClick={() => navigateTo(`/bookings?search=${encodeURIComponent(entry.bookingId)}`)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                navigateTo(`/bookings?search=${encodeURIComponent(entry.bookingId)}`);
+                              }}
                               style={{
                                 background: 'none',
                                 border: 'none',
@@ -1232,7 +1269,10 @@ export const AttendanceLogsPage: React.FC = () => {
                           <div style={{ display: 'inline-flex', gap: '6px' }}>
                             <button
                               type="button"
-                              onClick={() => setDetailEntry(entry)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDetailEntry(entry);
+                              }}
                               style={{
                                 padding: '5px 10px',
                                 borderRadius: 'var(--radius-md)',
@@ -1333,6 +1373,7 @@ export const AttendanceLogsPage: React.FC = () => {
         entry={detailEntry}
         booking={detailEntry ? bookingsById.get(detailEntry.bookingId) : undefined}
         canViewBookings={canViewBookings}
+        scheduledWindowLabel={detailEntry ? bookingsById.get(detailEntry.bookingId)?.timingShift : undefined}
         onNavigateToBooking={(id) => navigateTo(`/bookings?search=${encodeURIComponent(id)}`)}
         onClose={() => setDetailEntry(null)}
       />
@@ -1344,6 +1385,7 @@ export const AttendanceLogsPage: React.FC = () => {
           booking={recordTarget.booking}
           initialDate={recordTarget.date}
           recordedDates={recordedDatesByBooking.get(recordTarget.booking.id)}
+          scheduledWindowLabel={recordTarget.booking.timingShift}
           isSubmitting={recordMutation.isPending}
           serverError={modalError}
           onSubmit={(payload) => {

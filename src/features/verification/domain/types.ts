@@ -155,6 +155,8 @@ export interface VerificationCheck {
   title: string;
   status: VerificationCheckStatus;
   required?: boolean;
+  applicability?: 'REQUIRED' | 'MANDATORY' | 'OPTIONAL' | 'NOT_APPLICABLE' | string;
+  isRecheckRequested?: boolean;
   evaluationMethod: 'DOCUMENT_INSPECTION' | 'TELEPHONIC_VETTING' | 'CERTIFICATE_TRACKING';
   documentMetadata?: VerificationDocumentMetadata;
   documents?: VerificationDocumentMetadata[];

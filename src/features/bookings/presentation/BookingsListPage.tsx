@@ -786,29 +786,7 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
                   return (
                     <tr
                       key={booking.id}
-                      tabIndex={0}
-                      role="button"
-                      aria-label={`View booking details for ${booking.id}`}
-                      className="clickable-table-row"
-                      onClick={(e) => {
-                        const target = e.target as { closest?: (selector: string) => unknown };
-                        if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                          return;
-                        }
-                        setSelectedBooking(booking);
-                        setIsDetailOpen(true);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          const target = e.target as { closest?: (selector: string) => unknown };
-                          if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                            return;
-                          }
-                          e.preventDefault();
-                          setSelectedBooking(booking);
-                          setIsDetailOpen(true);
-                        }
-                      }}
+                      className="table-data-row"
                       style={{ borderBottom: '1px solid var(--color-border)' }}
                     >
                       {/* Booking ID */}

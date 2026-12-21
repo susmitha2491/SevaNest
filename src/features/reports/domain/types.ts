@@ -55,6 +55,7 @@ export interface ReportItem {
     sheetName: string;
     columns: string[];
     rows: Array<Record<string, string | number>>;
+    note?: string;
   }>;
   subTabs?: Array<{ id: string; label: string; slug: string }>;
   activeSubTab?: string;

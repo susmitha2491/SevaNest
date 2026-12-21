@@ -67,6 +67,10 @@ import {
   applyCheckResponseToDossier,
   ensureCheckClaimedForDecision,
 } from '../../verification/domain/recheckHelper';
+import {
+  classifyCheckRequirement,
+  resolveDocumentPolicyCheckType,
+} from '../../verification/domain/kycPolicy';
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
 import { VerificationBadge } from '../../../shared/components/VerificationBadge/VerificationBadge';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
@@ -514,6 +518,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       checkId: cleanId,
       checkType,
       currentCheck,
+      currentUserId: user?.id,
       forceClaim,
       claimCheck: (id) => verificationRepository.claimCheck(id),
       onClaimResponse: (res) => {
@@ -544,13 +549,24 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       const latestDossier =
         queryClient.getQueryData<typeof dossier>(['verification', 'dossier', workerId]) || dossier;
       const currentCheck = latestDossier?.checks?.[checkType];
+      const reqClassification = classifyCheckRequirement(checkType, {
+        check: currentCheck,
+        backendRequiredChecks: latestDossier?.requiredChecks,
+        category: latestDossier?.category || worker?.category,
+        categories: latestDossier?.categories || worker?.categories,
+      });
+      if (reqClassification === 'NOT_APPLICABLE') {
+        throw new ValidationError(
+          `${formatCheckTypeLabel(checkType)} is not applicable to ${worker?.category || latestDossier?.category || 'this worker role'} and cannot be approved.`
+        );
+      }
       if (currentCheck?.status === 'APPROVED') {
         throw new ValidationError('This check is already approved.');
       }
 
       // 1. Transition check to IN_REVIEW via claim ONLY when unclaimed/SUBMITTED/RECHECK_DUE.
       // Never swallow claim failures or call start-review repeatedly on claimed IN_REVIEW checks.
-      if (doesCheckRequireStartReview(currentCheck)) {
+      if (doesCheckRequireStartReview(currentCheck, user?.id)) {
         await ensureCheckClaimedForReview(checkId, checkType, false);
       }
 
@@ -811,11 +827,22 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       const latestDossier =
         queryClient.getQueryData<typeof dossier>(['verification', 'dossier', workerId]) || dossier;
       const currentCheck = latestDossier?.checks?.[checkType];
+      const reqClassification = classifyCheckRequirement(checkType, {
+        check: currentCheck,
+        backendRequiredChecks: latestDossier?.requiredChecks,
+        category: latestDossier?.category || worker?.category,
+        categories: latestDossier?.categories || worker?.categories,
+      });
+      if (reqClassification === 'NOT_APPLICABLE') {
+        throw new ValidationError(
+          `${formatCheckTypeLabel(checkType)} is not applicable to ${worker?.category || latestDossier?.category || 'this worker role'} and cannot be rejected.`
+        );
+      }
       if (currentCheck?.status === 'REJECTED') {
         throw new ValidationError('Only submitted or in-review checks can be rejected.');
       }
 
-      if (doesCheckRequireStartReview(currentCheck)) {
+      if (doesCheckRequireStartReview(currentCheck, user?.id)) {
         await ensureCheckClaimedForReview(checkId, checkType, false);
       }
 
@@ -1696,12 +1723,29 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
 
     const safeTargetCheckId = isCheckIdValid ? targetCheckId : undefined;
     const hasValidCheckId = Boolean(safeTargetCheckId);
+    const policyCheckType = resolveDocumentPolicyCheckType(
+      {
+        checkType,
+        documentType: doc.documentType,
+        documentTypeName: doc.documentTypeName,
+      },
+      check
+    );
+    const requirementClassification = policyCheckType
+      ? classifyCheckRequirement(policyCheckType, {
+          check,
+          backendRequiredChecks: dossier?.requiredChecks,
+          category: dossier?.category || worker?.category,
+          categories: dossier?.categories || worker?.categories,
+        })
+      : 'REQUIRED';
+    const isNotApplicable = requirementClassification === 'NOT_APPLICABLE';
     const isApproved = check?.status === 'APPROVED';
     const isRejected = check?.status === 'REJECTED';
     const isTerminal = isRejected && (check?.terminal === true || isTerminalRejectionCode(check?.rejectionCode || check?.rejectionCategory));
-    const isPendingReVerification = hasPendingReVerification(check);
+    const isPendingReVerification = !isNotApplicable && hasPendingReVerification(check);
     const pendingReVerificationReason = getPendingReVerificationReason(check);
-    const canRecheck = canRequestReVerification(check) && hasValidCheckId;
+    const canRecheck = !isNotApplicable && canRequestReVerification(check) && hasValidCheckId;
 
     const effectiveStatus: WorkerDocumentMetadata['status'] =
       isApproved
@@ -1718,6 +1762,8 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
       stepEval,
       targetCheckId: safeTargetCheckId,
       hasValidCheckId,
+      requirementClassification,
+      isNotApplicable,
       isApproved,
       isRejected,
       isTerminal,
@@ -3603,6 +3649,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                             checkType,
                             targetCheckId,
                             hasValidCheckId,
+                            isNotApplicable,
                             isApproved,
                             isRejected,
                             isTerminal,
@@ -3620,59 +3667,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                           return (
                             <tr
                               key={doc.id || idx}
-                              tabIndex={canViewDocuments ? 0 : undefined}
-                              role={canViewDocuments ? 'button' : undefined}
-                              aria-label={canViewDocuments ? `Inspect document ${doc.documentTypeName}` : undefined}
-                              className={canViewDocuments ? 'clickable-table-row' : undefined}
-                              onClick={(e) => {
-                                const target = e.target as { closest?: (selector: string) => unknown };
-                                if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                                  return;
-                                }
-                                if (canViewDocuments) {
-                                  setInspectingDoc({
-                                    id: doc.id,
-                                    documentId: doc.documentId || doc.id,
-                                    checkId: targetCheckId,
-                                    checkType,
-                                    title: doc.documentTypeName,
-                                    docNumber: doc.docNumberMasked,
-                                    contentType: doc.contentType,
-                                    mimeType: doc.mimeType,
-                                    sizeBytes: doc.sizeBytes,
-                                    submittedAt: doc.submittedAt,
-                                  });
-                                  setDocRotation(0);
-                                  setDocZoom(100);
-                                }
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  const target = e.target as { closest?: (selector: string) => unknown };
-                                  if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                                    return;
-                                  }
-                                  e.preventDefault();
-                                  if (canViewDocuments) {
-                                    setInspectingDoc({
-                                      id: doc.id,
-                                      documentId: doc.documentId || doc.id,
-                                      checkId: targetCheckId,
-                                      checkType,
-                                      title: doc.documentTypeName,
-                                      docNumber: doc.docNumberMasked,
-                                      contentType: doc.contentType,
-                                      mimeType: doc.mimeType,
-                                      submittedAt: doc.submittedAt,
-                                    });
-                                    setDocRotation(0);
-                                    setDocZoom(100);
-                                  }
-                                }
-                              }}
+                              className="table-data-row"
                               style={{
                                 borderBottom: '1px solid var(--color-border-subtle)',
-                                cursor: canViewDocuments ? 'pointer' : 'default',
                                 backgroundColor: isInspectingThis ? 'var(--color-bg-subtle)' : 'transparent',
                                 transition: 'background-color 0.15s ease',
                               }}
@@ -3690,6 +3687,23 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                                 {doc.submittedAt ? formatDateTimeIST(doc.submittedAt) : 'Recorded'}
                               </td>
                               <td style={{ padding: '10px 12px' }}>
+                                {isNotApplicable ? (
+                                  <span
+                                    data-testid={`not-applicable-${checkType}`}
+                                    title={`Not required for ${worker?.category || 'this service category'}`}
+                                    style={{
+                                      padding: '2px 8px',
+                                      borderRadius: 'var(--radius-sm)',
+                                      fontSize: '11px',
+                                      fontWeight: 600,
+                                      backgroundColor: 'var(--color-bg-subtle)',
+                                      border: '1px solid var(--color-border)',
+                                      color: 'var(--color-text-secondary)',
+                                    }}
+                                  >
+                                    Not Applicable
+                                  </span>
+                                ) : (
                                 <span
                                   data-testid={
                                     isTerminal
@@ -3736,6 +3750,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                                     ? 'Awaiting Resubmission'
                                     : effectiveStatus}
                                 </span>
+                                )}
                               </td>
                               <td style={{ padding: '10px 12px', textAlign: 'right' }}>
                                 <div
@@ -3788,7 +3803,16 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                                     </span>
                                   )}
 
-                                  {canDecide && (
+                                  {canDecide && isNotApplicable && (
+                                    <span
+                                      data-testid={`not-applicable-action-note-${checkType}`}
+                                      style={{ fontSize: '11px', color: 'var(--color-text-secondary)', fontStyle: 'italic' }}
+                                    >
+                                      Not Required for Role
+                                    </span>
+                                  )}
+
+                                  {canDecide && !isNotApplicable && (
                                     isApproved ? (
                                       <>
                                         <span
@@ -4414,7 +4438,20 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                                 Close Preview
                               </button>
 
-                              {canDecide && (
+                              {canDecide && inspInfo.isNotApplicable && (
+                                <span
+                                  data-testid="worker-inspect-not-applicable-notice"
+                                  style={{
+                                    fontSize: '11px',
+                                    fontWeight: 600,
+                                    color: 'var(--color-text-secondary)',
+                                  }}
+                                >
+                                  Not Applicable for {worker?.category || 'service category'} (read-only)
+                                </span>
+                              )}
+
+                              {canDecide && !inspInfo.isNotApplicable && (
                                 inspInfo.isApproved ? (
                                   <>
                                     <span

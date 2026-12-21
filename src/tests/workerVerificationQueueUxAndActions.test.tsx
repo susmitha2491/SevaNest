@@ -238,61 +238,62 @@ describe('Worker Verification Queue UX & Actions Suite', () => {
     });
   });
 
-  describe('1. Interactive Worker Rows', () => {
-    it('makes worker rows clickable and opens that specific worker verification dossier', async () => {
+  describe('1. Queue Row Isolation & Action Column Dossier Navigation', () => {
+    it('does not open dossier on row cell click and keeps explicit Start Review action isolated', async () => {
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />, '/verification');
 
-      expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
-      expect(screen.queryByText(/Verification Dossier: Sunita Devi/i)).not.toBeInTheDocument();
-
-      // Click row for Sunita Devi
-      const sunitaRow = screen.getByRole('button', { name: /Open verification dossier for Sunita Devi/i });
+      const sunitaCell = await screen.findByText('Sunita Devi');
+      const sunitaRow = sunitaCell.closest('tr')!;
       expect(sunitaRow).toHaveClass('verification-queue-row');
-      expect(sunitaRow).toHaveAttribute('tabIndex', '0');
+      expect(sunitaRow).not.toHaveAttribute('role', 'button');
+      expect(sunitaRow).not.toHaveAttribute('tabIndex');
 
-      await user.click(sunitaRow);
+      // Clicking informational cells does NOT open dossier
+      await user.click(sunitaCell);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+      // Explicit Start Review opens Sunita Devi's dossier
+      await user.click(sunitaRow.querySelector('button[aria-label="Start Review"]')!);
 
       expect(await screen.findByText(/Verification Dossier: Sunita Devi/i)).toBeInTheDocument();
       expect(screen.getByText(/Worker ID:/i)).toBeInTheDocument();
       expect(screen.getAllByText('W-10482').length).toBeGreaterThanOrEqual(1);
     });
 
-    it('opens dossier when keyboard user presses Enter or Space on focused row', async () => {
+    it('does not open dossier when pressing Enter or Space on non-interactive row cells', async () => {
       renderWithProviders(<VerificationQueuePage />, '/verification');
 
-      expect(await screen.findByText('Ramesh Yadav')).toBeInTheDocument();
-      const rameshRow = screen.getByRole('button', { name: /Open verification dossier for Ramesh Yadav/i });
+      const rameshCell = await screen.findByText('Ramesh Yadav');
+      const rameshRow = rameshCell.closest('tr')!;
 
-      // Press Enter key
       fireEvent.keyDown(rameshRow, { key: 'Enter', code: 'Enter' });
+      fireEvent.keyDown(rameshRow, { key: ' ', code: 'Space' });
 
-      expect(await screen.findByText(/Verification Dossier: Ramesh Yadav/i)).toBeInTheDocument();
-      expect(screen.getAllByText('W-10483').length).toBeGreaterThanOrEqual(1);
+      expect(screen.queryByText(/Verification Dossier: Ramesh Yadav/i)).not.toBeInTheDocument();
     });
 
-    it('keeps row click functional without double-triggering row click', async () => {
+    it('clicking Continue Review inside a row opens dossier cleanly once without parent row interference', async () => {
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />, '/verification');
 
-      expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
+      expect(await screen.findByText('Ramesh Yadav')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /Continue Review \(Inspect Dossier\) for Ramesh Yadav/i }));
 
-      const rowBtn = screen.getByRole('button', { name: /Open verification dossier for Sunita Devi/i });
-      await user.click(rowBtn);
-
-      expect(await screen.findByText(/Verification Dossier: Sunita Devi/i)).toBeInTheDocument();
+      expect(await screen.findAllByRole('dialog')).toHaveLength(1);
+      expect(await screen.findByText(/Verification Dossier: Ramesh Yadav/i)).toBeInTheDocument();
     });
 
-    it('passes correct worker ID to dossier repository upon row navigation', async () => {
+    it('passes correct worker ID to dossier repository when explicit Review Corrections action is clicked', async () => {
       const user = userEvent.setup();
       const getDossierSpy = vi.spyOn(verificationRepository, 'getDossierById');
 
       renderWithProviders(<VerificationQueuePage />, '/verification');
 
       expect(await screen.findByText('Lakshmi Bai')).toBeInTheDocument();
-      const lakshmiRow = screen.getByRole('button', { name: /Open verification dossier for Lakshmi Bai/i });
+      const lakshmiBtn = screen.getByRole('button', { name: /Review Corrections \(Inspect Dossier\) for Lakshmi Bai/i });
 
-      await user.click(lakshmiRow);
+      await user.click(lakshmiBtn);
 
       await waitFor(() => {
         expect(getDossierSpy).toHaveBeenCalledWith('W-10484');
@@ -418,12 +419,10 @@ describe('Worker Verification Queue UX & Actions Suite', () => {
 
       expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
 
-      // Operations Admin without canDecide has NO Start Review button
+      // Operations Admin without canDecide has NO Start Review button, and gets explicit read-only View Dossier control instead
       expect(screen.queryByRole('button', { name: /Start Review/i })).not.toBeInTheDocument();
-
-      // Inspect Dossier is removed, row remains accessible
       expect(screen.queryByRole('button', { name: /Inspect Dossier for Sunita Devi/i })).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Open verification dossier for Sunita Devi/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /View Dossier \(read-only mode\) for Sunita Devi/i })).toBeInTheDocument();
     });
   });
 
@@ -465,15 +464,14 @@ describe('Worker Verification Queue UX & Actions Suite', () => {
   });
 
   describe('4. Centered Worker Verification Dossier Modal', () => {
-    it('1. clicking a worker row opens the centered modal with dialog semantics', async () => {
+    it('1. clicking explicit Start Review action opens the centered modal with dialog semantics', async () => {
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />, '/verification');
 
       expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-      const sunitaRow = screen.getByRole('button', { name: /Open verification dossier for Sunita Devi/i });
-      await user.click(sunitaRow);
+      await user.click(screen.getByRole('button', { name: /^Start Review$/i }));
 
       const dialog = await screen.findByRole('dialog');
       expect(dialog).toBeInTheDocument();
@@ -484,17 +482,16 @@ describe('Worker Verification Queue UX & Actions Suite', () => {
       expect(modalContent).toBeInTheDocument();
     });
 
-    it('2. clicking row opens the same centered modal', async () => {
+    it('2. clicking explicit Continue Review action opens the same centered modal', async () => {
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />, '/verification');
 
-      expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
-      const rowBtn = screen.getByRole('button', { name: /Open verification dossier for Sunita Devi/i });
-      await user.click(rowBtn);
+      expect(await screen.findByText('Ramesh Yadav')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /Continue Review \(Inspect Dossier\) for Ramesh Yadav/i }));
 
       const dialog = await screen.findByRole('dialog');
       expect(dialog).toBeInTheDocument();
-      expect(await screen.findByText(/Verification Dossier: Sunita Devi/i)).toBeInTheDocument();
+      expect(await screen.findByText(/Verification Dossier: Ramesh Yadav/i)).toBeInTheDocument();
     });
 
     it('3. displays the correct worker details inside the modal header and body', async () => {
@@ -530,8 +527,8 @@ describe('Worker Verification Queue UX & Actions Suite', () => {
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />, '/verification');
 
-      const rowBtn = await screen.findByRole('button', { name: /Open verification dossier for Sunita Devi/i });
-      await user.click(rowBtn);
+      expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /^Start Review$/i }));
 
       expect(await screen.findByRole('dialog')).toBeInTheDocument();
 
@@ -547,8 +544,8 @@ describe('Worker Verification Queue UX & Actions Suite', () => {
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />, '/verification');
 
-      const rowBtn = await screen.findByRole('button', { name: /Open verification dossier for Sunita Devi/i });
-      await user.click(rowBtn);
+      expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /^Start Review$/i }));
 
       expect(await screen.findByRole('dialog')).toBeInTheDocument();
 
@@ -563,8 +560,8 @@ describe('Worker Verification Queue UX & Actions Suite', () => {
       const user = userEvent.setup();
       renderWithProviders(<VerificationQueuePage />, '/verification');
 
-      const rowBtn = await screen.findByRole('button', { name: /Open verification dossier for Sunita Devi/i });
-      await user.click(rowBtn);
+      expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /^Start Review$/i }));
 
       const dialog = await screen.findByRole('dialog');
       const modalContent = dialog.querySelector('.verification-dossier-modal-content');
@@ -587,8 +584,8 @@ describe('Worker Verification Queue UX & Actions Suite', () => {
 
       expect(document.body.style.overflow).not.toBe('hidden');
 
-      const rowBtn = await screen.findByRole('button', { name: /Open verification dossier for Sunita Devi/i });
-      await user.click(rowBtn);
+      expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /^Start Review$/i }));
 
       expect(await screen.findByRole('dialog')).toBeInTheDocument();
       expect(document.body.style.overflow).toBe('hidden');
@@ -640,20 +637,21 @@ describe('Worker Verification Queue UX & Actions Suite', () => {
       expect(screen.getByRole('button', { name: /View Dossier/i })).toBeInTheDocument();
     });
 
-    it('11. opening the dossier does not automatically claim a review', async () => {
+    it('11. Continue Review opens the dossier without automatically claiming a review, and clicking a pending row does not claim', async () => {
       const user = userEvent.setup();
       const claimCheckSpy = vi.spyOn(verificationRepository, 'claimCheck');
 
       renderWithProviders(<VerificationQueuePage />, '/verification');
 
-      expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
+      const sunitaCell = await screen.findByText('Sunita Devi');
+      await user.click(sunitaCell);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(claimCheckSpy).not.toHaveBeenCalled();
 
-      // Click row (not Start Review)
-      const sunitaRow = screen.getByRole('button', { name: /Open verification dossier for Sunita Devi/i });
-      await user.click(sunitaRow);
+      await user.click(screen.getByRole('button', { name: /Continue Review \(Inspect Dossier\) for Ramesh Yadav/i }));
 
       expect(await screen.findByRole('dialog')).toBeInTheDocument();
-      expect(screen.getByText(/Verification Dossier: Sunita Devi/i)).toBeInTheDocument();
+      expect(screen.getByText(/Verification Dossier: Ramesh Yadav/i)).toBeInTheDocument();
 
       // claimCheck must NOT be called automatically
       expect(claimCheckSpy).not.toHaveBeenCalled();
@@ -674,8 +672,8 @@ describe('Worker Verification Queue UX & Actions Suite', () => {
 
       renderWithProviders(<VerificationQueuePage />, '/verification');
 
-      const rowBtn = await screen.findByRole('button', { name: /Open verification dossier for Sunita Devi/i });
-      await user.click(rowBtn);
+      expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /^Start Review$/i }));
 
       const dialog = await screen.findByRole('dialog');
 

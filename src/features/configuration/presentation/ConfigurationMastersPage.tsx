@@ -1950,53 +1950,7 @@ export const ConfigurationMastersPage: React.FC = () => {
                 {operationalAreasWithDensity.map((area) => (
                   <tr
                     key={area.id}
-                    tabIndex={0}
-                    role="button"
-                    aria-label={`Edit cluster ${area.clusterName}`}
-                    className="clickable-table-row"
-                    onClick={(e) => {
-                      const target = e.target as { closest?: (selector: string) => unknown };
-                      if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                        return;
-                      }
-                      setAreaModalMode('edit');
-                      setAreaDraft({
-                        id: area.id,
-                        clusterName: area.clusterName,
-                        cityName: area.cityName,
-                        pincodes: Array.isArray(area.pincodes) ? [...area.pincodes] : [],
-                        status: area.status,
-                        activeWorkersCount: area.activeWorkersCount || 0,
-                        etag: area.etag,
-                      });
-                      setNewPincodeInput('');
-                      setPincodeError(null);
-                      setAreaModalError(null);
-                      setIsAreaModalOpen(true);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        const target = e.target as { closest?: (selector: string) => unknown };
-                        if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                          return;
-                        }
-                        e.preventDefault();
-                        setAreaModalMode('edit');
-                        setAreaDraft({
-                          id: area.id,
-                          clusterName: area.clusterName,
-                          cityName: area.cityName,
-                          pincodes: Array.isArray(area.pincodes) ? [...area.pincodes] : [],
-                          status: area.status,
-                          activeWorkersCount: area.activeWorkersCount || 0,
-                          etag: area.etag,
-                        });
-                        setNewPincodeInput('');
-                        setPincodeError(null);
-                        setAreaModalError(null);
-                        setIsAreaModalOpen(true);
-                      }
-                    }}
+                    className="table-data-row"
                     style={{ borderBottom: '1px solid var(--color-border)' }}
                   >
                     <td style={{ padding: 'var(--space-4)' }}>
@@ -3066,38 +3020,9 @@ export const ConfigurationMastersPage: React.FC = () => {
                       return (
                         <tr
                           key={acc.id}
-                          tabIndex={isSelf ? undefined : 0}
-                          role={isSelf ? undefined : 'button'}
-                          aria-label={isSelf ? undefined : `Modify role for ${acc.name}`}
-                          className={isSelf ? undefined : 'clickable-table-row'}
-                          onClick={(e) => {
-                            if (isSelf) return;
-                            const target = e.target as { closest?: (selector: string) => unknown };
-                            if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                              return;
-                            }
-                            setTargetAdminForRole(acc);
-                            setNewRoleCode(acc.role);
-                            setChangeRoleReason('');
-                            setIsChangeRoleModalOpen(true);
-                          }}
-                          onKeyDown={(e) => {
-                            if (isSelf) return;
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              const target = e.target as { closest?: (selector: string) => unknown };
-                              if (target?.closest && target.closest('button, a, input, select, textarea') && target !== e.currentTarget) {
-                                return;
-                              }
-                              e.preventDefault();
-                              setTargetAdminForRole(acc);
-                              setNewRoleCode(acc.role);
-                              setChangeRoleReason('');
-                              setIsChangeRoleModalOpen(true);
-                            }
-                          }}
+                          className="table-data-row"
                           style={{
                             borderBottom: '1px solid var(--color-border)',
-                            cursor: isSelf ? 'default' : 'pointer',
                           }}
                         >
                           <td style={{ padding: 'var(--space-4)' }}>
@@ -5131,9 +5056,7 @@ export const ConfigurationMastersPage: React.FC = () => {
                     return (
                       <tr
                         key={fee.id}
-                        tabIndex={0}
-                        className="clickable-table-row"
-                        style={{ borderBottom: '1px solid var(--color-border)', cursor: 'pointer' }}
+                        style={{ borderBottom: '1px solid var(--color-border)' }}
                       >
                         <td style={{ padding: 'var(--space-2) var(--space-3)', fontSize: 'var(--font-size-xs)', fontWeight: 600 }}>
                           {fee.parameterName}

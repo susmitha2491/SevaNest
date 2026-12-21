@@ -66,16 +66,18 @@ describe('Worker KYC Review & Application Acceptance Workflow (Strict Audit Veri
     );
   });
 
-  it('1. Clicking worker row and View Profile open the worker verification and profile view', async () => {
+  it('1. Clicking worker row does not open modal; explicit View Profile opens the worker verification and profile view', async () => {
     renderApp('/workers');
 
     expect(await screen.findByText('Sunita Devi', {}, { timeout: 10000 })).toBeInTheDocument();
-    const sunitaRow = screen.getByRole('button', { name: /View profile for Sunita Devi \(W-10482\)/i });
+    const sunitaName = screen.getByText('Sunita Devi');
 
-    // Click worker row
-    fireEvent.click(sunitaRow);
+    // Click worker row cell directly -> must NOT open modal
+    fireEvent.click(sunitaName);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-    // Profile opens with identical details
+    // Explicit View Profile opens Sunita Devi's profile
+    fireEvent.click(screen.getByRole('button', { name: 'View profile for Sunita Devi' }));
     expect(await screen.findByRole('heading', { level: 2, name: 'Sunita Devi' })).toBeInTheDocument();
     expect(screen.getByText('ID: W-10482')).toBeInTheDocument();
     expect(screen.getByText(/• House Maid •/i)).toBeInTheDocument();

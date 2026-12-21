@@ -100,7 +100,7 @@ describe('Bug 15: Operational Areas Verified Worker Density Count', () => {
     expect(await screen.findByRole('heading', { name: /Hyderabad Operational Areas & Dispatch Clusters/i })).toBeInTheDocument();
 
     // Kondapur & Madhapur should display 2 Verified Workers
-    const kondapurRow = screen.getByLabelText(/Edit cluster Kondapur & Madhapur/i);
+    const kondapurRow = screen.getByText('Kondapur & Madhapur').closest('tr')!;
     expect(kondapurRow).toHaveTextContent('2 Verified Workers');
   });
 
@@ -151,7 +151,7 @@ describe('Bug 15: Operational Areas Verified Worker Density Count', () => {
     expect(await screen.findByRole('heading', { name: /Hyderabad Operational Areas & Dispatch Clusters/i })).toBeInTheDocument();
 
     // Only 1 verified and active worker should be counted
-    const kondapurRow = screen.getByLabelText(/Edit cluster Kondapur & Madhapur/i);
+    const kondapurRow = screen.getByText('Kondapur & Madhapur').closest('tr')!;
     expect(kondapurRow).toHaveTextContent('1 Verified Workers');
   });
 
@@ -177,10 +177,10 @@ describe('Bug 15: Operational Areas Verified Worker Density Count', () => {
     expect(await screen.findByRole('heading', { name: /Hyderabad Operational Areas & Dispatch Clusters/i })).toBeInTheDocument();
 
     // Gachibowli has 1 worker, Kondapur has 0
-    const gachibowliRow = screen.getByLabelText(/Edit cluster Gachibowli Tech Cluster/i);
+    const gachibowliRow = screen.getByText('Gachibowli Tech Cluster').closest('tr')!;
     expect(gachibowliRow).toHaveTextContent('1 Verified Workers');
 
-    const kondapurRow = screen.getByLabelText(/Edit cluster Kondapur & Madhapur/i);
+    const kondapurRow = screen.getByText('Kondapur & Madhapur').closest('tr')!;
     expect(kondapurRow).toHaveTextContent('0 Verified Workers');
   });
 
@@ -193,7 +193,7 @@ describe('Bug 15: Operational Areas Verified Worker Density Count', () => {
 
     expect(await screen.findByRole('heading', { name: /Hyderabad Operational Areas & Dispatch Clusters/i })).toBeInTheDocument();
 
-    const secunderabadRow = screen.getByLabelText(/Edit cluster Secunderabad North/i);
+    const secunderabadRow = screen.getByText('Secunderabad North').closest('tr')!;
     expect(secunderabadRow).toHaveTextContent('0 Verified Workers');
   });
 

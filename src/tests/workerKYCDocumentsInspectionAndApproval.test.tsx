@@ -355,9 +355,12 @@ describe('KYC Document Inspection and Approval Workflow End-to-End', () => {
     const nextBtn = await screen.findByRole('button', { name: /Next: Verify KYC/i });
     await user.click(nextBtn);
 
-    // Click on Electricity Utility Bill row directly
+    // Clicking document name cell alone must NOT open preview; explicit Inspect Document button must
     const utilityDoc = await screen.findByText('Electricity Utility Bill (Kondapur)');
+    const utilityRow = utilityDoc.closest('tr')!;
     await user.click(utilityDoc);
+    expect(screen.queryByTestId('kyc-document-pdf')).not.toBeInTheDocument();
+    await user.click(within(utilityRow).getByRole('button', { name: /Inspect Document/i }));
 
     // Verify exact contract: documentId was doc-utility-992
     await waitFor(() => {
@@ -390,9 +393,10 @@ describe('KYC Document Inspection and Approval Workflow End-to-End', () => {
     const nextBtn = await screen.findByRole('button', { name: /Next: Verify KYC/i });
     await user.click(nextBtn);
 
-    // Click Police Clearance Certificate row (which has contentType: 'image/png')
+    // Clicking Police Clearance Certificate name cell must NOT open preview; Inspect Document opens it
     const pccDoc = await screen.findByText('Cyberabad Police Clearance Certificate');
-    await user.click(pccDoc);
+    const pccRow = pccDoc.closest('tr')!;
+    await user.click(within(pccRow).getByRole('button', { name: /Inspect Document/i }));
 
     await waitFor(() => {
       expect(linkSpy).toHaveBeenCalledWith('W-99001', 'POLICE_CLEARANCE', 'doc-pcc-993');
@@ -460,9 +464,10 @@ describe('KYC Document Inspection and Approval Workflow End-to-End', () => {
     const nextBtn = await screen.findByRole('button', { name: /Next: Verify KYC/i });
     await user.click(nextBtn);
 
-    // Open Address Proof in inspector
+    // Open Address Proof via Inspect Document button in Action column
     const utilityDoc = await screen.findByText('Electricity Utility Bill (Kondapur)');
-    await user.click(utilityDoc);
+    const utilityRow = utilityDoc.closest('tr')!;
+    await user.click(within(utilityRow).getByRole('button', { name: /Inspect Document/i }));
 
     // Find the Decision Bar inside the inspection viewer
     const inspectionDecisionBar = await screen.findByText(/Inspection Review:/i);

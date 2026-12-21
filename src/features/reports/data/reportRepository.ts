@@ -849,6 +849,7 @@ async function executeReportExport(
       sheetName: rep.detailDataset.title,
       columns: rep.detailDataset.columns,
       rows: rep.detailDataset.rows,
+      ...(rep.detailDataset.missingFieldsNote ? { note: rep.detailDataset.missingFieldsNote } : {}),
     });
   }
 

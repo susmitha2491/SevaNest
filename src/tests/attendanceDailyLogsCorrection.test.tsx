@@ -855,7 +855,7 @@ describe('Attendance & Daily Logs — Customer Name Resolution & Enrichment', ()
       expect(cells[4]).not.toHaveTextContent(/IST/i);
       expect(cells[5]).not.toHaveTextContent(/IST/i);
       expect(cells[6]).toHaveTextContent('PRESENT'); // Attendance status column
-      expect(cells[7]).toHaveTextContent('Operations Admin'); // Recorded By column
+      expect(cells[7]).toHaveTextContent('Admin'); // Generic ADMIN without resolved user role degrades neutrally
 
       // Summary counts should still accurately reflect 1 Present
       const summarySection = screen.getByRole('region', { name: 'Attendance summary' });
@@ -1365,7 +1365,13 @@ describe('Attendance & Daily Logs — Section 10: 18 Comprehensive Verification 
   // Area 12: Correct Recorded By
   it('Area 12: maps backend actors to user-facing labels via formatRecordedBy', () => {
     expect(formatRecordedBy({ markedByRole: 'WORKER' } as BookingAttendanceEntry)).toBe('Worker App');
-    expect(formatRecordedBy({ markedByRole: 'ADMIN' } as BookingAttendanceEntry)).toBe('Operations Admin');
+    expect(
+      formatRecordedBy({ markedByRole: 'ADMIN', recordedByAdminRole: 'SUPER_ADMIN' } as BookingAttendanceEntry)
+    ).toBe('Super Admin');
+    expect(
+      formatRecordedBy({ markedByRole: 'ADMIN', recordedByAdminRole: 'OPERATIONS_ADMIN' } as BookingAttendanceEntry)
+    ).toBe('Operations Admin');
+    expect(formatRecordedBy({ markedByRole: 'ADMIN' } as BookingAttendanceEntry)).toBe('Admin');
     expect(formatRecordedBy({ markedByRole: 'CUSTOMER' } as BookingAttendanceEntry)).toBe('Customer');
     expect(formatRecordedBy({ markedByRole: 'SYSTEM' } as BookingAttendanceEntry)).toBe('System');
     expect(formatRecordedBy({ markedByRole: undefined } as unknown as BookingAttendanceEntry)).toBe('Not captured');

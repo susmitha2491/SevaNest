@@ -21,6 +21,11 @@ import {
   ReplacementDetail,
 } from '../domain/types';
 import { httpClient } from '../../../core/api/httpClient';
+import { useAuthStore } from '../../../core/auth/authStore';
+import {
+  formatAdminRoleLabel,
+  isAttendanceCandidateBooking,
+} from '../../attendance/utils/attendanceHelpers';
 import {
   clearSharedEntityKey,
   fetchAllRegistryRecords,
@@ -484,12 +489,7 @@ export class MockBookingRepository implements IBookingRepository {
   async getAllAttendanceOverview(params?: { from?: string; to?: string }): Promise<GlobalAttendanceOverview> {
     const bookingRes = await this.getBookings({ page: 1, pageSize: 1000 });
     const bookings = bookingRes.items;
-    const candidates = bookings.filter(
-      (b) =>
-        Boolean(b.assignedWorkerId) &&
-        (Boolean(b.serviceStartDate) ||
-          ['SERVICE_ACTIVE', 'ACTIVE', 'COMPLETED', 'REPLACED', 'REPLACEMENT_REQUESTED'].includes(b.status))
-    );
+    const candidates = bookings.filter((b) => isAttendanceCandidateBooking(b));
     const entries: BookingAttendanceEntry[] = [];
     for (const b of candidates) {
       const pageRes = await this.getBookingAttendancePage(b.id, {
@@ -527,6 +527,7 @@ export class MockBookingRepository implements IBookingRepository {
 
   async recordBookingAttendance(bookingId: string, payload: RecordAttendanceInput): Promise<void> {
     const booking = this.bookings.find((b) => b.id === bookingId);
+    const activeUser = useAuthStore.getState().user;
     this.mockAttendance.unshift({
       id: `att-${Date.now()}`,
       bookingId,
@@ -537,6 +538,9 @@ export class MockBookingRepository implements IBookingRepository {
       checkOutTime: null,
       note: payload.note || null,
       markedByRole: 'ADMIN',
+      recordedByUserId: activeUser?.id || null,
+      recordedByAdminRole: activeUser?.role || null,
+      recordedByAdminName: activeUser?.name || null,
       updatedAt: new Date().toISOString(),
       createdAt: new Date().toISOString(),
     });
@@ -766,12 +770,20 @@ interface CachedWorker {
   isFullyVerified?: boolean;
 }
 
+interface CachedAdminActor {
+  id: string;
+  role?: string;
+  name?: string;
+}
+
 let customerRegistryCache: Map<string, CachedCustomer> | null = null;
 let workerRegistryCache: Map<string, CachedWorker> | null = null;
 let serviceAreaRegistryCache: Map<string, string> | null = null;
+let adminUserRegistryCache: Map<string, CachedAdminActor> | null = null;
 let lastCustomerFetch = 0;
 let lastWorkerFetch = 0;
 let lastServiceAreaFetch = 0;
+let lastAdminUserFetch = 0;
 
 export const bookingDetailCache = new Map<string, Record<string, unknown>>();
 
@@ -786,10 +798,74 @@ export function clearBookingRegistryCaches(): void {
   lastWorkerFetch = 0;
   serviceAreaRegistryCache = null;
   lastServiceAreaFetch = 0;
+  adminUserRegistryCache = null;
+  lastAdminUserFetch = 0;
   clearSharedEntityKey('customers:all');
   clearSharedEntityKey('workers:all');
   clearSharedEntityKey('service-areas:all');
   clearSharedEntityKey('bookings:all');
+  clearSharedEntityKey('admin-users:all');
+}
+
+const ADMIN_ROLE_PRIORITY = [
+  'SUPER_ADMIN',
+  'OPERATIONS_ADMIN',
+  'VERIFICATION_EXECUTIVE',
+  'SUPPORT_EXECUTIVE',
+];
+
+function extractPrimaryAdminRole(user: Record<string, unknown>): string | undefined {
+  const candidates: string[] = [];
+  if (Array.isArray(user.roles)) {
+    for (const r of user.roles) {
+      if (typeof r === 'string' && r.trim()) candidates.push(r.trim());
+    }
+  }
+  if (typeof user.role === 'string' && user.role.trim()) {
+    candidates.push(user.role.trim());
+  }
+  if (typeof user.primaryRole === 'string' && user.primaryRole.trim()) {
+    candidates.push(user.primaryRole.trim());
+  }
+  for (const preferred of ADMIN_ROLE_PRIORITY) {
+    const match = candidates.find((c) => c.toUpperCase() === preferred);
+    if (match) return match;
+  }
+  return candidates[0];
+}
+
+export async function getAdminUserRegistry(): Promise<Map<string, CachedAdminActor>> {
+  const now = Date.now();
+  if (adminUserRegistryCache && now - lastAdminUserFetch < 60000) {
+    return adminUserRegistryCache;
+  }
+  try {
+    const list = await fetchAllRegistryRecords('/admin/users', {
+      altArrayKey: 'users',
+      cacheKey: 'admin-users:all',
+      ttlMs: 60_000,
+      maxPages: 10,
+      params: { type: 'ADMIN' },
+    });
+    const map = new Map<string, CachedAdminActor>();
+    for (const u of list) {
+      const id = String(u.id || u.userId || '').trim();
+      const role = extractPrimaryAdminRole(u);
+      const name = String(u.name || u.fullName || u.email || '').trim() || undefined;
+      const actor: CachedAdminActor = { id, role, name };
+      if (id) map.set(id, actor);
+      if (typeof u.userId === 'string' && u.userId.trim()) {
+        map.set(u.userId.trim(), actor);
+      }
+    }
+    if (map.size > 0) {
+      adminUserRegistryCache = map;
+      lastAdminUserFetch = now;
+    }
+    return map;
+  } catch {
+    return adminUserRegistryCache || new Map();
+  }
 }
 
 const isUnusablePersonName = (str: string): boolean => {
@@ -1064,6 +1140,7 @@ function mapBackendBookingToDomain(
     status: domainStatus,
     createdAt: String(raw.createdAt || ''),
     serviceStartDate: (raw.startDate || raw.requestedStartDate || raw.serviceStartDate) ? String(raw.startDate || raw.requestedStartDate || raw.serviceStartDate) : undefined,
+    actualStartDate: (raw.startDate || raw.serviceStartDate) ? String(raw.startDate || raw.serviceStartDate) : undefined,
     contractPeriod: raw.contractPeriod ? String(raw.contractPeriod) : undefined,
     platformFeePaid:
       raw.platformFeePaid !== undefined && raw.platformFeePaid !== null
@@ -1937,38 +2014,121 @@ export class RealBookingRepository implements IBookingRepository {
         'outTime',
       ];
 
-      const items = list.map((item) => ({
-        id: String(item.id || ''),
-        bookingId: String(item.bookingId || bookingId),
-        workerId: String(item.workerId || ''),
-        date: String(item.date || ''),
-        status: String(item.status || 'PRESENT'),
-        checkInTime: extractAttendanceTimestamp(item, CHECK_IN_KEYS, ['checkInAt', 'checkInTime', 'checkIn', 'check_in_at']),
-        checkOutTime: extractAttendanceTimestamp(item, CHECK_OUT_KEYS, ['checkOutAt', 'checkOutTime', 'checkOut', 'check_out_at']),
-        note: item.note ? String(item.note) : null,
-        markedByRole: item.recordedBy ? String(item.recordedBy) : item.markedByRole ? String(item.markedByRole) : undefined,
-        recordedByUserId: item.recordedByUserId ? String(item.recordedByUserId) : null,
-        createdAt: item.createdAt ? String(item.createdAt) : undefined,
-        updatedAt: item.updatedAt ? String(item.updatedAt) : undefined,
-        etag: item.etag ? String(item.etag) : responseEtag,
-        history: Array.isArray(item.history)
-          ? (item.history as Array<Record<string, unknown>>).map((h, idx) => ({
-              id: String(h.id || `${item.id || 'att'}-hist-${idx}`),
-              previousStatus:
-                h.from !== undefined && h.from !== null
-                  ? String(h.from)
-                  : h.previousStatus
-                  ? String(h.previousStatus)
-                  : null,
-              newStatus: String(h.to || h.newStatus || ''),
-              note: h.note !== undefined && h.note !== null ? String(h.note) : null,
-              reason: h.reason !== undefined && h.reason !== null ? String(h.reason) : null,
-              changedByUserId: h.actorUserId ? String(h.actorUserId) : h.changedByUserId ? String(h.changedByUserId) : null,
-              actorKind: h.actorKind ? String(h.actorKind) : null,
-              changedAt: String(h.at || h.changedAt || ''),
-            }))
-          : [],
-      }));
+      const extractInlineAdminRole = (obj: Record<string, unknown>): string | undefined => {
+        const directCandidates = [
+          obj.recordedByAdminRole,
+          obj.recordedByRole,
+          obj.actorRole,
+          obj.recordedBy !== 'ADMIN' ? obj.recordedBy : undefined,
+          obj.actorKind !== 'ADMIN' ? obj.actorKind : undefined,
+        ];
+        for (const candidate of directCandidates) {
+          if (typeof candidate === 'string' && formatAdminRoleLabel(candidate)) {
+            return candidate.trim();
+          }
+        }
+        const nestedUser =
+          (obj.recordedByUser && typeof obj.recordedByUser === 'object'
+            ? (obj.recordedByUser as Record<string, unknown>)
+            : null) ||
+          (obj.actor && typeof obj.actor === 'object'
+            ? (obj.actor as Record<string, unknown>)
+            : null);
+        if (nestedUser) {
+          const nestedRole = extractPrimaryAdminRole(nestedUser);
+          if (nestedRole && formatAdminRoleLabel(nestedRole)) {
+            return nestedRole;
+          }
+        }
+        return undefined;
+      };
+
+      const needsAdminLookup = list.some((item) => {
+        const rb = String(item.recordedBy || item.markedByRole || '').trim().toUpperCase();
+        const rbUserId = item.recordedByUserId ? String(item.recordedByUserId).trim() : '';
+        if ((rb === 'ADMIN' || !rb) && rbUserId && !extractInlineAdminRole(item)) {
+          return true;
+        }
+        if (Array.isArray(item.history)) {
+          return (item.history as Array<Record<string, unknown>>).some((h) => {
+            const ak = String(h.actorKind || '').trim().toUpperCase();
+            const uid = String(h.actorUserId || h.changedByUserId || '').trim();
+            return ak === 'ADMIN' && Boolean(uid) && !extractInlineAdminRole(h);
+          });
+        }
+        return false;
+      });
+
+      const adminMap = needsAdminLookup
+        ? await getAdminUserRegistry().catch(() => new Map<string, CachedAdminActor>())
+        : new Map<string, CachedAdminActor>();
+
+      const items = list.map((item) => {
+        const recordedByUserId = item.recordedByUserId ? String(item.recordedByUserId) : null;
+        const inlineAdminRole = extractInlineAdminRole(item);
+        const mappedHistory = Array.isArray(item.history)
+          ? (item.history as Array<Record<string, unknown>>).map((h, idx) => {
+              const changedByUserId = h.actorUserId
+                ? String(h.actorUserId)
+                : h.changedByUserId
+                  ? String(h.changedByUserId)
+                  : null;
+              const actorKind = h.actorKind ? String(h.actorKind) : null;
+              const resolvedHistAdmin =
+                actorKind?.toUpperCase() === 'ADMIN' && changedByUserId
+                  ? adminMap.get(changedByUserId)
+                  : undefined;
+              return {
+                id: String(h.id || `${item.id || 'att'}-hist-${idx}`),
+                previousStatus:
+                  h.from !== undefined && h.from !== null
+                    ? String(h.from)
+                    : h.previousStatus
+                    ? String(h.previousStatus)
+                    : null,
+                newStatus: String(h.to || h.newStatus || ''),
+                note: h.note !== undefined && h.note !== null ? String(h.note) : null,
+                reason: h.reason !== undefined && h.reason !== null ? String(h.reason) : null,
+                changedByUserId,
+                actorKind,
+                actorRole: extractInlineAdminRole(h) || resolvedHistAdmin?.role || null,
+                changedAt: String(h.at || h.changedAt || ''),
+              };
+            })
+          : [];
+
+        const markedByRole = item.recordedBy
+          ? String(item.recordedBy)
+          : item.markedByRole
+            ? String(item.markedByRole)
+            : undefined;
+        const resolvedAdminActor =
+          (!markedByRole ||
+            markedByRole.trim().toUpperCase() === 'ADMIN' ||
+            Boolean(formatAdminRoleLabel(markedByRole))) &&
+          recordedByUserId
+            ? adminMap.get(recordedByUserId)
+            : undefined;
+
+        return {
+          id: String(item.id || ''),
+          bookingId: String(item.bookingId || bookingId),
+          workerId: String(item.workerId || ''),
+          date: String(item.date || ''),
+          status: String(item.status || 'PRESENT'),
+          checkInTime: extractAttendanceTimestamp(item, CHECK_IN_KEYS, ['checkInAt', 'checkInTime', 'checkIn', 'check_in_at']),
+          checkOutTime: extractAttendanceTimestamp(item, CHECK_OUT_KEYS, ['checkOutAt', 'checkOutTime', 'checkOut', 'check_out_at']),
+          note: item.note ? String(item.note) : null,
+          markedByRole,
+          recordedByUserId,
+          recordedByAdminRole: inlineAdminRole || resolvedAdminActor?.role || null,
+          recordedByAdminName: resolvedAdminActor?.name || null,
+          createdAt: item.createdAt ? String(item.createdAt) : undefined,
+          updatedAt: item.updatedAt ? String(item.updatedAt) : undefined,
+          etag: item.etag ? String(item.etag) : responseEtag,
+          history: mappedHistory,
+        };
+      });
       const rawMeta = res.data?.meta;
       const total = typeof rawMeta?.total === 'number' ? rawMeta.total : items.length;
       const limit = typeof rawMeta?.limit === 'number' ? rawMeta.limit : requestedLimit;
@@ -1990,9 +2150,10 @@ export class RealBookingRepository implements IBookingRepository {
    */
   async getAllAttendanceOverview(params?: { from?: string; to?: string }): Promise<GlobalAttendanceOverview> {
     try {
-      const [customerMap, workerMap, firstPageRes] = await Promise.all([
+      const [customerMap, workerMap, , firstPageRes] = await Promise.all([
         getCustomerRegistry(),
         getWorkerRegistry(),
+        getAdminUserRegistry().catch(() => new Map<string, CachedAdminActor>()),
         httpClient.get<{
           data?: Record<string, unknown>[];
           meta?: { page?: number; limit?: number; total?: number };
@@ -2032,12 +2193,7 @@ export class RealBookingRepository implements IBookingRepository {
 
       const rawBookingsWithCache = rawBookings.map(mergeCachedBookingDetail);
       let bookings = rawBookingsWithCache.map((b) => mapBackendBookingToDomain(b, customerMap, workerMap));
-      const candidates = bookings.filter(
-        (b) =>
-          Boolean(b.assignedWorkerId) &&
-          (Boolean(b.serviceStartDate) ||
-            ['SERVICE_ACTIVE', 'ACTIVE', 'COMPLETED', 'REPLACED', 'REPLACEMENT_REQUESTED'].includes(b.status))
-      );
+      const candidates = bookings.filter((b) => isAttendanceCandidateBooking(b));
 
       const MAX_SAFE_FANOUT_BOOKINGS = 80;
       if (candidates.length > MAX_SAFE_FANOUT_BOOKINGS) {

@@ -188,10 +188,7 @@ export function classifyCheckRequirement(
 ): CheckRequirementClassification {
   const rawUpper = String(checkType || '').trim().toUpperCase();
   const normalized = normalizePolicyCheckType(rawUpper);
-
-  if (!context.trustExplicitRequiredChecksOnly && CORE_MANDATORY_SET.has(normalized)) {
-    return 'REQUIRED';
-  }
+  const backendApplicability = String(context.check?.applicability || '').trim().toUpperCase();
 
   const normalizedBackendSet = new Set(
     (context.backendRequiredChecks || []).map((k) => normalizePolicyCheckType(k))
@@ -204,6 +201,14 @@ export function classifyCheckRequirement(
     context.check?.required === true ||
     normalizedBackendSet.has(normalized) ||
     rawBackendSet.has(rawUpper);
+
+  if (backendApplicability === 'NOT_APPLICABLE' && !isExplicitlyRequired) {
+    return 'NOT_APPLICABLE';
+  }
+
+  if (!context.trustExplicitRequiredChecksOnly && CORE_MANDATORY_SET.has(normalized)) {
+    return 'REQUIRED';
+  }
 
   if (normalized === 'LICENSE') {
     if ((!context.trustExplicitRequiredChecksOnly && isDriverWorkerCategory(context.category, context.categories)) || isExplicitlyRequired) {
