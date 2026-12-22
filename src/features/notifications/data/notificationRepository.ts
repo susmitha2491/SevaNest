@@ -25,6 +25,7 @@ import {
   NotificationPageResult,
   NotificationRoute,
 } from '../domain/types';
+import { isNotificationCategoryAuthorized } from '../domain/notificationFormatting';
 
 interface WorkerLookupEntry {
   workerId: string;
@@ -2193,599 +2194,839 @@ function createInitialMockNotifications(): NotificationItem[] {
  * Real backend Notification Repository connecting to live /api/v1/notifications endpoints.
  */
 export class RealNotificationRepository implements INotificationRepository {
-  async getNotifications(filter?: NotificationFilter): Promise<NotificationPageResult> {
+  private categoryScanCache: {
+    userKey: string;
+    categories: NotificationCategory[];
+    expiresAt: number;
+  } | null = null;
+
+  private deriveProvisionalRouteAndCategory(raw: Record<string, unknown>): {
+    category: NotificationCategory;
+    route: NotificationRoute | null;
+  } {
+    const event = String(raw.event || '');
+    const evUpper = event.toUpperCase();
+    const routeObj =
+      raw.route && typeof raw.route === 'object'
+        ? (raw.route as { type?: string; id?: string })
+        : null;
+    const metadata =
+      raw.metadata && typeof raw.metadata === 'object'
+        ? (raw.metadata as Record<string, unknown>)
+        : undefined;
+
+    let route: NotificationRoute | null =
+      routeObj && routeObj.type && routeObj.id
+        ? { type: routeObj.type as NotificationRoute['type'], id: String(routeObj.id) }
+        : null;
+
+    const inlineTicket = extractInlineTicketContext(raw, metadata);
+    if (!route && inlineTicket.ticketId && isSupportTicketEvent(evUpper, routeObj?.type)) {
+      route = { type: 'ticket', id: inlineTicket.ticketId };
+    }
+
+    const fallbackWorkerId =
+      raw.workerId ||
+      metadata?.workerId ||
+      raw.applicantId ||
+      metadata?.applicantId ||
+      metadata?.userId ||
+      raw.userId ||
+      raw.entityId;
+
+    if (!route && fallbackWorkerId && isWorkerOrVerificationEvent(evUpper)) {
+      route = {
+        type:
+          evUpper === 'WORKER_REGISTERED' ||
+          evUpper === 'APPLICATION_REJECTED' ||
+          evUpper === 'WORKER_REJECTED' ||
+          evUpper === 'WORKER_APPLICATION_REJECTED'
+            ? 'worker'
+            : 'verification',
+        id: String(fallbackWorkerId),
+      };
+    } else if (
+      route &&
+      (evUpper === 'APPLICATION_SUBMITTED' ||
+        evUpper === 'WORKER_APPLICATION_SUBMITTED' ||
+        isApplicationReopenedEvent(evUpper))
+    ) {
+      route = { type: 'verification', id: route.id };
+    }
+
+    return {
+      category: deriveCategory(event, route),
+      route,
+    };
+  }
+
+  private matchesRawSearchQuery(raw: Record<string, unknown>, queryLower: string): boolean {
+    const metadata =
+      raw.metadata && typeof raw.metadata === 'object'
+        ? (raw.metadata as Record<string, unknown>)
+        : undefined;
+    const routeObj =
+      raw.route && typeof raw.route === 'object'
+        ? (raw.route as { type?: string; id?: string })
+        : null;
+    const idCandidates = [
+      routeObj?.id,
+      raw.workerId,
+      raw.customerId,
+      raw.bookingId,
+      raw.ticketId,
+      metadata?.workerId,
+      metadata?.customerId,
+      metadata?.bookingId,
+      metadata?.ticketId,
+    ]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+
+    const directoryCachedNames = idCandidates.flatMap((id) => [
+      getWorkerName(id),
+      getCustomerName(id),
+      formatBookingReference(id),
+    ]);
+
+    const { category } = this.deriveProvisionalRouteAndCategory(raw);
+    const haystack = [
+      raw.title,
+      raw.body,
+      raw.event,
+      deriveTitle(String(raw.event || ''), category),
+      routeObj?.type,
+      routeObj?.id,
+      raw.workerName,
+      raw.applicantName,
+      raw.customerName,
+      raw.complainantName,
+      raw.bookingRef,
+      raw.transactionRef,
+      raw.serviceCategory,
+      metadata?.workerName,
+      metadata?.customerName,
+      metadata?.complainantName,
+      metadata?.bookingRef,
+      metadata?.subject,
+      ...idCandidates,
+      ...directoryCachedNames,
+    ]
+      .filter((val): val is string => typeof val === 'string' && val.trim().length > 0)
+      .join(' ')
+      .toLowerCase();
+
+    return haystack.includes(queryLower);
+  }
+
+  private async enrichAndMapNotifications(
+    rawList: Array<Record<string, unknown>>,
+    user: AdminUser | null | undefined
+  ): Promise<NotificationItem[]> {
+    const userRole = (user?.role || '').toUpperCase();
+    const userPermissions = user?.permissions;
+    const hasPermsArray = Array.isArray(userPermissions) && userPermissions.length > 0;
+    const hasWildcard = Boolean(userPermissions?.includes('*')) || userRole === 'SUPER_ADMIN';
+    const canLookupWorkers =
+      hasWildcard ||
+      !userRole ||
+      (hasPermsArray
+        ? hasPermission(userPermissions, PERMISSIONS.WORKER_VIEW) ||
+          hasPermission(userPermissions, PERMISSIONS.VERIFICATION_REVIEW)
+        : userRole === 'VERIFICATION_EXECUTIVE' ||
+          userRole === 'VERIFICATION_SUPERVISOR' ||
+          userRole === 'OPERATIONS_ADMIN');
+    const canLookupCustomers =
+      hasWildcard ||
+      !userRole ||
+      (hasPermsArray
+        ? hasPermission(userPermissions, PERMISSIONS.CUSTOMER_VIEW)
+        : userRole === 'SUPPORT_EXECUTIVE' || userRole === 'OPERATIONS_ADMIN');
+    const canLookupSupport =
+      hasWildcard ||
+      !userRole ||
+      (hasPermsArray
+        ? hasPermission(userPermissions, PERMISSIONS.SUPPORT_VIEW)
+        : userRole === 'SUPPORT_EXECUTIVE' || userRole === 'OPERATIONS_ADMIN');
+    const canLookupBookings =
+      hasWildcard ||
+      !userRole ||
+      (hasPermsArray
+        ? hasPermission(userPermissions, PERMISSIONS.BOOKINGS_VIEW)
+        : userRole === 'OPERATIONS_ADMIN');
+    const canLookupPayments =
+      hasWildcard ||
+      !userRole ||
+      (hasPermsArray
+        ? hasPermission(userPermissions, PERMISSIONS.PAYMENTS_VIEW)
+        : userRole === 'OPERATIONS_ADMIN');
+    const canLookupRatings =
+      hasWildcard ||
+      !userRole ||
+      (hasPermsArray
+        ? hasPermission(userPermissions, PERMISSIONS.RATING_VIEW)
+        : userRole === 'OPERATIONS_ADMIN');
+
+    const idsNeedingWorkerResolution: string[] = [];
+    const idsNeedingSupportResolution: string[] = [];
+    const idsNeedingCustomerResolution: string[] = [];
+    const idsNeedingBookingResolution: string[] = [];
+    const idsNeedingPaymentResolution: string[] = [];
+    const idsNeedingRatingResolution: string[] = [];
+
+    for (const raw of rawList) {
+      const eventUpper = String(raw.event || '').toUpperCase();
+      const routeObj =
+        raw.route && typeof raw.route === 'object' ? (raw.route as { type?: string; id?: string }) : null;
+      const metadata =
+        raw.metadata && typeof raw.metadata === 'object' ? (raw.metadata as Record<string, unknown>) : undefined;
+      const provisionalCategory = deriveCategory(
+        eventUpper,
+        routeObj?.type && routeObj?.id
+          ? { type: routeObj.type as NotificationRoute['type'], id: String(routeObj.id) }
+          : null
+      );
+
+      if (isSupportTicketEvent(eventUpper, routeObj?.type)) {
+        const inlineTicket = extractInlineTicketContext(raw, metadata);
+        if (
+          inlineTicket.ticketId &&
+          (!inlineTicket.complainantName ||
+            (!inlineTicket.subject && !inlineTicket.description) ||
+            !inlineTicket.priority)
+        ) {
+          idsNeedingSupportResolution.push(inlineTicket.ticketId);
+        }
+      }
+
+      if (provisionalCategory === 'CUSTOMER') {
+        const cid = normalizeText(routeObj?.id ?? raw.customerId ?? metadata?.customerId ?? metadata?.userId ?? raw.userId ?? raw.entityId);
+        if (cid && !sanitizeRealName(raw.customerName ?? metadata?.customerName)) {
+          idsNeedingCustomerResolution.push(cid);
+        }
+      }
+
+      if (provisionalCategory === 'BOOKING' || provisionalCategory === 'ATTENDANCE') {
+        const bid = normalizeText(
+          (routeObj?.type === 'booking' || routeObj?.type === 'replacement' ? routeObj.id : undefined) ??
+            raw.bookingId ??
+            metadata?.bookingId
+        );
+        if (bid) idsNeedingBookingResolution.push(bid);
+      }
+
+      if (provisionalCategory === 'PAYMENT') {
+        const pid = normalizeText((routeObj?.type === 'payment' ? routeObj.id : undefined) ?? raw.paymentId ?? metadata?.paymentId ?? raw.entityId);
+        if (pid) idsNeedingPaymentResolution.push(pid);
+        const pbid = normalizeText(raw.bookingId ?? metadata?.bookingId);
+        if (pbid) idsNeedingBookingResolution.push(pbid);
+      }
+
+      if (provisionalCategory === 'RATING') {
+        const rid = normalizeText(routeObj?.id ?? raw.ratingId ?? metadata?.ratingId ?? raw.bookingId ?? metadata?.bookingId);
+        if (rid) idsNeedingRatingResolution.push(rid);
+      }
+
+      if (!isWorkerOrVerificationEvent(eventUpper, routeObj?.type)) continue;
+      const inlineName = extractInlineWorkerName(raw, metadata);
+      const refId = normalizeText(
+        routeObj?.id ??
+        raw.workerId ??
+        metadata?.workerId ??
+        raw.applicantId ??
+        metadata?.applicantId ??
+        metadata?.userId ??
+        raw.userId ??
+        raw.entityId
+      );
+      if (refId && (!inlineName || eventUpper === 'WORKER_REGISTERED')) {
+        idsNeedingWorkerResolution.push(refId);
+      }
+    }
+
+    const [supportLookup, bookingLookup, paymentLookup, ratingLookup] = await Promise.all([
+      canLookupSupport && idsNeedingSupportResolution.length > 0
+        ? resolveSupportTicketLookupMap(idsNeedingSupportResolution, {
+            canLookupCustomers,
+            canLookupWorkers,
+            skipDirectoryPreloads: true,
+          })
+        : Promise.resolve(new Map<string, SupportTicketLookupEntry>()),
+      canLookupBookings && idsNeedingBookingResolution.length > 0
+        ? resolveBookingLookupMap(idsNeedingBookingResolution, {
+            canLookupCustomers,
+            canLookupWorkers,
+            skipDirectoryPreloads: true,
+          })
+        : Promise.resolve(new Map<string, BookingLookupEntry>()),
+      canLookupPayments && idsNeedingPaymentResolution.length > 0
+        ? resolvePaymentLookupMap(idsNeedingPaymentResolution)
+        : Promise.resolve(new Map<string, PaymentLookupEntry>()),
+      canLookupRatings && idsNeedingRatingResolution.length > 0
+        ? resolveRatingLookupMap(idsNeedingRatingResolution)
+        : Promise.resolve(new Map<string, RatingLookupEntry>()),
+    ]);
+
+    if (canLookupBookings) {
+      const extraBookingIds: string[] = [];
+      for (const p of paymentLookup.values()) {
+        if (p.bookingId && !bookingLookup.has(p.bookingId)) extraBookingIds.push(p.bookingId);
+      }
+      for (const r of ratingLookup.values()) {
+        if (r.bookingId && !bookingLookup.has(r.bookingId)) extraBookingIds.push(r.bookingId);
+      }
+      if (extraBookingIds.length > 0) {
+        const extraBookings = await resolveBookingLookupMap(extraBookingIds, {
+          canLookupCustomers,
+          canLookupWorkers,
+          skipDirectoryPreloads: true,
+        });
+        for (const [k, v] of extraBookings.entries()) {
+          bookingLookup.set(k, v);
+        }
+      }
+    }
+
+    for (const s of supportLookup.values()) {
+      if (!s.complainantName && s.creatorUserId) {
+        if (s.complainantType === 'WORKER') idsNeedingWorkerResolution.push(s.creatorUserId);
+        else idsNeedingCustomerResolution.push(s.creatorUserId);
+      }
+    }
+    for (const b of bookingLookup.values()) {
+      if (b.customerUserId && !b.customerName) idsNeedingCustomerResolution.push(b.customerUserId);
+      if (b.workerId && !b.workerName) idsNeedingWorkerResolution.push(b.workerId);
+    }
+    for (const r of ratingLookup.values()) {
+      if (r.customerUserId && !r.customerName) idsNeedingCustomerResolution.push(r.customerUserId);
+      if (r.workerId && !r.workerName) idsNeedingWorkerResolution.push(r.workerId);
+    }
+
+    const [workerLookup, customerLookup] = await Promise.all([
+      canLookupWorkers && idsNeedingWorkerResolution.length > 0
+        ? resolveWorkerLookupMap(idsNeedingWorkerResolution)
+        : Promise.resolve(new Map<string, WorkerLookupEntry>()),
+      canLookupCustomers && idsNeedingCustomerResolution.length > 0
+        ? resolveCustomerLookupMap(idsNeedingCustomerResolution)
+        : Promise.resolve(new Map<string, CustomerLookupEntry>()),
+    ]);
+
+    for (const s of supportLookup.values()) {
+      if (!s.complainantName && s.creatorUserId) {
+        s.complainantName =
+          s.complainantType === 'WORKER'
+            ? sanitizeRealName(workerLookup.get(s.creatorUserId)?.name ?? getWorkerName(s.creatorUserId))
+            : sanitizeRealName(customerLookup.get(s.creatorUserId)?.name ?? getCustomerName(s.creatorUserId));
+      }
+    }
+    for (const b of bookingLookup.values()) {
+      if (!b.customerName && b.customerUserId) {
+        b.customerName = sanitizeRealName(customerLookup.get(b.customerUserId)?.name ?? getCustomerName(b.customerUserId));
+      }
+      if (!b.workerName && b.workerId) {
+        b.workerName = sanitizeRealName(workerLookup.get(b.workerId)?.name ?? getWorkerName(b.workerId));
+      }
+    }
+    for (const r of ratingLookup.values()) {
+      if (!r.customerName && r.customerUserId) {
+        r.customerName = sanitizeRealName(customerLookup.get(r.customerUserId)?.name ?? getCustomerName(r.customerUserId));
+      }
+      if (!r.workerName && r.workerId) {
+        r.workerName = sanitizeRealName(workerLookup.get(r.workerId)?.name ?? getWorkerName(r.workerId));
+      }
+    }
+
+    const mappedItems: NotificationItem[] = rawList.map((raw) => {
+      const id = String(raw.id || '');
+      const event = String(raw.event || '');
+      const evUpper = event.toUpperCase();
+      const routeObj = raw.route && typeof raw.route === 'object'
+        ? (raw.route as { type?: string; id?: string })
+        : null;
+      const metadata = raw.metadata && typeof raw.metadata === 'object'
+        ? (raw.metadata as Record<string, unknown>)
+        : undefined;
+
+      const rawTitle = raw.title ? String(raw.title) : '';
+      const rawBody = String(raw.body || '');
+      const checkType = extractCheckType(raw, rawBody, metadata);
+      const isCorrection = isUpdatedOrCorrectionDocNotification(evUpper, rawTitle, rawBody, metadata);
+
+      let route: NotificationRoute | null = routeObj && routeObj.type && routeObj.id
+        ? { type: routeObj.type as NotificationRoute['type'], id: String(routeObj.id) }
+        : null;
+
+      const inlineTicket = extractInlineTicketContext(raw, metadata);
+      if (!route && inlineTicket.ticketId && isSupportTicketEvent(evUpper, routeObj?.type)) {
+        route = { type: 'ticket', id: inlineTicket.ticketId };
+      }
+
+      const fallbackWorkerId =
+        raw.workerId ||
+        metadata?.workerId ||
+        raw.applicantId ||
+        metadata?.applicantId ||
+        metadata?.userId ||
+        raw.userId ||
+        raw.entityId;
+
+      if (!route && fallbackWorkerId && isWorkerOrVerificationEvent(evUpper)) {
+        route = {
+          type:
+            evUpper === 'WORKER_REGISTERED' ||
+            evUpper === 'APPLICATION_REJECTED' ||
+            evUpper === 'WORKER_REJECTED' ||
+            evUpper === 'WORKER_APPLICATION_REJECTED'
+              ? 'worker'
+              : 'verification',
+          id: String(fallbackWorkerId),
+        };
+      } else if (
+        route &&
+        (evUpper === 'APPLICATION_SUBMITTED' ||
+          evUpper === 'WORKER_APPLICATION_SUBMITTED' ||
+          isApplicationReopenedEvent(evUpper))
+      ) {
+        route = { type: 'verification', id: route.id };
+      }
+
+      const isWorkerVerif = isWorkerOrVerificationEvent(evUpper, route?.type);
+      const lookupKey = isWorkerVerif
+        ? route?.id || (fallbackWorkerId ? String(fallbackWorkerId) : undefined)
+        : undefined;
+      const matchedWorker = lookupKey ? workerLookup.get(lookupKey) : undefined;
+      const resolvedWorkerId = matchedWorker?.workerId || lookupKey;
+      const resolvedWorkerName = isWorkerVerif
+        ? extractInlineWorkerName(raw, metadata) || sanitizeRealName(matchedWorker?.name)
+        : undefined;
+
+      if (route && (route.type === 'worker' || route.type === 'verification') && matchedWorker?.workerId) {
+        route = { ...route, id: matchedWorker.workerId };
+      }
+
+      const isTicketNotif = isSupportTicketEvent(evUpper, route?.type);
+      const matchedTicket = isTicketNotif && inlineTicket.ticketId ? supportLookup.get(inlineTicket.ticketId) : undefined;
+      const resolvedTicketId = inlineTicket.ticketId || (route?.type === 'ticket' ? route.id : undefined);
+      const resolvedComplainantName = inlineTicket.complainantName || matchedTicket?.complainantName;
+      const resolvedComplainantType = inlineTicket.complainantType || matchedTicket?.complainantType;
+      const resolvedTicketSubject = inlineTicket.subject || matchedTicket?.subject;
+      const resolvedTicketDescription = inlineTicket.description || matchedTicket?.description;
+      const resolvedTicketPriority = inlineTicket.priority || matchedTicket?.priority;
+      const issueText = resolvedTicketSubject || resolvedTicketDescription;
+
+      const category = deriveCategory(event, route);
+      const formatted = isTicketNotif
+        ? formatNormalizedSupportEventCopy({
+          eventUpper: evUpper,
+          rawTitle,
+          rawBody,
+          complainantName: resolvedComplainantName,
+          issueText,
+          category,
+        })
+        : isWorkerOrVerificationEvent(evUpper, route?.type)
+          ? formatNormalizedWorkerEventCopy({
+            eventUpper: evUpper,
+            rawTitle,
+            rawBody,
+            workerName: resolvedWorkerName,
+            checkType,
+            isCorrection,
+            category,
+          })
+          : {
+            title: rawTitle || deriveTitle(event, category),
+            body: rawBody,
+          };
+
+      const readAt = raw.readAt ? String(raw.readAt) : null;
+      const createdAt = raw.createdAt ? String(raw.createdAt) : new Date().toISOString();
+
+      let resolvedCustomerId: string | undefined;
+      let resolvedCustomerName: string | undefined;
+      let resolvedCustomerStatus: string | undefined;
+      let resolvedWorkerStatus: string | undefined = matchedWorker?.status
+        ? formatNotificationStatusLabel(matchedWorker.status)
+        : undefined;
+      let resolvedBookingRef: string | undefined;
+      let resolvedServiceCategory: string | undefined;
+      let resolvedBookingStatus: string | undefined;
+      let resolvedPaymentAmountText: string | undefined;
+      let resolvedTransactionRef: string | undefined;
+      let resolvedPaymentStatus: string | undefined;
+      let resolvedAttendanceDate: string | undefined;
+      let resolvedAttendanceStatus: string | undefined;
+      let resolvedRatingScore: number | undefined;
+      let resolvedReviewText: string | undefined;
+      let extraWorkerName = resolvedWorkerName;
+      let extraWorkerId = resolvedWorkerId;
+
+      if (category === 'CUSTOMER') {
+        const cid =
+          normalizeText(
+            (route?.type === 'customer' ? route.id : undefined) ??
+              raw.customerId ??
+              metadata?.customerId ??
+              metadata?.userId ??
+              raw.userId ??
+              raw.entityId
+          ) || undefined;
+        const matchedCust = cid ? customerLookup.get(cid) : undefined;
+        resolvedCustomerId = matchedCust?.customerId || cid;
+        resolvedCustomerName =
+          sanitizeRealName(raw.customerName ?? metadata?.customerName) || matchedCust?.name;
+        resolvedCustomerStatus =
+          formatNotificationStatusLabel(
+            normalizeText(raw.verificationStatus ?? raw.kycStatus ?? metadata?.verificationStatus ?? metadata?.kycStatus)
+          ) ||
+          matchedCust?.verificationStatus ||
+          matchedCust?.accountStatus;
+        if (!route && resolvedCustomerId) {
+          route = { type: 'customer', id: resolvedCustomerId };
+        } else if (route?.type === 'customer' && matchedCust?.customerId) {
+          route = { ...route, id: matchedCust.customerId };
+        }
+      } else if (category === 'BOOKING') {
+        const bid = normalizeText(
+          (route?.type === 'booking' || route?.type === 'replacement' ? route.id : undefined) ??
+            raw.bookingId ??
+            metadata?.bookingId
+        );
+        const matchedBooking = bid ? bookingLookup.get(bid) : undefined;
+        resolvedBookingRef =
+          normalizeText(raw.bookingRef ?? metadata?.bookingRef) ||
+          matchedBooking?.bookingRef ||
+          (bid ? formatBookingReference(bid) : undefined);
+        resolvedServiceCategory =
+          normalizeText(raw.serviceCategory ?? metadata?.serviceCategory) || matchedBooking?.serviceCategory;
+        resolvedBookingStatus =
+          formatNotificationStatusLabel(normalizeText(raw.status ?? metadata?.bookingStatus)) ||
+          matchedBooking?.status;
+        resolvedCustomerName =
+          sanitizeRealName(raw.customerName ?? metadata?.customerName) || matchedBooking?.customerName;
+        extraWorkerName =
+          sanitizeRealName(raw.workerName ?? metadata?.workerName) ||
+          matchedBooking?.workerName ||
+          extraWorkerName;
+        extraWorkerId = matchedBooking?.workerId || extraWorkerId;
+      } else if (category === 'PAYMENT') {
+        const pid = normalizeText(
+          (route?.type === 'payment' ? route.id : undefined) ?? raw.paymentId ?? metadata?.paymentId ?? raw.entityId
+        );
+        const matchedPay = pid ? paymentLookup.get(pid) : undefined;
+        const pBookingId = normalizeText(raw.bookingId ?? metadata?.bookingId) || matchedPay?.bookingId;
+        const matchedPayBooking = pBookingId ? bookingLookup.get(pBookingId) : undefined;
+        resolvedBookingRef =
+          normalizeText(raw.bookingRef ?? metadata?.bookingRef) ||
+          matchedPay?.bookingRef ||
+          matchedPayBooking?.bookingRef;
+        resolvedPaymentAmountText =
+          formatAmountInrFromMinor(raw.amountMinor ?? metadata?.amountMinor, raw.amount ?? metadata?.amount) ||
+          matchedPay?.amountText;
+        resolvedTransactionRef =
+          normalizeText(
+            raw.receiptNumber ?? raw.gatewayReference ?? raw.transactionRef ?? metadata?.transactionRef
+          ) || matchedPay?.transactionRef;
+        resolvedPaymentStatus =
+          formatNotificationStatusLabel(
+            normalizeText(raw.refundStatus ?? raw.paymentStatus ?? metadata?.paymentStatus)
+          ) || matchedPay?.status;
+        resolvedCustomerName =
+          sanitizeRealName(raw.customerName ?? metadata?.customerName) ||
+          matchedPay?.customerName ||
+          matchedPayBooking?.customerName;
+        extraWorkerName =
+          sanitizeRealName(raw.workerName ?? metadata?.workerName) ||
+          matchedPay?.workerName ||
+          matchedPayBooking?.workerName ||
+          extraWorkerName;
+      } else if (category === 'ATTENDANCE') {
+        const bid = normalizeText(
+          (route?.type === 'booking' ? route.id : undefined) ?? raw.bookingId ?? metadata?.bookingId
+        );
+        const matchedBooking = bid ? bookingLookup.get(bid) : undefined;
+        resolvedBookingRef =
+          normalizeText(raw.bookingRef ?? metadata?.bookingRef) ||
+          matchedBooking?.bookingRef ||
+          (bid ? formatBookingReference(bid) : undefined);
+        resolvedServiceCategory =
+          normalizeText(raw.serviceCategory ?? metadata?.serviceCategory) || matchedBooking?.serviceCategory;
+        extraWorkerName =
+          sanitizeRealName(raw.workerName ?? metadata?.workerName) ||
+          matchedBooking?.workerName ||
+          extraWorkerName;
+        resolvedCustomerName =
+          sanitizeRealName(raw.customerName ?? metadata?.customerName) || matchedBooking?.customerName;
+        const rawAttDate = normalizeText(raw.attendanceDate ?? raw.date ?? metadata?.attendanceDate ?? metadata?.date);
+        if (rawAttDate) {
+          const formattedAttDate = formatDateIST(rawAttDate);
+          resolvedAttendanceDate = formattedAttDate !== '—' ? formattedAttDate : rawAttDate;
+        }
+        resolvedAttendanceStatus = formatNotificationStatusLabel(
+          normalizeText(raw.attendanceStatus ?? raw.status ?? metadata?.attendanceStatus ?? metadata?.status)
+        );
+        if (!route) {
+          route = bid ? { type: 'booking', id: bid } : { type: 'attendance', id: id || 'attendance' };
+        }
+      } else if (category === 'RATING') {
+        const rid = normalizeText(route?.id ?? raw.ratingId ?? metadata?.ratingId ?? raw.bookingId ?? metadata?.bookingId);
+        const matchedRating = rid ? ratingLookup.get(rid) : undefined;
+        const rBookingId =
+          normalizeText(raw.bookingId ?? metadata?.bookingId) || matchedRating?.bookingId;
+        const matchedRatingBooking = rBookingId ? bookingLookup.get(rBookingId) : undefined;
+        resolvedBookingRef =
+          normalizeText(raw.bookingRef ?? metadata?.bookingRef) ||
+          matchedRating?.bookingRef ||
+          matchedRatingBooking?.bookingRef;
+        resolvedServiceCategory =
+          normalizeText(raw.serviceCategory ?? metadata?.serviceCategory) ||
+          matchedRatingBooking?.serviceCategory;
+        resolvedCustomerName =
+          sanitizeRealName(raw.customerName ?? metadata?.customerName) ||
+          matchedRating?.customerName ||
+          matchedRatingBooking?.customerName;
+        extraWorkerName =
+          sanitizeRealName(raw.workerName ?? metadata?.workerName) ||
+          matchedRating?.workerName ||
+          matchedRatingBooking?.workerName ||
+          extraWorkerName;
+        const rawScore = Number(raw.score ?? raw.rating ?? metadata?.score ?? metadata?.rating);
+        resolvedRatingScore =
+          Number.isFinite(rawScore) && rawScore > 0 ? rawScore : matchedRating?.score;
+        resolvedReviewText =
+          normalizeText(raw.review ?? raw.comment ?? metadata?.review ?? metadata?.comment) ||
+          matchedRating?.review;
+        if (!route) {
+          route = { type: 'rating', id: rid || id || 'ratings' };
+        }
+      } else if (category === 'WORKER') {
+        if (!resolvedWorkerStatus) {
+          resolvedWorkerStatus = formatNotificationStatusLabel(
+            normalizeText(raw.workerStatus ?? raw.activationStatus ?? raw.onboardingStatus ?? metadata?.workerStatus)
+          );
+        }
+      }
+
+      return {
+        id,
+        event,
+        title: formatted.title,
+        body: formatted.body,
+        route,
+        readAt,
+        createdAt,
+        category,
+        targetRoles: [],
+        workerId: extraWorkerId,
+        workerName: extraWorkerName,
+        workerStatus: resolvedWorkerStatus,
+        checkType,
+        isCorrection,
+        customerId: resolvedCustomerId,
+        customerName: resolvedCustomerName,
+        customerStatus: resolvedCustomerStatus,
+        bookingRef: resolvedBookingRef,
+        serviceCategory: resolvedServiceCategory,
+        bookingStatus: resolvedBookingStatus,
+        paymentAmountText: resolvedPaymentAmountText,
+        transactionRef: resolvedTransactionRef,
+        paymentStatus: resolvedPaymentStatus,
+        attendanceDate: resolvedAttendanceDate,
+        attendanceStatus: resolvedAttendanceStatus,
+        ratingScore: resolvedRatingScore,
+        reviewText: resolvedReviewText,
+        ...(isTicketNotif
+          ? {
+              ticketId: resolvedTicketId,
+              complainantName: resolvedComplainantName,
+              complainantType: resolvedComplainantType,
+              ticketSubject: resolvedTicketSubject,
+              ticketDescription: resolvedTicketDescription,
+              ticketPriority: resolvedTicketPriority,
+            }
+          : {}),
+      };
+    });
+
+    const deduped = deduplicateNotificationsById(mappedItems);
+    return deduped.filter((item) => !user?.role || isNotificationCategoryAuthorized(item.category, user));
+  }
+
+  async getAvailableCategories(): Promise<NotificationCategory[]> {
+    const user = useAuthStore.getState().user;
+    if (!user) return [];
+    const userKey = `${user.id || ''}:${user.role || ''}`;
+    if (
+      this.categoryScanCache &&
+      this.categoryScanCache.userKey === userKey &&
+      this.categoryScanCache.expiresAt > Date.now()
+    ) {
+      return this.categoryScanCache.categories;
+    }
+
     try {
-      const params: Record<string, unknown> = {};
-      if (filter?.unreadOnly) params.unreadOnly = true;
-      if (filter?.page) params.page = filter.page;
-      if (filter?.limit) params.limit = filter.limit;
-
       const response = await httpClient.get<{
-        data: Array<Record<string, unknown>>;
+        data?: Array<Record<string, unknown>>;
         meta?: { total?: number };
-      }>('/notifications', { params });
-
+      }>('/notifications', { params: { page: 1, limit: 100 } });
       const rawList = Array.isArray(response.data?.data)
         ? response.data.data
         : Array.isArray(response.data)
           ? response.data
           : [];
-
-      const user = useAuthStore.getState().user;
-      const userRole = (user?.role || '').toUpperCase();
-      const userPermissions = user?.permissions;
-      const hasPermsArray = Array.isArray(userPermissions) && userPermissions.length > 0;
-      const hasWildcard = Boolean(userPermissions?.includes('*')) || userRole === 'SUPER_ADMIN';
-      const canLookupWorkers =
-        hasWildcard ||
-        !userRole ||
-        (hasPermsArray
-          ? hasPermission(userPermissions, PERMISSIONS.WORKER_VIEW) ||
-          hasPermission(userPermissions, PERMISSIONS.VERIFICATION_REVIEW)
-          : userRole === 'VERIFICATION_EXECUTIVE' ||
-          userRole === 'VERIFICATION_SUPERVISOR' ||
-          userRole === 'OPERATIONS_ADMIN');
-      const canLookupCustomers =
-        hasWildcard ||
-        !userRole ||
-        (hasPermsArray
-          ? hasPermission(userPermissions, PERMISSIONS.CUSTOMER_VIEW)
-          : userRole === 'SUPPORT_EXECUTIVE' || userRole === 'OPERATIONS_ADMIN');
-      const canLookupSupport =
-        hasWildcard ||
-        !userRole ||
-        (hasPermsArray
-          ? hasPermission(userPermissions, PERMISSIONS.SUPPORT_VIEW)
-          : userRole === 'SUPPORT_EXECUTIVE' || userRole === 'OPERATIONS_ADMIN');
-
-      const canLookupBookings =
-        hasWildcard ||
-        !userRole ||
-        (hasPermsArray
-          ? hasPermission(userPermissions, PERMISSIONS.BOOKINGS_VIEW)
-          : userRole === 'OPERATIONS_ADMIN');
-      const canLookupPayments =
-        hasWildcard ||
-        !userRole ||
-        (hasPermsArray
-          ? hasPermission(userPermissions, PERMISSIONS.PAYMENTS_VIEW)
-          : userRole === 'OPERATIONS_ADMIN');
-      const canLookupRatings =
-        hasWildcard ||
-        !userRole ||
-        (hasPermsArray
-          ? hasPermission(userPermissions, PERMISSIONS.RATING_VIEW)
-          : userRole === 'OPERATIONS_ADMIN');
-
-      const idsNeedingWorkerResolution: string[] = [];
-      const idsNeedingSupportResolution: string[] = [];
-      const idsNeedingCustomerResolution: string[] = [];
-      const idsNeedingBookingResolution: string[] = [];
-      const idsNeedingPaymentResolution: string[] = [];
-      const idsNeedingRatingResolution: string[] = [];
-
+      const found = new Set<NotificationCategory>();
       for (const raw of rawList) {
-        const eventUpper = String(raw.event || '').toUpperCase();
-        const routeObj =
-          raw.route && typeof raw.route === 'object' ? (raw.route as { type?: string; id?: string }) : null;
-        const metadata =
-          raw.metadata && typeof raw.metadata === 'object' ? (raw.metadata as Record<string, unknown>) : undefined;
-        const provisionalCategory = deriveCategory(
-          eventUpper,
-          routeObj?.type && routeObj?.id
-            ? { type: routeObj.type as NotificationRoute['type'], id: String(routeObj.id) }
-            : null
-        );
-
-        if (isSupportTicketEvent(eventUpper, routeObj?.type)) {
-          const inlineTicket = extractInlineTicketContext(raw, metadata);
-          if (
-            inlineTicket.ticketId &&
-            (!inlineTicket.complainantName ||
-              (!inlineTicket.subject && !inlineTicket.description) ||
-              !inlineTicket.priority)
-          ) {
-            idsNeedingSupportResolution.push(inlineTicket.ticketId);
-          }
-        }
-
-        if (provisionalCategory === 'CUSTOMER') {
-          const cid = normalizeText(routeObj?.id ?? raw.customerId ?? metadata?.customerId ?? metadata?.userId ?? raw.userId ?? raw.entityId);
-          if (cid && !sanitizeRealName(raw.customerName ?? metadata?.customerName)) {
-            idsNeedingCustomerResolution.push(cid);
-          }
-        }
-
-        if (provisionalCategory === 'BOOKING' || provisionalCategory === 'ATTENDANCE') {
-          const bid = normalizeText(
-            (routeObj?.type === 'booking' || routeObj?.type === 'replacement' ? routeObj.id : undefined) ??
-              raw.bookingId ??
-              metadata?.bookingId
-          );
-          if (bid) idsNeedingBookingResolution.push(bid);
-        }
-
-        if (provisionalCategory === 'PAYMENT') {
-          const pid = normalizeText((routeObj?.type === 'payment' ? routeObj.id : undefined) ?? raw.paymentId ?? metadata?.paymentId ?? raw.entityId);
-          if (pid) idsNeedingPaymentResolution.push(pid);
-          const pbid = normalizeText(raw.bookingId ?? metadata?.bookingId);
-          if (pbid) idsNeedingBookingResolution.push(pbid);
-        }
-
-        if (provisionalCategory === 'RATING') {
-          const rid = normalizeText(routeObj?.id ?? raw.ratingId ?? metadata?.ratingId ?? raw.bookingId ?? metadata?.bookingId);
-          if (rid) idsNeedingRatingResolution.push(rid);
-        }
-
-        if (!isWorkerOrVerificationEvent(eventUpper, routeObj?.type)) continue;
-        const inlineName = extractInlineWorkerName(raw, metadata);
-        const refId = normalizeText(
-          routeObj?.id ??
-          raw.workerId ??
-          metadata?.workerId ??
-          raw.applicantId ??
-          metadata?.applicantId ??
-          metadata?.userId ??
-          raw.userId ??
-          raw.entityId
-        );
-        if (refId && (!inlineName || eventUpper === 'WORKER_REGISTERED')) {
-          idsNeedingWorkerResolution.push(refId);
+        const { category } = this.deriveProvisionalRouteAndCategory(raw);
+        if (!user.role || isNotificationCategoryAuthorized(category, user)) {
+          found.add(category);
         }
       }
+      const categories = [...found];
+      this.categoryScanCache = {
+        userKey,
+        categories,
+        expiresAt: Date.now() + 30_000,
+      };
+      return categories;
+    } catch {
+      return [];
+    }
+  }
 
-      // Phase 1: Batch entity endpoints (skipping directory preloads so customer/worker lookups stay single-batch in Phase 2)
-      const [supportLookup, bookingLookup, paymentLookup, ratingLookup] = await Promise.all([
-        canLookupSupport && idsNeedingSupportResolution.length > 0
-          ? resolveSupportTicketLookupMap(idsNeedingSupportResolution, {
-              canLookupCustomers,
-              canLookupWorkers,
-              skipDirectoryPreloads: true,
-            })
-          : Promise.resolve(new Map<string, SupportTicketLookupEntry>()),
-        canLookupBookings && idsNeedingBookingResolution.length > 0
-          ? resolveBookingLookupMap(idsNeedingBookingResolution, {
-              canLookupCustomers,
-              canLookupWorkers,
-              skipDirectoryPreloads: true,
-            })
-          : Promise.resolve(new Map<string, BookingLookupEntry>()),
-        canLookupPayments && idsNeedingPaymentResolution.length > 0
-          ? resolvePaymentLookupMap(idsNeedingPaymentResolution)
-          : Promise.resolve(new Map<string, PaymentLookupEntry>()),
-        canLookupRatings && idsNeedingRatingResolution.length > 0
-          ? resolveRatingLookupMap(idsNeedingRatingResolution)
-          : Promise.resolve(new Map<string, RatingLookupEntry>()),
-      ]);
+  async getNotifications(filter?: NotificationFilter): Promise<NotificationPageResult> {
+    try {
+      const user = useAuthStore.getState().user;
+      const requestedCategory =
+        filter?.category && filter.category !== 'ALL' ? filter.category : undefined;
+      const searchLower = filter?.search?.trim().toLowerCase() || '';
+      const needsClientPass = Boolean(filter?.readOnly || requestedCategory || searchLower);
 
-      // If any matched payment or rating references a booking not yet in bookingLookup, do one batched fill
-      if (canLookupBookings) {
-        const extraBookingIds: string[] = [];
-        for (const p of paymentLookup.values()) {
-          if (p.bookingId && !bookingLookup.has(p.bookingId)) extraBookingIds.push(p.bookingId);
-        }
-        for (const r of ratingLookup.values()) {
-          if (r.bookingId && !bookingLookup.has(r.bookingId)) extraBookingIds.push(r.bookingId);
-        }
-        if (extraBookingIds.length > 0) {
-          const extraBookings = await resolveBookingLookupMap(extraBookingIds, {
-            canLookupCustomers,
-            canLookupWorkers,
-            skipDirectoryPreloads: true,
-          });
-          for (const [k, v] of extraBookings.entries()) {
-            bookingLookup.set(k, v);
-          }
-        }
-      }
+      if (!needsClientPass) {
+        const params: Record<string, unknown> = {};
+        if (filter?.unreadOnly) params.unreadOnly = true;
+        if (filter?.page) params.page = filter.page;
+        if (filter?.limit) params.limit = filter.limit;
 
-      // Phase 2: Collect all unresolved customer and worker IDs across all entities in ONE batched pair of lookups
-      for (const s of supportLookup.values()) {
-        if (!s.complainantName && s.creatorUserId) {
-          if (s.complainantType === 'WORKER') idsNeedingWorkerResolution.push(s.creatorUserId);
-          else idsNeedingCustomerResolution.push(s.creatorUserId);
-        }
-      }
-      for (const b of bookingLookup.values()) {
-        if (b.customerUserId && !b.customerName) idsNeedingCustomerResolution.push(b.customerUserId);
-        if (b.workerId && !b.workerName) idsNeedingWorkerResolution.push(b.workerId);
-      }
-      for (const r of ratingLookup.values()) {
-        if (r.customerUserId && !r.customerName) idsNeedingCustomerResolution.push(r.customerUserId);
-        if (r.workerId && !r.workerName) idsNeedingWorkerResolution.push(r.workerId);
-      }
+        const response = await httpClient.get<{
+          data: Array<Record<string, unknown>>;
+          meta?: { total?: number; totalPages?: number; page?: number; limit?: number };
+        }>('/notifications', { params });
 
-      const [workerLookup, customerLookup] = await Promise.all([
-        canLookupWorkers && idsNeedingWorkerResolution.length > 0
-          ? resolveWorkerLookupMap(idsNeedingWorkerResolution)
-          : Promise.resolve(new Map<string, WorkerLookupEntry>()),
-        canLookupCustomers && idsNeedingCustomerResolution.length > 0
-          ? resolveCustomerLookupMap(idsNeedingCustomerResolution)
-          : Promise.resolve(new Map<string, CustomerLookupEntry>()),
-      ]);
+        const rawList = Array.isArray(response.data?.data)
+          ? response.data.data
+          : Array.isArray(response.data)
+            ? response.data
+            : [];
 
-      // Propagate resolved names back into ticket, booking, and rating maps
-      for (const s of supportLookup.values()) {
-        if (!s.complainantName && s.creatorUserId) {
-          s.complainantName =
-            s.complainantType === 'WORKER'
-              ? sanitizeRealName(workerLookup.get(s.creatorUserId)?.name ?? getWorkerName(s.creatorUserId))
-              : sanitizeRealName(customerLookup.get(s.creatorUserId)?.name ?? getCustomerName(s.creatorUserId));
-        }
-      }
-      for (const b of bookingLookup.values()) {
-        if (!b.customerName && b.customerUserId) {
-          b.customerName = sanitizeRealName(customerLookup.get(b.customerUserId)?.name ?? getCustomerName(b.customerUserId));
-        }
-        if (!b.workerName && b.workerId) {
-          b.workerName = sanitizeRealName(workerLookup.get(b.workerId)?.name ?? getWorkerName(b.workerId));
-        }
-      }
-      for (const r of ratingLookup.values()) {
-        if (!r.customerName && r.customerUserId) {
-          r.customerName = sanitizeRealName(customerLookup.get(r.customerUserId)?.name ?? getCustomerName(r.customerUserId));
-        }
-        if (!r.workerName && r.workerId) {
-          r.workerName = sanitizeRealName(workerLookup.get(r.workerId)?.name ?? getWorkerName(r.workerId));
-        }
-      }
-
-      const mappedItems: NotificationItem[] = rawList.map((raw) => {
-        const id = String(raw.id || '');
-        const event = String(raw.event || '');
-        const evUpper = event.toUpperCase();
-        const routeObj = raw.route && typeof raw.route === 'object'
-          ? (raw.route as { type?: string; id?: string })
-          : null;
-        const metadata = raw.metadata && typeof raw.metadata === 'object'
-          ? (raw.metadata as Record<string, unknown>)
-          : undefined;
-
-        const rawTitle = raw.title ? String(raw.title) : '';
-        const rawBody = String(raw.body || '');
-        const checkType = extractCheckType(raw, rawBody, metadata);
-        const isCorrection = isUpdatedOrCorrectionDocNotification(evUpper, rawTitle, rawBody, metadata);
-
-        let route: NotificationRoute | null = routeObj && routeObj.type && routeObj.id
-          ? { type: routeObj.type as NotificationRoute['type'], id: String(routeObj.id) }
-          : null;
-
-        const inlineTicket = extractInlineTicketContext(raw, metadata);
-        if (!route && inlineTicket.ticketId && isSupportTicketEvent(evUpper, routeObj?.type)) {
-          route = { type: 'ticket', id: inlineTicket.ticketId };
-        }
-
-        const fallbackWorkerId =
-          raw.workerId ||
-          metadata?.workerId ||
-          raw.applicantId ||
-          metadata?.applicantId ||
-          metadata?.userId ||
-          raw.userId ||
-          raw.entityId;
-
-        if (!route && fallbackWorkerId && isWorkerOrVerificationEvent(evUpper)) {
-          route = {
-            type:
-              evUpper === 'WORKER_REGISTERED' ||
-                evUpper === 'APPLICATION_REJECTED' ||
-                evUpper === 'WORKER_REJECTED' ||
-                evUpper === 'WORKER_APPLICATION_REJECTED'
-                ? 'worker'
-                : 'verification',
-            id: String(fallbackWorkerId),
-          };
-        } else if (
-          route &&
-          (evUpper === 'APPLICATION_SUBMITTED' ||
-            evUpper === 'WORKER_APPLICATION_SUBMITTED' ||
-            isApplicationReopenedEvent(evUpper))
-        ) {
-          route = { type: 'verification', id: route.id };
-        }
-
-        const isWorkerVerif = isWorkerOrVerificationEvent(evUpper, route?.type);
-        const lookupKey = isWorkerVerif
-          ? route?.id || (fallbackWorkerId ? String(fallbackWorkerId) : undefined)
-          : undefined;
-        const matchedWorker = lookupKey ? workerLookup.get(lookupKey) : undefined;
-        const resolvedWorkerId = matchedWorker?.workerId || lookupKey;
-        const resolvedWorkerName = isWorkerVerif
-          ? extractInlineWorkerName(raw, metadata) || sanitizeRealName(matchedWorker?.name)
-          : undefined;
-
-        if (route && (route.type === 'worker' || route.type === 'verification') && matchedWorker?.workerId) {
-          route = { ...route, id: matchedWorker.workerId };
-        }
-
-        const isTicketNotif = isSupportTicketEvent(evUpper, route?.type);
-        const matchedTicket = isTicketNotif && inlineTicket.ticketId ? supportLookup.get(inlineTicket.ticketId) : undefined;
-        const resolvedTicketId = inlineTicket.ticketId || (route?.type === 'ticket' ? route.id : undefined);
-        const resolvedComplainantName = inlineTicket.complainantName || matchedTicket?.complainantName;
-        const resolvedComplainantType = inlineTicket.complainantType || matchedTicket?.complainantType;
-        const resolvedTicketSubject = inlineTicket.subject || matchedTicket?.subject;
-        const resolvedTicketDescription = inlineTicket.description || matchedTicket?.description;
-        const resolvedTicketPriority = inlineTicket.priority || matchedTicket?.priority;
-        const issueText = resolvedTicketSubject || resolvedTicketDescription;
-
-        const category = deriveCategory(event, route);
-        const formatted = isTicketNotif
-          ? formatNormalizedSupportEventCopy({
-            eventUpper: evUpper,
-            rawTitle,
-            rawBody,
-            complainantName: resolvedComplainantName,
-            issueText,
-            category,
-          })
-          : isWorkerOrVerificationEvent(evUpper, route?.type)
-            ? formatNormalizedWorkerEventCopy({
-              eventUpper: evUpper,
-              rawTitle,
-              rawBody,
-              workerName: resolvedWorkerName,
-              checkType,
-              isCorrection,
-              category,
-            })
-            : {
-              title: rawTitle || deriveTitle(event, category),
-              body: rawBody,
-            };
-
-        const readAt = raw.readAt ? String(raw.readAt) : null;
-        const createdAt = raw.createdAt ? String(raw.createdAt) : new Date().toISOString();
-
-        // Populate structured context for Bookings, Customers, Workers, Payments, Attendance, and Ratings
-        let resolvedCustomerId: string | undefined;
-        let resolvedCustomerName: string | undefined;
-        let resolvedCustomerStatus: string | undefined;
-        let resolvedWorkerStatus: string | undefined = matchedWorker?.status
-          ? formatNotificationStatusLabel(matchedWorker.status)
-          : undefined;
-        let resolvedBookingRef: string | undefined;
-        let resolvedServiceCategory: string | undefined;
-        let resolvedBookingStatus: string | undefined;
-        let resolvedPaymentAmountText: string | undefined;
-        let resolvedTransactionRef: string | undefined;
-        let resolvedPaymentStatus: string | undefined;
-        let resolvedAttendanceDate: string | undefined;
-        let resolvedAttendanceStatus: string | undefined;
-        let resolvedRatingScore: number | undefined;
-        let resolvedReviewText: string | undefined;
-        let extraWorkerName = resolvedWorkerName;
-        let extraWorkerId = resolvedWorkerId;
-
-        if (category === 'CUSTOMER') {
-          const cid =
-            normalizeText(
-              (route?.type === 'customer' ? route.id : undefined) ??
-                raw.customerId ??
-                metadata?.customerId ??
-                metadata?.userId ??
-                raw.userId ??
-                raw.entityId
-            ) || undefined;
-          const matchedCust = cid ? customerLookup.get(cid) : undefined;
-          resolvedCustomerId = matchedCust?.customerId || cid;
-          resolvedCustomerName =
-            sanitizeRealName(raw.customerName ?? metadata?.customerName) || matchedCust?.name;
-          resolvedCustomerStatus =
-            formatNotificationStatusLabel(
-              normalizeText(raw.verificationStatus ?? raw.kycStatus ?? metadata?.verificationStatus ?? metadata?.kycStatus)
-            ) ||
-            matchedCust?.verificationStatus ||
-            matchedCust?.accountStatus;
-          if (!route && resolvedCustomerId) {
-            route = { type: 'customer', id: resolvedCustomerId };
-          } else if (route?.type === 'customer' && matchedCust?.customerId) {
-            route = { ...route, id: matchedCust.customerId };
-          }
-        } else if (category === 'BOOKING') {
-          const bid = normalizeText(
-            (route?.type === 'booking' || route?.type === 'replacement' ? route.id : undefined) ??
-              raw.bookingId ??
-              metadata?.bookingId
-          );
-          const matchedBooking = bid ? bookingLookup.get(bid) : undefined;
-          resolvedBookingRef =
-            normalizeText(raw.bookingRef ?? metadata?.bookingRef) ||
-            matchedBooking?.bookingRef ||
-            (bid ? formatBookingReference(bid) : undefined);
-          resolvedServiceCategory =
-            normalizeText(raw.serviceCategory ?? metadata?.serviceCategory) || matchedBooking?.serviceCategory;
-          resolvedBookingStatus =
-            formatNotificationStatusLabel(normalizeText(raw.status ?? metadata?.bookingStatus)) ||
-            matchedBooking?.status;
-          resolvedCustomerName =
-            sanitizeRealName(raw.customerName ?? metadata?.customerName) || matchedBooking?.customerName;
-          extraWorkerName =
-            sanitizeRealName(raw.workerName ?? metadata?.workerName) ||
-            matchedBooking?.workerName ||
-            extraWorkerName;
-          extraWorkerId = matchedBooking?.workerId || extraWorkerId;
-        } else if (category === 'PAYMENT') {
-          const pid = normalizeText(
-            (route?.type === 'payment' ? route.id : undefined) ?? raw.paymentId ?? metadata?.paymentId ?? raw.entityId
-          );
-          const matchedPay = pid ? paymentLookup.get(pid) : undefined;
-          const pBookingId = normalizeText(raw.bookingId ?? metadata?.bookingId) || matchedPay?.bookingId;
-          const matchedPayBooking = pBookingId ? bookingLookup.get(pBookingId) : undefined;
-          resolvedBookingRef =
-            normalizeText(raw.bookingRef ?? metadata?.bookingRef) ||
-            matchedPay?.bookingRef ||
-            matchedPayBooking?.bookingRef;
-          resolvedPaymentAmountText =
-            formatAmountInrFromMinor(raw.amountMinor ?? metadata?.amountMinor, raw.amount ?? metadata?.amount) ||
-            matchedPay?.amountText;
-          resolvedTransactionRef =
-            normalizeText(
-              raw.receiptNumber ?? raw.gatewayReference ?? raw.transactionRef ?? metadata?.transactionRef
-            ) || matchedPay?.transactionRef;
-          resolvedPaymentStatus =
-            formatNotificationStatusLabel(
-              normalizeText(raw.refundStatus ?? raw.paymentStatus ?? metadata?.paymentStatus)
-            ) || matchedPay?.status;
-          resolvedCustomerName =
-            sanitizeRealName(raw.customerName ?? metadata?.customerName) ||
-            matchedPay?.customerName ||
-            matchedPayBooking?.customerName;
-          extraWorkerName =
-            sanitizeRealName(raw.workerName ?? metadata?.workerName) ||
-            matchedPay?.workerName ||
-            matchedPayBooking?.workerName ||
-            extraWorkerName;
-        } else if (category === 'ATTENDANCE') {
-          const bid = normalizeText(
-            (route?.type === 'booking' ? route.id : undefined) ?? raw.bookingId ?? metadata?.bookingId
-          );
-          const matchedBooking = bid ? bookingLookup.get(bid) : undefined;
-          resolvedBookingRef =
-            normalizeText(raw.bookingRef ?? metadata?.bookingRef) ||
-            matchedBooking?.bookingRef ||
-            (bid ? formatBookingReference(bid) : undefined);
-          resolvedServiceCategory =
-            normalizeText(raw.serviceCategory ?? metadata?.serviceCategory) || matchedBooking?.serviceCategory;
-          extraWorkerName =
-            sanitizeRealName(raw.workerName ?? metadata?.workerName) ||
-            matchedBooking?.workerName ||
-            extraWorkerName;
-          resolvedCustomerName =
-            sanitizeRealName(raw.customerName ?? metadata?.customerName) || matchedBooking?.customerName;
-          const rawAttDate = normalizeText(raw.attendanceDate ?? raw.date ?? metadata?.attendanceDate ?? metadata?.date);
-          if (rawAttDate) {
-            const formattedAttDate = formatDateIST(rawAttDate);
-            resolvedAttendanceDate = formattedAttDate !== '—' ? formattedAttDate : rawAttDate;
-          }
-          resolvedAttendanceStatus = formatNotificationStatusLabel(
-            normalizeText(raw.attendanceStatus ?? raw.status ?? metadata?.attendanceStatus ?? metadata?.status)
-          );
-          if (!route) {
-            route = bid ? { type: 'booking', id: bid } : { type: 'attendance', id: id || 'attendance' };
-          }
-        } else if (category === 'RATING') {
-          const rid = normalizeText(route?.id ?? raw.ratingId ?? metadata?.ratingId ?? raw.bookingId ?? metadata?.bookingId);
-          const matchedRating = rid ? ratingLookup.get(rid) : undefined;
-          const rBookingId =
-            normalizeText(raw.bookingId ?? metadata?.bookingId) || matchedRating?.bookingId;
-          const matchedRatingBooking = rBookingId ? bookingLookup.get(rBookingId) : undefined;
-          resolvedBookingRef =
-            normalizeText(raw.bookingRef ?? metadata?.bookingRef) ||
-            matchedRating?.bookingRef ||
-            matchedRatingBooking?.bookingRef;
-          resolvedServiceCategory =
-            normalizeText(raw.serviceCategory ?? metadata?.serviceCategory) ||
-            matchedRatingBooking?.serviceCategory;
-          resolvedCustomerName =
-            sanitizeRealName(raw.customerName ?? metadata?.customerName) ||
-            matchedRating?.customerName ||
-            matchedRatingBooking?.customerName;
-          extraWorkerName =
-            sanitizeRealName(raw.workerName ?? metadata?.workerName) ||
-            matchedRating?.workerName ||
-            matchedRatingBooking?.workerName ||
-            extraWorkerName;
-          const rawScore = Number(raw.score ?? raw.rating ?? metadata?.score ?? metadata?.rating);
-          resolvedRatingScore =
-            Number.isFinite(rawScore) && rawScore > 0 ? rawScore : matchedRating?.score;
-          resolvedReviewText =
-            normalizeText(raw.review ?? raw.comment ?? metadata?.review ?? metadata?.comment) ||
-            matchedRating?.review;
-          if (!route) {
-            route = { type: 'rating', id: rid || id || 'ratings' };
-          }
-        } else if (category === 'WORKER') {
-          if (!resolvedWorkerStatus) {
-            resolvedWorkerStatus = formatNotificationStatusLabel(
-              normalizeText(raw.workerStatus ?? raw.activationStatus ?? raw.onboardingStatus ?? metadata?.workerStatus)
-            );
-          }
-        }
+        const filtered = await this.enrichAndMapNotifications(rawList, user);
+        const total =
+          typeof response.data?.meta?.total === 'number'
+            ? response.data.meta.total
+            : filtered.length;
+        const page = filter?.page ?? 1;
+        const limit = filter?.limit ?? (rawList.length || 20);
+        const totalPages =
+          typeof response.data?.meta?.totalPages === 'number' && response.data.meta.totalPages > 0
+            ? response.data.meta.totalPages
+            : Math.max(1, Math.ceil(total / Math.max(1, limit)));
 
         return {
-          id,
-          event,
-          title: formatted.title,
-          body: formatted.body,
-          route,
-          readAt,
-          createdAt,
-          category,
-          targetRoles: [],
-          workerId: extraWorkerId,
-          workerName: extraWorkerName,
-          workerStatus: resolvedWorkerStatus,
-          checkType,
-          isCorrection,
-          customerId: resolvedCustomerId,
-          customerName: resolvedCustomerName,
-          customerStatus: resolvedCustomerStatus,
-          bookingRef: resolvedBookingRef,
-          serviceCategory: resolvedServiceCategory,
-          bookingStatus: resolvedBookingStatus,
-          paymentAmountText: resolvedPaymentAmountText,
-          transactionRef: resolvedTransactionRef,
-          paymentStatus: resolvedPaymentStatus,
-          attendanceDate: resolvedAttendanceDate,
-          attendanceStatus: resolvedAttendanceStatus,
-          ratingScore: resolvedRatingScore,
-          reviewText: resolvedReviewText,
-          ...(isTicketNotif
-            ? {
-                ticketId: resolvedTicketId,
-                complainantName: resolvedComplainantName,
-                complainantType: resolvedComplainantType,
-                ticketSubject: resolvedTicketSubject,
-                ticketDescription: resolvedTicketDescription,
-                ticketPriority: resolvedTicketPriority,
-              }
-            : {}),
+          items: filtered,
+          total,
+          unreadCount: filtered.filter((i) => !i.readAt).length,
+          page,
+          limit,
+          totalPages,
+          hasMore: page < totalPages,
+          availableCategories: [...new Set(filtered.map((i) => i.category))],
         };
+      }
+
+      // Filtered mode (READ status, category filter, or search query):
+      // Fetch raw pages (lightweight, no per-item enrichment until the visible slice) because OpenAPI
+      // /api/v1/notifications exposes only page, limit (max 100), and unreadOnly.
+      const page = Math.max(1, filter?.page ?? 1);
+      const limit = Math.max(1, filter?.limit ?? 20);
+      const collectedRaw: Array<Record<string, unknown>> = [];
+      const seenRawIds = new Set<string>();
+      const MAX_SCAN_PAGES = 10;
+
+      for (let scanPage = 1; scanPage <= MAX_SCAN_PAGES; scanPage += 1) {
+        const res = await httpClient.get<{
+          data?: Array<Record<string, unknown>>;
+          meta?: { total?: number; totalPages?: number };
+        }>('/notifications', {
+          params: {
+            page: scanPage,
+            limit: 100,
+            ...(filter?.unreadOnly ? { unreadOnly: true } : {}),
+          },
+        });
+        const pageRaw = Array.isArray(res.data?.data)
+          ? res.data.data
+          : Array.isArray(res.data)
+            ? res.data
+            : [];
+        if (pageRaw.length === 0) break;
+
+        for (const r of pageRaw) {
+          const rid = String(r.id || '');
+          if (rid && seenRawIds.has(rid)) continue;
+          if (rid) seenRawIds.add(rid);
+          collectedRaw.push(r);
+        }
+
+        const totalBackend = Number(res.data?.meta?.total);
+        if (Number.isFinite(totalBackend) && collectedRaw.length >= totalBackend) break;
+        if (pageRaw.length < 100) break;
+      }
+
+      const categoryPool = new Set<NotificationCategory>();
+      const authorizedRaw = collectedRaw.filter((raw) => {
+        const { category } = this.deriveProvisionalRouteAndCategory(raw);
+        if (user?.role && !isNotificationCategoryAuthorized(category, user)) {
+          return false;
+        }
+        categoryPool.add(category);
+        return true;
       });
 
-      // Deduplicate items by ID while preserving newest order
-      const items = deduplicateNotificationsById(mappedItems);
-
-      // Role & server-issued RBAC permission guarding on client side
-      const filtered = hasWildcard || !userRole
-        ? items
-        : items.filter((item) => {
-          if (item.category === 'SYSTEM') return true;
-          if (hasPermsArray) {
-            if (item.category === 'WORKER') {
-              return (
-                hasPermission(userPermissions, PERMISSIONS.WORKER_VIEW) ||
-                hasPermission(userPermissions, PERMISSIONS.VERIFICATION_REVIEW)
-              );
-            }
-            if (item.category === 'VERIFICATION') {
-              return hasPermission(userPermissions, PERMISSIONS.VERIFICATION_REVIEW);
-            }
-            if (item.category === 'CUSTOMER') return hasPermission(userPermissions, PERMISSIONS.CUSTOMER_VIEW);
-            if (item.category === 'BOOKING') return hasPermission(userPermissions, PERMISSIONS.BOOKINGS_VIEW);
-            if (item.category === 'ATTENDANCE') return hasPermission(userPermissions, PERMISSIONS.ATTENDANCE_VIEW);
-            if (item.category === 'RATING') return hasPermission(userPermissions, PERMISSIONS.RATING_VIEW);
-            if (item.category === 'SUPPORT') return hasPermission(userPermissions, PERMISSIONS.SUPPORT_VIEW);
-            if (item.category === 'PAYMENT') return hasPermission(userPermissions, PERMISSIONS.PAYMENTS_VIEW);
+      const filteredRaw = authorizedRaw
+        .filter((raw) => {
+          if (filter?.unreadOnly && raw.readAt) return false;
+          if (filter?.readOnly && !raw.readAt) return false;
+          if (requestedCategory) {
+            const { category } = this.deriveProvisionalRouteAndCategory(raw);
+            if (category !== requestedCategory) return false;
           }
-          if (userRole === 'VERIFICATION_EXECUTIVE' || userRole === 'VERIFICATION_SUPERVISOR') {
-            return item.category === 'VERIFICATION' || item.category === 'WORKER';
-          }
-          if (userRole === 'SUPPORT_EXECUTIVE') {
-            return item.category === 'SUPPORT';
-          }
-          if (userRole === 'OPERATIONS_ADMIN') {
-            return item.category !== 'VERIFICATION';
+          if (searchLower && !this.matchesRawSearchQuery(raw, searchLower)) {
+            return false;
           }
           return true;
+        })
+        .sort((a, b) => {
+          const ta = Date.parse(String(a.createdAt || a.created_at || ''));
+          const tb = Date.parse(String(b.createdAt || b.created_at || ''));
+          return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
         });
 
-      const unreadCount = filtered.filter((i) => !i.readAt).length;
+      const total = filteredRaw.length;
+      const totalPages = Math.max(1, Math.ceil(total / limit));
+      const safePage = Math.min(page, totalPages);
+      const startIdx = (safePage - 1) * limit;
+      const visibleRawSlice = filteredRaw.slice(startIdx, startIdx + limit);
+      const items = visibleRawSlice.length > 0
+        ? await this.enrichAndMapNotifications(visibleRawSlice, user)
+        : [];
 
       return {
-        items: filtered,
-        total: response.data?.meta?.total ?? filtered.length,
-        unreadCount,
+        items,
+        total,
+        unreadCount: filteredRaw.filter((r) => !r.readAt).length,
+        page: safePage,
+        limit,
+        totalPages,
+        hasMore: safePage < totalPages,
+        availableCategories: [...categoryPool],
       };
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
@@ -2902,13 +3143,56 @@ export class MockNotificationRepository implements INotificationRepository {
     });
   }
 
+  async getAvailableCategories(): Promise<NotificationCategory[]> {
+    const user = useAuthStore.getState().user;
+    const list = deduplicateNotificationsById(this.filterByRole(this.notifications));
+    return [...new Set(list.filter((n) => !user?.role || isNotificationCategoryAuthorized(n.category, user)).map((n) => n.category))];
+  }
+
   async getNotifications(filter?: NotificationFilter): Promise<NotificationPageResult> {
+    const user = useAuthStore.getState().user;
     const dedupedVisible = deduplicateNotificationsById(this.filterByRole(this.notifications));
+    const availableCategories = [
+      ...new Set(
+        dedupedVisible
+          .filter((n) => !user?.role || isNotificationCategoryAuthorized(n.category, user))
+          .map((n) => n.category)
+      ),
+    ];
 
     let list = [...dedupedVisible];
 
     if (filter?.unreadOnly) {
       list = list.filter((n) => !n.readAt);
+    } else if (filter?.readOnly) {
+      list = list.filter((n) => Boolean(n.readAt));
+    }
+
+    if (filter?.category && filter.category !== 'ALL') {
+      list = list.filter((n) => n.category === filter.category);
+    }
+
+    const searchLower = filter?.search?.trim().toLowerCase() || '';
+    if (searchLower) {
+      list = list.filter((n) =>
+        [
+          n.title,
+          n.body,
+          n.event,
+          n.workerName,
+          n.workerId,
+          n.customerName,
+          n.customerId,
+          n.bookingRef,
+          n.transactionRef,
+          n.complainantName,
+          n.ticketSubject,
+        ]
+          .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+          .join(' ')
+          .toLowerCase()
+          .includes(searchLower)
+      );
     }
 
     const unreadCount = dedupedVisible.filter((n) => !n.readAt).length;
@@ -2916,15 +3200,22 @@ export class MockNotificationRepository implements INotificationRepository {
     // Sort newest first
     list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
-    const page = filter?.page || 1;
-    const limit = filter?.limit || 50;
-    const startIndex = (page - 1) * limit;
+    const page = Math.max(1, filter?.page || 1);
+    const limit = Math.max(1, filter?.limit || 50);
+    const totalPages = Math.max(1, Math.ceil(list.length / limit));
+    const safePage = Math.min(page, totalPages);
+    const startIndex = (safePage - 1) * limit;
     const paged = list.slice(startIndex, startIndex + limit);
 
     return {
       items: JSON.parse(JSON.stringify(paged)),
       total: list.length,
       unreadCount,
+      page: safePage,
+      limit,
+      totalPages,
+      hasMore: safePage < totalPages,
+      availableCategories,
     };
   }
 

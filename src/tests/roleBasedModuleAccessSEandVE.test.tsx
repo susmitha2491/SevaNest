@@ -375,6 +375,7 @@ describe('Role-Based Module Access Audit & Correction: Support Executive & Verif
         .map((el) => el.textContent?.trim());
       expect(navLinks).toEqual([
         'Dashboard',
+        'Notifications',
         'Support',
         'Reports',
         'Worker Management',

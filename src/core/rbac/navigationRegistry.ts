@@ -1,4 +1,4 @@
-import { LucideIcon, LayoutDashboard, Users, Briefcase, UserCheck, CalendarCheck, ClipboardCheck, Star, CreditCard, LifeBuoy, BarChart3, Sliders, History } from 'lucide-react';
+import { LucideIcon, LayoutDashboard, Bell, Users, Briefcase, UserCheck, CalendarCheck, ClipboardCheck, Star, CreditCard, LifeBuoy, BarChart3, Sliders, History } from 'lucide-react';
 import { PERMISSIONS, hasPermission } from './permissions';
 import { AdminUser } from '../auth/authTypes';
 
@@ -67,6 +67,14 @@ export function getAccessibleNavigation(user: AdminUser | null | undefined): Nav
         end: true,
       });
     }
+    modules.push({
+      id: 'notifications',
+      name: 'Notifications',
+      path: '/notifications',
+      icon: Bell,
+      requiredPermission: '',
+      end: false,
+    });
     if (hasPermission(permissions, PERMISSIONS.SUPPORT_VIEW)) {
       modules.push({
         id: 'support',
@@ -119,6 +127,16 @@ export function getAccessibleNavigation(user: AdminUser | null | undefined): Nav
       end: true,
     });
   }
+
+  // 1a. Notifications (immediately below Dashboard across all Admin roles)
+  modules.push({
+    id: 'notifications',
+    name: 'Notifications',
+    path: '/notifications',
+    icon: Bell,
+    requiredPermission: '',
+    end: false,
+  });
 
   // 2. Customer Management
   if (hasPermission(permissions, PERMISSIONS.CUSTOMER_VIEW)) {
@@ -306,6 +324,7 @@ export function getRequiredPermissionForRoute(pathname: string): string {
   const normalized = pathname.toLowerCase().split('?')[0].replace(/\/+$/, '') || '/';
 
   if (normalized === '/dashboard') return PERMISSIONS.DASHBOARD_VIEW;
+  if (normalized.startsWith('/notifications')) return '';
   if (normalized === '/customers') return PERMISSIONS.CUSTOMER_VIEW;
   if (normalized === '/workers') return PERMISSIONS.WORKER_VIEW;
   if (normalized.startsWith('/verification') || normalized === '/reviews-history') return PERMISSIONS.VERIFICATION_REVIEW;
@@ -315,6 +334,7 @@ export function getRequiredPermissionForRoute(pathname: string): string {
   if (normalized === '/ratings') return PERMISSIONS.RATING_VIEW;
   if (normalized === '/payments') return PERMISSIONS.PAYMENTS_VIEW;
   if (normalized.startsWith('/support')) return PERMISSIONS.SUPPORT_VIEW;
+  if (normalized === '/emergency-contact-requests') return PERMISSIONS.WORKER_EMERGENCY_CONTACT_UPDATE;
   if (normalized === '/reports') return PERMISSIONS.REPORTS_VIEW;
   if (normalized === '/configuration') return PERMISSIONS.CONFIGURATION_MANAGE;
   if (normalized === '/audit') return PERMISSIONS.AUDIT_VIEW;
@@ -362,6 +382,11 @@ export function isRouteAccessibleForUser(
     return hasPermission(permissions, PERMISSIONS.DASHBOARD_VIEW);
   }
 
+  // 1a. Notifications (accessible to all authenticated portal admin roles)
+  if (normalized.startsWith('/notifications')) {
+    return permissions.length > 0 || (user.role as string) !== 'UNKNOWN';
+  }
+
   // 2. Customers
   if (normalized === '/customers') {
     return hasPermission(permissions, PERMISSIONS.CUSTOMER_VIEW);
@@ -400,9 +425,23 @@ export function isRouteAccessibleForUser(
     return hasPermission(permissions, PERMISSIONS.PAYMENTS_VIEW);
   }
 
-  // 7. Support
+  // 7. Support & Emergency Contact Requests
+  if (normalized === '/support/emergency-contact-requests') {
+    return (
+      hasPermission(permissions, PERMISSIONS.SUPPORT_VIEW) ||
+      hasPermission(permissions, PERMISSIONS.WORKER_EMERGENCY_CONTACT_UPDATE) ||
+      hasPermission(permissions, PERMISSIONS.EMERGENCY_CONTACT_REQUEST_VIEW)
+    );
+  }
   if (normalized.startsWith('/support')) {
     return hasPermission(permissions, PERMISSIONS.SUPPORT_VIEW);
+  }
+  if (normalized === '/emergency-contact-requests') {
+    return (
+      hasPermission(permissions, PERMISSIONS.EMERGENCY_CONTACT_REQUEST_VIEW) ||
+      (hasPermission(permissions, PERMISSIONS.SUPPORT_VIEW) &&
+        hasPermission(permissions, PERMISSIONS.WORKER_EMERGENCY_CONTACT_UPDATE))
+    );
   }
 
   // 8. Reports

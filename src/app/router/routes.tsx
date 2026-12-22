@@ -15,6 +15,11 @@ const SignInPage = React.lazy(() =>
 const DashboardPage = React.lazy(() =>
   import('../../features/dashboard/presentation/DashboardPage').then((m) => ({ default: m.DashboardPage }))
 );
+const NotificationsPage = React.lazy(() =>
+  import('../../features/notifications/presentation/NotificationsPage').then((m) => ({
+    default: m.NotificationsPage || m.default,
+  }))
+);
 const CustomersListPage = React.lazy(() =>
   import('../../features/customers/presentation/CustomersListPage').then((m) => ({ default: m.CustomersListPage }))
 );
@@ -47,6 +52,9 @@ const SupportTicketsPage = React.lazy(() =>
 );
 const SupportReportsPage = React.lazy(() =>
   import('../../features/support/presentation/SupportReportsPage').then((m) => ({ default: m.SupportReportsPage }))
+);
+const EmergencyContactRequestsPage = React.lazy(() =>
+  import('../../features/support/presentation/EmergencyContactRequestsPage').then((m) => ({ default: m.EmergencyContactRequestsPage }))
 );
 const ReportsDashboardPage = React.lazy(() =>
   import('../../features/reports/presentation/ReportsDashboardPage').then((m) => ({ default: m.ReportsDashboardPage }))
@@ -97,6 +105,16 @@ export const routes: RouteObject[] = [
           <ProtectedRoute permission={PERMISSIONS.DASHBOARD_VIEW}>
             <LazyRoute label="Loading command center...">
               <DashboardPage />
+            </LazyRoute>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: 'notifications',
+        element: (
+          <ProtectedRoute>
+            <LazyRoute label="Loading notifications...">
+              <NotificationsPage />
             </LazyRoute>
           </ProtectedRoute>
         ),
@@ -379,6 +397,26 @@ export const routes: RouteObject[] = [
           <ProtectedRoute permission={PERMISSIONS.SUPPORT_VIEW}>
             <LazyRoute label="Loading support reports...">
               <SupportReportsPage />
+            </LazyRoute>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: 'support/emergency-contact-requests',
+        element: (
+          <ProtectedRoute permission={PERMISSIONS.SUPPORT_VIEW}>
+            <LazyRoute label="Loading emergency contact requests...">
+              <EmergencyContactRequestsPage scope="support" />
+            </LazyRoute>
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: 'emergency-contact-requests',
+        element: (
+          <ProtectedRoute permission={PERMISSIONS.WORKER_EMERGENCY_CONTACT_UPDATE}>
+            <LazyRoute label="Loading emergency contact governance...">
+              <EmergencyContactRequestsPage scope="super-admin" />
             </LazyRoute>
           </ProtectedRoute>
         ),

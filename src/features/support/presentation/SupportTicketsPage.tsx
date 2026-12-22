@@ -15,6 +15,8 @@ import {
   Users,
   Briefcase,
   MessageSquare,
+  Phone,
+  LifeBuoy,
 } from 'lucide-react';
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
 import { ConfirmDialog } from '../../../shared/components/ConfirmDialog/ConfirmDialog';
@@ -148,6 +150,12 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
 
   const canView = hasPermission(user?.permissions, PERMISSIONS.SUPPORT_VIEW);
   const canManage = hasPermission(user?.permissions, PERMISSIONS.SUPPORT_MANAGE);
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN' || Boolean(user?.permissions?.includes('*'));
+  const canViewEmergencyContactRequests =
+    isSuperAdmin ||
+    canView ||
+    hasPermission(user?.permissions, PERMISSIONS.WORKER_EMERGENCY_CONTACT_UPDATE) ||
+    hasPermission(user?.permissions, PERMISSIONS.EMERGENCY_CONTACT_REQUEST_VIEW);
   const escalationConfig = getEscalationUiConfig();
 
   // Query tickets with debounced queryKey and keepPreviousData
@@ -624,6 +632,64 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
           <ChevronLeft size={14} />
           <span>Back to Dashboard</span>
         </button>
+      )}
+
+      {/* Module Sub-Navigation */}
+      {canViewEmergencyContactRequests && (
+        <div
+          data-testid="support-module-subnav"
+          style={{
+            display: 'inline-flex',
+            alignSelf: 'flex-start',
+            backgroundColor: 'var(--color-surface, #ffffff)',
+            border: '1px solid var(--color-border, #e2e8f0)',
+            borderRadius: '10px',
+            padding: '4px',
+            gap: '4px',
+          }}
+        >
+          <button
+            type="button"
+            aria-current="page"
+            style={{
+              padding: '6px 12px',
+              borderRadius: '7px',
+              border: 'none',
+              backgroundColor: 'var(--color-brand-600, #0d9488)',
+              color: '#ffffff',
+              fontSize: '12px',
+              fontWeight: 600,
+              cursor: 'default',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+            }}
+          >
+            <LifeBuoy size={14} />
+            <span>Support Tickets</span>
+          </button>
+          <button
+            type="button"
+            data-testid="nav-support-emergency-requests-btn"
+            onClick={() => navigate('/support/emergency-contact-requests')}
+            style={{
+              padding: '6px 12px',
+              borderRadius: '7px',
+              border: 'none',
+              backgroundColor: 'transparent',
+              color: '#475569',
+              fontSize: '12px',
+              fontWeight: 600,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+            }}
+          >
+            <Phone size={14} />
+            <span>Emergency Contact Requests</span>
+          </button>
+        </div>
       )}
 
       {/* Header */}

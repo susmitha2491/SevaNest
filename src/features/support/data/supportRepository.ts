@@ -9,8 +9,10 @@ import {
   TicketHistoryEvent,
   SupportEscalationDetails,
 } from '../domain/types';
-import { getRoleDisplayLabel } from '../domain/supportTimeline';
+import { formatResolvedStaffActor, getRoleDisplayLabel } from '../domain/supportTimeline';
 import { useAuthStore } from '../../../core/auth/authStore';
+import { PERMISSIONS, hasAnyPermission } from '../../../core/rbac/permissions';
+import { dynamicAdminAccountsCache } from '../../audit/data/auditRepository';
 import { httpClient } from '../../../core/api/httpClient';
 import {
   getCustomerPhone,
@@ -574,11 +576,98 @@ export class MockSupportRepository implements ISupportRepository {
   }
 }
 
+const GENERIC_STAFF_NAMES = new Set([
+  'account',
+  'staff',
+  'admin',
+  'administrator',
+  'support staff',
+  'admin user',
+  'system operator',
+  'unknown',
+  'user',
+]);
+
+function pickNonGenericName(...candidates: unknown[]): string | undefined {
+  for (const cand of candidates) {
+    if (typeof cand !== 'string') continue;
+    const trimmed = cand.trim();
+    if (!trimmed) continue;
+    if (GENERIC_STAFF_NAMES.has(trimmed.toLowerCase())) continue;
+    return trimmed;
+  }
+  return undefined;
+}
+
+function extractActorRoleCode(obj?: Record<string, unknown> | null): string | undefined {
+  if (!obj) return undefined;
+  const candidates: unknown[] = [
+    obj.actorRole,
+    obj.role,
+    obj.roleCode,
+    obj.primaryRole,
+    obj.authorRole,
+    Array.isArray(obj.roles) ? obj.roles[0] : undefined,
+  ];
+  for (const rawRole of candidates) {
+    if (typeof rawRole === 'string' && rawRole.trim()) {
+      return rawRole.trim().toUpperCase();
+    }
+    if (rawRole && typeof rawRole === 'object') {
+      const rObj = rawRole as Record<string, unknown>;
+      const nested = rObj.code || rObj.role || rObj.name || rObj.id;
+      if (typeof nested === 'string' && nested.trim()) {
+        return nested.trim().toUpperCase();
+      }
+    }
+  }
+  return undefined;
+}
+
+function extractActorPersonalName(obj?: Record<string, unknown> | null): string | undefined {
+  if (!obj) return undefined;
+  const fullFromParts = [obj.firstName, obj.lastName]
+    .filter((v): v is string => typeof v === 'string' && Boolean(v.trim()))
+    .join(' ')
+    .trim();
+  return pickNonGenericName(
+    obj.fullName,
+    obj.actorName,
+    obj.authorName,
+    obj.name,
+    obj.displayName,
+    fullFromParts
+  );
+}
+
+function mapSupportTicketToDomain_ExtractActorFromObject(
+  container: Record<string, unknown>,
+  nested?: Record<string, unknown>
+): { actorName?: string; actorRole?: string } {
+  const actorName = extractActorPersonalName(container) || extractActorPersonalName(nested);
+  const actorRole = extractActorRoleCode(container) || extractActorRoleCode(nested);
+  return { actorName, actorRole };
+}
+
 function mapBackendSupportTicketToDomain(raw: Record<string, unknown>, etag?: string): SupportTicketDetail {
   const creator = raw.creator as Record<string, unknown> | undefined;
   const assignee = raw.assignee as Record<string, unknown> | undefined;
   const messages = Array.isArray(raw.messages) ? (raw.messages as Record<string, unknown>[]) : [];
   const historyEvents = Array.isArray(raw.history) ? (raw.history as Record<string, unknown>[]) : [];
+
+  if (assignee) {
+    const assigneeId = String(assignee.id || assignee.userId || raw.assignedToUserId || raw.assignedToStaffId || '').trim();
+    const assigneeRole = extractActorRoleCode(assignee);
+    const assigneePersonalName = extractActorPersonalName(assignee);
+    if (assigneeId && (assigneeRole || assigneePersonalName)) {
+      const formatted = formatResolvedStaffActor(assigneePersonalName, assigneeRole);
+      dynamicAdminAccountsCache.set(assigneeId, {
+        name: formatted.name,
+        email: typeof assignee.email === 'string' ? assignee.email : '',
+        role: assigneeRole || '',
+      });
+    }
+  }
 
   const categoryObj = typeof raw.category === 'object' && raw.category !== null ? (raw.category as Record<string, unknown>) : null;
   const categoryLabel = String(categoryObj?.label || categoryObj?.name || (typeof raw.category === 'string' ? raw.category : raw.serviceCategory || 'General Support'));
@@ -613,33 +702,41 @@ function mapBackendSupportTicketToDomain(raw: Record<string, unknown>, etag?: st
   }
 
   const messageNotes: TicketCaseNote[] = messages.map((m: Record<string, unknown>) => {
-    const sender = m.sender as Record<string, unknown> | undefined;
+    const sender = (m.sender || m.author) as Record<string, unknown> | undefined;
+    const { actorName, actorRole } = mapSupportTicketToDomain_ExtractActorFromObject(m, sender);
+    const formatted = m.internal
+      ? formatResolvedStaffActor(actorName, actorRole)
+      : { name: actorName || 'User', role: 'Complainant' };
     return {
       id: String(m.id || `M-${Math.random()}`),
-      authorName: String(sender?.name || (m.internal ? 'Staff' : 'User')),
-      authorRole: m.internal ? 'Support Executive' : 'Complainant',
+      authorName: formatted.name,
+      authorRole: formatted.role || '',
       timestamp: String(m.createdAt || 'Recent'),
       noteText: String(m.body || ''),
       noteType: (m.noteType as TicketCaseNote['noteType']) || 'INTERNAL_NOTE',
     };
   });
 
-  const history: TicketHistoryEvent[] = historyEvents.map((h: Record<string, unknown>, idx: number) => ({
-    id: String(h.id || `HIST-${idx}-${h.createdAt || idx}`),
-    type: String(h.type || 'STATUS_UPDATE'),
-    fromStatus: h.fromStatus !== undefined && h.fromStatus !== null ? String(h.fromStatus) : null,
-    toStatus: h.toStatus !== undefined && h.toStatus !== null ? String(h.toStatus) : null,
-    createdAt: String(h.createdAt || raw.createdAt || ''),
-    actorUserId:
-      h.actorUserId !== undefined && h.actorUserId !== null
-        ? String(h.actorUserId)
-        : h.actorUserId === null
-          ? null
-          : undefined,
-    actorName: typeof h.actorName === 'string' && h.actorName.trim() ? h.actorName.trim() : null,
-    actorRole: typeof h.actorRole === 'string' && h.actorRole.trim() ? h.actorRole.trim() : null,
-    internalNote: h.internalNote !== undefined && h.internalNote !== null ? String(h.internalNote) : null,
-  }));
+  const history: TicketHistoryEvent[] = historyEvents.map((h: Record<string, unknown>, idx: number) => {
+    const nestedActor = (h.actor || h.actorUser) as Record<string, unknown> | undefined;
+    const { actorName, actorRole } = mapSupportTicketToDomain_ExtractActorFromObject(h, nestedActor);
+    return {
+      id: String(h.id || `HIST-${idx}-${h.createdAt || idx}`),
+      type: String(h.type || 'STATUS_UPDATE'),
+      fromStatus: h.fromStatus !== undefined && h.fromStatus !== null ? String(h.fromStatus) : null,
+      toStatus: h.toStatus !== undefined && h.toStatus !== null ? String(h.toStatus) : null,
+      createdAt: String(h.createdAt || raw.createdAt || ''),
+      actorUserId:
+        h.actorUserId !== undefined && h.actorUserId !== null
+          ? String(h.actorUserId)
+          : h.actorUserId === null
+            ? null
+            : undefined,
+      actorName: actorName || null,
+      actorRole: actorRole || null,
+      internalNote: h.internalNote !== undefined && h.internalNote !== null ? String(h.internalNote) : null,
+    };
+  });
 
   const latestEscalatedEvent = [...history]
     .reverse()
@@ -680,15 +777,24 @@ function mapBackendSupportTicketToDomain(raw: Record<string, unknown>, etag?: st
     : undefined;
 
   const allNotes = [...messageNotes];
-  const mappedMessages: SupportMessage[] = messages.map((m: Record<string, unknown>) => ({
-    id: String(m.id || `msg-${Math.random()}`),
-    ticketId: String(raw.id || raw.ticketId || ''),
-    from: (m.from as SupportMessage['from']) || (m.internal ? 'ADMIN' : 'CUSTOMER'),
-    body: String(m.body || ''),
-    createdAt: String(m.createdAt || new Date().toISOString()),
-    authorUserId: String(m.authorUserId || ''),
-    internal: Boolean(m.internal),
-  }));
+  const mappedMessages: SupportMessage[] = messages.map((m: Record<string, unknown>) => {
+    const sender = (m.sender || m.author) as Record<string, unknown> | undefined;
+    const { actorName, actorRole } = mapSupportTicketToDomain_ExtractActorFromObject(m, sender);
+    const resolvedAuthorId = String(
+      m.authorUserId || m.senderUserId || sender?.id || sender?.userId || ''
+    );
+    return {
+      id: String(m.id || `msg-${Math.random()}`),
+      ticketId: String(raw.id || raw.ticketId || ''),
+      from: (m.from as SupportMessage['from']) || (m.internal ? 'ADMIN' : 'CUSTOMER'),
+      body: String(m.body || ''),
+      createdAt: String(m.createdAt || new Date().toISOString()),
+      authorUserId: resolvedAuthorId,
+      authorName: actorName || null,
+      authorRole: actorRole || null,
+      internal: Boolean(m.internal),
+    };
+  });
   let updatedAtEtag: string | undefined;
   if (!etag && !raw.etag && raw.version === undefined && raw.updatedAt) {
     const parsedUpdatedAt = Date.parse(String(raw.updatedAt));
@@ -846,9 +952,216 @@ export class RealSupportRepository implements ISupportRepository {
     rawTickets: Record<string, unknown>[];
     fetchedAt: number;
   } | null = null;
+  private adminDirectoryCache: {
+    actors: Map<string, { name?: string; role?: string; email?: string }>;
+    fetchedAt: number;
+  } | null = null;
 
   public invalidateCache(): void {
     this.fullPopulationCache = null;
+  }
+
+  private async loadAuthoritativeAdminActors(): Promise<
+    Map<string, { name?: string; role?: string; email?: string }>
+  > {
+    const now = Date.now();
+    if (this.adminDirectoryCache && now - this.adminDirectoryCache.fetchedAt < 60_000) {
+      return this.adminDirectoryCache.actors;
+    }
+
+    const actors = new Map<string, { name?: string; role?: string; email?: string }>();
+    try {
+      const res = await httpClient.get<{
+        data?: Array<Record<string, unknown>>;
+        users?: Array<Record<string, unknown>>;
+      } | Array<Record<string, unknown>>>('/admin/users', { params: { type: 'ADMIN', limit: 100 } });
+
+      const rawList = Array.isArray(res.data)
+        ? res.data
+        : Array.isArray(res.data?.data)
+          ? res.data.data
+          : Array.isArray(res.data?.users)
+            ? res.data.users
+            : [];
+
+      rawList.forEach((u) => {
+        const id = String(u.id || u.userId || '').trim();
+        if (!id) return;
+        const role = extractActorRoleCode(u);
+        const personalName = extractActorPersonalName(u);
+        const email = typeof u.email === 'string' ? u.email.trim() : '';
+        actors.set(id, { name: personalName, role, email });
+
+        const formatted = formatResolvedStaffActor(personalName, role);
+        dynamicAdminAccountsCache.set(id, {
+          name: personalName || formatted.name,
+          email,
+          role: role || '',
+        });
+      });
+
+      if (actors.size > 0) {
+        this.adminDirectoryCache = { actors, fetchedAt: now };
+      }
+    } catch {
+      // Non-blocking: unauthorized roles fall back cleanly without failing ticket load
+    }
+
+    return actors;
+  }
+
+  private async enrichTicketWithAuthoritativeActors(
+    ticket: SupportTicketDetail
+  ): Promise<SupportTicketDetail> {
+    const history = ticket.history ? [...ticket.history] : [];
+    const messages = ticket.messages ? [...ticket.messages] : [];
+    const activeUser = useAuthStore.getState().user;
+    const perms = activeUser?.permissions ?? [];
+    const isWildcard = perms.includes('*');
+    const canViewAdminUsers =
+      isWildcard ||
+      hasAnyPermission(perms, [PERMISSIONS.USER_VIEW, PERMISSIONS.ADMIN_MANAGE_USERS]);
+    const canViewAuditLogs =
+      isWildcard || hasAnyPermission(perms, [PERMISSIONS.AUDIT_VIEW]);
+
+    const needsAdminResolution =
+      history.some(
+        (h) =>
+          String(h.type).toUpperCase() !== 'CREATED' &&
+          Boolean(h.actorUserId) &&
+          (!h.actorRole || !pickNonGenericName(h.actorName))
+      ) ||
+      messages.some(
+        (m) =>
+          (m.internal || m.from === 'ADMIN') &&
+          Boolean(m.authorUserId) &&
+          (!m.authorRole || !pickNonGenericName(m.authorName))
+      ) ||
+      Boolean(ticket.assignedToStaffId && !pickNonGenericName(ticket.assignedToStaffName)) ||
+      Boolean(
+        ticket.escalationDetails?.escalatedByUserId &&
+          (!ticket.escalationDetails.escalatedByRole ||
+            !pickNonGenericName(ticket.escalationDetails.escalatedByName))
+      );
+
+    if (!needsAdminResolution || (!canViewAdminUsers && !canViewAuditLogs)) {
+      return ticket;
+    }
+
+    const actorMap = new Map<string, { name?: string; role?: string }>();
+    if (canViewAdminUsers) {
+      const dirActors = await this.loadAuthoritativeAdminActors();
+      dirActors.forEach((v, k) => actorMap.set(k, { name: v.name, role: v.role }));
+    }
+
+    const stillMissingRole = history.some(
+      (h) =>
+        String(h.type).toUpperCase() !== 'CREATED' &&
+        Boolean(h.actorUserId) &&
+        !h.actorRole &&
+        !actorMap.get(String(h.actorUserId))?.role
+    );
+
+    const auditByEventKey = new Map<string, { role?: string; name?: string }>();
+    if (stillMissingRole && canViewAuditLogs) {
+      try {
+        const auditRes = await httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>(
+          '/admin/audit-logs',
+          { params: { entityId: ticket.id, limit: 100 } }
+        );
+        const logs = Array.isArray(auditRes.data)
+          ? auditRes.data
+          : Array.isArray(auditRes.data?.data)
+            ? auditRes.data.data
+            : [];
+
+        logs.forEach((log) => {
+          const aid = typeof log.actorId === 'string' ? log.actorId.trim() : '';
+          const aRole = extractActorRoleCode(log);
+          const aName = extractActorPersonalName(log);
+          const aTime = typeof log.createdAt === 'string' ? log.createdAt.trim() : '';
+          if (aid && (aRole || aName)) {
+            const existing = actorMap.get(aid) || {};
+            const mergedRole = existing.role || aRole;
+            const mergedName = existing.name || aName;
+            actorMap.set(aid, { name: mergedName, role: mergedRole });
+
+            const formatted = formatResolvedStaffActor(mergedName, mergedRole);
+            dynamicAdminAccountsCache.set(aid, {
+              name: mergedName || formatted.name,
+              email: '',
+              role: mergedRole || '',
+            });
+          }
+          if (aid && aTime) {
+            auditByEventKey.set(`${aid}|${aTime.slice(0, 19)}`, { role: aRole, name: aName });
+          }
+        });
+      } catch {
+        // Non-blocking fallback
+      }
+    }
+
+    if (actorMap.size === 0 && auditByEventKey.size === 0) {
+      return ticket;
+    }
+
+    const enrichedHistory = history.map((h) => {
+      if (String(h.type).toUpperCase() === 'CREATED' || !h.actorUserId) {
+        return h;
+      }
+      const keyMatch = h.createdAt
+        ? auditByEventKey.get(`${h.actorUserId}|${String(h.createdAt).slice(0, 19)}`)
+        : undefined;
+      const fromMap = actorMap.get(h.actorUserId);
+      const nextRole = h.actorRole || keyMatch?.role || fromMap?.role || null;
+      const nextName = pickNonGenericName(h.actorName) || keyMatch?.name || fromMap?.name || null;
+      return {
+        ...h,
+        actorRole: nextRole,
+        actorName: nextName,
+      };
+    });
+
+    const enrichedMessages = messages.map((m) => {
+      if ((!m.internal && m.from !== 'ADMIN') || !m.authorUserId) {
+        return m;
+      }
+      const fromMap = actorMap.get(m.authorUserId);
+      if (!fromMap) return m;
+      return {
+        ...m,
+        authorRole: m.authorRole || fromMap.role || null,
+        authorName: pickNonGenericName(m.authorName) || fromMap.name || null,
+      };
+    });
+
+    const assigneeMeta = ticket.assignedToStaffId ? actorMap.get(ticket.assignedToStaffId) : undefined;
+    const assignedToStaffName =
+      pickNonGenericName(ticket.assignedToStaffName) ||
+      (assigneeMeta ? formatResolvedStaffActor(assigneeMeta.name, assigneeMeta.role).name : undefined) ||
+      ticket.assignedToStaffName;
+
+    let escalationDetails = ticket.escalationDetails;
+    if (escalationDetails) {
+      const escActorId = escalationDetails.escalatedByUserId || undefined;
+      const escMeta = escActorId ? actorMap.get(escActorId) : undefined;
+      escalationDetails = {
+        ...escalationDetails,
+        escalatedByRole:
+          escalationDetails.escalatedByRole || escMeta?.role || undefined,
+        escalatedByName:
+          pickNonGenericName(escalationDetails.escalatedByName) || escMeta?.name || undefined,
+      };
+    }
+
+    return {
+      ...ticket,
+      assignedToStaffName,
+      history: enrichedHistory,
+      messages: enrichedMessages,
+      escalationDetails,
+    };
   }
 
   async getTickets(filter?: SupportFilterCriteria): Promise<PaginatedSupportTickets> {
@@ -1166,7 +1479,8 @@ export class RealSupportRepository implements ISupportRepository {
         // preserve existing if messages fetch errors
       }
 
-      return mapBackendSupportTicketToDomain(raw, etagHeader);
+      const mapped = mapBackendSupportTicketToDomain(raw, etagHeader);
+      return await this.enrichTicketWithAuthoritativeActors(mapped);
     } catch (err) {
       throw mapHttpErrorToDomainError(err);
     }

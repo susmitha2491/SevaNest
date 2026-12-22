@@ -52,6 +52,9 @@ export const PERMISSIONS = {
   SUPPORT_VIEW: 'support.view',
   SUPPORT_MANAGE: 'support.manage',
   SUPPORT_CATEGORY_MANAGE: 'support.category.manage',
+  EMERGENCY_CONTACT_REQUEST_VIEW: 'emergency_contact_request.view',
+  EMERGENCY_CONTACT_REQUEST_REVIEW: 'emergency_contact_request.review',
+  EMERGENCY_CONTACT_REQUEST_OVERRIDE: 'emergency_contact_request.override',
   REPORT_VIEW: 'report.view',
   REPORTS_VIEW: 'reports.view',
   EXPORTS_GENERATE: 'exports.generate',
@@ -72,6 +75,7 @@ export const SUPER_ADMIN_ONLY_PERMISSIONS: ReadonlySet<string> = new Set([
   'role.manage',
   'worker.blacklist.lift',
   'worker.reconsider',
+  'emergency_contact_request.override',
 ]);
 
 export function isSuperAdminOnlyPermission(code: string): boolean {

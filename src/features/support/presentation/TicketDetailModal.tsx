@@ -1206,7 +1206,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
                   </div>
                   <div style={{ marginTop: '4px', fontSize: '11px', color: '#15803d', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                     <span>
-                      By: <strong>{entry.actorName}</strong>
+                      Actor: <strong>{entry.actorName}</strong>
                       {entry.actorRole ? ` (${entry.actorRole})` : ''}
                     </span>
                     {entry.secondaryText && <span>• {entry.secondaryText}</span>}
@@ -1335,7 +1335,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
                     {entry.body}
                   </div>
                   <div style={{ marginTop: '4px', fontSize: '11px', color: '#92400e' }}>
-                    Staff: <strong>{entry.actorName}</strong>
+                    Actor: <strong>{entry.actorName}</strong>
                     {entry.actorRole ? ` (${entry.actorRole})` : ''}
                   </div>
                 </div>

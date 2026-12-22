@@ -78,6 +78,8 @@ export interface SupportMessage {
   body: string;
   createdAt: string;
   authorUserId: string;
+  authorName?: string | null;
+  authorRole?: string | null;
   internal: boolean;
 }
 

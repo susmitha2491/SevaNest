@@ -196,16 +196,18 @@ describe('Directory Navigation Item for Verification Executive', () => {
       const nav = getAccessibleNavigation(VE_USER);
       const navIds = nav.map((item) => item.id);
 
-      expect(navIds).toEqual(['dashboard', 'verification', 'workers', 'reviews-history']);
+      expect(navIds).toEqual(['dashboard', 'notifications', 'verification', 'workers', 'reviews-history']);
       expect(navIds).not.toContain('directory');
 
+      const notificationsIdx = nav.findIndex((item) => item.id === 'notifications');
       const verificationIdx = nav.findIndex((item) => item.id === 'verification');
       const workersIdx = nav.findIndex((item) => item.id === 'workers');
       const historyIdx = nav.findIndex((item) => item.id === 'reviews-history');
 
-      expect(verificationIdx).toBe(1);
-      expect(workersIdx).toBe(2);
-      expect(historyIdx).toBe(3);
+      expect(notificationsIdx).toBe(1);
+      expect(verificationIdx).toBe(2);
+      expect(workersIdx).toBe(3);
+      expect(historyIdx).toBe(4);
 
       expect(nav[workersIdx].name).toBe('Workers Management');
       expect(nav[workersIdx].path).toBe('/workers');
@@ -261,9 +263,9 @@ describe('Directory Navigation Item for Verification Executive', () => {
       const links = screen.getAllByRole('link');
       const navLinkLabels = links
         .map((link) => link.textContent?.trim())
-        .filter((text): text is string => Boolean(text && ['Dashboard', 'Verification', 'Directory', 'Workers Management', 'Verification History'].includes(text)));
+        .filter((text): text is string => Boolean(text && ['Dashboard', 'Notifications', 'Verification', 'Directory', 'Workers Management', 'Verification History'].includes(text)));
 
-      expect(navLinkLabels).toEqual(['Dashboard', 'Verification', 'Workers Management', 'Verification History']);
+      expect(navLinkLabels).toEqual(['Dashboard', 'Notifications', 'Verification', 'Workers Management', 'Verification History']);
       expect(screen.queryByRole('link', { name: /^Directory$/i })).not.toBeInTheDocument();
 
       const reviewsHistoryLink = screen.getByRole('link', { name: /^Verification History$/i });

@@ -65,8 +65,13 @@ export interface NotificationItem {
   reviewText?: string;
 }
 
+export type NotificationReadStatusFilter = 'RECENT' | 'ALL' | 'UNREAD' | 'READ';
+
 export interface NotificationFilter {
   unreadOnly?: boolean;
+  readOnly?: boolean;
+  category?: NotificationCategory | 'ALL';
+  search?: string;
   page?: number;
   limit?: number;
 }
@@ -75,11 +80,17 @@ export interface NotificationPageResult {
   items: NotificationItem[];
   total: number;
   unreadCount: number;
+  page?: number;
+  limit?: number;
+  totalPages?: number;
+  hasMore?: boolean;
+  availableCategories?: NotificationCategory[];
 }
 
 export interface INotificationRepository {
   getNotifications(filter?: NotificationFilter): Promise<NotificationPageResult>;
   getUnreadCount(): Promise<number>;
+  getAvailableCategories?(): Promise<NotificationCategory[]>;
   markAsRead(notificationId: string): Promise<void>;
   markAsUnread(notificationId: string): Promise<void>;
   markAllAsRead(): Promise<void>;

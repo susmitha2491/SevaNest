@@ -41,11 +41,34 @@ export const KNOWN_ADMIN_ACTORS: Record<string, { name: string; email: string; r
  */
 export const dynamicAdminAccountsCache = new Map<string, { name: string; email: string; role: string }>();
 
-let hasAttemptedAdminSync = false;
+const ROLE_DISPLAY_NAMES: Record<string, string> = {
+  SUPER_ADMIN: 'Super Admin',
+  OPERATIONS_ADMIN: 'Operations Admin',
+  VERIFICATION_EXECUTIVE: 'Verification Executive',
+  VERIFICATION_SUPERVISOR: 'Verification Supervisor',
+  SUPPORT_EXECUTIVE: 'Support Executive',
+};
+
+const PLACEHOLDER_SYNC_NAMES = new Set([
+  'account',
+  'staff',
+  'admin',
+  'administrator',
+  'support staff',
+  'admin user',
+  'system operator',
+  'user',
+]);
+
+let lastSuccessfulAdminSyncAt = 0;
 
 export async function syncAdminAccountsCache(): Promise<void> {
-  if (hasAttemptedAdminSync || (typeof process !== 'undefined' && process.env?.NODE_ENV === 'test')) return;
-  hasAttemptedAdminSync = true;
+  if (
+    (lastSuccessfulAdminSyncAt > 0 && Date.now() - lastSuccessfulAdminSyncAt < 60_000) ||
+    (typeof process !== 'undefined' && process.env?.NODE_ENV === 'test')
+  ) {
+    return;
+  }
   try {
     const res = await httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>(
       '/admin/users',
@@ -58,22 +81,39 @@ export async function syncAdminAccountsCache(): Promise<void> {
       : [];
 
     list.forEach((u) => {
-      const id = String(u.id || '');
-      const email = String(u.email || '');
-      const rawRole = String((Array.isArray(u.roles) ? u.roles[0] : u.role) || 'ADMIN');
-      const roleMap: Record<string, string> = {
-        SUPER_ADMIN: 'Super Admin',
-        OPERATIONS_ADMIN: 'Operations Admin',
-        VERIFICATION_EXECUTIVE: 'Verification Executive',
-        SUPPORT_EXECUTIVE: 'Support Executive',
-      };
-      const name = roleMap[rawRole] || (email ? email.split('@')[0] : 'Admin User');
+      const id = String(u.id || u.userId || '').trim();
+      const email = String(u.email || '').trim();
+      const rawRole = String(
+        (Array.isArray(u.roles) ? u.roles[0] : u.role || u.primaryRole) || 'ADMIN'
+      )
+        .trim()
+        .toUpperCase();
+      const combinedNames = [u.firstName, u.lastName]
+        .filter((v): v is string => typeof v === 'string' && Boolean(v.trim()))
+        .join(' ')
+        .trim();
+      const candidatePersonalName =
+        (typeof u.fullName === 'string' && u.fullName.trim()) ||
+        (typeof u.name === 'string' && u.name.trim()) ||
+        (typeof u.displayName === 'string' && u.displayName.trim()) ||
+        combinedNames ||
+        '';
+      const normalizedCandidate = candidatePersonalName.trim().toLowerCase();
+      const realPersonalName =
+        candidatePersonalName && !PLACEHOLDER_SYNC_NAMES.has(normalizedCandidate)
+          ? candidatePersonalName.trim()
+          : '';
+      const name =
+        realPersonalName ||
+        ROLE_DISPLAY_NAMES[rawRole] ||
+        (email ? email.split('@')[0] : 'Administrator');
       if (id) {
         dynamicAdminAccountsCache.set(id, { name, email, role: rawRole });
       }
     });
+    lastSuccessfulAdminSyncAt = Date.now();
   } catch {
-    // Non-blocking: falls back to KNOWN_ADMIN_ACTORS
+    // Non-blocking: preserves ability to retry when an authorized session signs in
   }
 }
 
@@ -212,6 +252,13 @@ export const ACTION_DESCRIPTIONS: Record<string, { label: string; outcome: strin
   'verification.document_view': { label: 'KYC Verification Document Inspected', outcome: 'AUDITED_READ' },
   'ticket.close': { label: 'Support Grievance Ticket Closed', outcome: 'CLOSED' },
   'ticket.message': { label: 'Support Ticket Staff Message Logged', outcome: 'RECORDED' },
+  'worker.emergency_contact.update': { label: 'Worker Emergency Contact Updated', outcome: 'MUTATED' },
+  'emergency_contact_request.created': { label: 'Emergency Contact Update Request Submitted', outcome: 'SUBMITTED' },
+  'emergency_contact_request.start_review': { label: 'Emergency Contact Request Claimed for Review', outcome: 'IN_REVIEW' },
+  'emergency_contact_request.remark_added': { label: 'Emergency Contact Request Remark Added', outcome: 'RECORDED' },
+  'emergency_contact_request.approved': { label: 'Emergency Contact Update Request Approved', outcome: 'APPROVED' },
+  'emergency_contact_request.rejected': { label: 'Emergency Contact Update Request Rejected', outcome: 'REJECTED' },
+  'emergency_contact_request.overridden': { label: 'Emergency Contact Request Overridden by Super Admin', outcome: 'OVERRIDDEN' },
   'payment.refund': { label: 'Customer Payment Refund Processed', outcome: 'REFUNDED' },
   'worker.blacklist': { label: 'Worker Blacklisted with Disciplinary Cause', outcome: 'BLACKLISTED' },
   'worker.unblacklist': { label: 'Worker Blacklist Disciplinary Hold Lifted', outcome: 'UNBLACKLISTED' },
@@ -247,6 +294,7 @@ export const ENTITY_TYPE_LABELS: Record<string, string> = {
   worker_verification_check: 'Verification Check',
   verification_document: 'Verification Document',
   support_ticket: 'Support Ticket',
+  emergency_contact_request: 'Emergency Contact Request',
   attendance_record: 'Attendance Record',
   session: 'Session Context',
   route: 'API Endpoint / Route',

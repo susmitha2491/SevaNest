@@ -29,6 +29,16 @@ import {
   getVerificationNotificationMeta,
 } from '../data/notificationRepository';
 import {
+  formatCompactWorkerId,
+  formatRelativeTime,
+  getGeneralNotificationMeta,
+  getSupportPriorityBadge,
+  getTonePalette,
+  isSupportTicketItem,
+  isWorkerVerificationItem,
+  sanitizeCardWorkerName,
+} from '../domain/notificationFormatting';
+import {
   NotificationCategory,
   NotificationItem,
   formatNotificationBadgeCount,
@@ -37,75 +47,7 @@ import { useAuthStore } from '../../../core/auth/authStore';
 import { env } from '../../../core/config/env';
 import { UnauthorizedError } from '../../../core/errors/DomainError';
 
-function formatRelativeTime(isoString: string): string {
-  try {
-    const diffMs = Date.now() - new Date(isoString).getTime();
-    if (isNaN(diffMs) || diffMs < 0) return 'Just now';
-    const minutes = Math.floor(diffMs / 60000);
-    if (minutes < 1) return 'Just now';
-    if (minutes < 60) return `${minutes}m ago`;
-    const hours = Math.floor(minutes / 60);
-    if (hours < 24) return `${hours}h ago`;
-    const days = Math.floor(hours / 24);
-    if (days < 7) return `${days}d ago`;
-    return new Date(isoString).toLocaleDateString();
-  } catch {
-    return 'Recently';
-  }
-}
-
-function isSupportTicketItem(item: NotificationItem): boolean {
-  return (
-    item.category === 'SUPPORT' ||
-    item.route?.type === 'ticket' ||
-    Boolean(item.ticketId)
-  );
-}
-
-function isWorkerVerificationItem(item: NotificationItem): boolean {
-  return item.category === 'VERIFICATION' || item.route?.type === 'verification';
-}
-
-interface BadgeColors {
-  bg: string;
-  color: string;
-  border: string;
-}
-
-function getTonePalette(tone: 'warning' | 'success' | 'danger' | 'info' | 'primary' | 'neutral'): BadgeColors {
-  switch (tone) {
-    case 'danger':
-      return { bg: '#fef2f2', color: '#b91c1c', border: '#fecaca' };
-    case 'warning':
-      return { bg: '#fffbeb', color: '#b45309', border: '#fde68a' };
-    case 'success':
-      return { bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' };
-    case 'info':
-      return { bg: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe' };
-    case 'primary':
-      return { bg: '#f0fdfa', color: '#0f766e', border: '#99f6e4' };
-    case 'neutral':
-    default:
-      return { bg: '#f1f5f9', color: '#334155', border: '#cbd5e1' };
-  }
-}
-
-function getSupportPriorityBadge(priority?: string): ({ label: string } & BadgeColors) | null {
-  switch ((priority || '').toUpperCase()) {
-    case 'CRITICAL':
-      return { label: 'Critical', ...getTonePalette('danger') };
-    case 'HIGH':
-      return { label: 'High', bg: '#fff7ed', color: '#c2410c', border: '#fed7aa' };
-    case 'MEDIUM':
-      return { label: 'Medium', ...getTonePalette('warning') };
-    case 'LOW':
-      return { label: 'Low', ...getTonePalette('neutral') };
-    default:
-      return null;
-  }
-}
-
-function getSupportEventBadge(item: NotificationItem): { label: string } & BadgeColors {
+function getSupportEventBadge(item: NotificationItem): { label: string } & { bg: string; color: string; border: string } {
   const kind = classifySupportNotificationEvent(
     (item.event || '').toUpperCase(),
     item.title,
@@ -126,209 +68,6 @@ function getSupportEventBadge(item: NotificationItem): { label: string } & Badge
     default:
       return { label, ...getTonePalette('neutral') };
   }
-}
-
-function sanitizeCardWorkerName(name?: string): string | undefined {
-  const trimmed = typeof name === 'string' ? name.trim() : '';
-  if (!trimmed) return undefined;
-  const lower = trimmed.toLowerCase();
-  if (lower === 'worker' || lower === 'user' || lower === 'unknown' || lower === 'n/a') {
-    return undefined;
-  }
-  return trimmed;
-}
-
-function formatCompactWorkerId(workerId?: string): string | undefined {
-  const trimmed = typeof workerId === 'string' ? workerId.trim() : '';
-  if (!trimmed || /^(null|undefined|nan)$/i.test(trimmed)) return undefined;
-  return trimmed;
-}
-
-interface GeneralNotificationMeta {
-  eventLabel: string;
-  tone: 'warning' | 'success' | 'danger' | 'info' | 'primary' | 'neutral';
-  statusBadge?: { label: string; tone: 'warning' | 'success' | 'danger' | 'info' | 'primary' | 'neutral' };
-  actionRequired: string | null;
-}
-
-function getGeneralNotificationMeta(item: NotificationItem): GeneralNotificationMeta {
-  const ev = (item.event || '').toUpperCase();
-
-  if (item.category === 'BOOKING') {
-    if (ev === 'BOOKING_CANCELLED') {
-      return {
-        eventLabel: 'Booking Cancelled',
-        tone: 'danger',
-        actionRequired: 'Review cancellation reason',
-      };
-    }
-    if (ev === 'BOOKING_PAYMENT_DUE') {
-      return {
-        eventLabel: 'Payment Due',
-        tone: 'warning',
-        actionRequired: 'Follow up on pending payment',
-      };
-    }
-    if (ev === 'REPLACEMENT_UPDATE' || ev === 'REPLACEMENT_REQUESTED' || ev === 'FIND_ANOTHER_WORKER') {
-      return {
-        eventLabel: 'Replacement Update',
-        tone: 'warning',
-        statusBadge: item.bookingStatus ? { label: item.bookingStatus, tone: 'warning' } : undefined,
-        actionRequired: 'Review replacement request',
-      };
-    }
-    if (ev.startsWith('INTERVIEW_')) {
-      return {
-        eventLabel: 'Interview Update',
-        tone: 'info',
-        statusBadge: item.bookingStatus ? { label: item.bookingStatus, tone: 'info' } : undefined,
-        actionRequired: 'Review interview status',
-      };
-    }
-    if (ev === 'BOOKING_CONFIRMED' || ev === 'BOOKING_COMPLETED' || ev === 'BOOKING_MATCHED') {
-      const label =
-        ev === 'BOOKING_CONFIRMED'
-          ? 'Booking Confirmed'
-          : ev === 'BOOKING_COMPLETED'
-            ? 'Booking Completed'
-            : 'Worker Matched';
-      return {
-        eventLabel: label,
-        tone: 'success',
-        actionRequired: ev === 'BOOKING_MATCHED' ? 'Track customer confirmation' : null,
-      };
-    }
-    return {
-      eventLabel: 'Booking Update',
-      tone: 'info',
-      statusBadge: item.bookingStatus ? { label: item.bookingStatus, tone: 'neutral' } : undefined,
-      actionRequired: null,
-    };
-  }
-
-  if (item.category === 'CUSTOMER') {
-    const isSuspended = ev.includes('SUSPEND');
-    const isKyc = ev.includes('KYC') || ev.includes('VERIF');
-    const statusTone =
-      item.customerStatus?.toLowerCase().includes('pending')
-        ? 'warning'
-        : item.customerStatus?.toLowerCase().includes('verified')
-          ? 'success'
-          : 'neutral';
-    return {
-      eventLabel: isSuspended ? 'Account Suspended' : isKyc ? 'Customer KYC' : 'New Customer',
-      tone: isSuspended ? 'danger' : 'primary',
-      statusBadge: item.customerStatus ? { label: `KYC: ${item.customerStatus}`, tone: statusTone } : undefined,
-      actionRequired:
-        item.customerStatus?.toLowerCase().includes('pending')
-          ? 'Customer verification pending'
-          : isSuspended
-            ? 'Review customer account'
-            : 'Review customer profile',
-    };
-  }
-
-  if (item.category === 'WORKER') {
-    if (ev === 'WORKER_REGISTERED') {
-      return {
-        eventLabel: 'New Worker',
-        tone: 'primary',
-        statusBadge: item.workerStatus ? { label: item.workerStatus, tone: 'info' } : undefined,
-        actionRequired: 'Review onboarding progress',
-      };
-    }
-    if (ev === 'WORKER_ACTIVATED' || ev === 'WORKER_VERIFIED') {
-      return {
-        eventLabel: ev === 'WORKER_VERIFIED' ? 'Worker Verified' : 'Worker Activated',
-        tone: 'success',
-        statusBadge: item.workerStatus ? { label: item.workerStatus, tone: 'success' } : undefined,
-        actionRequired: ev === 'WORKER_ACTIVATED' ? 'Confirm operational availability' : null,
-      };
-    }
-    if (ev === 'WORKER_DECLINED' || ev.includes('REJECTED')) {
-      return {
-        eventLabel: ev === 'WORKER_DECLINED' ? 'Booking Declined' : 'Application Rejected',
-        tone: 'warning',
-        actionRequired: ev === 'WORKER_DECLINED' ? 'Reassign replacement candidate' : 'Review worker record',
-      };
-    }
-    return {
-      eventLabel: ev === 'WORKER_ACCEPTED' ? 'Booking Accepted' : 'Worker Update',
-      tone: ev === 'WORKER_ACCEPTED' ? 'success' : 'neutral',
-      statusBadge: item.workerStatus ? { label: item.workerStatus, tone: 'neutral' } : undefined,
-      actionRequired: null,
-    };
-  }
-
-  if (item.category === 'PAYMENT') {
-    const isFailed = ev === 'PAYMENT_FAILED' || ev === 'PAYMENT_EXCEPTION_ALERT' || item.paymentStatus?.toLowerCase().includes('failed');
-    const isPending = ev === 'PAYMENT_UNDER_REVIEW' || ev === 'PAYMENT_REFUND_INITIATED' || item.paymentStatus?.toLowerCase().includes('pending');
-    const eventLabel =
-      ev === 'PAYMENT_FAILED'
-        ? 'Payment Failed'
-        : ev === 'PAYMENT_EXCEPTION_ALERT'
-          ? 'Payment Exception'
-          : ev === 'PAYMENT_REFUND_INITIATED'
-            ? 'Refund Initiated'
-            : ev === 'PAYMENT_REFUNDED'
-              ? 'Refund Completed'
-              : ev === 'PAYMENT_UNDER_REVIEW'
-                ? 'Under Review'
-                : 'Payment Succeeded';
-    return {
-      eventLabel,
-      tone: isFailed ? 'danger' : isPending ? 'warning' : 'success',
-      statusBadge: item.paymentStatus ? { label: item.paymentStatus, tone: isFailed ? 'danger' : isPending ? 'warning' : 'success' } : undefined,
-      actionRequired: isFailed
-        ? 'Investigate payment failure'
-        : isPending
-          ? 'Monitor payment settlement'
-          : null,
-    };
-  }
-
-  if (item.category === 'ATTENDANCE') {
-    const isAlert =
-      ev.includes('EXCEPTION') ||
-      ev.includes('ABSENT') ||
-      ev.includes('LATE') ||
-      item.attendanceStatus?.toLowerCase() === 'absent' ||
-      item.attendanceStatus?.toLowerCase() === 'late' ||
-      item.attendanceStatus?.toLowerCase() === 'exception';
-    return {
-      eventLabel: ev.includes('ABSENT')
-        ? 'Worker Absent'
-        : ev.includes('LATE')
-          ? 'Late Check-in'
-          : ev.includes('EXCEPTION')
-            ? 'Attendance Exception'
-            : 'Attendance Log',
-      tone: isAlert ? 'warning' : 'info',
-      statusBadge: item.attendanceStatus
-        ? { label: item.attendanceStatus, tone: isAlert ? 'warning' : 'success' }
-        : undefined,
-      actionRequired: isAlert ? 'Review attendance exception' : 'Verify attendance log',
-    };
-  }
-
-  if (item.category === 'RATING') {
-    const isLow = typeof item.ratingScore === 'number' && item.ratingScore <= 2;
-    return {
-      eventLabel: 'Rating & Review',
-      tone: isLow ? 'warning' : 'info',
-      statusBadge:
-        typeof item.ratingScore === 'number'
-          ? { label: `${item.ratingScore.toFixed(1)} ★`, tone: isLow ? 'warning' : 'success' }
-          : undefined,
-      actionRequired: isLow ? 'Review low customer feedback' : 'Inspect customer review',
-    };
-  }
-
-  return {
-    eventLabel: 'System Alert',
-    tone: 'neutral',
-    actionRequired: null,
-  };
 }
 
 function getCategoryIcon(category: NotificationCategory): React.ReactElement {
@@ -459,12 +198,13 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ pollInterval
   const notifications = useMemo(() => {
     const rawItems = notificationsData?.items || [];
     const seen = new Set<string>();
-    return rawItems.filter((item) => {
+    const deduped = rawItems.filter((item) => {
       if (!item.id) return true;
       if (seen.has(item.id)) return false;
       seen.add(item.id);
       return true;
     });
+    return deduped.slice(0, 15);
   }, [notificationsData?.items]);
 
   // Mutations
@@ -1631,6 +1371,46 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ pollInterval
                   </div>
                 );
               })}
+          </div>
+
+          {/* Sticky Footer: Navigate to Full Notifications Page */}
+          <div
+            style={{
+              padding: '10px 16px',
+              borderTop: '1px solid var(--color-border-subtle, #f1f5f9)',
+              backgroundColor: 'var(--color-bg-app, #f8fafc)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <button
+              type="button"
+              data-testid="view-all-notifications-btn"
+              onClick={() => {
+                setIsOpen(false);
+                navigate('/notifications');
+              }}
+              style={{
+                width: '100%',
+                padding: '7px 12px',
+                borderRadius: 'var(--radius-md, 8px)',
+                border: '1px solid var(--color-border, #e2e8f0)',
+                backgroundColor: 'var(--color-bg-surface, #ffffff)',
+                color: 'var(--color-primary, #0d9488)',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px',
+                transition: 'background-color var(--transition-fast)',
+              }}
+            >
+              <span>View All Notifications</span>
+              <ExternalLink size={12} />
+            </button>
           </div>
         </div>
       )}

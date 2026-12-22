@@ -258,11 +258,12 @@ export const AppShell: React.FC = () => {
                   (mod.path === '/reports' && location.pathname.startsWith('/reports')) ||
                   (mod.path === '/configuration' && location.pathname.startsWith('/configuration')) ||
                   (mod.path === '/audit' && location.pathname.startsWith('/audit')) ||
+                  (mod.path === '/notifications' && location.pathname.startsWith('/notifications')) ||
                   (mod.path === '/dashboard' && (location.pathname === '/dashboard' || location.pathname === '/support/dashboard'))
                 );
 
               return (
-                <div key={mod.id} style={{ display: 'flex', flexDirection: 'column' }}>
+                <div key={mod.id} style={{ display: 'flex', flexDirection: 'column', position: 'relative' }}>
                   <NavLink
                     to={mod.path}
                     end={hasSubItems ? true : (mod.end ?? (mod.path === '/dashboard' || mod.path === '/verification' || mod.path === '/workers' || mod.path === '/verification/history'))}
@@ -275,7 +276,9 @@ export const AppShell: React.FC = () => {
                             ? (location.pathname === '/support' || (location.pathname.startsWith('/support') && !location.pathname.startsWith('/support/reports')))
                             : mod.path === '/support/reports'
                               ? location.pathname.startsWith('/support/reports')
-                              : (!hasSubItems && (isActive || isItemActive));
+                              : mod.path === '/notifications'
+                                ? location.pathname.startsWith('/notifications')
+                                : (!hasSubItems && (isActive || isItemActive));
                       return active ? 'active' : '';
                     }}
                     onClick={(e) => {
@@ -311,7 +314,9 @@ export const AppShell: React.FC = () => {
                             ? (location.pathname === '/support' || (location.pathname.startsWith('/support') && !location.pathname.startsWith('/support/reports')))
                             : mod.path === '/support/reports'
                               ? location.pathname.startsWith('/support/reports')
-                              : (!hasSubItems && (isActive || isItemActive));
+                              : mod.path === '/notifications'
+                                ? location.pathname.startsWith('/notifications')
+                                : (!hasSubItems && (isActive || isItemActive));
                       const bg = active
                         ? 'var(--color-primary-subtle)'
                         : isSubmenuRouteActive
@@ -344,12 +349,17 @@ export const AppShell: React.FC = () => {
                         whiteSpace: 'nowrap',
                         textDecoration: 'none',
                         boxSizing: 'border-box',
+                        position: 'relative',
                       };
                     }}
                     aria-expanded={hasSubItems && !isPermanentlyExpanded ? isParentExpanded : undefined}
                     title={!isDrawerExpanded ? mod.name : undefined}
                   >
-                    {Icon && <Icon size={16} style={{ flexShrink: 0 }} />}
+                    {Icon && (
+                      <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
+                        <Icon size={16} />
+                      </span>
+                    )}
                     {isDrawerExpanded && (
                       <span
                         style={{

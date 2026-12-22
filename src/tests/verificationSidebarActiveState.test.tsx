@@ -147,8 +147,8 @@ describe('Verification Executive Sidebar Navigation & Active-State Styling', () 
     const links = screen.getAllByRole('link');
     const labels = links
       .map((l) => l.textContent?.trim())
-      .filter((t): t is string => Boolean(t && ['Dashboard', 'Verification', 'Directory', 'Workers Management', 'Verification History'].includes(t)));
+      .filter((t): t is string => Boolean(t && ['Dashboard', 'Notifications', 'Verification', 'Directory', 'Workers Management', 'Verification History'].includes(t)));
 
-    expect(labels).toEqual(['Dashboard', 'Verification', 'Workers Management', 'Verification History']);
+    expect(labels).toEqual(['Dashboard', 'Notifications', 'Verification', 'Workers Management', 'Verification History']);
   });
 });

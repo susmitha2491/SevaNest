@@ -162,6 +162,7 @@ describe('Support Executive: Unified Workers & Customers Directory Specification
         .map((el) => el.textContent?.trim());
       expect(navLinks).toEqual([
         'Dashboard',
+        'Notifications',
         'Support',
         'Reports',
         'Worker Management',

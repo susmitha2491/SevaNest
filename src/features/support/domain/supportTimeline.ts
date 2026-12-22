@@ -83,10 +83,58 @@ const PRIORITY_LABELS: Record<string, string> = {
 const ROLE_LABELS: Record<string, string> = {
   SUPER_ADMIN: 'Super Admin',
   OPERATIONS_ADMIN: 'Operations Admin',
+  OPS_ADMIN: 'Operations Admin',
+  OPS_MANAGER: 'Operations Admin',
+  OPERATIONS_MANAGER: 'Operations Admin',
   SUPPORT_EXECUTIVE: 'Support Executive',
+  SUPPORT_EXEC: 'Support Executive',
   VERIFICATION_EXECUTIVE: 'Verification Executive',
+  VERIF_EXEC: 'Verification Executive',
   VERIFICATION_SUPERVISOR: 'Verification Supervisor',
+  VERIF_SUPERVISOR: 'Verification Supervisor',
 };
+
+const PLACEHOLDER_ACTOR_NAMES = new Set([
+  'account',
+  'staff',
+  'admin',
+  'administrator',
+  'support staff',
+  'admin user',
+  'system operator',
+  'unknown',
+  'user',
+  'staff-current',
+]);
+
+const ROLE_DISPLAY_VALUES = new Set([
+  'super admin',
+  'operations admin',
+  'support executive',
+  'verification executive',
+  'verification supervisor',
+  'super_admin',
+  'operations_admin',
+  'support_executive',
+  'verification_executive',
+  'verification_supervisor',
+]);
+
+/**
+ * Returns true when a raw display name is a non-personal placeholder, UUID, or role label.
+ */
+function sanitizePersonalActorName(value?: string | null): string | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (PLACEHOLDER_ACTOR_NAMES.has(lower)) return undefined;
+  if (ROLE_DISPLAY_VALUES.has(lower)) return undefined;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed)) {
+    return undefined;
+  }
+  return trimmed;
+}
 
 /**
  * Formats a raw backend ticket status enum into a clean administrative label.
@@ -111,10 +159,56 @@ export function formatPriorityLabel(priority?: string | null): string {
  */
 export function getRoleDisplayLabel(role?: string | null): string | undefined {
   if (!role) return undefined;
-  const normalized = String(role).trim().toUpperCase();
+  const trimmed = String(role).trim();
+  if (!trimmed) return undefined;
+  const normalized = trimmed.toUpperCase().replace(/[\s-]+/g, '_');
   if (ROLE_LABELS[normalized]) return ROLE_LABELS[normalized];
-  if (normalized === 'ADMIN' || normalized === 'STAFF') return undefined;
-  return role;
+  if (
+    normalized === 'ADMIN' ||
+    normalized === 'STAFF' ||
+    normalized === 'ADMINISTRATOR' ||
+    normalized === 'UNKNOWN' ||
+    normalized === 'UNAVAILABLE'
+  ) {
+    return undefined;
+  }
+  return trimmed;
+}
+
+/**
+ * Formats a resolved administrative actor into display name + optional role without leaking placeholders or duplicates.
+ * - With real personal name + role: { name: "Susmitha Polugari", role: "Super Admin" } -> "Susmitha Polugari (Super Admin)"
+ * - Role known without personal name: { name: "Super Admin", role: undefined } -> "Super Admin"
+ * - Unresolved: { name: "Administrator", role: undefined } -> "Administrator"
+ */
+export function formatResolvedStaffActor(
+  rawName?: string | null,
+  rawRole?: string | null
+): { name: string; role?: string; isSystem: boolean } {
+  const roleLabel = getRoleDisplayLabel(rawRole);
+  const personalName = sanitizePersonalActorName(rawName);
+
+  if (personalName) {
+    return {
+      name: personalName,
+      role: roleLabel && personalName.toLowerCase() !== roleLabel.toLowerCase() ? roleLabel : undefined,
+      isSystem: false,
+    };
+  }
+
+  if (roleLabel) {
+    return {
+      name: roleLabel,
+      role: undefined,
+      isSystem: false,
+    };
+  }
+
+  return {
+    name: 'Administrator',
+    role: undefined,
+    isSystem: false,
+  };
 }
 
 /**
@@ -183,7 +277,9 @@ export function parsePriorityChangeNote(rawNote?: string | null): string | null 
 }
 
 /**
- * Resolves a real actor identity from explicit metadata, active ticket owner, auth session, or cached admin directory.
+ * Resolves a real actor identity strictly from historical event metadata, backend admin directory cache,
+ * ticket assignee metadata (for matching actorUserId), or authenticated user session (only when actorUserId matches).
+ * Never assumes the logged-in user performed someone else's historical action and never leaks raw internal IDs.
  */
 export function resolveStaffActorDisplay(
   actorUserId: string | null | undefined,
@@ -200,54 +296,46 @@ export function resolveStaffActorDisplay(
     };
   }
 
-  const trimmedRole = getRoleDisplayLabel(explicitRole);
-  if (explicitName && explicitName.trim() && explicitName.trim().toLowerCase() !== 'staff') {
-    return {
-      name: explicitName.trim(),
-      role: trimmedRole,
-      isSystem: false,
-    };
-  }
+  const cleanActorId = typeof actorUserId === 'string' ? actorUserId.trim() : '';
+  let resolvedRole: string | undefined = explicitRole || undefined;
+  let resolvedName: string | undefined =
+    sanitizePersonalActorName(explicitName) ||
+    (explicitName && getRoleDisplayLabel(explicitName) ? explicitName.trim() : undefined);
 
-  if (actorUserId) {
-    if (currentUser?.id && actorUserId === currentUser.id && currentUser.name) {
-      return {
-        name: currentUser.name,
-        role: trimmedRole || getRoleDisplayLabel(currentUser.role),
-        isSystem: false,
-      };
+  if (cleanActorId) {
+    if (ticket?.assignedToStaffId && cleanActorId === ticket.assignedToStaffId && ticket.assignedToStaffName) {
+      if (!sanitizePersonalActorName(resolvedName)) {
+        resolvedName = ticket.assignedToStaffName;
+      }
     }
 
-    if (ticket?.assignedToStaffId && actorUserId === ticket.assignedToStaffId && ticket.assignedToStaffName) {
-      return {
-        name: ticket.assignedToStaffName,
-        role: trimmedRole,
-        isSystem: false,
-      };
-    }
-
-    const cached = dynamicAdminAccountsCache.get(actorUserId);
+    const cached = dynamicAdminAccountsCache.get(cleanActorId);
     if (cached) {
-      return {
-        name: cached.name,
-        role: trimmedRole || getRoleDisplayLabel(cached.role),
-        isSystem: false,
-      };
+      if (!getRoleDisplayLabel(resolvedRole) && cached.role) {
+        resolvedRole = cached.role;
+      }
+      if (!sanitizePersonalActorName(resolvedName)) {
+        const cachedPersonal = sanitizePersonalActorName(cached.name);
+        if (cachedPersonal) {
+          resolvedName = cachedPersonal;
+        }
+      }
     }
 
-    const shortId = actorUserId.length > 14 ? `${actorUserId.slice(0, 8)}...` : actorUserId;
-    return {
-      name: `Staff (${shortId})`,
-      role: trimmedRole,
-      isSystem: false,
-    };
+    if (currentUser?.id && cleanActorId === currentUser.id) {
+      if (!getRoleDisplayLabel(resolvedRole) && currentUser.role) {
+        resolvedRole = currentUser.role;
+      }
+      if (!sanitizePersonalActorName(resolvedName)) {
+        const sessionPersonal = sanitizePersonalActorName(currentUser.name);
+        if (sessionPersonal) {
+          resolvedName = sessionPersonal;
+        }
+      }
+    }
   }
 
-  return {
-    name: 'Support Staff',
-    role: trimmedRole,
-    isSystem: false,
-  };
+  return formatResolvedStaffActor(resolvedName, resolvedRole);
 }
 
 /**
@@ -299,11 +387,7 @@ export function buildEscalationOverview(
           currentUser
         )
       : escCaseNote
-        ? {
-            name: escCaseNote.authorName || 'Support Staff',
-            role: getRoleDisplayLabel(escCaseNote.authorRole),
-            isSystem: false,
-          }
+        ? formatResolvedStaffActor(escCaseNote.authorName, escCaseNote.authorRole)
         : {
             name: 'Not recorded by backend',
             role: undefined,
@@ -328,11 +412,15 @@ export function buildEscalationOverview(
     Boolean(rawReason && /^Replacement handoff:/i.test(rawReason));
 
   const hasAssignedOwner = Boolean(ticket.assignedToStaffName || ticket.assignedToStaffId);
-  const currentTicketOwner = ticket.assignedToStaffName
-    ? ticket.assignedToStaffName
-    : ticket.assignedToStaffId
-      ? `Staff (${ticket.assignedToStaffId.length > 14 ? `${ticket.assignedToStaffId.slice(0, 8)}...` : ticket.assignedToStaffId})`
-      : 'Unassigned';
+  const currentTicketOwner = hasAssignedOwner
+    ? resolveStaffActorDisplay(
+        ticket.assignedToStaffId,
+        ticket.assignedToStaffName,
+        undefined,
+        ticket,
+        currentUser
+      ).name
+    : 'Unassigned';
 
   const statusLabel = isReplacement
     ? 'Replacement Initiated'
@@ -577,8 +665,8 @@ export function buildUnifiedTimeline(
         bodyTrimmed.startsWith('Replacement Handoff Triggered:');
       const actor = resolveStaffActorDisplay(
         msg.authorUserId || undefined,
-        undefined,
-        undefined,
+        msg.authorName,
+        msg.authorRole,
         ticket,
         currentUser
       );
@@ -650,6 +738,7 @@ export function buildUnifiedTimeline(
     seenBodies.add(normalizedKey);
 
     if (cn.noteType === 'TELEPHONIC_LOG') {
+      const noteActor = formatResolvedStaffActor(cn.authorName, cn.authorRole);
       pushEntry({
         id: cn.id || `note-${idx}`,
         kind: 'INTERNAL_NOTE',
@@ -657,8 +746,8 @@ export function buildUnifiedTimeline(
         badgeLabel: 'Private • Staff-Only',
         body: bodyTrimmed,
         secondaryText: 'Telephonic Investigation Log',
-        actorName: cn.authorName || 'Support Staff',
-        actorRole: getRoleDisplayLabel(cn.authorRole) || cn.authorRole,
+        actorName: noteActor.name,
+        actorRole: noteActor.role,
         createdAt: cn.timestamp,
         isPrivate: true,
       });
@@ -666,14 +755,15 @@ export function buildUnifiedTimeline(
     }
 
     if (cn.noteType === 'ESCALATION_SUMMARY') {
+      const noteActor = formatResolvedStaffActor(cn.authorName, cn.authorRole);
       pushEntry({
         id: cn.id || `note-${idx}`,
         kind: 'ESCALATION_EVENT',
         title: 'Case Escalated',
         badgeLabel: 'Private • Staff-Only',
         body: bodyTrimmed,
-        actorName: cn.authorName || 'Support Staff',
-        actorRole: getRoleDisplayLabel(cn.authorRole) || cn.authorRole,
+        actorName: noteActor.name,
+        actorRole: noteActor.role,
         createdAt: cn.timestamp,
         isPrivate: true,
       });
@@ -681,28 +771,30 @@ export function buildUnifiedTimeline(
     }
 
     if (cn.noteType === 'RESOLUTION_SUMMARY') {
+      const noteActor = formatResolvedStaffActor(cn.authorName, cn.authorRole);
       pushEntry({
         id: cn.id || `note-${idx}`,
         kind: 'RESOLUTION_EVENT',
         title: 'Resolution Record (Internal)',
         badgeLabel: 'Private • Staff-Only',
         body: bodyTrimmed,
-        actorName: cn.authorName || 'Support Staff',
-        actorRole: getRoleDisplayLabel(cn.authorRole) || cn.authorRole,
+        actorName: noteActor.name,
+        actorRole: noteActor.role,
         createdAt: cn.timestamp,
         isPrivate: true,
       });
       return;
     }
 
+    const noteActor = formatResolvedStaffActor(cn.authorName, cn.authorRole);
     pushEntry({
       id: cn.id || `note-${idx}`,
       kind: 'INTERNAL_NOTE',
       title: 'Internal Staff Note',
       badgeLabel: 'Private • Staff-Only',
       body: bodyTrimmed,
-      actorName: cn.authorName || 'Support Staff',
-      actorRole: getRoleDisplayLabel(cn.authorRole) || cn.authorRole,
+      actorName: noteActor.name,
+      actorRole: noteActor.role,
       createdAt: cn.timestamp,
       isPrivate: true,
     });

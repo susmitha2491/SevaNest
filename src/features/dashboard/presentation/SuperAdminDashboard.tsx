@@ -1207,6 +1207,34 @@ export const SuperAdminDashboard: React.FC = () => {
                 </div>
               </div>
             </button>
+
+            <button
+              data-testid="super-admin-emergency-requests-shortcut"
+              onClick={() => navigate('/emergency-contact-requests')}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 'var(--space-3)',
+                padding: 'var(--space-3)',
+                borderRadius: 'var(--radius-md)',
+                backgroundColor: 'var(--color-bg-surface)',
+                border: '1px solid var(--color-border)',
+                color: 'var(--color-text-primary)',
+                fontSize: 'var(--font-size-sm)',
+                fontWeight: 600,
+                textAlign: 'left',
+                cursor: 'pointer',
+                transition: 'border-color var(--transition-fast)',
+              }}
+            >
+              <ShieldAlert size={18} color="var(--color-primary)" />
+              <div>
+                <div>Emergency Contact Requests</div>
+                <div style={{ fontSize: 'var(--font-size-xs)', fontWeight: 400, color: 'var(--color-text-secondary)' }}>
+                  Oversee & override worker contact updates
+                </div>
+              </div>
+            </button>
           </div>
         </div>
       </div>

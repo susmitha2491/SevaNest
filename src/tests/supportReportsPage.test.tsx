@@ -159,6 +159,7 @@ describe('Dedicated Support Reports Page & Sidebar Navigation', () => {
     const navLinks = within(nav).getAllByRole('link');
     expect(navLinks.map((el) => el.textContent?.trim())).toEqual([
       'Dashboard',
+      'Notifications',
       'Support',
       'Reports',
       'Worker Management',

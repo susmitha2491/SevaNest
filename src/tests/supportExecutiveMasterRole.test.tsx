@@ -100,6 +100,7 @@ describe('Support Executive Master Role & Operational Workflows', () => {
         .map((el) => el.textContent?.trim());
       expect(navLinks).toEqual([
         'Dashboard',
+        'Notifications',
         'Support',
         'Reports',
         'Worker Management',
