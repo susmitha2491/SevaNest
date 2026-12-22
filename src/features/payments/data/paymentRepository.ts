@@ -4,6 +4,7 @@ import {
   PaymentFilterCriteria,
   PaymentTransaction,
   FinancialOverviewMetrics,
+  ProcessRefundOptions,
   RefundDto,
   RefundRecord,
   FeeRecord,
@@ -34,6 +35,21 @@ import {
   generatePaymentsExcelBlob,
   formatBackendPaymentsCsvToAdminCsv,
 } from '../utils/paymentExportGenerator';
+
+export function generateRefundIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `refund_${crypto.randomUUID()}`;
+  }
+  return `refund_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function buildRefundOperationSignature(paymentId: string, dto: RefundDto): string {
+  return JSON.stringify({
+    paymentId: paymentId.trim(),
+    approval: dto.approval,
+    reason: dto.reason.trim(),
+  });
+}
 
 export interface CachedCustomer {
   id: string;
@@ -502,11 +518,16 @@ export class MockPaymentRepository implements IPaymentRepository {
     return { ...txn };
   }
 
-  async processRefund(paymentId: string, dto: RefundDto): Promise<PaymentTransaction> {
+  async processRefund(
+    paymentId: string,
+    dto: RefundDto,
+    options?: ProcessRefundOptions
+  ): Promise<PaymentTransaction> {
     const txn = this.transactions.find((t) => t.id === paymentId);
     if (!txn) {
       throw new Error(`Payment transaction ${paymentId} not found.`);
     }
+    const idempotencyKey = options?.idempotencyKey?.trim() || generateRefundIdempotencyKey();
     txn.status = 'REFUNDED';
     txn.refundStatus = 'REFUNDED';
     txn.refundedAt = new Date().toISOString();
@@ -516,6 +537,7 @@ export class MockPaymentRepository implements IPaymentRepository {
       refundedAt: txn.refundedAt,
       refundReason: dto.reason,
       refundedByUserId: 'STAFF-OPS-01',
+      idempotencyKey,
     };
     return { ...txn };
   }
@@ -1249,11 +1271,20 @@ export class RealPaymentRepository implements IPaymentRepository {
     }
   }
 
-  async processRefund(paymentId: string, dto: RefundDto): Promise<PaymentTransaction> {
+  async processRefund(
+    paymentId: string,
+    dto: RefundDto,
+    options?: ProcessRefundOptions
+  ): Promise<PaymentTransaction> {
+    const idempotencyKey = options?.idempotencyKey?.trim() || generateRefundIdempotencyKey();
     try {
       const res = await httpClient.post<Record<string, unknown> | { data: Record<string, unknown> }>(
         `/admin/payments/${encodeURIComponent(paymentId)}/refund`,
-        dto
+        dto,
+        {
+          headers: { 'Idempotency-Key': idempotencyKey },
+          idempotencyKey,
+        }
       );
       const raw = (((res.data as Record<string, unknown>)?.data || res.data) || {}) as Record<string, unknown>;
       const [customerMap, bookingMap] = await Promise.all([

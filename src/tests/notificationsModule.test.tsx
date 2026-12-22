@@ -265,27 +265,31 @@ describe('Global Notifications Module (Sidebar, Dedicated Page & Bell Sync)', ()
 
     renderPortal('/notifications');
 
-    // Default Recent tab displays unread notifications only (n-supp-1) and keeps read notifications (n-sys-1) out
+    // Simplified 3-tab navigation: Recent (default), Unread, All Notifications (no Read tab or category chip row)
     expect(await screen.findByTestId('notifications-tab-RECENT')).toHaveAttribute(
       'aria-selected',
       'true'
     );
-    expect(await screen.findByTestId('notifications-page-item-n-supp-1')).toBeInTheDocument();
+    expect(screen.getByTestId('notifications-tab-UNREAD')).toBeInTheDocument();
+    expect(screen.getByTestId('notifications-tab-ALL')).toBeInTheDocument();
+    expect(screen.queryByTestId('notifications-tab-READ')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('notifications-category-filters')).not.toBeInTheDocument();
+
+    // Default Recent tab displays unread notifications only (n-supp-1) with clean card metadata
+    const supportCard = await screen.findByTestId('notifications-page-item-n-supp-1');
+    expect(supportCard).toBeInTheDocument();
+    expect(within(supportCard).getByText(/Raised by:\s*Priya Reddy \(Customer\)/i)).toBeInTheDocument();
+    expect(within(supportCard).getByText(/Issue:\s*Worker late arrival/i)).toBeInTheDocument();
+    expect(within(supportCard).getByText('High')).toBeInTheDocument();
+    expect(within(supportCard).getByRole('button', { name: /View Ticket/i })).toBeInTheDocument();
     expect(screen.queryByTestId('notifications-page-item-n-sys-1')).not.toBeInTheDocument();
 
-    // Verification & Payment category filters must stay strictly hidden for Support Executive
-    expect(screen.getByTestId('category-filter-SUPPORT')).toBeInTheDocument();
-    expect(screen.getByTestId('category-filter-SYSTEM')).toBeInTheDocument();
-    expect(screen.queryByTestId('category-filter-VERIFICATION')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('category-filter-PAYMENT')).not.toBeInTheDocument();
-
-    // Read tab preserves access to previously read notifications
-    await user.click(screen.getByTestId('notifications-tab-READ'));
-    await waitFor(() =>
-      expect(getSpy).toHaveBeenLastCalledWith(expect.objectContaining({ readOnly: true }))
+    // Category dropdown enforces RBAC: Support & System options present; Verification & Payment excluded
+    const categorySelect = screen.getByTestId('notifications-category-select');
+    const optionValues = Array.from(categorySelect.querySelectorAll('option')).map((o) =>
+      o.getAttribute('value')
     );
-    expect(screen.queryByTestId('notifications-page-item-n-supp-1')).not.toBeInTheDocument();
-    expect(screen.getByTestId('notifications-page-item-n-sys-1')).toBeInTheDocument();
+    expect(optionValues).toEqual(['ALL', 'SUPPORT', 'SYSTEM']);
 
     // Unread tab fetches unread notifications including all unread pages
     await user.click(screen.getByTestId('notifications-tab-UNREAD'));
@@ -295,16 +299,17 @@ describe('Global Notifications Module (Sidebar, Dedicated Page & Bell Sync)', ()
     expect(await screen.findByTestId('notifications-page-item-n-supp-1')).toBeInTheDocument();
     expect(screen.queryByTestId('notifications-page-item-n-sys-1')).not.toBeInTheDocument();
 
-    // Category + Search filtering on All Notifications
+    // All Notifications preserves read notification history + supports compact Category dropdown & Search
     await user.click(screen.getByTestId('notifications-tab-ALL'));
     expect(await screen.findByTestId('notifications-page-item-n-sys-1')).toBeInTheDocument();
-    await user.click(screen.getByTestId('category-filter-SUPPORT'));
+
+    await user.selectOptions(categorySelect, 'SUPPORT');
     await waitFor(() =>
       expect(getSpy).toHaveBeenLastCalledWith(expect.objectContaining({ category: 'SUPPORT' }))
     );
     expect(screen.queryByTestId('notifications-page-item-n-sys-1')).not.toBeInTheDocument();
 
-    await user.click(screen.getByTestId('category-filter-ALL'));
+    await user.selectOptions(categorySelect, 'ALL');
     const searchInput = screen.getByTestId('notifications-search-input');
     await user.type(searchInput, 'Maintenance');
     await waitFor(() =>
@@ -365,6 +370,7 @@ describe('Global Notifications Module (Sidebar, Dedicated Page & Bell Sync)', ()
     expect(await screen.findByTestId('notifications-page-unread-pill')).toHaveTextContent('5 unread');
     expect(screen.queryByTestId('sidebar-notifications-unread-badge')).not.toBeInTheDocument();
     expect(await screen.findByTestId('notifications-page-item-n-worker-1')).toBeInTheDocument();
+    expect(screen.getByTestId('notifications-page-unread-dot-n-worker-1')).toBeInTheDocument();
     expect(screen.queryByTestId('notifications-page-item-n-cust-1')).not.toBeInTheDocument();
 
     // Mark 1 unread notification as read -> removed from Recent immediately & counts drop to 4
@@ -376,35 +382,34 @@ describe('Global Notifications Module (Sidebar, Dedicated Page & Bell Sync)', ()
       expect(screen.getByTestId('notifications-page-unread-pill')).toHaveTextContent('4 unread');
     });
 
-    // Also removed from Unread view while preserved in Read view
+    // Also removed from Unread view while preserved in All Notifications
     await user.click(screen.getByTestId('notifications-tab-UNREAD'));
     expect(await screen.findByTestId('notifications-page-item-n-verif-1')).toBeInTheDocument();
     expect(screen.queryByTestId('notifications-page-item-n-worker-1')).not.toBeInTheDocument();
 
-    // Switch to Read view -> previously read & newly read items are preserved
-    await user.click(screen.getByTestId('notifications-tab-READ'));
+    // Switch to All Notifications -> previously read & newly read items remain accessible
+    await user.click(screen.getByTestId('notifications-tab-ALL'));
     expect(await screen.findByTestId('notifications-page-item-n-cust-1')).toBeInTheDocument();
     expect(await screen.findByTestId('notifications-page-item-n-worker-1')).toBeInTheDocument();
 
-    // Mark 1 read notification as unread -> immediately removed from Read and counts increment to 5
+    // Mark 1 read notification as unread from All Notifications -> counts increment to 5 and appears back in Recent
     await user.click(await screen.findByTestId('notifications-mark-unread-n-cust-1'));
     await waitFor(() => expect(unreadSpy).toHaveBeenCalledWith('n-cust-1'));
     await waitFor(() => {
-      expect(screen.queryByTestId('notifications-page-item-n-cust-1')).not.toBeInTheDocument();
       expect(screen.getByTestId('notification-badge')).toHaveTextContent('5');
       expect(screen.getByTestId('notifications-page-unread-pill')).toHaveTextContent('5 unread');
     });
 
-    // Return to Recent -> Mark All Read clears badge & pill and shows empty caught-up state with Read/All shortcuts
+    // Return to Recent -> newly unread item appears and Mark All Read clears badge & pill
     await user.click(screen.getByTestId('notifications-tab-RECENT'));
+    expect(await screen.findByTestId('notifications-page-item-n-cust-1')).toBeInTheDocument();
     await user.click(screen.getByTestId('notifications-mark-all-read-btn'));
     await waitFor(() => expect(markAllSpy).toHaveBeenCalled());
     await waitFor(() => {
       expect(screen.queryByTestId('notification-badge')).not.toBeInTheDocument();
       expect(screen.queryByTestId('notifications-page-unread-pill')).not.toBeInTheDocument();
     });
-    expect(await screen.findByTestId('notifications-empty-view-read-btn')).toBeInTheDocument();
-    expect(screen.getByTestId('notifications-empty-view-all-btn')).toBeInTheDocument();
+    expect(await screen.findByTestId('notifications-empty-view-all-btn')).toBeInTheDocument();
   });
 
   it('keeps Bell as a compact non-mutating preview and navigates to /notifications on View All Notifications', async () => {

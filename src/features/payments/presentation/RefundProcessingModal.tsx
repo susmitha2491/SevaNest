@@ -1,6 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, AlertTriangle, ShieldCheck, RefreshCw, RotateCcw } from 'lucide-react';
-import { PaymentTransaction, RefundDto } from '../domain/types';
+import { PaymentTransaction, ProcessRefundOptions, RefundDto } from '../domain/types';
+import {
+  buildRefundOperationSignature,
+  generateRefundIdempotencyKey,
+} from '../data/paymentRepository';
+import {
+  NetworkError,
+  OfflineError,
+  RateLimitExceededError,
+  ServerFailureError,
+  TimeoutError,
+} from '../../../core/errors/DomainError';
 import { formatCurrencyINR } from '../../../shared/formatters/currency';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
 
@@ -8,8 +19,41 @@ interface RefundProcessingModalProps {
   transaction: PaymentTransaction | null;
   isOpen: boolean;
   onClose: () => void;
-  onConfirmRefund: (paymentId: string, dto: RefundDto) => Promise<void>;
+  onConfirmRefund: (paymentId: string, dto: RefundDto, options?: ProcessRefundOptions) => Promise<void>;
   isProcessing?: boolean;
+}
+
+function isUncertainRefundOutcome(err: unknown): boolean {
+  if (
+    err instanceof NetworkError ||
+    err instanceof TimeoutError ||
+    err instanceof ServerFailureError ||
+    err instanceof RateLimitExceededError ||
+    err instanceof OfflineError
+  ) {
+    return true;
+  }
+
+  const candidate = err as {
+    code?: string;
+    statusCode?: number;
+    response?: { status?: number };
+    message?: string;
+  } | null;
+
+  const status = candidate?.statusCode ?? candidate?.response?.status;
+  if (typeof status === 'number') {
+    // 408 Request Timeout, 409 (e.g. IDEMPOTENCY_IN_PROGRESS), 429 Too Many Requests, or 5xx are uncertain
+    return status >= 500 || status === 408 || status === 409 || status === 429;
+  }
+
+  const codeUpper = String(candidate?.code || '').toUpperCase();
+  if (codeUpper === 'ECONNABORTED' || codeUpper === 'ERR_NETWORK' || codeUpper === 'ETIMEDOUT') {
+    return true;
+  }
+
+  // Missing status (e.g. raw Error('Network Error') or rejected transport promise) is uncertain
+  return true;
 }
 
 export const RefundProcessingModal: React.FC<RefundProcessingModalProps> = ({
@@ -22,15 +66,21 @@ export const RefundProcessingModal: React.FC<RefundProcessingModalProps> = ({
   const [reason, setReason] = useState('');
   const [hasConfirmedApproval, setHasConfirmedApproval] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const idempotencyAttemptRef = useRef<{ signature: string; key: string } | null>(null);
+  const transactionId = transaction?.id;
 
-  // Prepopulate reason if transaction already has an audited justification
+  // Prepopulate reason when modal opens or targets a new transaction, while preserving state on prop identity refreshes
   useEffect(() => {
-    if (transaction) {
-      setReason(transaction.refund?.refundReason || '');
-      setHasConfirmedApproval(false);
-      setError(null);
+    if (!isOpen || !transactionId) {
+      idempotencyAttemptRef.current = null;
+      return;
     }
-  }, [transaction, isOpen]);
+    idempotencyAttemptRef.current = null;
+    setReason(transaction?.refund?.refundReason || '');
+    setHasConfirmedApproval(false);
+    setError(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset per modal open/transaction id so same-transaction retries retain idempotency key
+  }, [transactionId, isOpen]);
 
   // Global reference-counted modal scroll lock
   useBodyScrollLock(isOpen && Boolean(transaction));
@@ -58,13 +108,25 @@ export const RefundProcessingModal: React.FC<RefundProcessingModalProps> = ({
       return;
     }
 
+    const dto: RefundDto = {
+      approval: 'APPROVE',
+      reason: trimmedReason,
+    };
+    const signature = buildRefundOperationSignature(transaction.id, dto);
+    const idempotencyKey =
+      idempotencyAttemptRef.current && idempotencyAttemptRef.current.signature === signature
+        ? idempotencyAttemptRef.current.key
+        : generateRefundIdempotencyKey();
+    idempotencyAttemptRef.current = { signature, key: idempotencyKey };
+
     try {
-      await onConfirmRefund(transaction.id, {
-        approval: 'APPROVE',
-        reason: trimmedReason,
-      });
+      await onConfirmRefund(transaction.id, dto, { idempotencyKey });
+      idempotencyAttemptRef.current = null;
       onClose();
     } catch (err: unknown) {
+      if (!isUncertainRefundOutcome(err)) {
+        idempotencyAttemptRef.current = null;
+      }
       setError(err instanceof Error ? err.message : 'Failed to process refund request.');
     }
   };

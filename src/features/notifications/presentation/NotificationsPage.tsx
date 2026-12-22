@@ -26,10 +26,7 @@ import {
   notificationRepository,
   resolveNotificationNavigation,
   getNotificationActionLabel,
-  classifySupportNotificationEvent,
-  getSupportNotificationEventLabel,
   formatVerificationCheckDisplayLabel,
-  getVerificationNotificationMeta,
 } from '../data/notificationRepository';
 import {
   NotificationCategory,
@@ -41,10 +38,8 @@ import {
   formatCompactWorkerId,
   formatRelativeTime,
   getAuthorizedCategoriesFromBackendSet,
-  getGeneralNotificationMeta,
   getNotificationCategoryLabel,
   getSupportPriorityBadge,
-  getTonePalette,
   isSupportTicketItem,
   isWorkerVerificationItem,
   sanitizeCardWorkerName,
@@ -53,6 +48,7 @@ import { useAuthStore } from '../../../core/auth/authStore';
 import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 import { SearchInput } from '../../../components/common/SearchInput';
+import { CustomSelect } from '../../../components/common/CustomSelect';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 
@@ -146,7 +142,6 @@ export const NotificationsPage: React.FC = () => {
     queryFn: () =>
       notificationRepository.getNotifications({
         unreadOnly: statusFilter === 'RECENT' || statusFilter === 'UNREAD' ? true : undefined,
-        readOnly: statusFilter === 'READ' ? true : undefined,
         category: categoryFilter,
         search: debouncedSearch.trim() || undefined,
         page: currentPage,
@@ -190,20 +185,9 @@ export const NotificationsPage: React.FC = () => {
         queryClient.setQueryData<number>(unreadCountQueryKey, Math.max(0, prevCount - 1));
       }
       const nowIso = new Date().toISOString();
-      let movedItem: NotificationItem | undefined;
-      for (const [, old] of prevPages) {
-        const hit = old?.items.find((item) => item.id === id);
-        if (hit) {
-          movedItem = hit;
-          break;
-        }
-      }
       for (const [qk, old] of prevPages) {
         if (!old) continue;
         const qStatus = qk[4] as NotificationReadStatusFilter | undefined;
-        const qCategory = qk[5] as NotificationCategory | 'ALL' | undefined;
-        const qSearch = qk[6] as string | undefined;
-        const qPage = qk[7] as number | undefined;
         if (qStatus === 'RECENT' || qStatus === 'UNREAD') {
           const nextItems = old.items.filter((item) => item.id !== id);
           const removed = nextItems.length < old.items.length;
@@ -221,25 +205,6 @@ export const NotificationsPage: React.FC = () => {
             items: old.items.map((item) =>
               item.id === id ? { ...item, readAt: item.readAt || nowIso } : item
             ),
-            unreadCount: Math.max(0, old.unreadCount - 1),
-          });
-        } else if (
-          qStatus === 'READ' &&
-          movedItem &&
-          qPage === 1 &&
-          (!qCategory || qCategory === 'ALL' || qCategory === movedItem.category) &&
-          !qSearch &&
-          !old.items.some((item) => item.id === id)
-        ) {
-          const updated = [{ ...movedItem, readAt: nowIso }, ...old.items].sort(
-            (a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || '')
-          );
-          const nextTotal = old.total + 1;
-          queryClient.setQueryData<NotificationPageResult>(qk, {
-            ...old,
-            items: updated.slice(0, old.limit || PAGE_LIMIT),
-            total: nextTotal,
-            totalPages: Math.max(1, Math.ceil(nextTotal / PAGE_LIMIT)),
             unreadCount: Math.max(0, old.unreadCount - 1),
           });
         }
@@ -291,18 +256,7 @@ export const NotificationsPage: React.FC = () => {
         const qCategory = qk[5] as NotificationCategory | 'ALL' | undefined;
         const qSearch = qk[6] as string | undefined;
         const qPage = qk[7] as number | undefined;
-        if (qStatus === 'READ') {
-          const nextItems = old.items.filter((item) => item.id !== id);
-          const removed = nextItems.length < old.items.length;
-          const nextTotal = removed ? Math.max(0, old.total - 1) : old.total;
-          queryClient.setQueryData<NotificationPageResult>(qk, {
-            ...old,
-            items: nextItems,
-            total: nextTotal,
-            totalPages: Math.max(1, Math.ceil(nextTotal / PAGE_LIMIT)),
-            unreadCount: old.unreadCount + 1,
-          });
-        } else if (qStatus === 'ALL') {
+        if (qStatus === 'ALL') {
           queryClient.setQueryData<NotificationPageResult>(qk, {
             ...old,
             items: old.items.map((item) => (item.id === id ? { ...item, readAt: null } : item)),
@@ -611,166 +565,117 @@ export const NotificationsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Filter Bar Card */}
+      {/* Compact Single-Row Control Bar */}
       <div
         style={{
           backgroundColor: 'var(--color-bg-surface, #ffffff)',
           border: '1px solid var(--color-border, #e2e8f0)',
           borderRadius: '12px',
-          padding: '14px 16px',
+          padding: '12px 16px',
           display: 'flex',
-          flexDirection: 'column',
+          alignItems: isMobile ? 'stretch' : 'center',
+          justifyContent: 'space-between',
+          flexDirection: isMobile ? 'column' : 'row',
           gap: '12px',
+          flexWrap: 'wrap',
         }}
       >
-        {/* Status Tabs + Search Row */}
+        <div
+          role="tablist"
+          aria-label="Notification read status"
+          style={{
+            display: 'inline-flex',
+            backgroundColor: 'var(--color-bg-app, #f8fafc)',
+            border: '1px solid var(--color-border, #e2e8f0)',
+            borderRadius: '9px',
+            padding: '3px',
+            gap: '4px',
+            alignSelf: isMobile ? 'flex-start' : 'auto',
+          }}
+        >
+          {(
+            [
+              { id: 'RECENT', label: 'Recent' },
+              { id: 'UNREAD', label: unreadCount > 0 ? `Unread (${unreadCount})` : 'Unread' },
+              { id: 'ALL', label: 'All Notifications' },
+            ] as const
+          ).map((tab) => {
+            const active = statusFilter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`notifications-tab-${tab.id}`}
+                onClick={() => {
+                  setStatusFilter(tab.id);
+                  setCurrentPage(1);
+                }}
+                style={{
+                  padding: '6px 14px',
+                  borderRadius: '6px',
+                  border: 'none',
+                  fontSize: '13px',
+                  fontWeight: active ? 600 : 500,
+                  cursor: 'pointer',
+                  backgroundColor: active ? 'var(--color-primary, #0d9488)' : 'transparent',
+                  color: active ? '#ffffff' : 'var(--color-text-secondary, #475569)',
+                  transition: 'all var(--transition-fast)',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
         <div
           style={{
             display: 'flex',
-            alignItems: isMobile ? 'stretch' : 'center',
-            justifyContent: 'space-between',
-            flexDirection: isMobile ? 'column' : 'row',
-            gap: '12px',
+            alignItems: 'center',
+            gap: '10px',
             flexWrap: 'wrap',
+            flex: isMobile ? '1 1 auto' : '0 1 auto',
+            justifyContent: isMobile ? 'stretch' : 'flex-end',
           }}
         >
-          <div
-            role="tablist"
-            aria-label="Notification read status"
-            style={{
-              display: 'inline-flex',
-              backgroundColor: 'var(--color-bg-app, #f8fafc)',
-              border: '1px solid var(--color-border, #e2e8f0)',
-              borderRadius: '9px',
-              padding: '3px',
-              gap: '4px',
-              alignSelf: isMobile ? 'flex-start' : 'auto',
-            }}
-          >
-            {(
-              [
-                { id: 'RECENT', label: 'Recent' },
-                { id: 'UNREAD', label: unreadCount > 0 ? `Unread (${unreadCount})` : 'Unread' },
-                { id: 'READ', label: 'Read' },
-                { id: 'ALL', label: 'All Notifications' },
-              ] as const
-            ).map((tab) => {
-              const active = statusFilter === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  data-testid={`notifications-tab-${tab.id}`}
-                  onClick={() => {
-                    setStatusFilter(tab.id);
-                    setCurrentPage(1);
-                  }}
-                  style={{
-                    padding: '6px 12px',
-                    borderRadius: '6px',
-                    border: 'none',
-                    fontSize: '12.5px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    backgroundColor: active ? 'var(--color-primary, #0d9488)' : 'transparent',
-                    color: active ? '#ffffff' : 'var(--color-text-secondary, #475569)',
-                    transition: 'all var(--transition-fast)',
-                  }}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div style={{ flex: isMobile ? '1 1 auto' : '0 1 360px', minWidth: isMobile ? 0 : '240px' }}>
+          <div style={{ flex: isMobile ? '1 1 200px' : '0 0 250px', minWidth: isMobile ? 0 : '220px' }}>
             <SearchInput
               value={searchTerm}
               onChange={(val) => {
                 setSearchTerm(val);
                 setCurrentPage(1);
               }}
-              placeholder="Search title, worker, customer, booking ref..."
+              placeholder="Search notifications..."
               ariaLabel="Search notifications"
               data-testid="notifications-search-input"
             />
           </div>
-        </div>
 
-        {/* Dynamic RBAC & Data-Backed Category Filters */}
-        {availableCategoryOptions.length > 0 && (
-          <div
-            role="group"
-            aria-label="Filter notifications by category"
-            data-testid="notifications-category-filters"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              flexWrap: 'wrap',
-              paddingTop: '4px',
-              borderTop: '1px solid var(--color-border-subtle, #f1f5f9)',
-            }}
-          >
-            <button
-              type="button"
-              data-testid="category-filter-ALL"
-              aria-pressed={categoryFilter === 'ALL'}
-              onClick={() => {
-                setCategoryFilter('ALL');
+          {availableCategoryOptions.length > 0 && (
+            <CustomSelect
+              data-testid="notifications-category-select"
+              ariaLabel="Filter notifications by category"
+              value={categoryFilter}
+              onChange={(next) => {
+                setCategoryFilter(next as NotificationCategory | 'ALL');
                 setCurrentPage(1);
               }}
-              style={{
-                padding: '4px 11px',
-                borderRadius: '9999px',
-                fontSize: '12px',
-                fontWeight: 600,
-                cursor: 'pointer',
-                border: `1px solid ${categoryFilter === 'ALL' ? 'var(--color-primary, #0d9488)' : 'var(--color-border, #e2e8f0)'}`,
-                backgroundColor:
-                  categoryFilter === 'ALL' ? 'var(--color-primary-subtle, #ecfdf5)' : 'var(--color-bg-surface, #ffffff)',
-                color:
-                  categoryFilter === 'ALL' ? 'var(--color-primary, #0d9488)' : 'var(--color-text-secondary, #475569)',
-              }}
-            >
-              All Categories
-            </button>
-            {availableCategoryOptions.map((cat) => {
-              const selected = categoryFilter === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  data-testid={`category-filter-${cat.id}`}
-                  aria-pressed={selected}
-                  onClick={() => {
-                    setCategoryFilter(cat.id);
-                    setCurrentPage(1);
-                  }}
-                  style={{
-                    padding: '4px 11px',
-                    borderRadius: '9999px',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '5px',
-                    border: `1px solid ${selected ? 'var(--color-primary, #0d9488)' : 'var(--color-border, #e2e8f0)'}`,
-                    backgroundColor: selected
-                      ? 'var(--color-primary-subtle, #ecfdf5)'
-                      : 'var(--color-bg-surface, #ffffff)',
-                    color: selected ? 'var(--color-primary, #0d9488)' : 'var(--color-text-secondary, #475569)',
-                  }}
-                >
-                  {cat.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
+              selectedLabelPrefix="Category: "
+              minWidth={isMobile ? '100%' : '185px'}
+              width={isMobile ? '100%' : 'auto'}
+              options={[
+                { value: 'ALL', label: 'All' },
+                ...availableCategoryOptions.map((cat) => ({
+                  value: cat.id,
+                  label: cat.label,
+                })),
+              ]}
+            />
+          )}
+        </div>
       </div>
 
       {/* Main Notification List Surface */}
@@ -860,9 +765,9 @@ export const NotificationsPage: React.FC = () => {
                   ? 'All caught up'
                   : 'No notifications found'}
             </div>
-            <div style={{ fontSize: '13px', color: 'var(--color-text-secondary, #64748b)' }}>
+            <div style={{ fontSize: '13px', color: 'var(--color-text-secondary, #64748b)', maxWidth: '460px' }}>
               {statusFilter === 'RECENT' && !hasActiveFilters
-                ? 'No unread recent notifications. Previously read notifications are preserved in Read and All Notifications.'
+                ? 'No unread recent notifications. Previously read notifications remain available in All Notifications.'
                 : statusFilter === 'UNREAD'
                   ? 'All caught up — no unread notifications right now.'
                   : hasActiveFilters
@@ -871,26 +776,6 @@ export const NotificationsPage: React.FC = () => {
             </div>
             {!hasActiveFilters && statusFilter === 'RECENT' && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px', flexWrap: 'wrap', justifyContent: 'center' }}>
-                <button
-                  type="button"
-                  data-testid="notifications-empty-view-read-btn"
-                  onClick={() => {
-                    setStatusFilter('READ');
-                    setCurrentPage(1);
-                  }}
-                  style={{
-                    padding: '7px 14px',
-                    borderRadius: '8px',
-                    border: '1px solid var(--color-border, #e2e8f0)',
-                    backgroundColor: 'var(--color-bg-surface, #ffffff)',
-                    color: 'var(--color-primary, #0d9488)',
-                    fontSize: '12.5px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  View Read
-                </button>
                 <button
                   type="button"
                   data-testid="notifications-empty-view-all-btn"
@@ -903,7 +788,7 @@ export const NotificationsPage: React.FC = () => {
                     borderRadius: '8px',
                     border: '1px solid var(--color-border, #e2e8f0)',
                     backgroundColor: 'var(--color-bg-surface, #ffffff)',
-                    color: 'var(--color-text-secondary, #475569)',
+                    color: 'var(--color-primary, #0d9488)',
                     fontSize: '12.5px',
                     fontWeight: 600,
                     cursor: 'pointer',
@@ -936,88 +821,65 @@ export const NotificationsPage: React.FC = () => {
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column' }}>
-            {items.map((item) => {
+            {items.map((item, idx) => {
               const isUnread = !item.readAt;
               const categoryLabel = getNotificationCategoryLabel(item.category);
               const formattedIstTime = formatDateTimeIST(item.createdAt);
               const relativeTime = formatRelativeTime(item.createdAt);
+              const displayTime = formattedIstTime !== '—' ? formattedIstTime : relativeTime;
 
-              let eventLabel = '';
-              let eventTone: 'warning' | 'success' | 'danger' | 'info' | 'primary' | 'neutral' = 'neutral';
-              let secondaryLine: string | null = null;
-
-              if (isSupportTicketItem(item)) {
-                const kind = classifySupportNotificationEvent(
-                  (item.event || '').toUpperCase(),
-                  item.title,
-                  item.body
-                );
-                eventLabel = getSupportNotificationEventLabel(item.event, item.title, item.body);
-                eventTone =
-                  kind === 'SLA_BREACHED' || kind === 'TICKET_ESCALATED'
-                    ? 'danger'
-                    : kind === 'SLA_WARNING'
-                      ? 'warning'
-                      : kind === 'NEW_TICKET' || kind === 'TICKET_ASSIGNED'
-                        ? 'primary'
-                        : 'neutral';
-                const issueText = item.ticketSubject || item.ticketDescription;
-                if (issueText) {
-                  secondaryLine = `Issue: ${issueText}`;
-                }
-              } else if (isWorkerVerificationItem(item)) {
-                const verifMeta = getVerificationNotificationMeta(item);
-                eventLabel = verifMeta.eventLabel;
-                eventTone = verifMeta.tone;
-                const checkDisplay = formatVerificationCheckDisplayLabel(item.checkType);
-                const parts = [
-                  checkDisplay ? `Verification: ${checkDisplay}` : null,
-                  verifMeta.actionRequired ? `Action: ${verifMeta.actionRequired}` : null,
-                ].filter(Boolean);
-                if (parts.length > 0) secondaryLine = parts.join(' • ');
-              } else {
-                const genMeta = getGeneralNotificationMeta(item);
-                eventLabel = genMeta.eventLabel;
-                eventTone = genMeta.tone;
-                if (genMeta.actionRequired) {
-                  secondaryLine = `Action: ${genMeta.actionRequired}`;
-                }
-              }
-
-              const eventColors = getTonePalette(eventTone);
               const priorityBadge = isSupportTicketItem(item)
                 ? getSupportPriorityBadge(item.ticketPriority)
                 : null;
               const cleanWorkerName = sanitizeCardWorkerName(item.workerName);
               const cleanWorkerId = formatCompactWorkerId(item.workerId);
+              const checkDisplay = isWorkerVerificationItem(item)
+                ? formatVerificationCheckDisplayLabel(item.checkType)
+                : null;
 
-              const referenceItems: string[] = [];
-              if (cleanWorkerName) {
-                referenceItems.push(`Worker: ${cleanWorkerName}`);
-              } else if (cleanWorkerId) {
-                referenceItems.push(`Worker ID: ${cleanWorkerId}`);
+              const roleTag =
+                item.complainantType === 'WORKER'
+                  ? 'Worker'
+                  : item.complainantType === 'CUSTOMER'
+                    ? 'Customer'
+                    : null;
+              const raisedByText = item.complainantName
+                ? roleTag
+                  ? `Raised by: ${item.complainantName} (${roleTag})`
+                  : `Raised by: ${item.complainantName}`
+                : null;
+
+              const metadataParts: string[] = [];
+              if (raisedByText) {
+                metadataParts.push(raisedByText);
               }
-              if (item.customerName) {
-                referenceItems.push(`Customer: ${item.customerName}`);
-              } else if (item.customerId) {
-                referenceItems.push(`Customer ID: ${item.customerId}`);
+              if (cleanWorkerName && cleanWorkerName !== item.complainantName) {
+                metadataParts.push(`Worker: ${cleanWorkerName}`);
+              } else if (!cleanWorkerName && cleanWorkerId) {
+                metadataParts.push(`Worker ID: ${cleanWorkerId}`);
               }
-              if (item.complainantName) {
-                const roleTag =
-                  item.complainantType === 'WORKER'
-                    ? 'Worker'
-                    : item.complainantType === 'CUSTOMER'
-                      ? 'Customer'
-                      : null;
-                referenceItems.push(
-                  roleTag ? `Raised by: ${item.complainantName} (${roleTag})` : `Raised by: ${item.complainantName}`
-                );
+              if (item.customerName && item.customerName !== item.complainantName) {
+                metadataParts.push(`Customer: ${item.customerName}`);
+              } else if (!item.customerName && item.customerId && item.customerId !== item.complainantName) {
+                metadataParts.push(`Customer ID: ${item.customerId}`);
               }
-              if (item.bookingRef) referenceItems.push(`Booking: ${item.bookingRef}`);
-              if (item.serviceCategory) referenceItems.push(`Service: ${item.serviceCategory}`);
-              if (item.paymentAmountText) referenceItems.push(`Amount: ${item.paymentAmountText}`);
-              if (item.transactionRef) referenceItems.push(`Transaction Ref: ${item.transactionRef}`);
-              if (item.attendanceDate) referenceItems.push(`Attendance Date: ${item.attendanceDate}`);
+              if (checkDisplay) metadataParts.push(`Verification: ${checkDisplay}`);
+              if (item.bookingRef) metadataParts.push(`Booking: ${item.bookingRef}`);
+              if (item.serviceCategory) metadataParts.push(`Service: ${item.serviceCategory}`);
+              if (item.paymentAmountText) metadataParts.push(`Amount: ${item.paymentAmountText}`);
+              if (item.transactionRef) metadataParts.push(`Ref: ${item.transactionRef}`);
+              if (item.attendanceDate) metadataParts.push(`Date: ${item.attendanceDate}`);
+
+              const issueText = isSupportTicketItem(item)
+                ? item.ticketSubject || item.ticketDescription
+                : undefined;
+              const normalizedTitle = item.title.trim().toLowerCase();
+              const normalizedBody = (item.body || '').trim().toLowerCase();
+              const summaryText = issueText
+                ? `Issue: ${issueText}`
+                : item.body && normalizedBody !== normalizedTitle
+                  ? item.body
+                  : null;
 
               return (
                 <article
@@ -1025,19 +887,25 @@ export const NotificationsPage: React.FC = () => {
                   data-testid={`notifications-page-item-${item.id}`}
                   data-unread={isUnread ? 'true' : 'false'}
                   style={{
-                    padding: isMobile ? '14px' : '16px 20px',
-                    borderBottom: '1px solid var(--color-border-subtle, #f1f5f9)',
-                    borderLeft: `4px solid ${isUnread ? 'var(--color-primary, #0d9488)' : 'transparent'}`,
-                    backgroundColor: isUnread ? 'rgba(13, 148, 136, 0.035)' : 'var(--color-bg-surface, #ffffff)',
+                    padding: isMobile ? '16px' : '18px 22px',
+                    borderBottom:
+                      idx < items.length - 1
+                        ? '1px solid var(--color-border-subtle, #eef2f6)'
+                        : 'none',
+                    borderLeft: `3px solid ${isUnread ? 'var(--color-primary, #0d9488)' : 'transparent'}`,
+                    backgroundColor: isUnread
+                      ? 'rgba(13, 148, 136, 0.025)'
+                      : 'var(--color-bg-surface, #ffffff)',
                     display: 'flex',
                     flexDirection: isMobile ? 'column' : 'row',
-                    alignItems: isMobile ? 'stretch' : 'flex-start',
+                    alignItems: isMobile ? 'stretch' : 'center',
                     justifyContent: 'space-between',
-                    gap: '14px',
+                    gap: isMobile ? '14px' : '20px',
+                    transition: 'background-color var(--transition-fast)',
                   }}
                 >
-                  {/* Left: Icon + Structured Notification Info */}
-                  <div style={{ display: 'flex', gap: '12px', flex: 1, minWidth: 0 }}>
+                  {/* Left: Icon + Clean Visual Hierarchy */}
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '14px', flex: 1, minWidth: 0 }}>
                     <div
                       style={{
                         width: '36px',
@@ -1049,250 +917,220 @@ export const NotificationsPage: React.FC = () => {
                         alignItems: 'center',
                         justifyContent: 'center',
                         flexShrink: 0,
-                        marginTop: '2px',
+                        marginTop: '1px',
                       }}
                     >
                       {renderCategoryIcon(item.category, 16)}
                     </div>
 
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      {/* Badges Row */}
+                    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                      {/* Title + Unread Dot + Relevant Category & Priority Badges */}
                       <div
                         style={{
                           display: 'flex',
                           alignItems: 'center',
-                          gap: '6px',
+                          gap: '8px',
                           flexWrap: 'wrap',
                         }}
                       >
-                        <span
-                          data-testid={`notifications-page-status-${item.id}`}
+                        {isUnread && (
+                          <span
+                            data-testid={`notifications-page-unread-dot-${item.id}`}
+                            aria-label="Unread notification"
+                            title="Unread"
+                            style={{
+                              width: '7px',
+                              height: '7px',
+                              borderRadius: '9999px',
+                              backgroundColor: 'var(--color-primary, #0d9488)',
+                              flexShrink: 0,
+                            }}
+                          />
+                        )}
+
+                        <h2
                           style={{
-                            fontSize: '10.5px',
-                            fontWeight: 700,
-                            padding: '2px 7px',
-                            borderRadius: '9999px',
-                            backgroundColor: isUnread ? '#ecfdf5' : '#f1f5f9',
-                            color: isUnread ? '#0f766e' : '#64748b',
-                            border: `1px solid ${isUnread ? '#99f6e4' : '#e2e8f0'}`,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px',
+                            margin: 0,
+                            fontSize: '14.5px',
+                            fontWeight: isUnread ? 600 : 500,
+                            color: 'var(--color-navy, #0f172a)',
+                            lineHeight: 1.35,
                           }}
                         >
-                          {isUnread && (
-                            <span
-                              data-testid={`notifications-page-unread-dot-${item.id}`}
-                              style={{
-                                width: '6px',
-                                height: '6px',
-                                borderRadius: '9999px',
-                                backgroundColor: 'var(--color-primary, #0d9488)',
-                              }}
-                            />
-                          )}
-                          {isUnread ? 'Unread' : 'Read'}
-                        </span>
+                          {item.title}
+                        </h2>
 
                         <span
                           style={{
-                            fontSize: '10.5px',
-                            fontWeight: 600,
-                            padding: '2px 7px',
-                            borderRadius: '5px',
+                            fontSize: '11px',
+                            fontWeight: 500,
+                            padding: '2px 8px',
+                            borderRadius: '9999px',
                             backgroundColor: 'var(--color-bg-app, #f8fafc)',
                             color: 'var(--color-text-secondary, #475569)',
                             border: '1px solid var(--color-border, #e2e8f0)',
+                            lineHeight: 1.3,
                           }}
                         >
                           {categoryLabel}
                         </span>
 
-                        <span
-                          style={{
-                            fontSize: '10.5px',
-                            fontWeight: 700,
-                            padding: '2px 7px',
-                            borderRadius: '5px',
-                            backgroundColor: eventColors.bg,
-                            color: eventColors.color,
-                            border: `1px solid ${eventColors.border}`,
-                          }}
-                        >
-                          {eventLabel}
-                        </span>
-
                         {priorityBadge && (
                           <span
                             style={{
-                              fontSize: '10.5px',
-                              fontWeight: 700,
-                              padding: '2px 7px',
-                              borderRadius: '5px',
+                              fontSize: '11px',
+                              fontWeight: 600,
+                              padding: '2px 8px',
+                              borderRadius: '9999px',
                               backgroundColor: priorityBadge.bg,
                               color: priorityBadge.color,
                               border: `1px solid ${priorityBadge.border}`,
+                              lineHeight: 1.3,
                             }}
                           >
                             {priorityBadge.label}
                           </span>
                         )}
-
-                        <span
-                          style={{
-                            fontSize: '11px',
-                            color: 'var(--color-text-muted, #64748b)',
-                            marginLeft: isMobile ? 0 : 'auto',
-                          }}
-                        >
-                          {formattedIstTime !== '—' ? formattedIstTime : relativeTime}
-                        </span>
                       </div>
 
-                      {/* Title */}
-                      <h2
-                        style={{
-                          margin: '6px 0 0 0',
-                          fontSize: '14px',
-                          fontWeight: isUnread ? 700 : 600,
-                          color: 'var(--color-navy, #0f172a)',
-                          lineHeight: 1.4,
-                        }}
-                      >
-                        {item.title}
-                      </h2>
-
-                      {/* References */}
-                      {referenceItems.length > 0 && (
+                      {/* Concise Context (Raised By / Worker / Customer / Booking / Verification) */}
+                      {metadataParts.length > 0 && (
                         <div
                           style={{
-                            marginTop: '4px',
-                            fontSize: '12px',
-                            color: 'var(--color-text-secondary, #334155)',
-                            display: 'flex',
-                            flexWrap: 'wrap',
-                            gap: '6px 12px',
+                            fontSize: '12.5px',
+                            fontWeight: 500,
+                            color: 'var(--color-text-secondary, #475569)',
+                            lineHeight: 1.4,
                           }}
                         >
-                          {referenceItems.map((refText) => (
-                            <span key={refText}>{refText}</span>
-                          ))}
+                          {metadataParts.join(' · ')}
                         </div>
                       )}
 
-                      {/* Description */}
-                      {item.body && (
+                      {/* Related Issue or Clean Message Summary */}
+                      {summaryText && (
                         <p
                           style={{
-                            margin: '5px 0 0 0',
+                            margin: 0,
                             fontSize: '13px',
-                            color: 'var(--color-text-secondary, #475569)',
+                            color: 'var(--color-text-secondary, #64748b)',
                             lineHeight: 1.45,
                             overflowWrap: 'anywhere',
                           }}
                         >
-                          {item.body}
+                          {summaryText}
                         </p>
-                      )}
-
-                      {secondaryLine && (
-                        <div
-                          style={{
-                            marginTop: '4px',
-                            fontSize: '12px',
-                            fontWeight: 600,
-                            color: eventColors.color,
-                          }}
-                        >
-                          {secondaryLine}
-                        </div>
                       )}
                     </div>
                   </div>
 
-                  {/* Right: Isolated Explicit Action Buttons */}
+                  {/* Right: Consistently Aligned Date/Time + Clear Actions */}
                   <div
                     style={{
                       display: 'flex',
-                      alignItems: 'center',
+                      flexDirection: 'column',
+                      alignItems: isMobile ? 'flex-start' : 'flex-end',
                       gap: '8px',
-                      flexWrap: 'wrap',
                       flexShrink: 0,
-                      justifyContent: isMobile ? 'flex-start' : 'flex-end',
                     }}
                   >
-                    {isUnread ? (
-                      <button
-                        type="button"
-                        data-testid={`notifications-mark-read-${item.id}`}
-                        disabled={markAsReadMutation.isPending}
-                        onClick={() => markAsReadMutation.mutate(item.id)}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '5px',
-                          padding: '6px 11px',
-                          borderRadius: '7px',
-                          border: '1px solid var(--color-border, #cbd5e1)',
-                          backgroundColor: '#ffffff',
-                          color: 'var(--color-text-primary, #0f172a)',
-                          fontSize: '12px',
-                          fontWeight: 600,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <Check size={13} />
-                        <span>Mark as Read</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        data-testid={`notifications-mark-unread-${item.id}`}
-                        disabled={markAsUnreadMutation.isPending}
-                        onClick={() => markAsUnreadMutation.mutate(item.id)}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '5px',
-                          padding: '6px 11px',
-                          borderRadius: '7px',
-                          border: '1px solid var(--color-border, #cbd5e1)',
-                          backgroundColor: '#ffffff',
-                          color: 'var(--color-text-secondary, #475569)',
-                          fontSize: '12px',
-                          fontWeight: 600,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <MailOpen size={13} />
-                        <span>Mark as Unread</span>
-                      </button>
-                    )}
+                    <time
+                      dateTime={item.createdAt}
+                      style={{
+                        fontSize: '12px',
+                        color: 'var(--color-text-muted, #64748b)',
+                        fontVariantNumeric: 'tabular-nums',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {displayTime}
+                    </time>
 
-                    {item.route && (
-                      <button
-                        type="button"
-                        data-testid={`notifications-open-record-${item.id}`}
-                        disabled={openingId === item.id}
-                        onClick={() => handleOpenRelatedRecord(item)}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '5px',
-                          padding: '6px 12px',
-                          borderRadius: '7px',
-                          border: '1px solid var(--color-primary, #0d9488)',
-                          backgroundColor: 'var(--color-primary-subtle, #ecfdf5)',
-                          color: 'var(--color-primary, #0d9488)',
-                          fontSize: '12px',
-                          fontWeight: 600,
-                          cursor: openingId === item.id ? 'wait' : 'pointer',
-                        }}
-                      >
-                        <span>{getNotificationActionLabel(item)}</span>
-                        <ExternalLink size={12} />
-                      </button>
-                    )}
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        flexWrap: 'wrap',
+                        justifyContent: isMobile ? 'flex-start' : 'flex-end',
+                      }}
+                    >
+                      {isUnread ? (
+                        <button
+                          type="button"
+                          data-testid={`notifications-mark-read-${item.id}`}
+                          disabled={markAsReadMutation.isPending}
+                          onClick={() => markAsReadMutation.mutate(item.id)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            padding: '6px 11px',
+                            borderRadius: '7px',
+                            border: '1px solid var(--color-border, #cbd5e1)',
+                            backgroundColor: '#ffffff',
+                            color: 'var(--color-text-primary, #0f172a)',
+                            fontSize: '12px',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          <Check size={13} />
+                          <span>Mark as Read</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid={`notifications-mark-unread-${item.id}`}
+                          disabled={markAsUnreadMutation.isPending}
+                          onClick={() => markAsUnreadMutation.mutate(item.id)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            padding: '6px 11px',
+                            borderRadius: '7px',
+                            border: '1px solid var(--color-border, #cbd5e1)',
+                            backgroundColor: '#ffffff',
+                            color: 'var(--color-text-secondary, #475569)',
+                            fontSize: '12px',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          <MailOpen size={13} />
+                          <span>Mark as Unread</span>
+                        </button>
+                      )}
+
+                      {item.route && (
+                        <button
+                          type="button"
+                          data-testid={`notifications-open-record-${item.id}`}
+                          disabled={openingId === item.id}
+                          onClick={() => handleOpenRelatedRecord(item)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            padding: '6px 12px',
+                            borderRadius: '7px',
+                            border: '1px solid var(--color-primary, #0d9488)',
+                            backgroundColor: 'var(--color-primary-subtle, #ecfdf5)',
+                            color: 'var(--color-primary, #0d9488)',
+                            fontSize: '12px',
+                            fontWeight: 600,
+                            cursor: openingId === item.id ? 'wait' : 'pointer',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          <span>{getNotificationActionLabel(item)}</span>
+                          <ExternalLink size={12} />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </article>
               );

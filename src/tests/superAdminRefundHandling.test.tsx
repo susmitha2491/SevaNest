@@ -98,10 +98,19 @@ describe('Super Admin Refund Handling — Backend Contract & Resilience', () => 
         reason: 'Customer requested cancellation approved',
       });
 
-      expect(postSpy).toHaveBeenCalledWith('/admin/payments/test-payment-id/refund', {
-        approval: 'APPROVE',
-        reason: 'Customer requested cancellation approved',
-      });
+      expect(postSpy).toHaveBeenCalledWith(
+        '/admin/payments/test-payment-id/refund',
+        {
+          approval: 'APPROVE',
+          reason: 'Customer requested cancellation approved',
+        },
+        expect.objectContaining({
+          idempotencyKey: expect.stringMatching(/^refund_/),
+          headers: expect.objectContaining({
+            'Idempotency-Key': expect.stringMatching(/^refund_/),
+          }),
+        })
+      );
       expect(result.status).toBe('REFUNDED');
       expect(result.refundStatus).toBe('REFUNDED');
     });

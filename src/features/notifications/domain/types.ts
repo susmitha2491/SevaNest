@@ -65,7 +65,7 @@ export interface NotificationItem {
   reviewText?: string;
 }
 
-export type NotificationReadStatusFilter = 'RECENT' | 'ALL' | 'UNREAD' | 'READ';
+export type NotificationReadStatusFilter = 'RECENT' | 'UNREAD' | 'ALL';
 
 export interface NotificationFilter {
   unreadOnly?: boolean;

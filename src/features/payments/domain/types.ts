@@ -25,6 +25,10 @@ export interface RefundDto {
   reason: string;
 }
 
+export interface ProcessRefundOptions {
+  idempotencyKey?: string;
+}
+
 export interface RefundRecord {
   refundStatus: RefundStatus;
   refundAmountINR: number;
@@ -213,7 +217,7 @@ export interface IPaymentRepository {
   getTransactionById(id: string): Promise<PaymentTransaction | null>;
   getFinancialOverview(from?: string, to?: string): Promise<FinancialOverviewMetrics>;
   reconcilePayment(paymentId: string): Promise<PaymentTransaction>;
-  processRefund(paymentId: string, dto: RefundDto): Promise<PaymentTransaction>;
+  processRefund(paymentId: string, dto: RefundDto, options?: ProcessRefundOptions): Promise<PaymentTransaction>;
   getFeeRecords(kind?: string): Promise<FeeRecord[]>;
   exportPaymentsCsv(from?: string, to?: string, filter?: PaymentFilterCriteria): Promise<string>;
   exportPaymentsExcel(filter?: PaymentFilterCriteria): Promise<Blob>;

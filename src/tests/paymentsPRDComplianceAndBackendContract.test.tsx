@@ -223,10 +223,19 @@ describe('Payments Module — PRD Compliance & Backend Contract Verification', (
         reason: 'Customer cancelled booking prior to commencement.',
       });
 
-      expect(postSpy).toHaveBeenCalledWith('/admin/payments/test-payment-uuid/refund', {
-        approval: 'APPROVE',
-        reason: 'Customer cancelled booking prior to commencement.',
-      });
+      expect(postSpy).toHaveBeenCalledWith(
+        '/admin/payments/test-payment-uuid/refund',
+        {
+          approval: 'APPROVE',
+          reason: 'Customer cancelled booking prior to commencement.',
+        },
+        expect.objectContaining({
+          idempotencyKey: expect.stringMatching(/^refund_/),
+          headers: expect.objectContaining({
+            'Idempotency-Key': expect.stringMatching(/^refund_/),
+          }),
+        })
+      );
     });
 
     it('calls GET /admin/fees and parses backend fee catalog correctly', async () => {

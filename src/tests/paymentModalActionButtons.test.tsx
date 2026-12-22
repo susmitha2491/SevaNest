@@ -344,6 +344,9 @@ describe('Payment Transaction Details Modal — Action Buttons Verification', ()
           expect.objectContaining({
             approval: 'APPROVE',
             reason: 'Candidate failed onboarding background check.',
+          }),
+          expect.objectContaining({
+            idempotencyKey: expect.stringMatching(/^refund_/),
           })
         );
       });
@@ -475,10 +478,19 @@ describe('Payment Transaction Details Modal — Action Buttons Verification', ()
         reason: 'Customer refund approved',
       });
 
-      expect(postSpy).toHaveBeenCalledWith('/admin/payments/test-refund-uuid/refund', {
-        approval: 'APPROVE',
-        reason: 'Customer refund approved',
-      });
+      expect(postSpy).toHaveBeenCalledWith(
+        '/admin/payments/test-refund-uuid/refund',
+        {
+          approval: 'APPROVE',
+          reason: 'Customer refund approved',
+        },
+        expect.objectContaining({
+          idempotencyKey: expect.stringMatching(/^refund_/),
+          headers: expect.objectContaining({
+            'Idempotency-Key': expect.stringMatching(/^refund_/),
+          }),
+        })
+      );
       expect(result.status).toBe('REFUNDED');
       expect(result.refundStatus).toBe('REFUNDED');
     });

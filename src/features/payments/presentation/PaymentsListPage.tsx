@@ -20,7 +20,7 @@ import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge'
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import { formatCurrencyINR } from '../../../shared/formatters/currency';
 import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
-import { PaymentTransaction, RefundDto } from '../domain/types';
+import { PaymentTransaction, ProcessRefundOptions, RefundDto } from '../domain/types';
 import { paymentRepository, getDefaultReportingDateRangeIST } from '../data/paymentRepository';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
@@ -247,12 +247,12 @@ export const PaymentsListPage: React.FC = () => {
     setIsRefundModalOpen(true);
   };
 
-  const handleConfirmRefund = async (paymentId: string, dto: RefundDto) => {
+  const handleConfirmRefund = async (paymentId: string, dto: RefundDto, options?: ProcessRefundOptions) => {
     if (isProcessingRefund) return; // Prevent duplicate refund submissions
     try {
       setIsProcessingRefund(true);
       setModalFeedback(null);
-      const refundedTxn = await paymentRepository.processRefund(paymentId, dto);
+      const refundedTxn = await paymentRepository.processRefund(paymentId, dto, options);
 
       // Determine feedback based on actual backend response status
       let msg = '';
