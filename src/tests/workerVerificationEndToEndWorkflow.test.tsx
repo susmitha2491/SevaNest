@@ -100,7 +100,12 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
       expect(screen.getByText(/Worker ID:/i)).toBeInTheDocument();
       expect(screen.getAllByText('W-10482').length).toBeGreaterThan(0);
       expect(screen.getAllByText('APP-10482').length).toBeGreaterThan(0);
+      expect(screen.getByText('+91 ******3210')).toBeInTheDocument();
+      expect(screen.queryByText('+91 98765 43210')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Show mobile number' }));
       expect(screen.getByText('+91 98765 43210')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Hide mobile number' }));
+      expect(screen.getByText('+91 ******3210')).toBeInTheDocument();
       expect(screen.getByTestId('step1-mobile-otp-status')).toBeInTheDocument();
 
       // Residential address / locality

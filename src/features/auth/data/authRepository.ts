@@ -74,7 +74,6 @@ export const DEMO_ADMIN_ACCOUNTS: Record<
     role: 'SUPER_ADMIN',
     permissions: ['*'],
     aliases: ['sevanest@admin.in', 'super.admin@sevanest.internal', 'super@sevanest.internal'],
-    password: 'Sevanest@2026',
   },
   'operations.manager@sevanest.example.com': {
     id: '01a12fa2-413e-7741-96e1-1047692e8527',
@@ -102,7 +101,6 @@ export const DEMO_ADMIN_ACCOUNTS: Record<
       PERMISSIONS.EXPORTS_GENERATE,
     ],
     aliases: ['operations.manager@sevanest.example.com', 'ops.admin@sevanest.internal', 'ops@sevanest.internal'],
-    password: 'Operations@2026',
   },
   'verification.executive@sevanest.example.com': {
     id: '01a12fa2-3c86-7560-aff4-2da59d4b0a9e',
@@ -118,7 +116,6 @@ export const DEMO_ADMIN_ACCOUNTS: Record<
       PERMISSIONS.WORKER_REJECT,
     ],
     aliases: ['verification.executive@sevanest.example.com', 'verification.exec@sevanest.internal'],
-    password: 'Verification@2026',
   },
   'verif.exec@sevanest.internal': {
     id: '01a12fa2-3c86-7560-aff4-2da59d4b0a9f',
@@ -134,7 +131,6 @@ export const DEMO_ADMIN_ACCOUNTS: Record<
       PERMISSIONS.WORKER_REJECT,
     ],
     aliases: ['verif.exec@sevanest.internal', 'verif@sevanest.internal', 'verification.restricted@sevanest.internal', 'verif.restricted@sevanest.internal'],
-    password: 'Verification@2026',
   },
   'support.executive@sevanest.example.com': {
     id: '01a12fa2-37c7-7531-ad8a-da94787eb8d3',
@@ -150,7 +146,6 @@ export const DEMO_ADMIN_ACCOUNTS: Record<
       PERMISSIONS.WORKER_EMERGENCY_CONTACT_UPDATE,
     ],
     aliases: ['support.executive@sevanest.example.com', 'support.exec@sevanest.internal', 'support@sevanest.internal'],
-    password: 'Support@2026',
   },
   'verification.supervisor@sevanest.internal': {
     id: 'adm-005',
@@ -1192,6 +1187,9 @@ export const AuthRepositoryImpl = RealAuthRepository;
  * Factory creating the active IAuthRepository instance based on application configuration.
  */
 export function createAuthRepository(useMock: boolean = env.VITE_USE_MOCK_AUTH): IAuthRepository {
+  if (import.meta.env.PROD) {
+    return new RealAuthRepository();
+  }
   return useMock ? new MockAuthRepository() : new RealAuthRepository();
 }
 

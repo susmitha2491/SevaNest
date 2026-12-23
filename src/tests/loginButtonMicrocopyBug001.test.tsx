@@ -85,7 +85,7 @@ describe('BUG 001 — Login Button Text Microcopy Audit', () => {
       target: { value: 'sevanest@admin.in' },
     });
     fireEvent.change(screen.getByLabelText(/Password \*/i), {
-      target: { value: 'Sevanest@2026' },
+      target: { value: 'password123' },
     });
 
     const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
@@ -111,10 +111,10 @@ describe('BUG 001 — Login Button Text Microcopy Audit', () => {
 
   it('allows all 4 admin roles to authenticate successfully via the "Sign In" button', async () => {
     const roles = [
-      { id: 'quick-login-card-super-admin', email: 'sevanest@admin.in', role: 'SUPER_ADMIN' },
-      { id: 'quick-login-card-ops-admin', email: 'operations.manager@sevanest.example.com', role: 'OPERATIONS_ADMIN' },
-      { id: 'quick-login-card-verification-exec', email: 'verification.executive@sevanest.example.com', role: 'VERIFICATION_EXECUTIVE' },
-      { id: 'quick-login-card-support-exec', email: 'support.executive@sevanest.example.com', role: 'SUPPORT_EXECUTIVE' },
+      { id: 'super-admin', email: 'sevanest@admin.in', role: 'SUPER_ADMIN' },
+      { id: 'ops-admin', email: 'operations.manager@sevanest.example.com', role: 'OPERATIONS_ADMIN' },
+      { id: 'verification-exec', email: 'verification.executive@sevanest.example.com', role: 'VERIFICATION_EXECUTIVE' },
+      { id: 'support-exec', email: 'support.executive@sevanest.example.com', role: 'SUPPORT_EXECUTIVE' },
     ];
 
     for (const item of roles) {
@@ -135,8 +135,12 @@ describe('BUG 001 — Login Button Text Microcopy Audit', () => {
         </QueryClientProvider>
       );
 
-      const roleCard = screen.getByTestId(item.id);
-      fireEvent.click(roleCard);
+      fireEvent.change(screen.getByLabelText(/Admin Email Address/i), {
+        target: { value: item.email },
+      });
+      fireEvent.change(screen.getByLabelText(/Password \*/i), {
+        target: { value: 'password123' },
+      });
 
       const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       expect(submitBtn).toBeInTheDocument();
@@ -147,7 +151,7 @@ describe('BUG 001 — Login Button Text Microcopy Audit', () => {
       });
 
       expect(authRepository.login).toHaveBeenCalledWith(
-        expect.objectContaining({ email: item.email })
+        expect.objectContaining({ email: item.email, password: 'password123' })
       );
 
       unmount();

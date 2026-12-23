@@ -1,120 +1,116 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
-import { useAuthStore } from '../core/auth/authStore';
-import { PERMISSIONS } from '../core/rbac/permissions';
 import { WorkersListPage } from '../features/workers/presentation/WorkersListPage';
 import { CustomersListPage } from '../features/customers/presentation/CustomersListPage';
 import { workerRepository } from '../features/workers/data/workerRepository';
 import { customerRepository } from '../features/customers/data/customerRepository';
+import { useAuthStore } from '../core/auth/authStore';
+import { PERMISSIONS } from '../core/rbac/permissions';
 import { Worker } from '../features/workers/domain/types';
 import { Customer } from '../features/customers/domain/types';
 
-function renderWithProviders(ui: React.ReactElement, initialEntry: string = '/') {
+function renderWithProviders(ui: React.ReactElement, initialRoute = '/') {
   const queryClient = new QueryClient({
     defaultOptions: {
-      queries: {
-        retry: false,
-        gcTime: 0,
-      },
+      queries: { retry: false, gcTime: 0 },
     },
   });
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[initialEntry]}>
-        {ui}
-      </MemoryRouter>
+      <MemoryRouter initialEntries={[initialRoute]}>{ui}</MemoryRouter>
     </QueryClientProvider>
   );
 }
 
 const mockWorkersForTest: Worker[] = [
   {
-    id: 'W-TEST-001',
+    id: 'W-101',
+    userId: 'U-101',
     name: 'Suresh Kumar',
-    category: 'Cook',
-    categories: ['Cook'],
+    category: 'Housekeeping',
+    skills: ['Housekeeping'],
+    locality: 'Kondapur',
+    status: 'ACTIVE',
+    verificationStatus: 'VERIFIED',
+    isFullyVerified: true,
     experienceYears: 4,
-    locality: 'Madhapur',
+    ratingAverage: 4.8,
+    totalReviews: 12,
     phone: '+91 98765 43210',
     phoneMasked: '+91 98765 43210',
     mobile: '+91 98765 43210',
-    status: 'ACTIVE',
-    verificationStatus: 'VERIFIED',
-    applicationStatus: 'ACTIVE',
-    isFullyVerified: true,
-    matchingEligible: true,
-    ratingAverage: 4.8,
-    totalReviews: 10,
-  },
+    createdAt: '2026-11-20T10:00:00Z',
+  } as Worker,
   {
-    id: 'W-TEST-002',
+    id: 'W-102',
+    userId: 'U-102',
     name: 'Pooja Verma',
-    category: 'House Maid',
-    categories: ['House Maid'],
+    category: 'Cooking',
+    skills: ['Cooking'],
+    locality: 'Gachibowli',
+    status: 'ACTIVE',
+    verificationStatus: 'IN_REVIEW',
+    isFullyVerified: false,
     experienceYears: 2,
-    locality: 'Kondapur',
+    ratingAverage: 4.5,
+    totalReviews: 5,
     phone: '+91 91234 56789',
     phoneMasked: '+91 91234 56789',
     mobile: '+91 91234 56789',
-    status: 'UNDER_REVIEW',
-    verificationStatus: 'IN_REVIEW',
-    applicationStatus: 'UNDER_REVIEW',
-    isFullyVerified: false,
-    matchingEligible: false,
-    ratingAverage: 0,
-    totalReviews: 0,
-  },
+    createdAt: '2026-11-21T10:00:00Z',
+  } as Worker,
 ];
 
 const mockCustomersForTest: Customer[] = [
   {
-    id: 'C-TEST-001',
+    id: 'C-201',
+    userId: 'CU-201',
     name: 'Rahul Sharma',
+    locality: 'Madhapur',
+    registeredDate: '2026-11-18T10:00:00Z',
+    status: 'ACTIVE',
+    verificationStatus: 'VERIFIED',
+    totalBookings: 2,
     phone: '+91 98111 22233',
     maskedPhone: '+91 98111 22233',
     unmaskedPhone: '+91 98111 22233',
     maskedEmail: 'r*****@example.com',
-    locality: 'Banjara Hills',
-    registeredDate: '2026-02-15T10:00:00Z',
-    status: 'ACTIVE',
-    verificationStatus: 'VERIFIED',
-    totalBookings: 5,
   },
   {
-    id: 'C-TEST-002',
-    name: 'Ananya Roy',
+    id: 'C-202',
+    userId: 'CU-202',
+    name: 'Anita Desai',
+    locality: 'Banjara Hills',
+    registeredDate: '2026-11-19T10:00:00Z',
+    status: 'ACTIVE',
+    verificationStatus: 'VERIFIED',
+    totalBookings: 1,
     phone: '+91 98444 55566',
     maskedPhone: '+91 98444 55566',
     unmaskedPhone: '+91 98444 55566',
     maskedEmail: 'a*****@example.com',
-    locality: 'Jubilee Hills',
-    registeredDate: '2026-03-01T10:00:00Z',
-    status: 'ACTIVE',
-    verificationStatus: 'VERIFIED',
-    totalBookings: 2,
   },
 ];
 
-describe('Unmasked Mobile Display Verification in Workers and Customers Tables', () => {
+describe('Masked-by-Default Mobile Display Verification in Workers and Customers Tables (DEF-001)', () => {
   beforeEach(() => {
-    vi.restoreAllMocks();
-    useAuthStore.getState().clearSession();
+    vi.clearAllMocks();
     useAuthStore.getState().setSession(
       {
-        id: 'ops-admin-01',
-        name: 'Operations Admin',
+        id: 'ops-1',
+        name: 'Operations Lead',
         email: 'ops@sevanest.internal',
         role: 'OPERATIONS_ADMIN',
         permissions: [
-          PERMISSIONS.DASHBOARD_VIEW,
-          PERMISSIONS.WORKER_VIEW,
+          PERMISSIONS.WORKERS_VIEW,
           PERMISSIONS.WORKERS_MANAGE,
           PERMISSIONS.CUSTOMER_VIEW,
+          PERMISSIONS.CUSTOMERS_MANAGE,
         ],
       },
       'fake-ops-token',
@@ -123,7 +119,8 @@ describe('Unmasked Mobile Display Verification in Workers and Customers Tables',
   });
 
   describe('1. Workers Table Mobile Display', () => {
-    it('displays the full unmasked mobile number directly without asterisks or eye icon', async () => {
+    it('displays masked mobile numbers by default and reveals/hides independently via eye toggle', async () => {
+      const user = userEvent.setup();
       vi.spyOn(workerRepository, 'getWorkersPage').mockResolvedValue({
         items: mockWorkersForTest,
         total: mockWorkersForTest.length,
@@ -136,22 +133,31 @@ describe('Unmasked Mobile Display Verification in Workers and Customers Tables',
 
       expect(await screen.findByText('Suresh Kumar')).toBeInTheDocument();
 
-      // Full number should be visible for both workers
       const mobileElements = screen.getAllByTestId('worker-mobile-text');
       expect(mobileElements.length).toBe(2);
-      const texts = mobileElements.map((el) => el.textContent?.trim());
-      expect(texts).toContain('+91 98765 43210');
-      expect(texts).toContain('+91 91234 56789');
-      mobileElements.forEach((el) => {
-        expect(el.textContent).not.toContain('*');
-        expect(within(el).queryByRole('button')).not.toBeInTheDocument();
-      });
+      const maskedTexts = mobileElements.map((el) => el.textContent?.trim());
+      expect(maskedTexts).toContain('+91 ******3210');
+      expect(maskedTexts).toContain('+91 ******6789');
+      expect(screen.queryByText('+91 98765 43210')).not.toBeInTheDocument();
+      expect(screen.queryByText('+91 91234 56789')).not.toBeInTheDocument();
 
-      expect(screen.queryByTitle(/reveal/i)).not.toBeInTheDocument();
-      expect(screen.queryByTitle(/mask/i)).not.toBeInTheDocument();
+      const showButtons = screen.getAllByRole('button', { name: 'Show mobile number' });
+      expect(showButtons.length).toBe(2);
+
+      // Reveal first worker only — second stays masked
+      const sureshRow = screen.getByText('Suresh Kumar').closest('tr')!;
+      await user.click(within(sureshRow).getByRole('button', { name: 'Show mobile number' }));
+      expect(within(sureshRow).getByText('+91 98765 43210')).toBeInTheDocument();
+      expect(screen.queryByText('+91 91234 56789')).not.toBeInTheDocument();
+
+      // Hide again
+      await user.click(within(sureshRow).getByRole('button', { name: 'Hide mobile number' }));
+      expect(within(sureshRow).getByText('+91 ******3210')).toBeInTheDocument();
+      expect(within(sureshRow).queryByText('+91 98765 43210')).not.toBeInTheDocument();
     });
 
     it('displays In Review worker on /workers?verificationStatus=IN_REVIEW without firing individual prefetch bursts', async () => {
+      const user = userEvent.setup();
       const getWorkersPageSpy = vi.spyOn(workerRepository, 'getWorkersPage').mockResolvedValue({
         items: [mockWorkersForTest[1]],
         total: 1,
@@ -163,15 +169,19 @@ describe('Unmasked Mobile Display Verification in Workers and Customers Tables',
       renderWithProviders(<WorkersListPage />, '/workers?verificationStatus=IN_REVIEW');
 
       expect(await screen.findByText('Pooja Verma')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******6789')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Show mobile number' }));
       expect(screen.getByText('+91 91234 56789')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Hide mobile number' }));
+      expect(screen.getByText('+91 ******6789')).toBeInTheDocument();
 
-      // Only getWorkersPage should be called once, no individual getWorkerById bursts
       expect(getWorkersPageSpy).toHaveBeenCalled();
     });
   });
 
   describe('2. Customers Table Mobile Display', () => {
-    it('displays the full unmasked mobile number directly without asterisks or eye icon and uses clean Contact header', async () => {
+    it('displays masked mobile numbers by default with Contact header and reveals/hides via eye toggle', async () => {
+      const user = userEvent.setup();
       vi.spyOn(customerRepository, 'getCustomersPage').mockResolvedValue({
         items: mockCustomersForTest,
         total: mockCustomersForTest.length,
@@ -184,22 +194,26 @@ describe('Unmasked Mobile Display Verification in Workers and Customers Tables',
 
       expect(await screen.findByText('Rahul Sharma')).toBeInTheDocument();
 
-      // Verify column header is Contact without PII MASKED
       expect(screen.getByRole('columnheader', { name: /^contact$/i })).toBeInTheDocument();
       expect(screen.queryByText(/contact \(pii masked\)/i)).not.toBeInTheDocument();
 
       const customerMobiles = screen.getAllByTestId('customer-mobile-text');
       expect(customerMobiles.length).toBe(2);
-      const customerTexts = customerMobiles.map((el) => el.textContent?.trim());
-      expect(customerTexts).toContain('+91 98111 22233');
-      expect(customerTexts).toContain('+91 98444 55566');
-      customerMobiles.forEach((el) => {
-        expect(el.textContent).not.toContain('*');
-        expect(within(el).queryByRole('button')).not.toBeInTheDocument();
-      });
+      const maskedTexts = customerMobiles.map((el) => el.textContent?.trim());
+      expect(maskedTexts).toContain('+91 ******2233');
+      expect(maskedTexts).toContain('+91 ******5566');
+
+      const rahulRow = screen.getByText('Rahul Sharma').closest('tr')!;
+      await user.click(within(rahulRow).getByRole('button', { name: 'Show mobile number' }));
+      expect(within(rahulRow).getByText('+91 98111 22233')).toBeInTheDocument();
+      expect(screen.queryByText('+91 98444 55566')).not.toBeInTheDocument();
+
+      await user.click(within(rahulRow).getByRole('button', { name: 'Hide mobile number' }));
+      expect(within(rahulRow).getByText('+91 ******2233')).toBeInTheDocument();
     });
 
-    it('resolves unmasked mobile number when backend list returns masked phone', async () => {
+    it('masks backend-masked customer mobile by default and reveals full number on eye click', async () => {
+      const user = userEvent.setup();
       const maskedCustomer: Customer = {
         id: 'C-MASKED-01',
         name: 'Dharma Raj',
@@ -225,13 +239,19 @@ describe('Unmasked Mobile Display Verification in Workers and Customers Tables',
       renderWithProviders(<CustomersListPage />, '/customers');
 
       expect(await screen.findByText('Dharma Raj')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******3135')).toBeInTheDocument();
+      expect(screen.queryByText('+91 70321 33135')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Show mobile number' }));
       expect(screen.getByText('+91 70321 33135')).toBeInTheDocument();
-      expect(screen.queryByText(/\+91 \*{5} \*{5}/)).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Hide mobile number' }));
+      expect(screen.getByText('+91 ******3135')).toBeInTheDocument();
     });
   });
 
   describe('3. Mobile Search Responsiveness', () => {
-    it('searches workers by mobile and renders matching results with full unmasked number', async () => {
+    it('searches workers by mobile and renders matching result masked until revealed', async () => {
       const user = userEvent.setup();
       vi.spyOn(workerRepository, 'getWorkersPage').mockImplementation(async (filter) => {
         if (filter?.searchTerm === '98765') {
@@ -261,8 +281,11 @@ describe('Unmasked Mobile Display Verification in Workers and Customers Tables',
 
       await waitFor(() => {
         expect(screen.getByText('Suresh Kumar')).toBeInTheDocument();
-        expect(screen.getByText('+91 98765 43210')).toBeInTheDocument();
+        expect(screen.getByText('+91 ******3210')).toBeInTheDocument();
       });
+
+      await user.click(screen.getByRole('button', { name: 'Show mobile number' }));
+      expect(screen.getByText('+91 98765 43210')).toBeInTheDocument();
     });
   });
 });

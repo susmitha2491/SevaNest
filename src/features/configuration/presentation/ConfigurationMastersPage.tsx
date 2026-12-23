@@ -40,6 +40,7 @@ import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
 import { RequiredIndicator } from '../../../components/common/RequiredIndicator';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
+import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 import { formatCurrencyINR } from '../../../shared/formatters/currency';
 import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import {
@@ -1013,6 +1014,7 @@ export const ConfigurationMastersPage: React.FC = () => {
 
   const configFetchingCount = useIsFetching({ queryKey: ['config'] });
   const isConfigFetching = configFetchingCount > 0 || isSessionsLoading;
+  const hasMountedShellRef = React.useRef(false);
 
   // Authoritative Configuration Access Guard
   if (!hasAnyConfigAccess) {
@@ -1024,17 +1026,19 @@ export const ConfigurationMastersPage: React.FC = () => {
     );
   }
 
-  // Initial loading only waits on queries authorized for the current actor
-  const isInitialLoading =
-    (canManageCategories && loadingCats) ||
-    (canManageAreas && loadingAreas) ||
-    (canManageFees && loadingFees && !editingFees) ||
-    (canManageTemplates && loadingTemplates) ||
-    (canManageRoles && (loadingRoles || loadingPermissions));
+  // Initial loading only waits on the active tab query before the page shell mounts.
+  // Switching tabs afterwards must never unmount the header or section selector.
+  const isInitialTabLoading =
+    (activeTab === 'categories' && canManageCategories && loadingCats) ||
+    (activeTab === 'areas' && canManageAreas && loadingAreas) ||
+    (activeTab === 'fees' && canManageFees && loadingFees && !editingFees) ||
+    (activeTab === 'templates' && canManageTemplates && loadingTemplates) ||
+    (activeTab === 'roles' && canManageRoles && (loadingRoles || loadingPermissions));
 
-  if (isInitialLoading) {
+  if (!hasMountedShellRef.current && isInitialTabLoading) {
     return <LoadingSpinner message="Loading system configuration masters..." />;
   }
+  hasMountedShellRef.current = true;
 
   const handleFeeChange = (id: string, value: number) => {
     if (!editingFees) return;
@@ -2916,7 +2920,14 @@ export const ConfigurationMastersPage: React.FC = () => {
                             </div>
                             <div>
                               <div className="mobile-record-label">Mobile Number</div>
-                              <div className="mobile-record-value" style={{ fontFamily: 'monospace' }}>{acc.mobileMasked || '—'}</div>
+                              <div className="mobile-record-value" style={{ fontFamily: 'monospace' }}>
+                                <MaskedPhoneText
+                                  phone={acc.mobileMasked}
+                                  entityType="general"
+                                  testId={`admin-mobile-card-${acc.id}`}
+                                  textStyle={{ fontFamily: 'monospace' }}
+                                />
+                              </div>
                             </div>
                             <div>
                               <div className="mobile-record-label">Assigned Role</div>
@@ -3035,7 +3046,12 @@ export const ConfigurationMastersPage: React.FC = () => {
                             {acc.email}
                           </td>
                           <td style={{ padding: 'var(--space-4)', fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', fontFamily: 'monospace' }}>
-                            {acc.mobileMasked || '—'}
+                            <MaskedPhoneText
+                              phone={acc.mobileMasked}
+                              entityType="general"
+                              testId={`admin-mobile-${acc.id}`}
+                              textStyle={{ fontFamily: 'monospace' }}
+                            />
                           </td>
                           <td style={{ padding: 'var(--space-4)' }}>
                             <span

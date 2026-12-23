@@ -526,7 +526,8 @@ describe('Role-Based Module Access Audit & Correction: Support Executive & Verif
       expect(screen.queryByRole('textbox', { name: /Support reply text/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Mark Resolved/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Escalate Ops/i })).not.toBeInTheDocument();
-      expect(screen.getByText(/You do not have permission to send messages/i)).toBeInTheDocument();
+      expect(screen.getByText(/Read-Only Inspection Mode:/i)).toBeInTheDocument();
+      expect(screen.getByText(/restricted to Support Executives \(support\.manage\)/i)).toBeInTheDocument();
     });
   });
 

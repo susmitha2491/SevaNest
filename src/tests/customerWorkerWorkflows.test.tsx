@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { routes } from '../app/router/routes';
@@ -56,26 +56,36 @@ describe('Customer & Worker Management Workflows', () => {
       expect(await screen.findByText('Anand Sharma')).toBeInTheDocument();
       expect(await screen.findByText('Priya Reddy')).toBeInTheDocument();
 
-      // Verify unmasked phone numbers
+      // Verify masked phone by default and toggle to reveal/hide
+      expect(screen.getByText('+91 ******2312')).toBeInTheDocument();
+      expect(screen.queryByText('+91 98450 12312')).not.toBeInTheDocument();
+      const showBtns = screen.getAllByRole('button', { name: 'Show mobile number' });
+      fireEvent.click(showBtns[0]);
       expect(screen.getByText('+91 98450 12312')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Hide mobile number' }));
+      expect(screen.getByText('+91 ******2312')).toBeInTheDocument();
 
-      // Verify scrollable table container exists (horizontal scroll for responsiveness) and pagination indicator is absent
+      // Verify scrollable table container exists (horizontal scroll for responsiveness) and server-backed pagination controls render
       const scrollContainer = screen.getByTestId('customer-table-scroll-container');
       expect(scrollContainer).toBeInTheDocument();
       expect(scrollContainer).toHaveStyle({ overflowX: 'auto' });
-      expect(screen.queryByText(/Page 1 of \d+/)).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /Previous/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /Next page/i })).not.toBeInTheDocument();
+      expect(screen.getByTestId('customers-pagination')).toBeInTheDocument();
+      expect(screen.getByText(/Page 1 of \d+/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Previous/i })).toBeDisabled();
+      expect(screen.getByRole('button', { name: /Next/i })).toBeDisabled();
     });
 
     it('filters customers by search term and status', async () => {
       renderApp('/customers');
 
-      const searchInput = await screen.findByPlaceholderText(/Search by customer name/i);
+      expect(await screen.findByText('Anand Sharma', {}, { timeout: 10000 })).toBeInTheDocument();
+      const searchInput = screen.getByPlaceholderText(/Search by customer name/i);
       fireEvent.change(searchInput, { target: { value: 'Priya' } });
 
+      await waitFor(() => {
+        expect(screen.queryByText('Anand Sharma')).not.toBeInTheDocument();
+      }, { timeout: 4000 });
       expect(await screen.findByText('Priya Reddy')).toBeInTheDocument();
-      expect(screen.queryByText('Anand Sharma')).not.toBeInTheDocument();
     });
 
     it('opens customer detail modal and renders historical bookings', async () => {
@@ -96,7 +106,8 @@ describe('Customer & Worker Management Workflows', () => {
     it('displays masked customer contacts and maintains read-only protection without unapproved PII reveal action', async () => {
       renderApp('/customers');
 
-      expect(await screen.findByText('+91 98450 12312')).toBeInTheDocument();
+      expect(await screen.findByText('+91 ******2312')).toBeInTheDocument();
+      expect(screen.queryByText('+91 98450 12312')).not.toBeInTheDocument();
       expect(screen.queryByText('Reveal')).not.toBeInTheDocument();
     });
 
@@ -153,8 +164,8 @@ describe('Customer & Worker Management Workflows', () => {
     it('filters workers by skill category and verification state', async () => {
       renderApp('/workers');
 
-      const verificationSelect = await screen.findByLabelText('Filter by verification state');
-      fireEvent.change(verificationSelect, { target: { value: 'VERIFIED' } });
+      const filterTabs = await screen.findByRole('tablist', { name: 'Worker verification filters' });
+      fireEvent.click(within(filterTabs).getByRole('button', { name: 'Active' }));
 
       expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
       expect(screen.queryByText('Ramesh Yadav')).not.toBeInTheDocument();

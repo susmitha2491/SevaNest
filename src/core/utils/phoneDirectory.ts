@@ -30,6 +30,32 @@ export function formatPhoneNumber(phone: string): string {
 }
 
 /**
+ * Mask a phone number for default display across Admin Portal screens (FR-SEC-006).
+ * Preserves only the last 4 digits for Indian/standard numbers and never returns
+ * an unmasked raw mobile number.
+ */
+export function maskPhoneNumber(phone: string): string {
+  if (!phone) return '';
+  const cleaned = phone.trim();
+  if (!cleaned) return '';
+  if (cleaned.includes('*')) return cleaned;
+  const digits = cleaned.replace(/\D/g, '');
+  if (digits.length === 10) {
+    return `+91 ******${digits.slice(-4)}`;
+  }
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return `+91 ******${digits.slice(-4)}`;
+  }
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return `+91 ******${digits.slice(-4)}`;
+  }
+  if (digits.length >= 4) {
+    return `${'*'.repeat(Math.max(digits.length - 4, 4))}${digits.slice(-4)}`;
+  }
+  return '*'.repeat(Math.max(cleaned.length, 4));
+}
+
+/**
  * Normalizes a user's mobile search query into digits for matching.
  * Supports partial numbers ('8341', '35477', '83418') and full numbers
  * ('8341835477', '+91 83418 35477', '+91-83418-35477', '08341835477').

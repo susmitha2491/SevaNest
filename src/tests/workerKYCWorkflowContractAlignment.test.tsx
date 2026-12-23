@@ -642,10 +642,7 @@ describe('Worker KYC Workflow Contract Alignment', () => {
       );
 
       expect(await screen.findByRole('heading', { name: 'Sunita Devi' })).toBeInTheDocument();
-      const nextBtn1 = await screen.findByRole('button', { name: /Next: Verify KYC/i });
-      await user.click(nextBtn1);
-      const nextFinalBtn1 = await screen.findByRole('button', { name: /Next: Final Worker Approval|Next: Final Approval/i });
-      await user.click(nextFinalBtn1);
+      await user.click(await screen.findByRole('tab', { name: /3\. Final Worker Approval/i }));
 
       // "ACTIVE & ONBOARDED" should NOT be shown without activatedAt
       expect(screen.queryByText(/ACTIVE & ONBOARDED/i)).not.toBeInTheDocument();
@@ -676,10 +673,7 @@ describe('Worker KYC Workflow Contract Alignment', () => {
       );
 
       expect(await screen.findByRole('heading', { name: 'Sunita Devi' })).toBeInTheDocument();
-      const nextBtn2 = await screen.findByRole('button', { name: /Next: Verify KYC/i });
-      await user.click(nextBtn2);
-      const nextFinalBtn2 = await screen.findByRole('button', { name: /Next: Final Worker Approval|Next: Final Approval/i });
-      await user.click(nextFinalBtn2);
+      await user.click(await screen.findByRole('tab', { name: /3\. Final Worker Approval/i }));
 
       expect(await screen.findByText(/ACTIVE & ONBOARDED/i)).toBeInTheDocument();
     });

@@ -5,8 +5,14 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { VerificationQueuePage } from '../features/verification/presentation/VerificationQueuePage';
+import { verificationRepository } from '../features/verification/data/verificationRepository';
 import { useAuthStore } from '../core/auth/authStore';
 import { PERMISSIONS } from '../core/rbac/permissions';
+
+const repoWithDossiers = verificationRepository as unknown as { dossiers?: unknown[] };
+const initialDossiersSnapshot = repoWithDossiers.dossiers
+  ? JSON.stringify(repoWithDossiers.dossiers)
+  : null;
 
 function renderWithProviders(ui: React.ReactElement) {
   const testQueryClient = new QueryClient({
@@ -24,6 +30,9 @@ function renderWithProviders(ui: React.ReactElement) {
 
 describe('Worker Verification & Trust Workstation', () => {
   beforeEach(() => {
+    if (initialDossiersSnapshot && repoWithDossiers.dossiers) {
+      repoWithDossiers.dossiers = JSON.parse(initialDossiersSnapshot);
+    }
     useAuthStore.setState({
       user: {
         id: 'STAFF-VE-01',
@@ -182,9 +191,19 @@ describe('Worker Verification & Trust Workstation', () => {
     await user.click(within(dialog).getByTestId('step-bubble-2'));
     expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: /Reject Check/i })).not.toBeInTheDocument();
+    // Footer Reject button appears on Step 2 only after a check has been rejected
+    expect(within(dialog).queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
+
+    const viewBtns = await within(dialog).findAllByRole('button', { name: /View Document/i });
+    await user.click(viewBtns[0]);
+    await user.click(await screen.findByRole('button', { name: /^Reject$/i }));
+    await user.type(await screen.findByPlaceholderText(/Enter mandatory operational remarks/i), 'Document image unreadable and blurred.');
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: /Confirm Rejection/i }));
+    await user.click(screen.getByRole('button', { name: /Close document preview/i }));
 
     // Footer Reject button opens application-level rejection dialog
-    const footerRejectBtn = within(dialog).getByTestId('footer-reject-application-btn');
+    const footerRejectBtn = await within(dialog).findByTestId('footer-reject-application-btn');
     await user.click(footerRejectBtn);
 
     // Verify ConfirmDialog opens with category selection

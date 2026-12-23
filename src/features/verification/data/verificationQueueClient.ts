@@ -53,7 +53,8 @@ function extractQueuePagination(payload: unknown, firstPageCount: number): {
  */
 export async function fetchStatusQueueChecks(
   status?: string,
-  extraParams: Record<string, unknown> = {}
+  extraParams: Record<string, unknown> = {},
+  options?: { throwOnError?: boolean }
 ): Promise<Record<string, unknown>[]> {
   const statusParams: Record<string, unknown> = {
     ...extraParams,
@@ -98,7 +99,10 @@ export async function fetchStatusQueueChecks(
       }
     }
     return items;
-  } catch {
+  } catch (err) {
+    if (options?.throwOnError) {
+      throw err;
+    }
     return [];
   }
 }

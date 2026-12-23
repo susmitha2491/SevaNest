@@ -26,7 +26,7 @@ import { NoAccessView } from '../../../shared/components/NoAccessView/NoAccessVi
 import { OperationalAlertsDrawer } from './OperationalAlertsDrawer';
 import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { useAuthStore } from '../../../core/auth/authStore';
-import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
+import { PERMISSIONS, hasPermission, hasExactPermission } from '../../../core/rbac/permissions';
 
 const cardSurfaceStyle: React.CSSProperties = {
   backgroundColor: 'var(--color-bg-surface)',
@@ -103,7 +103,7 @@ export const OperationsAdminDashboard: React.FC = () => {
   const canViewBookings = !user || hasPermission(user.permissions, PERMISSIONS.BOOKINGS_VIEW);
   const canViewSupport = !user || hasPermission(user.permissions, PERMISSIONS.SUPPORT_VIEW);
   const canViewPayments = !user || hasPermission(user.permissions, PERMISSIONS.PAYMENTS_VIEW);
-  const canViewAlerts = !user || hasPermission(user.permissions, PERMISSIONS.ALERT_VIEW);
+  const canViewAlerts = !user || hasExactPermission(user.permissions, PERMISSIONS.ALERT_VIEW);
   const canManageAlerts = Boolean(user && hasPermission(user.permissions, PERMISSIONS.ALERT_MANAGE));
   const canManageSupport = Boolean(user && hasPermission(user.permissions, PERMISSIONS.SUPPORT_MANAGE));
 
@@ -662,22 +662,24 @@ export const OperationsAdminDashboard: React.FC = () => {
                       )}
                       {canManageAlerts && (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => acknowledgeMutation.mutate(alert.id)}
-                            disabled={acknowledgeMutation.isPending}
-                            style={{
-                              padding: '4px 8px',
-                              borderRadius: 'var(--radius-sm)',
-                              border: '1px solid var(--color-border)',
-                              backgroundColor: '#fff',
-                              fontSize: '11px',
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            Acknowledge
-                          </button>
+                          {alert.status === 'OPEN' && (
+                            <button
+                              type="button"
+                              onClick={() => acknowledgeMutation.mutate(alert.id)}
+                              disabled={acknowledgeMutation.isPending}
+                              style={{
+                                padding: '4px 8px',
+                                borderRadius: 'var(--radius-sm)',
+                                border: '1px solid var(--color-border)',
+                                backgroundColor: '#fff',
+                                fontSize: '11px',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Acknowledge
+                            </button>
+                          )}
                           {(!isSupportAlert(alert) || canManageSupport) && (
                             <button
                               type="button"

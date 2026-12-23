@@ -346,7 +346,8 @@ describe('Worker Experience Data Mapping, Formatting & Display Consistency', () 
       </QueryClientProvider>
     );
 
-    expect(await screen.findByText('Not provided')).toBeInTheDocument();
+    expect((await screen.findAllByText('Not provided')).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByTestId('dossier-dob-value')).toHaveTextContent('Not provided');
   });
 
   it('5. WorkerDetailModal displays formatted months/years experience and shows Not provided when missing', async () => {

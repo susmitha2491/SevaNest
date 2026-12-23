@@ -167,8 +167,8 @@ describe('Session & Security — Last 3 Days Filtering & Standard Pagination', (
     expect(screen.queryByText(/View Older Sessions/i)).not.toBeInTheDocument();
     expect(screen.queryByText('Legacy November Device')).not.toBeInTheDocument();
 
-    // Verify no internal vertical scroll on table wrapper
-    const table = screen.getByRole('table');
+    // Verify no internal vertical scroll on table wrapper once sessions load
+    const table = await screen.findByRole('table');
     const tableWrapper = table.parentElement!;
     expect(tableWrapper.style.maxHeight).toBe('');
     expect(tableWrapper.style.overflowY).toBe('');

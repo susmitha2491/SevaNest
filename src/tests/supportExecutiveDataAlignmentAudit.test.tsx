@@ -122,7 +122,8 @@ describe('Support Executive Data Alignment & UI Improvement Audit', () => {
       expect(result.totalPages).toBe(3);
 
       // 2. Summary KPI counts reflect the full population (16 total), NOT capped to 6!
-      expect(result.unassignedCount).toBe(11); // 11 unassigned in full dataset
+      // Open Inquiries excludes escalated, resolved, and in-progress tickets to avoid double-counting.
+      expect(result.unassignedCount).toBe(2);
       expect(result.escalatedCount).toBe(9);   // 9 escalated in full dataset
       expect(result.slaAtRiskCount).toBe(2);   // 2 at risk in full dataset
       expect(result.resolvedTodayCount).toBe(2); // 2 resolved in full dataset
@@ -171,8 +172,8 @@ describe('Support Executive Data Alignment & UI Improvement Audit', () => {
       expect(dashData.kpis.totalTickets).toBe(16);
       expect(supportData.totalCount).toBe(16);
 
-      expect(dashData.kpis.unassignedTickets).toBe(11);
-      expect(supportData.unassignedCount).toBe(11);
+      expect(dashData.kpis.unassignedTickets).toBe(2);
+      expect(supportData.unassignedCount).toBe(2);
 
       expect(dashData.kpis.escalatedTickets).toBe(9);
       expect(supportData.escalatedCount).toBe(9);

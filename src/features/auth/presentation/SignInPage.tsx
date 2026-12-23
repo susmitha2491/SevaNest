@@ -98,7 +98,7 @@ export const SignInPage: React.FC = () => {
   const [wakeUpStatus, setWakeUpStatus] = useState<{ attempt: number; maxRetries: number } | null>(null);
   const [isRetryableError, setIsRetryableError] = useState(initialLoginCooldown > 0);
   const [retryCooldown, setRetryCooldown] = useState(initialLoginCooldown);
-  const showQuickLogin = isQuickLoginEnabled();
+  const showQuickLogin = !import.meta.env.PROD && isQuickLoginEnabled();
   const setSession = useAuthStore((state) => state.setSession);
   const navigate = useNavigate();
 
@@ -295,9 +295,6 @@ export const SignInPage: React.FC = () => {
 
     const handleSelectRole = (role: QuickLoginRole) => {
       if (isSubmittingRef.current || isSubmitting || retryCooldown > 0) return;
-      // Populate form fields with role email and credentials without auto-submitting
-      setValue('email', role.email, { shouldValidate: true, shouldDirty: true });
-      setValue('password', role.password, { shouldValidate: true, shouldDirty: true });
       setAuthError(null);
       setIsRetryableError(false);
       setSelectedRoleId(role.id);

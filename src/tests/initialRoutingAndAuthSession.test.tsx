@@ -46,7 +46,7 @@ describe('Initial Login Page Routing & Session Verification', () => {
     });
 
     expect(await screen.findByText('Staff Sign In', {}, { timeout: 4000 })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Sign In to Operations Console/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Sign In$/i })).toBeInTheDocument();
     expect(screen.queryByText(/Access Restricted/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Required permission: dashboard.view/i)).not.toBeInTheDocument();
   });
@@ -59,6 +59,7 @@ describe('Initial Login Page Routing & Session Verification', () => {
         email: 'verification.exec@sevanest.internal',
         role: 'VERIFICATION_EXECUTIVE',
         permissions: [
+          PERMISSIONS.DASHBOARD_VIEW,
           PERMISSIONS.WORKER_VIEW,
           PERMISSIONS.VERIFICATION_REVIEW,
           PERMISSIONS.VERIFICATION_DECIDE,

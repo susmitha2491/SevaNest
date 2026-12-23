@@ -154,10 +154,10 @@ describe('SevaNest Admin Portal — Complete Login Authentication Bug Fix', () =
         target: { value: 'sevanest@admin.in' },
       });
       fireEvent.change(screen.getByLabelText(/Password \*/i), {
-        target: { value: 'Sevanest@2026' },
+        target: { value: 'password123' },
       });
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await act(async () => {
         fireEvent.click(submitBtn);
       });
@@ -165,7 +165,7 @@ describe('SevaNest Admin Portal — Complete Login Authentication Bug Fix', () =
       expect(loginSpy).toHaveBeenCalledTimes(1);
       expect(loginSpy).toHaveBeenCalledWith({
         email: 'sevanest@admin.in',
-        password: 'Sevanest@2026',
+        password: 'password123',
       });
     });
 
@@ -189,10 +189,10 @@ describe('SevaNest Admin Portal — Complete Login Authentication Bug Fix', () =
         target: { value: 'sevanest@admin.in' },
       });
       fireEvent.change(screen.getByLabelText(/Password \*/i), {
-        target: { value: 'Sevanest@2026' },
+        target: { value: 'password123' },
       });
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
 
       // Simulate rapid double click before React state re-renders
       await act(async () => {
@@ -233,15 +233,15 @@ describe('SevaNest Admin Portal — Complete Login Authentication Bug Fix', () =
         target: { value: 'sevanest@admin.in' },
       });
       fireEvent.change(screen.getByLabelText(/Password \*/i), {
-        target: { value: 'Sevanest@2026' },
+        target: { value: 'password123' },
       });
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       fireEvent.click(submitBtn);
 
       await waitFor(() => {
         expect(submitBtn).toBeDisabled();
-        expect(screen.getByText(/Authenticating\.\.\./i)).toBeInTheDocument();
+        expect(screen.getByText('Signing In...')).toBeInTheDocument();
       });
 
       // Clean up
@@ -273,7 +273,7 @@ describe('SevaNest Admin Portal — Complete Login Authentication Bug Fix', () =
         target: { value: 'wrongpassword' },
       });
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await act(async () => {
         fireEvent.click(submitBtn);
       });
@@ -309,7 +309,7 @@ describe('SevaNest Admin Portal — Complete Login Authentication Bug Fix', () =
       });
 
       await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: /Sign In to Operations Console/i }));
+        fireEvent.click(screen.getByRole('button', { name: /^Sign In$/i }));
       });
 
       const alert = await screen.findByRole('alert');
@@ -341,7 +341,7 @@ describe('SevaNest Admin Portal — Complete Login Authentication Bug Fix', () =
       expect(passInput.value).toBe('wrongpassword');
 
       await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: /Sign In to Operations Console/i }));
+        fireEvent.click(screen.getByRole('button', { name: /^Sign In$/i }));
       });
 
       await waitFor(() => {
@@ -372,10 +372,10 @@ describe('SevaNest Admin Portal — Complete Login Authentication Bug Fix', () =
         target: { value: 'sevanest@admin.in' },
       });
       fireEvent.change(screen.getByLabelText(/Password \*/i), {
-        target: { value: 'Sevanest@2026' },
+        target: { value: 'password123' },
       });
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await act(async () => {
         fireEvent.click(submitBtn);
       });
@@ -426,10 +426,10 @@ describe('SevaNest Admin Portal — Complete Login Authentication Bug Fix', () =
         target: { value: 'sevanest@admin.in' },
       });
       fireEvent.change(screen.getByLabelText(/Password \*/i), {
-        target: { value: 'Sevanest@2026' },
+        target: { value: 'password123' },
       });
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await act(async () => {
         fireEvent.click(submitBtn);
       });
@@ -457,8 +457,8 @@ describe('SevaNest Admin Portal — Complete Login Authentication Bug Fix', () =
     });
   });
 
-  describe('5. Quick Login Configuration & Role Cards', () => {
-    it('verifies all 4 Quick Login role cards populate valid email addresses and do not auto-submit', () => {
+  describe('5. Quick Login Configuration & Role Metadata Security (DEF-001)', () => {
+    it('does not render Quick Login cards or expose credentials by default', () => {
       render(
         <MemoryRouter initialEntries={['/auth/login']}>
           <Routes>
@@ -467,41 +467,21 @@ describe('SevaNest Admin Portal — Complete Login Authentication Bug Fix', () =
         </MemoryRouter>
       );
 
-      const emailInput = screen.getByLabelText(/Admin Email Address/i) as HTMLInputElement;
-      const passInput = screen.getByLabelText(/Password \*/i) as HTMLInputElement;
-
-      // Check Super Admin card
-      const superAdminCard = screen.getByTestId('quick-login-card-super-admin');
-      fireEvent.click(superAdminCard);
-      expect(emailInput.value).toBe('sevanest@admin.in');
-      expect(passInput.value).toBe('Sevanest@2026');
-
-      // Check Operations Admin card
-      const opsAdminCard = screen.getByTestId('quick-login-card-ops-admin');
-      fireEvent.click(opsAdminCard);
-      expect(emailInput.value).toBe('operations.manager@sevanest.example.com');
-      expect(passInput.value).toBe('Operations@2026');
-
-      // Check Verification Executive card
-      const verifCard = screen.getByTestId('quick-login-card-verification-exec');
-      fireEvent.click(verifCard);
-      expect(emailInput.value).toBe('verification.executive@sevanest.example.com');
-      expect(passInput.value).toBe('Verification@2026');
-
-      // Check Support Executive card
-      const supportCard = screen.getByTestId('quick-login-card-support-exec');
-      fireEvent.click(supportCard);
-      expect(emailInput.value).toBe('support.executive@sevanest.example.com');
-      expect(passInput.value).toBe('Support@2026');
-
-      // Verify that selecting role cards did NOT automatically submit the form
+      expect(screen.queryByTestId('quick-login-card-super-admin')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('quick-login-card-ops-admin')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('quick-login-card-verification-exec')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('quick-login-card-support-exec')).not.toBeInTheDocument();
       expect(useAuthStore.getState().isAuthenticated).toBe(false);
     });
 
-    it('verifies Quick Login roles array conforms to type contract and contains 4 roles', () => {
+    it('verifies Quick Login roles metadata contains 4 roles with zero passwords or emails', () => {
       expect(QUICK_LOGIN_ROLES).toHaveLength(4);
       const roleIds = QUICK_LOGIN_ROLES.map((r) => r.id);
       expect(roleIds).toEqual(['super-admin', 'ops-admin', 'verification-exec', 'support-exec']);
+      for (const role of QUICK_LOGIN_ROLES) {
+        expect('password' in role).toBe(false);
+        expect('email' in role).toBe(false);
+      }
     });
   });
 });

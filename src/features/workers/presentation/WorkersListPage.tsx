@@ -27,7 +27,8 @@ import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { SearchInput } from '../../../components/common/SearchInput';
 import { WorkerAvatar } from '../../../shared/components/WorkerAvatar';
-import { formatPhoneNumber, getWorkerPhone, fetchWorkerUnmaskedPhone } from '../../../core/utils/phoneDirectory';
+import { getWorkerPhone, fetchWorkerUnmaskedPhone } from '../../../core/utils/phoneDirectory';
+import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 import { formatExperienceShort } from '../../../shared/formatters/experience';
 import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 
@@ -1001,7 +1002,7 @@ export const WorkersListPage: React.FC = () => {
                   resolvedWorkerPhones[worker.id] ||
                   (worker.phoneMasked && !worker.phoneMasked.includes('*') ? worker.phoneMasked : null) ||
                   '';
-                const displayMobile = rawMobile ? formatPhoneNumber(rawMobile) : '';
+                const displayMobile = rawMobile || worker.phoneMasked || '';
                 const { primarySkill, extraCount } = getPrimarySkillDisplay(worker, categoryFilter);
                 const displayState = deriveWorkerDisplayState({ worker });
                 const badge = getVerificationBadgeSpec(worker);
@@ -1033,7 +1034,14 @@ export const WorkersListPage: React.FC = () => {
                           </div>
                           {displayMobile && (
                             <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', fontFamily: 'monospace' }}>
-                              {displayMobile}
+                              <MaskedPhoneText
+                                phone={worker.phoneMasked || displayMobile}
+                                unmaskedPhone={rawMobile || undefined}
+                                entityId={worker.id}
+                                entityType="worker"
+                                testId={`worker-mobile-card-${worker.id}`}
+                                textStyle={{ fontFamily: 'monospace', fontSize: '11px', color: 'var(--color-text-secondary)' }}
+                              />
                             </div>
                           )}
                         </div>
@@ -1206,7 +1214,7 @@ export const WorkersListPage: React.FC = () => {
                     resolvedWorkerPhones[worker.id] ||
                     (worker.phoneMasked && !worker.phoneMasked.includes('*') ? worker.phoneMasked : null) ||
                     '';
-                  const displayMobile = rawMobile ? formatPhoneNumber(rawMobile) : '';
+                  const displayMobile = rawMobile || worker.phoneMasked || '';
                   const { primarySkill, extraCount, matchedSecondaryFrom } = getPrimarySkillDisplay(worker, categoryFilter);
                   const displayState = deriveWorkerDisplayState({ worker });
                   const badge = getVerificationBadgeSpec(worker);
@@ -1240,18 +1248,20 @@ export const WorkersListPage: React.FC = () => {
                               {detailModalId === worker.id ? `${worker.name} (Viewing)` : worker.name}
                             </div>
                             {displayMobile && (
-                              <div
-                                data-testid="worker-mobile-text"
-                                style={{
+                              <MaskedPhoneText
+                                phone={worker.phoneMasked || displayMobile}
+                                unmaskedPhone={rawMobile || undefined}
+                                entityId={worker.id}
+                                entityType="worker"
+                                testId="worker-mobile-text"
+                                textStyle={{
                                   fontSize: '11px',
                                   color: 'var(--color-text-secondary, #475569)',
-                                  marginTop: '2px',
                                   fontFamily: 'monospace',
                                   letterSpacing: '0.02em',
                                 }}
-                              >
-                                <span>{displayMobile}</span>
-                              </div>
+                                style={{ marginTop: '2px' }}
+                              />
                             )}
                           </div>
                         </div>

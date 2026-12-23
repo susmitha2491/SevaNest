@@ -295,7 +295,7 @@ describe('Worker Verification Queue Final Approval Status & Stage Accuracy', () 
     });
 
     const queue = await repo.getVerificationQueue({ status: 'ALL', page: 1, pageSize: 10 });
-    expect(queue.items[0].status).toBe('REJECTED');
+    expect(queue.items[0].status).toBe('ACTION_REQUIRED');
     expect(getVerificationProgressStage(queue.items[0]).stage).toBe('Corrections Required');
     expect(getNextActionDescription(queue.items[0])).toBe('Review Corrections');
   });
@@ -350,8 +350,8 @@ describe('Worker Verification Queue Final Approval Status & Stage Accuracy', () 
     expect(within(hyyRow).queryByText('Approved & Signed Off')).not.toBeInTheDocument();
     expect(within(hyyRow).queryByText('Verification Completed')).not.toBeInTheDocument();
 
-    // Open dossier and attempt Final Approval that fails on backend
-    await user.click(hyyRow);
+    // Open dossier via action button and attempt Final Approval that fails on backend
+    await user.click(within(hyyRow).getByRole('button', { name: /Continue Review|Start Review|View Dossier/i }));
     await user.click(await screen.findByTestId('step-bubble-4'));
     await user.click(await screen.findByRole('button', { name: /Approve Verification Worker/i }));
     await user.click(await screen.findByRole('button', { name: /Confirm Final Approval/i }));

@@ -41,7 +41,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
     expect(await screen.findByText('Staff Sign In', {}, { timeout: 4000 })).toBeInTheDocument();
     expect(screen.getByPlaceholderText('name@sevanest.internal')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('Enter password')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Sign In to Operations Console/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Sign In$/i })).toBeInTheDocument();
 
     // Verify gateway banner and development sandbox notice are absent
     expect(screen.queryByText(/Backend API Gateway/i)).not.toBeInTheDocument();
@@ -96,7 +96,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
 
     const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
     const passwordInput = screen.getByPlaceholderText('Enter password');
-    const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+    const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
 
     // Clear inputs and enter invalid format
     await user.clear(emailInput);
@@ -120,7 +120,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
 
     const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
     const passwordInput = screen.getByPlaceholderText('Enter password');
-    const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+    const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
 
     // Submit unrecognized email
     await user.clear(emailInput);
@@ -163,7 +163,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
 
     const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
     const passwordInput = screen.getByPlaceholderText('Enter password');
-    const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+    const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
 
     // Trigger an error first
     await user.clear(emailInput);
@@ -191,7 +191,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
     const passwordInput = screen.getByPlaceholderText('Enter password');
     await user.type(passwordInput, 'password123');
 
-    const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+    const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
     await user.click(submitBtn);
 
     // Wait for authentication and session update
@@ -224,7 +224,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
     const passwordInput = screen.getByPlaceholderText('Enter password');
     await user.type(passwordInput, 'password123');
 
-    const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+    const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
     await user.click(submitBtn);
 
     await waitFor(() => {
@@ -236,7 +236,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
     expect(sessionUser?.permissions).toContain(PERMISSIONS.BOOKINGS_VIEW);
     expect(sessionUser?.permissions).toContain(PERMISSIONS.PAYMENTS_VIEW);
     expect(sessionUser?.permissions).not.toContain(PERMISSIONS.VERIFICATION_REVIEW);
-    expect(sessionUser?.permissions).toContain(PERMISSIONS.VERIFICATION_SIGNOFF);
+    expect(sessionUser?.permissions).not.toContain(PERMISSIONS.VERIFICATION_SIGNOFF);
     expect(sessionUser?.permissions).not.toContain(PERMISSIONS.CONFIGURATION_MANAGE);
   });
 
@@ -250,7 +250,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
     const passwordInput = screen.getByPlaceholderText('Enter password');
     await user.type(passwordInput, 'password123');
 
-    const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+    const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
     await user.click(submitBtn);
 
     await waitFor(() => {
@@ -276,7 +276,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
     const passwordInput = screen.getByPlaceholderText('Enter password');
     await user.type(passwordInput, 'password123');
 
-    const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+    const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
     await user.click(submitBtn);
 
     await waitFor(() => {
@@ -315,7 +315,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
       const passwordInput = screen.getByPlaceholderText('Enter password');
       await user.type(passwordInput, 'password123');
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn);
 
       await waitFor(() => {
@@ -335,7 +335,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
       const passwordInput = screen.getByPlaceholderText('Enter password');
       await user.type(passwordInput, 'password123');
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn);
 
       await waitFor(() => {
@@ -355,7 +355,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
       const passwordInput = screen.getByPlaceholderText('Enter password');
       await user.type(passwordInput, 'password123');
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn);
 
       await waitFor(() => {
@@ -394,7 +394,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
       const passwordInput = screen.getByPlaceholderText('Enter password');
       await user.type(passwordInput, 'password123');
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn);
 
       await waitFor(() => {
@@ -414,7 +414,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
       const passwordInput = screen.getByPlaceholderText('Enter password');
       await user.type(passwordInput, 'password123');
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn);
 
       await waitFor(() => {
@@ -436,7 +436,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
       const passwordInput = screen.getByPlaceholderText('Enter password');
       await user.type(passwordInput, 'password123');
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn);
 
       await waitFor(() => {
@@ -458,7 +458,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
       const passwordInput = screen.getByPlaceholderText('Enter password');
       await user.type(passwordInput, 'password123');
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn);
 
       await waitFor(() => {
@@ -481,7 +481,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
       const passwordInput = screen.getByPlaceholderText('Enter password');
       await user.type(passwordInput, 'password123');
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn);
 
       await waitFor(() => {
@@ -537,7 +537,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
       const passwordInput = screen.getByPlaceholderText('Enter password');
       await user.type(passwordInput, 'password123');
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn);
 
       await waitFor(() => {
@@ -790,7 +790,7 @@ describe('SV-7: Authentication Module & Session Management Workflows', () => {
 
       const emailInput = await screen.findByPlaceholderText('name@sevanest.internal');
       const passwordInput = screen.getByPlaceholderText('Enter password');
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
 
       await user.type(emailInput, 'ops.admin@sevanest.internal');
       await user.type(passwordInput, 'incorrectPassword!');

@@ -1,16 +1,21 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MaskedPhoneText } from '../shared/components/MaskedPhoneText';
 import { useAuthStore } from '../core/auth/authStore';
-import { setCustomerPhone, extractSearchMobileDigits, extractCanonicalMobileDigits } from '../core/utils/phoneDirectory';
+import {
+  maskPhoneNumber,
+  extractSearchMobileDigits,
+  extractCanonicalMobileDigits,
+} from '../core/utils/phoneDirectory';
+import * as phoneDirectory from '../core/utils/phoneDirectory';
 
-describe('MaskedPhoneText Global Unmasked Mobile Number Display & Policy', () => {
+describe('DEF-001: Mobile Number Masking & Accessible Eye Toggle (FR-SEC-006)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     window.localStorage.clear();
     window.sessionStorage.clear();
 
-    // Default authenticated admin with view permissions
     useAuthStore.setState({
       user: {
         id: 'admin-1',
@@ -25,9 +30,26 @@ describe('MaskedPhoneText Global Unmasked Mobile Number Display & Policy', () =>
     });
   });
 
-  describe('Global Policy: Complete Unmasked Mobile Numbers Without Eye Toggles', () => {
-    it('renders unmasked phone directly without any eye icon or toggle button', () => {
-      render(
+  describe('maskPhoneNumber helper', () => {
+    it('masks standard 10-digit, +91, formatted, and 0-prefixed Indian numbers', () => {
+      expect(maskPhoneNumber('9876543210')).toBe('+91 ******3210');
+      expect(maskPhoneNumber('+919876543210')).toBe('+91 ******3210');
+      expect(maskPhoneNumber('+91 98765 43210')).toBe('+91 ******3210');
+      expect(maskPhoneNumber('09876543210')).toBe('+91 ******3210');
+    });
+
+    it('preserves already masked values and masks short/edge values safely', () => {
+      expect(maskPhoneNumber('+91******6655')).toBe('+91******6655');
+      expect(maskPhoneNumber('')).toBe('');
+      expect(maskPhoneNumber('   ')).toBe('');
+      expect(maskPhoneNumber('123')).toBe('****');
+      expect(maskPhoneNumber('123456')).toBe('****3456');
+    });
+  });
+
+  describe('MaskedPhoneText default masked display & eye toggle', () => {
+    it('renders mobile number masked by default with accessible "Show mobile number" button', () => {
+      const { container } = render(
         <MaskedPhoneText
           maskedPhone="+91******6655"
           unmaskedPhone="+91 98765 46655"
@@ -36,14 +58,17 @@ describe('MaskedPhoneText Global Unmasked Mobile Number Display & Policy', () =>
         />
       );
 
-      // Directly displays unmasked phone
-      expect(screen.getByText('+91 98765 46655')).toBeInTheDocument();
-      // Zero eye or toggle buttons
-      expect(screen.queryByRole('button')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('phone-test-1-toggle')).not.toBeInTheDocument();
+      expect(screen.getByText('+91 ******6655')).toBeInTheDocument();
+      expect(screen.queryByText('+91 98765 46655')).not.toBeInTheDocument();
+      expect(container.innerHTML).not.toContain('98765');
+
+      const toggleBtn = screen.getByRole('button', { name: 'Show mobile number' });
+      expect(toggleBtn).toHaveAttribute('aria-pressed', 'false');
+      expect(toggleBtn).toHaveAttribute('title', 'Show mobile number');
     });
 
-    it('renders unmasked phone when passed via phone prop', () => {
+    it('reveals full formatted number on click and hides it again on second click', async () => {
+      const user = userEvent.setup();
       render(
         <MaskedPhoneText
           phone="+91 98765 46655"
@@ -51,89 +76,141 @@ describe('MaskedPhoneText Global Unmasked Mobile Number Display & Policy', () =>
         />
       );
 
+      expect(screen.getByText('+91 ******6655')).toBeInTheDocument();
+      expect(screen.queryByText('+91 98765 46655')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Show mobile number' }));
+
       expect(screen.getByText('+91 98765 46655')).toBeInTheDocument();
-      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+      const hideBtn = screen.getByRole('button', { name: 'Hide mobile number' });
+      expect(hideBtn).toHaveAttribute('aria-pressed', 'true');
+
+      await user.click(hideBtn);
+
+      expect(screen.getByText('+91 ******6655')).toBeInTheDocument();
+      expect(screen.queryByText('+91 98765 46655')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Show mobile number' })).toHaveAttribute('aria-pressed', 'false');
     });
 
-    it('renders multiple phone numbers unmasked simultaneously across the DOM', () => {
+    it('maintains independent reveal state across multiple rows', async () => {
+      const user = userEvent.setup();
       render(
         <div>
           <MaskedPhoneText
-            maskedPhone="+91******1111"
-            unmaskedPhone="+91 98765 01111"
+            phone="+91 98765 01111"
             testId="phone-inst-1"
           />
           <MaskedPhoneText
-            maskedPhone="+91******2222"
-            unmaskedPhone="+91 98765 02222"
+            phone="+91 98765 02222"
             testId="phone-inst-2"
           />
         </div>
       );
 
+      expect(screen.getByText('+91 ******1111')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******2222')).toBeInTheDocument();
+
+      await user.click(screen.getByTestId('phone-inst-1-toggle'));
+
       expect(screen.getByText('+91 98765 01111')).toBeInTheDocument();
-      expect(screen.getByText('+91 98765 02222')).toBeInTheDocument();
-      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+      expect(screen.getByText('+91 ******2222')).toBeInTheDocument();
+      expect(screen.queryByText('+91 98765 02222')).not.toBeInTheDocument();
     });
 
-    it('resolves unmasked number from phone directory using entityId automatically', () => {
-      setCustomerPhone('cust-999', '+91 99988 77766');
+    it('resets visibility back to masked when the record changes', async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(
+        <MaskedPhoneText
+          entityId="cust-1"
+          entityType="customer"
+          phone="+91 98765 01111"
+          testId="switch-phone"
+        />
+      );
+
+      await user.click(screen.getByTestId('switch-phone-toggle'));
+      expect(screen.getByText('+91 98765 01111')).toBeInTheDocument();
+
+      rerender(
+        <MaskedPhoneText
+          entityId="cust-2"
+          entityType="customer"
+          phone="+91 98765 02222"
+          testId="switch-phone"
+        />
+      );
+
+      expect(screen.getByText('+91 ******2222')).toBeInTheDocument();
+      expect(screen.queryByText('+91 98765 02222')).not.toBeInTheDocument();
+      expect(screen.getByTestId('switch-phone-toggle')).toHaveAttribute('aria-label', 'Show mobile number');
+    });
+
+    it('stops click propagation so toggling inside a clickable row does not open detail view', async () => {
+      const user = userEvent.setup();
+      const onRowClick = vi.fn();
+
+      render(
+        <div role="button" tabIndex={0} onClick={onRowClick}>
+          <MaskedPhoneText phone="+91 98765 43210" testId="row-phone" />
+        </div>
+      );
+
+      await user.click(screen.getByTestId('row-phone-toggle'));
+      expect(screen.getByText('+91 98765 43210')).toBeInTheDocument();
+      expect(onRowClick).not.toHaveBeenCalled();
+    });
+
+    it('does not auto-fetch unmasked phone while masked and fetches lazily on reveal', async () => {
+      const user = userEvent.setup();
+      const fetchSpy = vi
+        .spyOn(phoneDirectory, 'fetchCustomerUnmaskedPhone')
+        .mockResolvedValueOnce('+91 99988 77766');
 
       render(
         <MaskedPhoneText
           maskedPhone="+91******7766"
-          entityId="cust-999"
+          entityId="cust-lazy-999"
           entityType="customer"
-          testId="phone-dir-test"
+          testId="phone-lazy-test"
         />
       );
 
-      // Unmasked number from directory is displayed immediately without clicking any toggle
-      expect(screen.getByText('+91 99988 77766')).toBeInTheDocument();
-      expect(screen.queryByRole('button')).not.toBeInTheDocument();
-    });
-  });
+      expect(screen.getByText('+91******7766')).toBeInTheDocument();
+      expect(fetchSpy).not.toHaveBeenCalled();
 
-  describe('Zero Eye-Mask / Show-Hide Controls Across All Modes', () => {
-    it('NEVER renders reveal button regardless of allowReveal setting', () => {
+      await user.click(screen.getByTestId('phone-lazy-test-toggle'));
+
+      await waitFor(() => {
+        expect(fetchSpy).toHaveBeenCalledWith('cust-lazy-999');
+        expect(screen.getByText('+91 99988 77766')).toBeInTheDocument();
+      });
+    });
+
+    it('hides toggle button when allowReveal={false} or canReveal={false}', () => {
       render(
         <div>
           <MaskedPhoneText
             unmaskedPhone="+91 98765 48888"
-            entityId="cust-123"
-            entityType="customer"
             allowReveal={false}
-            testId="booking-phone"
+            testId="no-allow-reveal"
           />
           <MaskedPhoneText
             unmaskedPhone="+91 98765 49999"
-            allowReveal={true}
-            testId="customer-phone"
+            canReveal={false}
+            testId="no-can-reveal"
           />
         </div>
       );
 
-      expect(screen.getByText('+91 98765 48888')).toBeInTheDocument();
-      expect(screen.getByText('+91 98765 49999')).toBeInTheDocument();
-      expect(screen.queryByRole('button')).not.toBeInTheDocument();
-    });
-
-    it('displays unmasked phone directly even if initialRevealed was omitted', () => {
-      render(
-        <MaskedPhoneText
-          phone="+91 98765 43210"
-          unmaskedPhone="+91 98765 43210"
-          testId="disallowed-initial-reveal"
-        />
-      );
-
-      expect(screen.getByText('+91 98765 43210')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******8888')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******9999')).toBeInTheDocument();
       expect(screen.queryByRole('button')).not.toBeInTheDocument();
     });
   });
 
   describe('Security, Storage & Fallbacks', () => {
-    it('does NOT write anything to localStorage or sessionStorage', () => {
+    it('does NOT write anything to localStorage or sessionStorage', async () => {
+      const user = userEvent.setup();
       render(
         <MaskedPhoneText
           unmaskedPhone="+91 98765 46655"
@@ -141,6 +218,7 @@ describe('MaskedPhoneText Global Unmasked Mobile Number Display & Policy', () =>
         />
       );
 
+      await user.click(screen.getByTestId('storage-leak-check-toggle'));
       expect(screen.getByText('+91 98765 46655')).toBeInTheDocument();
       expect(window.localStorage.length).toBe(0);
       expect(window.sessionStorage.length).toBe(0);
@@ -176,9 +254,7 @@ describe('MaskedPhoneText Global Unmasked Mobile Number Display & Policy', () =>
       expect(extractSearchMobileDigits('')).toBeNull();
       expect(extractSearchMobileDigits(null)).toBeNull();
 
-      // Partial queries return digits from extractSearchMobileDigits
       expect(extractSearchMobileDigits('98765')).toBe('98765');
-      // but canonical 10-digit helper returns null for partial inputs
       expect(extractCanonicalMobileDigits('98765')).toBeNull();
     });
   });

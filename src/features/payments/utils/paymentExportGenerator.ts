@@ -1,4 +1,3 @@
-import ExcelJS from 'exceljs';
 import { PaymentTransaction } from '../domain/types';
 import { formatExportDateTimeIST } from '../../../shared/formatters/dateTime';
 
@@ -71,6 +70,8 @@ export async function generatePaymentsExcelBlob(
   transactions: PaymentTransaction[],
   context?: PaymentExportContext
 ): Promise<Blob> {
+  const exceljsModule = await import('exceljs');
+  const ExcelJS = exceljsModule.default || exceljsModule;
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'SevaNest Operations Portal';
   workbook.lastModifiedBy = 'SevaNest Operations Portal';

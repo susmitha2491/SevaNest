@@ -22,6 +22,7 @@ import {
 } from '../domain/types';
 import { httpClient } from '../../../core/api/httpClient';
 import { useAuthStore } from '../../../core/auth/authStore';
+import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
 import {
   formatAdminRoleLabel,
   isAttendanceCandidateBooking,
@@ -992,6 +993,16 @@ export async function getWorkerRegistry(): Promise<Map<string, CachedWorker>> {
 }
 
 export async function getServiceAreaRegistry(): Promise<Map<string, string>> {
+  const perms = useAuthStore.getState().user?.permissions;
+  if (
+    perms &&
+    !hasPermission(perms, PERMISSIONS.AREA_MANAGE) &&
+    !hasPermission(perms, PERMISSIONS.CONFIG_MANAGE) &&
+    !hasPermission(perms, PERMISSIONS.BOOKINGS_MANAGE) &&
+    !hasPermission(perms, PERMISSIONS.MATCHING_RUN)
+  ) {
+    return serviceAreaRegistryCache || new Map();
+  }
   const now = Date.now();
   if (serviceAreaRegistryCache && now - lastServiceAreaFetch < 60000) {
     return serviceAreaRegistryCache;
@@ -1369,16 +1380,25 @@ export class RealBookingRepository implements IBookingRepository {
     try {
       const filterStatus = filter?.status;
 
+      const perms = useAuthStore.getState().user?.permissions;
+      const canViewReplacements =
+        !perms ||
+        hasPermission(perms, PERMISSIONS.REPLACEMENT_VIEW) ||
+        hasPermission(perms, PERMISSIONS.REPLACEMENT_MANAGE) ||
+        hasPermission(perms, PERMISSIONS.BOOKINGS_MANAGE);
+
       // Concurrently fetch customer registry, worker registry, service areas, replacement requests, and status bookings list
       const [customerMap, workerMap, areaMap, replRes, rawBookingsList] = await Promise.all([
         getCustomerRegistry(),
         getWorkerRegistry(),
         getServiceAreaRegistry(),
-        httpClient.get<{
-          data?: Array<Record<string, unknown>>;
-        }>('/admin/replacement-requests', {
-          params: { limit: 100 },
-        }).catch(() => null),
+        canViewReplacements
+          ? httpClient.get<{
+              data?: Array<Record<string, unknown>>;
+            }>('/admin/replacement-requests', {
+              params: { limit: 100 },
+            }).catch(() => null)
+          : Promise.resolve(null),
         fetchRawBookings(filterStatus),
       ]);
 
@@ -1530,12 +1550,20 @@ export class RealBookingRepository implements IBookingRepository {
 
       bookingDetailCache.set(id, raw);
 
-      const replRes = await httpClient.get<{ data?: Array<Record<string, unknown>> }>('/admin/replacement-requests', {
-        params: { bookingId: id, limit: 20 },
-      }).catch(() => null);
-      const activeRepl = pickMostRecentReplacementRecord(replRes?.data?.data);
-      if (activeRepl) {
-        raw.replacement = buildReplacementRecord(activeRepl, raw, workerMap);
+      const perms = useAuthStore.getState().user?.permissions;
+      const canViewReplacements =
+        !perms ||
+        hasPermission(perms, PERMISSIONS.REPLACEMENT_VIEW) ||
+        hasPermission(perms, PERMISSIONS.REPLACEMENT_MANAGE) ||
+        hasPermission(perms, PERMISSIONS.BOOKINGS_MANAGE);
+      if (canViewReplacements) {
+        const replRes = await httpClient.get<{ data?: Array<Record<string, unknown>> }>('/admin/replacement-requests', {
+          params: { bookingId: id, limit: 20 },
+        }).catch(() => null);
+        const activeRepl = pickMostRecentReplacementRecord(replRes?.data?.data);
+        if (activeRepl) {
+          raw.replacement = buildReplacementRecord(activeRepl, raw, workerMap);
+        }
       }
 
       return mapBackendBookingToDomain(raw, customerMap, workerMap);

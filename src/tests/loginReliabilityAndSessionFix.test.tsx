@@ -87,7 +87,7 @@ describe('Login Reliability & Authentication Session Regression Suite', () => {
     const { router } = renderPortal(['/auth/login']);
 
     await user.type(await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 }), 'sevanest@admin.in');
-    await user.type(screen.getByPlaceholderText('Enter password'), 'Sevanest@2026');
+    await user.type(screen.getByPlaceholderText('Enter password'), 'password123');
     await user.click(screen.getByRole('button', { name: /^Sign In$/i }));
 
     await waitFor(() => {
@@ -128,7 +128,7 @@ describe('Login Reliability & Authentication Session Regression Suite', () => {
     const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
     const passInput = screen.getByPlaceholderText('Enter password');
     fireEvent.change(emailInput, { target: { value: 'sevanest@admin.in' } });
-    fireEvent.change(passInput, { target: { value: 'Sevanest@2026' } });
+    fireEvent.change(passInput, { target: { value: 'password123' } });
 
     const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
     await act(async () => {
@@ -234,7 +234,7 @@ describe('Login Reliability & Authentication Session Regression Suite', () => {
     const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
     const passInput = screen.getByPlaceholderText('Enter password');
     fireEvent.change(emailInput, { target: { value: 'sevanest@admin.in' } });
-    fireEvent.change(passInput, { target: { value: 'Sevanest@2026' } });
+    fireEvent.change(passInput, { target: { value: 'password123' } });
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /^Sign In$/i }));
@@ -302,7 +302,7 @@ describe('Login Reliability & Authentication Session Regression Suite', () => {
     const emailInput = screen.getByPlaceholderText('name@sevanest.internal');
     const passInput = screen.getByPlaceholderText('Enter password');
     fireEvent.change(emailInput, { target: { value: 'sevanest@admin.in' } });
-    fireEvent.change(passInput, { target: { value: 'Sevanest@2026' } });
+    fireEvent.change(passInput, { target: { value: 'password123' } });
 
     const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
     await act(async () => {
@@ -359,7 +359,7 @@ describe('Login Reliability & Authentication Session Regression Suite', () => {
 
     const result = await repo.login({
       email: 'operations.manager@sevanest.example.com',
-      password: 'Operations@2026',
+      password: 'password123',
     });
 
     expect(result.accessToken).toBe('brand-new-access-token');
@@ -441,28 +441,28 @@ describe('Login Reliability & Authentication Session Regression Suite', () => {
     const roleCases = [
       {
         email: 'sevanest@admin.in',
-        password: 'Sevanest@2026',
+        password: 'password123',
         role: 'SUPER_ADMIN' as const,
         permissions: ['*'],
         heading: /Super Admin Executive Console/i,
       },
       {
         email: 'operations.manager@sevanest.example.com',
-        password: 'Operations@2026',
+        password: 'password123',
         role: 'OPERATIONS_ADMIN' as const,
         permissions: ['alert.view', 'booking.view'],
         heading: /Operations Command Console/i,
       },
       {
         email: 'verification.executive@sevanest.example.com',
-        password: 'Verification@2026',
+        password: 'password123',
         role: 'VERIFICATION_EXECUTIVE' as const,
         permissions: ['alert.view', 'worker.view', 'verification.review', 'verification.decide', 'verification.document.view'],
         heading: /Trust & Verification Console/i,
       },
       {
         email: 'support.executive@sevanest.example.com',
-        password: 'Support@2026',
+        password: 'password123',
         role: 'SUPPORT_EXECUTIVE' as const,
         permissions: ['support.view', 'support.manage'],
         heading: /^Dashboard$/i,

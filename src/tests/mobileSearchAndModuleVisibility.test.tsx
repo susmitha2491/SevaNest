@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { MaskedPhoneText } from '../shared/components/MaskedPhoneText';
 import { useAuthStore } from '../core/auth/authStore';
 import { RealCustomerRepository } from '../features/customers/data/customerRepository';
@@ -368,11 +368,11 @@ describe('SevaNest Admin Portal - Mobile Number Visibility & Mobile Search Requi
 
     it('name search: searching "Priya" passes name=Priya to backend', async () => {
       const customerRepo = new RealCustomerRepository();
-      let capturedParams: Record<string, unknown> = {};
+      const capturedCalls: Array<Record<string, unknown>> = [];
 
       vi.spyOn(httpClient, 'get').mockImplementation(async (url: string, config?: AxiosRequestConfig) => {
         if (url === '/admin/customers') {
-          capturedParams = (config?.params as Record<string, unknown>) || {};
+          capturedCalls.push({ ...((config?.params as Record<string, unknown>) || {}) });
           return {
             data: {
               items: [{ id: 'cust-102', name: 'Priya Verma', mobile: '+91 91234 56789' }],
@@ -385,13 +385,14 @@ describe('SevaNest Admin Portal - Mobile Number Visibility & Mobile Search Requi
 
       await customerRepo.getCustomersPage({ searchTerm: 'Priya' }, 1, 20);
 
-      expect(capturedParams.name).toBe('Priya');
-      expect(capturedParams.mobile).toBeUndefined();
+      expect(capturedCalls.length).toBeGreaterThanOrEqual(1);
+      expect(capturedCalls[0].name).toBe('Priya');
+      expect(capturedCalls[0].mobile).toBeUndefined();
     });
   });
 
-  describe('4. Global Unmasked Mobile Number Display Across All Modules', () => {
-    it('Customer Management: displays unmasked mobile number directly without toggle buttons', () => {
+  describe('4. Masked-by-Default Mobile Number Display Across All Modules (DEF-001)', () => {
+    it('Customer Management: displays masked mobile number by default with accessible eye toggle', () => {
       render(
         <MaskedPhoneText
           maskedPhone="+91******4321"
@@ -402,11 +403,15 @@ describe('SevaNest Admin Portal - Mobile Number Visibility & Mobile Search Requi
         />
       );
 
+      expect(screen.getByText('+91 ******4321')).toBeInTheDocument();
+      expect(screen.queryByText('+91 98765 44321')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Show mobile number' }));
       expect(screen.getByText('+91 98765 44321')).toBeInTheDocument();
-      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Hide mobile number' }));
+      expect(screen.getByText('+91 ******4321')).toBeInTheDocument();
     });
 
-    it('Worker Management: resolves and displays unmasked mobile directly without toggle buttons', () => {
+    it('Worker Management: resolves unmasked mobile lazily when eye toggle is clicked', () => {
       setWorkerPhone('w-101', '+91 98888 77777');
 
       render(
@@ -419,11 +424,15 @@ describe('SevaNest Admin Portal - Mobile Number Visibility & Mobile Search Requi
         />
       );
 
+      expect(screen.getByText('+91******7777')).toBeInTheDocument();
+      expect(screen.queryByText('+91 98888 77777')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Show mobile number' }));
       expect(screen.getByText('+91 98888 77777')).toBeInTheDocument();
-      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Hide mobile number' }));
+      expect(screen.getByText('+91******7777')).toBeInTheDocument();
     });
 
-    it('Booking Management: displays unmasked numbers directly with ZERO toggle controls', () => {
+    it('Booking Management: displays masked numbers by default with independent eye toggles', () => {
       render(
         <div data-testid="booking-modal-contacts">
           <MaskedPhoneText
@@ -437,12 +446,16 @@ describe('SevaNest Admin Portal - Mobile Number Visibility & Mobile Search Requi
         </div>
       );
 
+      expect(screen.getByText('+91 ******6655')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******8919')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('booking-cust-phone-toggle'));
       expect(screen.getByText('+91 98765 46655')).toBeInTheDocument();
-      expect(screen.getByText('+91 98765 48919')).toBeInTheDocument();
-      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+      expect(screen.queryByText('+91 98765 48919')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('booking-cust-phone-toggle'));
+      expect(screen.getByText('+91 ******6655')).toBeInTheDocument();
     });
 
-    it('Verification, Support, Payments, Directory, Attendance: renders unmasked numbers directly with ZERO reveal controls', () => {
+    it('Verification, Support, Payments, Directory, Attendance: renders masked numbers by default with eye toggles', () => {
       render(
         <div>
           <MaskedPhoneText unmaskedPhone="+91 98765 41234" />
@@ -453,12 +466,12 @@ describe('SevaNest Admin Portal - Mobile Number Visibility & Mobile Search Requi
         </div>
       );
 
-      expect(screen.getByText('+91 98765 41234')).toBeInTheDocument();
-      expect(screen.getByText('+91 98765 45678')).toBeInTheDocument();
-      expect(screen.getByText('+91 98765 49012')).toBeInTheDocument();
-      expect(screen.getByText('+91 98765 43456')).toBeInTheDocument();
-      expect(screen.getByText('+91 98765 47890')).toBeInTheDocument();
-      expect(screen.queryAllByRole('button')).toHaveLength(0);
+      expect(screen.getByText('+91 ******1234')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******5678')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******9012')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******3456')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******7890')).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: 'Show mobile number' })).toHaveLength(5);
     });
   });
 
@@ -470,6 +483,8 @@ describe('SevaNest Admin Portal - Mobile Number Visibility & Mobile Search Requi
         />
       );
 
+      expect(screen.getByText('+91 ******8888')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Show mobile number' }));
       expect(screen.getByText('+91 99999 88888')).toBeInTheDocument();
       expect(window.localStorage.length).toBe(0);
       expect(window.sessionStorage.length).toBe(0);

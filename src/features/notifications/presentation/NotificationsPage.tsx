@@ -423,8 +423,8 @@ export const NotificationsPage: React.FC = () => {
         display: 'flex',
         flexDirection: 'column',
         gap: 'var(--space-4)',
-        maxWidth: '1240px',
         width: '100%',
+        minWidth: 0,
       }}
     >
       {/* Page Header */}
@@ -571,13 +571,16 @@ export const NotificationsPage: React.FC = () => {
           backgroundColor: 'var(--color-bg-surface, #ffffff)',
           border: '1px solid var(--color-border, #e2e8f0)',
           borderRadius: '12px',
-          padding: '12px 16px',
+          padding: '12px 18px',
+          boxShadow: 'var(--shadow-sm)',
           display: 'flex',
           alignItems: isMobile ? 'stretch' : 'center',
           justifyContent: 'space-between',
           flexDirection: isMobile ? 'column' : 'row',
           gap: '12px',
           flexWrap: 'wrap',
+          width: '100%',
+          boxSizing: 'border-box',
         }}
       >
         <div
@@ -641,7 +644,7 @@ export const NotificationsPage: React.FC = () => {
             justifyContent: isMobile ? 'stretch' : 'flex-end',
           }}
         >
-          <div style={{ flex: isMobile ? '1 1 200px' : '0 0 250px', minWidth: isMobile ? 0 : '220px' }}>
+          <div style={{ flex: isMobile ? '1 1 200px' : '0 0 280px', minWidth: isMobile ? 0 : '220px' }}>
             <SearchInput
               value={searchTerm}
               onChange={(val) => {
@@ -684,7 +687,10 @@ export const NotificationsPage: React.FC = () => {
           backgroundColor: 'var(--color-bg-surface, #ffffff)',
           border: '1px solid var(--color-border, #e2e8f0)',
           borderRadius: '12px',
+          boxShadow: 'var(--shadow-sm)',
           overflow: 'hidden',
+          width: '100%',
+          boxSizing: 'border-box',
         }}
       >
         {isLoading && !pageResult ? (
@@ -887,12 +893,11 @@ export const NotificationsPage: React.FC = () => {
                   data-testid={`notifications-page-item-${item.id}`}
                   data-unread={isUnread ? 'true' : 'false'}
                   style={{
-                    padding: isMobile ? '16px' : '18px 22px',
+                    padding: isMobile ? '16px' : '16px 22px',
                     borderBottom:
                       idx < items.length - 1
                         ? '1px solid var(--color-border-subtle, #eef2f6)'
                         : 'none',
-                    borderLeft: `3px solid ${isUnread ? 'var(--color-primary, #0d9488)' : 'transparent'}`,
                     backgroundColor: isUnread
                       ? 'rgba(13, 148, 136, 0.025)'
                       : 'var(--color-bg-surface, #ffffff)',
@@ -900,7 +905,7 @@ export const NotificationsPage: React.FC = () => {
                     flexDirection: isMobile ? 'column' : 'row',
                     alignItems: isMobile ? 'stretch' : 'center',
                     justifyContent: 'space-between',
-                    gap: isMobile ? '14px' : '20px',
+                    gap: isMobile ? '12px' : '24px',
                     transition: 'background-color var(--transition-fast)',
                   }}
                 >
@@ -1064,8 +1069,10 @@ export const NotificationsPage: React.FC = () => {
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
+                            justifyContent: 'center',
                             gap: '5px',
-                            padding: '6px 11px',
+                            padding: '6px 12px',
+                            minWidth: isMobile ? undefined : '134px',
                             borderRadius: '7px',
                             border: '1px solid var(--color-border, #cbd5e1)',
                             backgroundColor: '#ffffff',
@@ -1088,8 +1095,10 @@ export const NotificationsPage: React.FC = () => {
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
+                            justifyContent: 'center',
                             gap: '5px',
-                            padding: '6px 11px',
+                            padding: '6px 12px',
+                            minWidth: isMobile ? undefined : '134px',
                             borderRadius: '7px',
                             border: '1px solid var(--color-border, #cbd5e1)',
                             backgroundColor: '#ffffff',
@@ -1114,8 +1123,10 @@ export const NotificationsPage: React.FC = () => {
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
+                            justifyContent: 'center',
                             gap: '5px',
                             padding: '6px 12px',
+                            minWidth: isMobile ? undefined : '158px',
                             borderRadius: '7px',
                             border: '1px solid var(--color-primary, #0d9488)',
                             backgroundColor: 'var(--color-primary-subtle, #ecfdf5)',
@@ -1143,7 +1154,7 @@ export const NotificationsPage: React.FC = () => {
           <div
             data-testid="notifications-pagination"
             style={{
-              padding: '12px 18px',
+              padding: '12px 22px',
               borderTop: '1px solid var(--color-border-subtle, #f1f5f9)',
               backgroundColor: 'var(--color-bg-app, #f8fafc)',
               display: 'flex',

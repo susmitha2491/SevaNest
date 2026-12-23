@@ -188,7 +188,7 @@ describe('Customer Management — KYC Verification Presentation Removal', () => 
       expect(viewProfileBtns.length).toBeGreaterThan(0);
 
       const table = screen.getByRole('table');
-      expect(table).toHaveStyle({ minWidth: '960px' });
+      expect(table).toHaveStyle({ minWidth: '680px' });
     });
   });
 

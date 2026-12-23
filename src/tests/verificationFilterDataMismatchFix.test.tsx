@@ -175,7 +175,7 @@ describe('Verification Filter Data Mismatch & Dashboard Counts Fix', () => {
         fullName: 'Correction Required Worker',
         category: 'Plumber',
         locality: 'Bengaluru',
-        verificationLevel: 'REJECTED',
+        verificationLevel: 'IN_PROGRESS',
         applicationStatus: 'ACTION_REQUIRED',
         isFullyVerified: false,
         signedOffAt: null,
@@ -373,10 +373,14 @@ describe('Verification Filter Data Mismatch & Dashboard Counts Fix', () => {
       expect(approvedRes.items[0].workerId).toBe('w-13');
 
       const rejectedRes = await verifRepo.getVerificationQueue({ status: 'REJECTED', pageSize: 50 });
-      // w-14 has verificationLevel: 'REJECTED' -> canonical status REJECTED
-      expect(rejectedRes.totalCount).toBe(1);
-      expect(rejectedRes.items).toHaveLength(1);
-      expect(rejectedRes.items[0].workerId).toBe('w-14');
+      // w-14 has applicationStatus: 'ACTION_REQUIRED' (non-terminal) -> Corrections Required, not Rejected
+      expect(rejectedRes.totalCount).toBe(0);
+      expect(rejectedRes.items).toHaveLength(0);
+
+      const correctionsRes = await verifRepo.getVerificationQueue({ status: 'CORRECTIONS' as never, pageSize: 50 });
+      expect(correctionsRes.totalCount).toBe(1);
+      expect(correctionsRes.items).toHaveLength(1);
+      expect(correctionsRes.items[0].workerId).toBe('w-14');
     });
   });
 });

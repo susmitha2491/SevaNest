@@ -204,6 +204,7 @@ describe('Global Notifications Module (Sidebar, Dedicated Page & Bell Sync)', ()
     renderPortal('/notifications');
 
     expect(await screen.findByTestId('notification-badge')).toHaveTextContent('8');
+    expect(await screen.findByTestId('notifications-tab-RECENT', {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.queryByTestId('sidebar-notifications-unread-badge')).not.toBeInTheDocument();
 
     const navEl = screen.getByRole('navigation');

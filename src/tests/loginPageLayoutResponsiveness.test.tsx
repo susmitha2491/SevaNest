@@ -50,7 +50,7 @@ describe('Login Page Layout & Responsiveness', () => {
     expect(screen.getByText(/Verified Help\. Trusted Homes\. • SevaNest Admin/i)).toBeDefined();
   });
 
-  it('renders SignInPage with email, password, and full Quick Login section with 4 roles', () => {
+  it('renders SignInPage with email, password, and Quick Login disabled by default (DEF-001)', () => {
     const { container } = render(
       <MemoryRouter initialEntries={['/auth/login']}>
         <Routes>
@@ -71,15 +71,12 @@ describe('Login Page Layout & Responsiveness', () => {
     expect(screen.getByLabelText(/Password \*/i)).toBeDefined();
     expect(screen.getByRole('button', { name: /^Sign In$/i })).toBeDefined();
 
-    // Verify Quick Login section is present
-    expect(screen.getByText(/Quick Login — Select Your Role/i)).toBeDefined();
-    expect(screen.getByText('4 Roles')).toBeDefined();
-
-    // Verify all 4 administrative persona cards are rendered
-    expect(screen.getByTestId('quick-login-card-super-admin')).toBeDefined();
-    expect(screen.getByTestId('quick-login-card-ops-admin')).toBeDefined();
-    expect(screen.getByTestId('quick-login-card-verification-exec')).toBeDefined();
-    expect(screen.getByTestId('quick-login-card-support-exec')).toBeDefined();
+    // Security (DEF-001): Quick Login panel and staff credentials must NOT render by default
+    expect(screen.queryByText(/Quick Login — Select Your Role/i)).toBeNull();
+    expect(screen.queryByTestId('quick-login-card-super-admin')).toBeNull();
+    expect(screen.queryByTestId('quick-login-card-ops-admin')).toBeNull();
+    expect(screen.queryByTestId('quick-login-card-verification-exec')).toBeNull();
+    expect(screen.queryByTestId('quick-login-card-support-exec')).toBeNull();
 
     // Verify polished input styling classes
     const inputGroups = container.querySelectorAll('.login-input-group');
@@ -101,12 +98,9 @@ describe('Login Page Layout & Responsiveness', () => {
       expect(passwordInput.type).toBe('password');
     }
 
-    // Verify clicking a role card populates the email and password fields
-    const superAdminCard = screen.getByTestId('quick-login-card-super-admin');
-    fireEvent.click(superAdminCard);
-
+    // Verify standard credential fields remain editable and empty by default
     const emailInput = screen.getByLabelText(/Admin Email Address/i) as HTMLInputElement;
-    expect(emailInput.value).toBe('sevanest@admin.in');
-    expect(passwordInput.value).toBe('Sevanest@2026');
+    expect(emailInput.value).toBe('');
+    expect(passwordInput.value).toBe('');
   });
 });

@@ -227,7 +227,12 @@ describe('Unified Directory Module Specification for Super Admin', () => {
       // Verify Workers Table fields
       expect(await screen.findByText('W-DIR-001')).toBeInTheDocument();
       expect(screen.getByText('Sunita Sharma')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******1223')).toBeInTheDocument();
+      expect(screen.queryByText('+91 98480 11223')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Show mobile number' }));
       expect(screen.getByText('+91 98480 11223')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Hide mobile number' }));
+      expect(screen.getByText('+91 ******1223')).toBeInTheDocument();
       expect(screen.getByText('COOKING')).toBeInTheDocument();
       expect(screen.getByText('Banjara Hills')).toBeInTheDocument();
       expect(screen.getByText('Verified')).toBeInTheDocument();
@@ -240,7 +245,12 @@ describe('Unified Directory Module Specification for Super Admin', () => {
       // Verify Customers Table fields
       expect(await screen.findByText('C-DIR-101')).toBeInTheDocument();
       expect(screen.getByText('Rajiv Mehra')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******2334')).toBeInTheDocument();
+      expect(screen.queryByText('+91 99881 22334')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Show mobile number' }));
       expect(screen.getByText('+91 99881 22334')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Hide mobile number' }));
+      expect(screen.getByText('+91 ******2334')).toBeInTheDocument();
       expect(screen.getByText('Jubilee Hills')).toBeInTheDocument();
       // Registration Date in IST
       expect(screen.getByText(/15 Oct 2026/i)).toBeInTheDocument();

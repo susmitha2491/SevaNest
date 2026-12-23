@@ -193,13 +193,15 @@ describe('Step 4 — Final Review & Approval Professional Screen', () => {
     expect(within(profileSummary).getByText('Lakshmi Devi')).toBeInTheDocument();
     expect(within(profileSummary).getByText(/W-STEP4-100/)).toBeInTheDocument();
     expect(within(profileSummary).getByText(/House Maid, Cleaning Helper/)).toBeInTheDocument();
-    expect(within(profileSummary).getByText('+91 98450 11223')).toBeInTheDocument();
+    expect(within(profileSummary).getByText('+91 ******1223')).toBeInTheDocument();
+    expect(within(profileSummary).queryByText('+91 98450 11223')).not.toBeInTheDocument();
 
     const applicantInfo = within(step4).getByTestId('step4-applicant-information');
     expect(within(applicantInfo).getByText('Applicant Information')).toBeInTheDocument();
     expect(within(applicantInfo).getByText('Lakshmi Devi')).toBeInTheDocument();
     expect(within(applicantInfo).getByText('House Maid, Cleaning Helper')).toBeInTheDocument();
-    expect(within(applicantInfo).getByText('+91 98450 11223')).toBeInTheDocument();
+    expect(within(applicantInfo).getByText('+91 ******1223')).toBeInTheDocument();
+    expect(within(applicantInfo).queryByText('+91 98450 11223')).not.toBeInTheDocument();
 
     // Must NOT repeat Step 3 checklist table, check cards, document IDs, or reference numbers
     expect(within(step4).queryByText(/Consolidated Verification Summary/i)).not.toBeInTheDocument();

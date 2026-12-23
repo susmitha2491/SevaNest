@@ -86,7 +86,8 @@ describe('SevaNest Admin Portal: Verification Executive Workflow & Customer Data
 
       // Workers from directory should be visible with name and mobile underneath
       expect(await screen.findByText('Sunita Devi', {}, { timeout: 10000 })).toBeInTheDocument();
-      expect(screen.getByText('+91 98765 43210')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******3210')).toBeInTheDocument();
+      expect(screen.queryByText('+91 98765 43210')).not.toBeInTheDocument();
       expect(screen.getAllByText('Verified').length).toBeGreaterThan(0);
     });
 

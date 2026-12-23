@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { routes } from '../app/router/routes';
@@ -193,13 +193,14 @@ describe('SevaNest Admin Portal: Verification Executive Role Audit & Identity Ve
       renderApp('/verification');
 
       // Strictly 3 primary entries: Dashboard, Verification, Workers Management
-      expect(await screen.findByRole('link', { name: /Dashboard/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Verification$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Workers Management$/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /^Verification History$/i })).toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: /^All Applications$/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: /^Workers Directory$/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: /Customers/i })).not.toBeInTheDocument();
+      const nav = await screen.findByRole('navigation');
+      expect(within(nav).getByRole('link', { name: /^Dashboard$/i })).toBeInTheDocument();
+      expect(within(nav).getByRole('link', { name: /^Verification$/i })).toBeInTheDocument();
+      expect(within(nav).getByRole('link', { name: /^Workers Management$/i })).toBeInTheDocument();
+      expect(within(nav).getByRole('link', { name: /^Verification History$/i })).toBeInTheDocument();
+      expect(within(nav).queryByRole('link', { name: /^All Applications$/i })).not.toBeInTheDocument();
+      expect(within(nav).queryByRole('link', { name: /^Workers Directory$/i })).not.toBeInTheDocument();
+      expect(within(nav).queryByRole('link', { name: /Customers/i })).not.toBeInTheDocument();
     });
   });
 

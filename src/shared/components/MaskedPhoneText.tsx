@@ -1,6 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import {
   formatPhoneNumber,
+  maskPhoneNumber,
   getCustomerPhone,
   getWorkerPhone,
   fetchCustomerUnmaskedPhone,
@@ -33,7 +35,7 @@ export interface MaskedPhoneTextProps {
    */
   permissionKey?: string;
   /**
-   * Retained for backward-compatibility with callers
+   * Whether the current user is permitted to reveal this number (default: true)
    */
   canReveal?: boolean;
   /**
@@ -49,7 +51,7 @@ export interface MaskedPhoneTextProps {
    */
   textStyle?: React.CSSProperties;
   /**
-   * Retained for backward-compatibility with callers
+   * Optional style override for the eye toggle button
    */
   buttonStyle?: React.CSSProperties;
   /**
@@ -61,18 +63,22 @@ export interface MaskedPhoneTextProps {
    */
   testId?: string;
   /**
-   * Retained for backward-compatibility with callers
+   * Whether to show the reveal/hide eye toggle button (default: true)
    */
   allowReveal?: boolean;
   /**
-   * Retained for backward-compatibility with callers
+   * Initial reveal state (defaults to false so numbers are masked by default per FR-SEC-006)
    */
   initialRevealed?: boolean;
 }
 
 /**
- * Shared component for displaying unmasked mobile numbers in standard format.
- * Formats standard numbers cleanly and resolves unmasked numbers dynamically when needed.
+ * Shared component for displaying mobile numbers masked by default with an
+ * accessible eye toggle to reveal/hide the full formatted number (DEF-001 / FR-SEC-006).
+ *
+ * Security note: This component enforces client-side masking and lazy reveal UX.
+ * Backend list/detail responses still return raw numbers until an audited
+ * primary-mobile reveal endpoint is introduced on the backend.
  */
 export const MaskedPhoneText: React.FC<MaskedPhoneTextProps> = ({
   phone,
@@ -80,72 +86,127 @@ export const MaskedPhoneText: React.FC<MaskedPhoneTextProps> = ({
   unmaskedPhone,
   entityId,
   entityType = 'general',
+  canReveal = true,
   fallbackText,
   style,
   textStyle,
+  buttonStyle,
   className,
   testId,
+  allowReveal = true,
+  initialRevealed = false,
 }) => {
-  const getInitialClean = useCallback((): string | undefined => {
+  const resolveAvailableUnmasked = useCallback((): string | undefined => {
     if (unmaskedPhone && !unmaskedPhone.includes('*')) {
       return formatPhoneNumber(unmaskedPhone);
     }
     if (phone && !phone.includes('*')) {
       return formatPhoneNumber(phone);
     }
-    if (entityId) {
+    if (maskedPhone && !maskedPhone.includes('*')) {
+      return formatPhoneNumber(maskedPhone);
+    }
+    if (entityId && (entityType === 'customer' || entityType === 'worker')) {
       const fromDir = entityType === 'worker' ? getWorkerPhone(entityId) : getCustomerPhone(entityId);
       if (fromDir && !fromDir.includes('*')) {
         return formatPhoneNumber(fromDir);
       }
     }
     return undefined;
-  }, [unmaskedPhone, phone, entityId, entityType]);
+  }, [unmaskedPhone, phone, maskedPhone, entityId, entityType]);
 
-  const [resolvedUnmasked, setResolvedUnmasked] = useState<string | undefined>(getInitialClean);
+  const [isRevealed, setIsRevealed] = useState<boolean>(Boolean(initialRevealed));
+  const [resolvedUnmasked, setResolvedUnmasked] = useState<string | undefined>(resolveAvailableUnmasked);
+  const [isLoadingReveal, setIsLoadingReveal] = useState<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
+  const activeRecordKeyRef = useRef<string>('');
+
+  const recordKey = `${entityType}:${entityId ?? ''}:${phone ?? ''}:${maskedPhone ?? ''}:${unmaskedPhone ?? ''}`;
+  activeRecordKeyRef.current = recordKey;
 
   useEffect(() => {
-    const clean = getInitialClean();
-    if (clean) {
-      setResolvedUnmasked(clean);
-      return;
-    }
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
-    if (entityId && (entityType === 'customer' || entityType === 'worker')) {
-      let isCancelled = false;
-      const fetchPromise = entityType === 'worker'
-        ? fetchWorkerUnmaskedPhone(entityId)
-        : fetchCustomerUnmaskedPhone(entityId);
+  // Reset visibility and cached reveal state whenever the record identity or source phone changes
+  useEffect(() => {
+    setIsRevealed(Boolean(initialRevealed));
+    setIsLoadingReveal(false);
+    setResolvedUnmasked(resolveAvailableUnmasked());
+  }, [recordKey, initialRevealed, resolveAvailableUnmasked]);
 
-      fetchPromise
-        .then((fetched) => {
-          if (!isCancelled && fetched && !fetched.includes('*')) {
-            setResolvedUnmasked(formatPhoneNumber(fetched));
-          }
-        })
-        .catch(() => {});
+  const rawAny = unmaskedPhone || phone || maskedPhone || resolvedUnmasked || '';
+  const emptyLabel = fallbackText !== undefined ? fallbackText : '—';
 
-      return () => {
-        isCancelled = true;
-      };
-    }
-  }, [getInitialClean, entityId, entityType]);
-
-  const rawFallback = phone || maskedPhone || '';
-  const cleanFallback = rawFallback && !rawFallback.includes('*') ? formatPhoneNumber(rawFallback) : undefined;
-  const displayText = resolvedUnmasked || cleanFallback || (fallbackText !== undefined ? fallbackText : '—');
-
-  if (!resolvedUnmasked && !cleanFallback && !unmaskedPhone) {
+  if (!rawAny.trim()) {
     return (
       <span
         data-testid={testId || 'masked-phone-container'}
         className={className}
         style={{ display: 'inline-block', ...style, ...textStyle }}
       >
-        {fallbackText !== undefined ? fallbackText : '—'}
+        {emptyLabel}
       </span>
     );
   }
+
+  const maskedDisplay = maskPhoneNumber(rawAny);
+  const unmaskedDisplay = resolvedUnmasked || resolveAvailableUnmasked();
+  const canFetchUnmasked = Boolean(entityId && (entityType === 'customer' || entityType === 'worker'));
+  const showToggle = Boolean(allowReveal && canReveal && (unmaskedDisplay || canFetchUnmasked));
+  const displayText = isRevealed && unmaskedDisplay ? unmaskedDisplay : maskedDisplay;
+  const toggleLabel = isRevealed ? 'Hide mobile number' : 'Show mobile number';
+  const toggleTestId = testId ? `${testId}-toggle` : 'masked-phone-toggle';
+
+  const handleToggle = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+
+    if (isRevealed) {
+      setIsRevealed(false);
+      return;
+    }
+
+    const immediate = resolveAvailableUnmasked() || resolvedUnmasked;
+    if (immediate) {
+      setResolvedUnmasked(immediate);
+      setIsRevealed(true);
+      return;
+    }
+
+    if (canFetchUnmasked && entityId) {
+      const requestKey = recordKey;
+      setIsLoadingReveal(true);
+      const fetchPromise =
+        entityType === 'worker'
+          ? fetchWorkerUnmaskedPhone(entityId)
+          : fetchCustomerUnmaskedPhone(entityId);
+
+      fetchPromise
+        .then((fetched) => {
+          if (!isMountedRef.current || activeRecordKeyRef.current !== requestKey) return;
+          if (fetched && !fetched.includes('*')) {
+            setResolvedUnmasked(formatPhoneNumber(fetched));
+            setIsRevealed(true);
+          }
+        })
+        .catch(() => {
+          // Keep masked on failure; do not leak partial/raw values
+        })
+        .finally(() => {
+          if (isMountedRef.current && activeRecordKeyRef.current === requestKey) {
+            setIsLoadingReveal(false);
+          }
+        });
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    e.stopPropagation();
+  };
 
   return (
     <span
@@ -154,11 +215,42 @@ export const MaskedPhoneText: React.FC<MaskedPhoneTextProps> = ({
       style={{
         display: 'inline-flex',
         alignItems: 'center',
+        gap: '6px',
         verticalAlign: 'baseline',
         ...style,
       }}
     >
       <span style={textStyle}>{displayText}</span>
+      {showToggle && (
+        <button
+          type="button"
+          data-testid={toggleTestId}
+          aria-label={toggleLabel}
+          title={toggleLabel}
+          aria-pressed={isRevealed}
+          disabled={isLoadingReveal}
+          onClick={handleToggle}
+          onKeyDown={handleKeyDown}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '2px',
+            margin: 0,
+            border: 'none',
+            borderRadius: '4px',
+            backgroundColor: 'transparent',
+            color: 'var(--color-text-muted, #64748b)',
+            cursor: isLoadingReveal ? 'wait' : 'pointer',
+            lineHeight: 1,
+            flexShrink: 0,
+            opacity: isLoadingReveal ? 0.6 : 1,
+            ...buttonStyle,
+          }}
+        >
+          {isRevealed ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+        </button>
+      )}
     </span>
   );
 };

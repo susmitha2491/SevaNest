@@ -26,7 +26,7 @@ import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
 import { formatDateIST, formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { formatBookingReference, formatWorkerReference } from '../../attendance/utils/attendanceHelpers';
 import { useAuthStore } from '../../../core/auth/authStore';
-import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
+import { PERMISSIONS, hasPermission, hasExactPermission } from '../../../core/rbac/permissions';
 import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 
 function renderStars(score: number): string {
@@ -148,10 +148,12 @@ export const RatingsReviewsPage: React.FC = () => {
     enabled: canQueryRatings && Boolean(detailRatingId),
   });
 
+  const canViewRatingTags = canQueryRatings && hasExactPermission(user?.permissions, PERMISSIONS.CONFIG_MANAGE);
+
   const { data: ratingTagMap = {} } = useQuery({
     queryKey: ['ratings', 'tags'],
     queryFn: () => ratingRepository.getRatingTags?.() ?? Promise.resolve({}),
-    enabled: canQueryRatings,
+    enabled: canViewRatingTags,
     staleTime: 5 * 60_000,
   });
 

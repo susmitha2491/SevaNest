@@ -1,6 +1,7 @@
 /* global Event, CustomEvent */
 import React, { useState, useEffect, useRef } from 'react';
 import { Outlet, Link, NavLink, useNavigate, useLocation } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   LogOut,
   Menu,
@@ -28,6 +29,7 @@ export const AppShell: React.FC = () => {
   const clearSession = useAuthStore((state) => state.clearSession);
   const navigate = useNavigate();
   const location = useLocation();
+  const queryClient = useQueryClient();
 
   const accessibleModules = getAccessibleNavigation(user);
   const isDrawerExpanded = sidebarOpen || mobileMenuOpen;
@@ -84,6 +86,12 @@ export const AppShell: React.FC = () => {
       console.warn('Logout notification error encountered, clearing client session regardless:', err);
     } finally {
       clearSession();
+      try {
+        queryClient.cancelQueries();
+        queryClient.clear();
+      } catch {
+        // Ignore query client clear error
+      }
       navigate('/auth/login', { replace: true, state: null });
     }
   };

@@ -47,7 +47,7 @@ describe('Login Offline Detection, Error Classification & Render Wake-Up Handlin
     expect(screen.queryByText(/Backend server is waking up on Render/i)).toBeNull();
 
     // Submit button remains enabled (not disabled)
-    const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+    const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
     expect(submitBtn).not.toBeDisabled();
   });
 
@@ -71,7 +71,7 @@ describe('Login Offline Detection, Error Classification & Render Wake-Up Handlin
       window.dispatchEvent(new Event('offline'));
     });
 
-    const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+    const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
     await act(async () => {
       fireEvent.click(submitBtn);
     });
@@ -105,10 +105,10 @@ describe('Login Offline Detection, Error Classification & Render Wake-Up Handlin
       target: { value: 'sevanest@admin.in' },
     });
     fireEvent.change(screen.getByLabelText(/Password \*/i), {
-      target: { value: 'Sevanest@2026' },
+      target: { value: 'password123' },
     });
 
-    const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+    const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
     act(() => {
       fireEvent.click(submitBtn);
     });
@@ -174,6 +174,7 @@ describe('Login Offline Detection, Error Classification & Render Wake-Up Handlin
 
     const standard502Error = {
       isAxiosError: true,
+      config: { url: '/auth/admin/login' },
       response: {
         status: 502,
         headers: { 'rndr-id': 'req-502-abc' },
@@ -291,7 +292,7 @@ describe('Login Offline Detection, Error Classification & Render Wake-Up Handlin
     });
 
     // Login button is enabled and ready to use without refreshing the page
-    const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+    const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
     expect(submitBtn).not.toBeDisabled();
   });
 
@@ -315,7 +316,7 @@ describe('Login Offline Detection, Error Classification & Render Wake-Up Handlin
     fireEvent.change(passInput, { target: { value: 'wrongpassword' } });
     expect(passInput.value).toBe('wrongpassword');
 
-    const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+    const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
     await act(async () => {
       fireEvent.click(submitBtn);
     });
@@ -411,7 +412,7 @@ describe('Login Offline Detection, Error Classification & Render Wake-Up Handlin
     fireEvent.change(emailInput, { target: { value: 'admin@sevanest.in' } });
     fireEvent.change(passInput, { target: { value: 'password123' } });
 
-    const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+    const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
     await act(async () => {
       fireEvent.click(submitBtn);
     });

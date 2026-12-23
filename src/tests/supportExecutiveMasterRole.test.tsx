@@ -348,10 +348,11 @@ describe('Support Executive Master Role & Operational Workflows', () => {
 
       expect(await screen.findByRole('heading', { name: /Customer Accounts & Households/i }, { timeout: 4000 })).toBeInTheDocument();
 
-      // Phone is rendered directly in table without masking
-      expect(await screen.findByText('+91 98450 12312')).toBeInTheDocument();
+      // Phone is masked by default with accessible show/hide toggle
+      expect(await screen.findByText('+91 ******2312')).toBeInTheDocument();
+      expect(screen.queryByText('+91 98450 12312')).not.toBeInTheDocument();
 
-      // Customer PII reveal is not part of approved RBAC: no reveal buttons
+      // Customer PII reveal button (audit modal) is not part of approved RBAC
       expect(screen.queryByRole('button', { name: /Reveal/i })).not.toBeInTheDocument();
     });
   });

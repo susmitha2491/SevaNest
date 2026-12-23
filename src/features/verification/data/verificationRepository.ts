@@ -2504,11 +2504,27 @@ export class RealVerificationRepository implements IVerificationRepository {
       // checks marked APPROVED while the application is UNDER_REVIEW.
       // Therefore, query all status buckets in parallel to aggregate full worker dossiers,
       // and then apply canonical application status derivation.
+      const fetchBucketsOrThrowIfAllFail = async (
+        statuses: ReadonlyArray<string | undefined>
+      ): Promise<Record<string, unknown>[]> => {
+        const results = await Promise.allSettled(
+          statuses.map((st) => fetchStatusQueueChecks(st, baseParams, { throwOnError: true }))
+        );
+        const succeeded = results.filter(
+          (r): r is PromiseFulfilledResult<Record<string, unknown>[]> => r.status === 'fulfilled'
+        );
+        if (succeeded.length === 0) {
+          const firstRejected = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+          throw firstRejected?.reason ?? new ServerFailureError('Failed to fetch verification queue.');
+        }
+        return dedupeChecksById(succeeded.flatMap((r) => r.value));
+      };
+
       const rawItemsPromise = (async (): Promise<Record<string, unknown>[]> => {
         if (backendCheckType) {
           // Check-type deep links (e.g. Police Verification Due) target active actionable checks (SUBMITTED / IN_REVIEW).
           // Querying default active status with `checkType` uses server-side filtering and avoids 4x full-queue scans.
-          const activeChecks = await fetchStatusQueueChecks(undefined, baseParams);
+          const activeChecks = await fetchStatusQueueChecks(undefined, baseParams, { throwOnError: true });
           return dedupeChecksById(activeChecks);
         }
         if (
@@ -2520,45 +2536,16 @@ export class RealVerificationRepository implements IVerificationRepository {
           filter.status === 'REJECTED' ||
           filter.status === 'APPROVED'
         ) {
-          const [activeChecks, approvedChecks, rejectedChecks, notSubmittedChecks] = await Promise.all([
-            fetchStatusQueueChecks(undefined, baseParams), // SUBMITTED & IN_REVIEW
-            fetchStatusQueueChecks('APPROVED', baseParams),
-            fetchStatusQueueChecks('REJECTED', baseParams),
-            fetchStatusQueueChecks('NOT_SUBMITTED', baseParams),
-          ]);
-
-          return dedupeChecksById([...activeChecks, ...approvedChecks, ...rejectedChecks, ...notSubmittedChecks]);
+          return fetchBucketsOrThrowIfAllFail([undefined, 'APPROVED', 'REJECTED', 'NOT_SUBMITTED']);
         }
         if (filter.status === 'PENDING_REVIEW' || (filter.status as string) === 'SUBMITTED') {
           // Fetch all check buckets so worker-level canonical status matches ALL without splitting multi-status dossiers.
-          const [submittedChecks, activeChecks, approvedChecks, rejectedChecks, notSubmittedChecks] = await Promise.all([
-            fetchStatusQueueChecks('SUBMITTED', baseParams),
-            fetchStatusQueueChecks(undefined, baseParams),
-            fetchStatusQueueChecks('APPROVED', baseParams),
-            fetchStatusQueueChecks('REJECTED', baseParams),
-            fetchStatusQueueChecks('NOT_SUBMITTED', baseParams),
-          ]);
-
-          return dedupeChecksById([...submittedChecks, ...activeChecks, ...approvedChecks, ...rejectedChecks, ...notSubmittedChecks]);
+          return fetchBucketsOrThrowIfAllFail(['SUBMITTED', undefined, 'APPROVED', 'REJECTED', 'NOT_SUBMITTED']);
         }
         if (filter.status === 'RECHECK_DUE') {
-          const [inReviewChecks, activeChecks, approvedChecks, rejectedChecks, notSubmittedChecks] = await Promise.all([
-            fetchStatusQueueChecks('IN_REVIEW', baseParams),
-            fetchStatusQueueChecks(undefined, baseParams),
-            fetchStatusQueueChecks('APPROVED', baseParams),
-            fetchStatusQueueChecks('REJECTED', baseParams),
-            fetchStatusQueueChecks('NOT_SUBMITTED', baseParams),
-          ]);
-
-          return dedupeChecksById([
-            ...inReviewChecks,
-            ...activeChecks,
-            ...approvedChecks,
-            ...rejectedChecks,
-            ...notSubmittedChecks,
-          ]);
+          return fetchBucketsOrThrowIfAllFail(['IN_REVIEW', undefined, 'APPROVED', 'REJECTED', 'NOT_SUBMITTED']);
         }
-        return await fetchStatusQueueChecks(filter.status, baseParams);
+        return await fetchStatusQueueChecks(filter.status, baseParams, { throwOnError: true });
       })();
 
       // Start worker directory enrichment in parallel after initiating queue requests

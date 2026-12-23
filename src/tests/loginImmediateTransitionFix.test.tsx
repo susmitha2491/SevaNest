@@ -65,7 +65,7 @@ describe('SevaNest Admin Portal — Immediate Post-Login Transition Without Refr
       {
         label: 'SUPER_ADMIN',
         email: 'sevanest@admin.in',
-        password: 'Sevanest@2026',
+        password: 'password123',
         // Real backend login payload shape: omits dashboard.view, grants alert.view
         permissions: ['alert.view', 'worker.view', 'customer.view', 'booking.view', 'admin.manage_users'],
         heading: /Super Admin Executive Console/i,
@@ -73,21 +73,21 @@ describe('SevaNest Admin Portal — Immediate Post-Login Transition Without Refr
       {
         label: 'OPERATIONS_ADMIN',
         email: 'operations.manager@sevanest.example.com',
-        password: 'Operations@2026',
+        password: 'password123',
         permissions: ['alert.view', 'worker.view', 'customer.view', 'booking.view', 'verification.signoff'],
         heading: /Operations Command Console/i,
       },
       {
         label: 'VERIFICATION_EXECUTIVE',
         email: 'verification.executive@sevanest.example.com',
-        password: 'Verification@2026',
+        password: 'password123',
         permissions: ['worker.view', 'verification.review', 'verification.decide', 'verification.document.view', 'alert.view'],
         heading: /Trust & Verification Console/i,
       },
       {
         label: 'SUPPORT_EXECUTIVE',
         email: 'support.executive@sevanest.example.com',
-        password: 'Support@2026',
+        password: 'password123',
         // Real backend omits both dashboard.view and alert.view; access granted via support.view / support.manage
         permissions: ['customer.view', 'worker.view', 'booking.view', 'rating.view', 'support.view', 'support.manage'],
         heading: /^Dashboard$/i,
@@ -150,7 +150,7 @@ describe('SevaNest Admin Portal — Immediate Post-Login Transition Without Refr
 
       const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       await user.type(emailInput, 'sevanest@admin.in');
-      await user.type(screen.getByPlaceholderText('Enter password'), 'Sevanest@2026');
+      await user.type(screen.getByPlaceholderText('Enter password'), 'password123');
       await user.click(screen.getByRole('button', { name: /^Sign In$/i }));
 
       await waitFor(() => {
@@ -175,7 +175,7 @@ describe('SevaNest Admin Portal — Immediate Post-Login Transition Without Refr
       const { router } = renderApp(['/auth/login']);
       const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       await user.type(emailInput, 'verification.executive@sevanest.example.com');
-      await user.type(screen.getByPlaceholderText('Enter password'), 'Verification@2026');
+      await user.type(screen.getByPlaceholderText('Enter password'), 'password123');
       await user.click(screen.getByRole('button', { name: /^Sign In$/i }));
 
       await waitFor(() => {
@@ -220,7 +220,7 @@ describe('SevaNest Admin Portal — Immediate Post-Login Transition Without Refr
       // SignInPage clears the old session synchronously so the form renders
       const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       await user.type(emailInput, 'operations.manager@sevanest.example.com');
-      await user.type(screen.getByPlaceholderText('Enter password'), 'Operations@2026');
+      await user.type(screen.getByPlaceholderText('Enter password'), 'password123');
       await user.click(screen.getByRole('button', { name: /^Sign In$/i }));
 
       await waitFor(() => {
@@ -271,7 +271,7 @@ describe('SevaNest Admin Portal — Immediate Post-Login Transition Without Refr
 
       const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       await user.type(emailInput, 'support.executive@sevanest.example.com');
-      await user.type(screen.getByPlaceholderText('Enter password'), 'Support@2026');
+      await user.type(screen.getByPlaceholderText('Enter password'), 'password123');
       await user.click(screen.getByRole('button', { name: /^Sign In$/i }));
 
       await waitFor(() => {
@@ -395,7 +395,7 @@ describe('SevaNest Admin Portal — Immediate Post-Login Transition Without Refr
       expect(useAuthStore.getState().isAuthenticated).toBe(false);
 
       // 2. Network failure
-      await user.type(passwordInput, 'Sevanest@2026');
+      await user.type(passwordInput, 'password123');
       await user.click(submitBtn);
 
       expect(await screen.findByRole('alert')).toHaveTextContent(/temporarily unavailable/i);
@@ -433,7 +433,7 @@ describe('SevaNest Admin Portal — Immediate Post-Login Transition Without Refr
 
       const result = await realAuth.login({
         email: 'sevanest@admin.in',
-        password: 'Sevanest@2026',
+        password: 'password123',
       });
 
       expect(postSpy).toHaveBeenCalledTimes(1);
@@ -456,7 +456,7 @@ describe('SevaNest Admin Portal — Immediate Post-Login Transition Without Refr
 
       // Login as Super Admin
       await user.type(await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 }), 'sevanest@admin.in');
-      await user.type(screen.getByPlaceholderText('Enter password'), 'Sevanest@2026');
+      await user.type(screen.getByPlaceholderText('Enter password'), 'password123');
       await user.click(screen.getByRole('button', { name: /^Sign In$/i }));
 
       await waitFor(() => {
@@ -473,7 +473,7 @@ describe('SevaNest Admin Portal — Immediate Post-Login Transition Without Refr
 
       // Re-login as Verification Executive without refreshing
       await user.type(await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 }), 'verification.executive@sevanest.example.com');
-      await user.type(screen.getByPlaceholderText('Enter password'), 'Verification@2026');
+      await user.type(screen.getByPlaceholderText('Enter password'), 'password123');
       await user.click(screen.getByRole('button', { name: /^Sign In$/i }));
 
       await waitFor(() => {

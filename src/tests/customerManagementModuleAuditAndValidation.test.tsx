@@ -59,9 +59,15 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
       expect(await screen.findByText('Priya Reddy')).toBeInTheDocument();
       expect(await screen.findByText('Rajesh Kumar')).toBeInTheDocument();
 
-      // Complete phone number check
+      // Masked phone numbers by default with reveal/hide eye toggle
+      expect(screen.getByText('+91 ******2312')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******3444')).toBeInTheDocument();
+      expect(screen.queryByText('+91 98450 12312')).not.toBeInTheDocument();
+      const anandRow = screen.getByText('Anand Sharma').closest('tr')!;
+      fireEvent.click(anandRow.querySelector('[aria-label="Show mobile number"]')!);
       expect(screen.getByText('+91 98450 12312')).toBeInTheDocument();
-      expect(screen.getByText('+91 97450 23444')).toBeInTheDocument();
+      fireEvent.click(anandRow.querySelector('[aria-label="Hide mobile number"]')!);
+      expect(screen.getByText('+91 ******2312')).toBeInTheDocument();
 
       // Locality clusters in table and select options
       expect(screen.getAllByText('Kondapur').length).toBeGreaterThan(0);
@@ -72,21 +78,24 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
       expect(scrollContainer).toBeInTheDocument();
       expect(scrollContainer).toHaveStyle({ overflowX: 'auto' });
 
-      // Verify pagination buttons are completely removed
-      expect(screen.queryByText(/Page 1 of \d+/)).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /Previous/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /Next page/i })).not.toBeInTheDocument();
-      expect(screen.queryByText(/Showing \d+ to \d+ of \d+ customers/)).not.toBeInTheDocument();
+      // Verify server-backed pagination controls are present
+      expect(screen.getByTestId('customers-pagination')).toBeInTheDocument();
+      expect(screen.getByText(/Page 1 of \d+/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Previous/i })).toBeDisabled();
+      expect(screen.getByRole('button', { name: /Next/i })).toBeDisabled();
     });
 
     it('filters customer directory by search query and locality', async () => {
       renderApp('/customers');
 
-      const searchInput = await screen.findByPlaceholderText(/Search by customer name/i, {}, { timeout: 10000 });
+      expect(await screen.findByText('Anand Sharma', {}, { timeout: 10000 })).toBeInTheDocument();
+      const searchInput = screen.getByPlaceholderText(/Search by customer name/i);
       fireEvent.change(searchInput, { target: { value: 'Priya' } });
 
+      await waitFor(() => {
+        expect(screen.queryByText('Anand Sharma')).not.toBeInTheDocument();
+      }, { timeout: 4000 });
       expect(await screen.findByText('Priya Reddy')).toBeInTheDocument();
-      expect(screen.queryByText('Anand Sharma')).not.toBeInTheDocument();
       expect(screen.queryByText('Rajesh Kumar')).not.toBeInTheDocument();
     });
 
@@ -182,7 +191,7 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
       expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
 
       // Switch to Tab 2: Bookings & History
-      const bookingsTab = await screen.findByRole('button', { name: /Bookings & History/i });
+      const bookingsTab = await screen.findByRole('tab', { name: /Bookings & History/i });
       fireEvent.click(bookingsTab);
 
       // Dedicated bookings table
@@ -224,7 +233,7 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
       const [row] = await screen.findAllByRole('button', { name: /View profile for Anand Sharma/i });
       fireEvent.click(row);
 
-      const bookingsTab = await screen.findByRole('button', { name: /Bookings & History/i });
+      const bookingsTab = await screen.findByRole('tab', { name: /Bookings & History/i });
       fireEvent.click(bookingsTab);
 
       expect(await screen.findByText('No booking engagements on record for this customer.')).toBeInTheDocument();
@@ -256,7 +265,7 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
       const [row] = await screen.findAllByRole('button', { name: /View profile for Anand Sharma/i });
       fireEvent.click(row); // Anand Sharma (has TKT-1082)
 
-      const complaintsTab = await screen.findByRole('button', { name: /Support & Complaints/i });
+      const complaintsTab = await screen.findByRole('tab', { name: /Support & Complaints/i });
       fireEvent.click(complaintsTab);
 
       expect(await screen.findByText('Customer Complaints & Grievance Tickets')).toBeInTheDocument();
@@ -276,7 +285,7 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
       const [row] = await screen.findAllByRole('button', { name: /View profile for Priya Reddy/i });
       fireEvent.click(row); // Priya Reddy (has 0 grievances)
 
-      const complaintsTab = await screen.findByRole('button', { name: /Support & Complaints/i });
+      const complaintsTab = await screen.findByRole('tab', { name: /Support & Complaints/i });
       fireEvent.click(complaintsTab);
 
       expect(await screen.findByText('No support complaints or dispute tickets recorded for this customer.')).toBeInTheDocument();
@@ -308,7 +317,7 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
       const [row] = await screen.findAllByRole('button', { name: /View profile for Anand Sharma/i });
       fireEvent.click(row);
 
-      const notesTab = await screen.findByRole('button', { name: /Operational Notes/i });
+      const notesTab = await screen.findByRole('tab', { name: /Operational Notes/i });
       fireEvent.click(notesTab);
 
       expect(await screen.findByText('Operational & Case Notes')).toBeInTheDocument();
@@ -334,7 +343,7 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
       const [row] = await screen.findAllByRole('button', { name: /View profile for Anand Sharma/i });
       fireEvent.click(row);
 
-      const notesTab = await screen.findByRole('button', { name: /Operational Notes/i });
+      const notesTab = await screen.findByRole('tab', { name: /Operational Notes/i });
       fireEvent.click(notesTab);
 
       const noteInput = await screen.findByPlaceholderText(/Enter operational note, customer feedback/i);

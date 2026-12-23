@@ -107,8 +107,8 @@ describe('Worker KYC Review & Application Acceptance Workflow (Strict Audit Veri
     expect(screen.queryByRole('button', { name: 'Reject verification for Ramesh Yadav' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve verification for Ramesh Yadav' })).not.toBeInTheDocument();
 
-    // KYC Status is displayed as read-only information
-    expect(screen.getAllByText('Pending KYC').length).toBeGreaterThan(0);
+    // KYC Status is displayed as read-only information (badge label: Pending)
+    expect(screen.getAllByText('Pending').length).toBeGreaterThan(0);
   });
 
   it('3. Displays all 5 operations checks in canonical sequential order', async () => {
@@ -225,13 +225,22 @@ describe('Worker KYC Review & Application Acceptance Workflow (Strict Audit Veri
 
     expect(await screen.findByText(/Verification Dossier: Sunita Devi/i)).toBeInTheDocument();
 
-    // Step 2 & Step 3 omit individual Reject Check buttons outside Previewer; application rejection runs from footer Reject button
+    // Step 2 & Step 3 omit individual Reject Check buttons outside Previewer; application rejection runs from footer Reject button after a check is rejected
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByTestId('step-bubble-2'));
     expect(await screen.findByText(/Step 2 — Documents Review/i)).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: /Reject Check/i })).not.toBeInTheDocument();
+    expect(within(dialog).queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
 
-    await user.click(within(dialog).getByTestId('footer-reject-application-btn'));
+    const viewBtns = await within(dialog).findAllByRole('button', { name: /View Document/i });
+    await user.click(viewBtns[0]);
+    await user.click(await screen.findByRole('button', { name: /^Reject$/i }));
+    await user.type(await screen.findByPlaceholderText(/Enter mandatory operational remarks/i), 'Document image unreadable and blurred.');
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: /Confirm Rejection/i }));
+    await user.click(screen.getByRole('button', { name: /Close document preview/i }));
+
+    await user.click(await within(dialog).findByTestId('footer-reject-application-btn'));
     expect(await screen.findByText(/Reject Application: Sunita Devi/i)).toBeInTheDocument();
 
     await user.selectOptions(screen.getByTestId('reject-app-reason-category-select'), 'BLURRY_IMAGE');
@@ -358,8 +367,8 @@ describe('Worker KYC Review & Application Acceptance Workflow (Strict Audit Veri
 
     expect(await screen.findByText(/Verification Dossier: Suresh Kumar/i)).toBeInTheDocument();
 
-    // Authoritative acceptance banner is visible
-    expect(await screen.findByText(/All 6 Mandatory KYC Verification Criteria Satisfied/i)).toBeInTheDocument();
+    // Authoritative acceptance banner is visible (5 mandatory checks: OTP + 4 core KYC checks)
+    expect(await screen.findByText(/All 5 Mandatory KYC Verification Criteria Satisfied/i)).toBeInTheDocument();
     expect(screen.getByText(/Authoritative KYC Status:/i)).toBeInTheDocument();
     expect(screen.getByText(/ARCH-VERIF-01/i)).toBeInTheDocument();
   });

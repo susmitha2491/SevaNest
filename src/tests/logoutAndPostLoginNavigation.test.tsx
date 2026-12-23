@@ -48,8 +48,8 @@ describe('Logout & Post-Login Navigation Behavior Across All Roles', () => {
       const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       await user.type(emailInput, 'sevanest@admin.in');
       const passwordInput = screen.getByPlaceholderText('Enter password');
-      await user.type(passwordInput, 'Sevanest@2026');
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      await user.type(passwordInput, 'password123');
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn);
 
       // Verify default module opens: /dashboard
@@ -80,8 +80,8 @@ describe('Logout & Post-Login Navigation Behavior Across All Roles', () => {
       const emailInput2 = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       await user.type(emailInput2, 'sevanest@admin.in');
       const passwordInput2 = screen.getByPlaceholderText('Enter password');
-      await user.type(passwordInput2, 'Sevanest@2026');
-      const submitBtn2 = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      await user.type(passwordInput2, 'password123');
+      const submitBtn2 = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn2);
 
       // 5. Verify default module opens (/dashboard) instead of previously visited /workers
@@ -99,8 +99,8 @@ describe('Logout & Post-Login Navigation Behavior Across All Roles', () => {
       const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       await user.type(emailInput, 'verification.executive@sevanest.example.com');
       const passwordInput = screen.getByPlaceholderText('Enter password');
-      await user.type(passwordInput, 'Verification@2026');
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      await user.type(passwordInput, 'password123');
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn);
 
       // Verify default module opens: /dashboard
@@ -130,8 +130,8 @@ describe('Logout & Post-Login Navigation Behavior Across All Roles', () => {
       const emailInput2 = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       await user.type(emailInput2, 'verification.executive@sevanest.example.com');
       const passwordInput2 = screen.getByPlaceholderText('Enter password');
-      await user.type(passwordInput2, 'Verification@2026');
-      const submitBtn2 = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      await user.type(passwordInput2, 'password123');
+      const submitBtn2 = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn2);
 
       // 5. Verify default module opens (/dashboard) instead of previously visited /verification/rechecks
@@ -149,8 +149,8 @@ describe('Logout & Post-Login Navigation Behavior Across All Roles', () => {
       const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       await user.type(emailInput, 'operations.manager@sevanest.example.com');
       const passwordInput = screen.getByPlaceholderText('Enter password');
-      await user.type(passwordInput, 'Operations@2026');
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      await user.type(passwordInput, 'password123');
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn);
 
       // Verify default module opens: /dashboard (Operations Command Console)
@@ -181,8 +181,8 @@ describe('Logout & Post-Login Navigation Behavior Across All Roles', () => {
       const emailInput2 = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       await user.type(emailInput2, 'operations.manager@sevanest.example.com');
       const passwordInput2 = screen.getByPlaceholderText('Enter password');
-      await user.type(passwordInput2, 'Operations@2026');
-      const submitBtn2 = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      await user.type(passwordInput2, 'password123');
+      const submitBtn2 = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn2);
 
       // 5. Verify default module opens (/dashboard) instead of previously visited /bookings
@@ -200,8 +200,8 @@ describe('Logout & Post-Login Navigation Behavior Across All Roles', () => {
       const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       await user.type(emailInput, 'support.executive@sevanest.example.com');
       const passwordInput = screen.getByPlaceholderText('Enter password');
-      await user.type(passwordInput, 'Support@2026');
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      await user.type(passwordInput, 'password123');
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn);
 
       // Verify default module opens: /dashboard (Support Operations Console)
@@ -233,8 +233,8 @@ describe('Logout & Post-Login Navigation Behavior Across All Roles', () => {
       const emailInput2 = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       await user.type(emailInput2, 'support.executive@sevanest.example.com');
       const passwordInput2 = screen.getByPlaceholderText('Enter password');
-      await user.type(passwordInput2, 'Support@2026');
-      const submitBtn2 = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      await user.type(passwordInput2, 'password123');
+      const submitBtn2 = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn2);
 
       // 5. Verify default module opens (/dashboard) instead of previously visited /support
@@ -255,7 +255,7 @@ describe('Logout & Post-Login Navigation Behavior Across All Roles', () => {
       await user.type(emailInput, 'verification.exec@sevanest.internal');
       const passwordInput = screen.getByPlaceholderText('Enter password');
       await user.type(passwordInput, 'password123');
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn);
 
       await waitFor(() => {
@@ -272,7 +272,7 @@ describe('Logout & Post-Login Navigation Behavior Across All Roles', () => {
       await user.type(emailInput, 'ops.admin@sevanest.internal');
       const passwordInput = screen.getByPlaceholderText('Enter password');
       await user.type(passwordInput, 'password123');
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn);
 
       await waitFor(() => {
@@ -349,6 +349,7 @@ describe('Logout & Post-Login Navigation Behavior Across All Roles', () => {
           email: 'verification.exec@sevanest.internal',
           role: 'VERIFICATION_EXECUTIVE',
           permissions: [
+            PERMISSIONS.DASHBOARD_VIEW,
             PERMISSIONS.CUSTOMER_VIEW,
             PERMISSIONS.WORKER_VIEW,
             PERMISSIONS.VERIFICATION_REVIEW,
@@ -400,8 +401,8 @@ describe('Logout & Post-Login Navigation Behavior Across All Roles', () => {
       const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       await user.type(emailInput, 'verification.executive@sevanest.example.com');
       const passwordInput = screen.getByPlaceholderText('Enter password');
-      await user.type(passwordInput, 'Verification@2026');
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      await user.type(passwordInput, 'password123');
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn);
 
       // User B must land on /dashboard, NOT retain User A's /workers

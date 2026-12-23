@@ -109,8 +109,8 @@ describe('Support Executive Dashboard Default Tab & Interaction Audit', () => {
       const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       await user.type(emailInput, 'support.executive@sevanest.example.com');
       const passwordInput = screen.getByPlaceholderText('Enter password');
-      await user.type(passwordInput, 'Support@2026');
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      await user.type(passwordInput, 'password123');
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn);
 
       await waitFor(() => {
@@ -131,8 +131,8 @@ describe('Support Executive Dashboard Default Tab & Interaction Audit', () => {
       const emailInput2 = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       await user.type(emailInput2, 'support.executive@sevanest.example.com');
       const passwordInput2 = screen.getByPlaceholderText('Enter password');
-      await user.type(passwordInput2, 'Support@2026');
-      const submitBtn2 = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      await user.type(passwordInput2, 'password123');
+      const submitBtn2 = screen.getByRole('button', { name: /^Sign In$/i });
       await user.click(submitBtn2);
 
       await waitFor(() => {

@@ -101,6 +101,7 @@ const mockUnassignedBooking: BookingDetail = {
 
 describe('Booking Details & Activity Workspace Specification Suite', () => {
   beforeEach(() => {
+    vi.restoreAllMocks();
     vi.clearAllMocks();
     useAuthStore.setState({
       user: {
@@ -141,6 +142,7 @@ describe('Booking Details & Activity Workspace Specification Suite', () => {
 
   describe('Section 2: Customer Details Dossier', () => {
     it('renders complete customer dossier with masked phone and email for authorized Operations Admin', async () => {
+      const user = userEvent.setup();
       vi.spyOn(customerRepository, 'getCustomerById').mockResolvedValue({
         id: 'C-7701',
         name: 'Kavitha Ramachandran',
@@ -167,7 +169,12 @@ describe('Booking Details & Activity Workspace Specification Suite', () => {
 
       expect(screen.getByRole('heading', { name: /Customer Profile/i })).toBeInTheDocument();
       expect(screen.getByText('Kavitha Ramachandran')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******2345')).toBeInTheDocument();
+      expect(screen.queryByText('+91 98480 12345')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Show mobile number' }));
       expect(screen.getByText('+91 98480 12345')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Hide mobile number' }));
+      expect(screen.getByText('+91 ******2345')).toBeInTheDocument();
       expect(screen.getByText('kavitha.ram@example.com')).toBeInTheDocument();
       expect(await screen.findByText(/KYC VERIFIED/i)).toBeInTheDocument();
     });
@@ -188,6 +195,7 @@ describe('Booking Details & Activity Workspace Specification Suite', () => {
 
   describe('Section 3: Assigned Domestic Worker Details', () => {
     it('renders assigned worker dossier with masked phone, experience, and verification badges', async () => {
+      const user = userEvent.setup();
       vi.spyOn(workerRepository, 'getWorkerById').mockResolvedValue({
         id: 'W-20491',
         name: 'Sujatha Kumari',
@@ -225,7 +233,12 @@ describe('Booking Details & Activity Workspace Specification Suite', () => {
 
       expect(screen.getByRole('heading', { name: /Assigned Domestic Worker Allocation/i })).toBeInTheDocument();
       expect(screen.getByText('Sujatha Kumari')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******4321')).toBeInTheDocument();
+      expect(screen.queryByText('+91 99881 54321')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Show mobile number' }));
       expect(screen.getByText('+91 99881 54321')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Hide mobile number' }));
+      expect(screen.getByText('+91 ******4321')).toBeInTheDocument();
       expect((await screen.findAllByText(/Fully Verified Candidate/i)).length).toBeGreaterThan(0);
       expect(await screen.findByText(/✓ Aadhaar/i)).toBeInTheDocument();
       expect(screen.getByText(/✓ Police Verification/i)).toBeInTheDocument();
@@ -428,32 +441,49 @@ describe('Booking Details & Activity Workspace Specification Suite', () => {
       expect(screen.getByText('Exceptions')).toBeInTheDocument();
     });
 
-    it('renders customer and worker contact details clearly in overview tab with genuine backend data', () => {
+    it('renders customer and worker contact details clearly in overview tab with genuine backend data', async () => {
+      const user = userEvent.setup();
       renderWithProviders(
         <BookingDetailModal booking={mockFullBooking} isOpen={true} onClose={vi.fn()} initialSection="OVERVIEW" />
       );
 
-      // Customer contact details
+      // Customer contact details (masked by default with eye toggle)
       expect(screen.getByText(/Customer \/ Booker Details/i)).toBeInTheDocument();
       expect(screen.getByText('Customer: Kavitha Ramachandran')).toBeInTheDocument();
-      expect(screen.getByText('+91 98480 12345')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******2345')).toBeInTheDocument();
       expect(screen.getByText('Road No 12, Banjara Hills, Hyderabad')).toBeInTheDocument();
 
-      // Assigned worker contact details
+      // Assigned worker contact details (masked by default with eye toggle)
       expect(screen.getByText(/Assigned Worker Details/i)).toBeInTheDocument();
       expect(screen.getByText('Worker: Sujatha Kumari')).toBeInTheDocument();
-      expect(screen.getByText('+91 99881 54321')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******4321')).toBeInTheDocument();
       expect(screen.getAllByText(/Verified Candidate/i).length).toBeGreaterThan(0);
+
+      const showButtons = screen.getAllByRole('button', { name: 'Show mobile number' });
+      await user.click(showButtons[0]);
+      expect(screen.getByText('+91 98480 12345')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Hide mobile number' }));
+      expect(screen.getByText('+91 ******2345')).toBeInTheDocument();
+
+      await user.click(screen.getAllByRole('button', { name: 'Show mobile number' })[1]);
+      expect(screen.getByText('+91 99881 54321')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Hide mobile number' }));
+      expect(screen.getByText('+91 ******4321')).toBeInTheDocument();
     });
 
-    it('displays "Unassigned / Needs Match" clearly for bookings without an assigned worker', () => {
+    it('displays "Unassigned / Needs Match" clearly for bookings without an assigned worker', async () => {
+      const user = userEvent.setup();
       renderWithProviders(
         <BookingDetailModal booking={mockUnassignedBooking} isOpen={true} onClose={vi.fn()} initialSection="OVERVIEW" />
       );
 
-      // Customer details still present
+      // Customer details still present (masked by default)
       expect(screen.getByText('Customer: Deepak Verma')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******9887')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Show mobile number' }));
       expect(screen.getByText('+91 97110 99887')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Hide mobile number' }));
+      expect(screen.getByText('+91 ******9887')).toBeInTheDocument();
 
       // Worker shows Unassigned / Needs Match
       const unassignedMatches = screen.getAllByText(/Unassigned \/ Needs Match/i);

@@ -569,8 +569,17 @@ describe('Rejected Verification Check Details & Recheck Approval Workflow', () =
     await user.click(within(dialog).getByTestId('step-bubble-2'));
     expect(await screen.findByTestId('step2-progression-banner')).toBeInTheDocument();
 
-    // Application-level Reject dialog requires category + mandatory remarks
-    await user.click(within(dialog).getByTestId('footer-reject-application-btn'));
+    // Footer Reject button on Step 2 appears only when a check is currently REJECTED (not IN_REVIEW)
+    expect(within(dialog).queryByTestId('footer-reject-application-btn')).not.toBeInTheDocument();
+
+    // When a check is currently REJECTED, footer Reject button opens the application-level Reject dialog requiring category + remarks
+    const rejectedDossier = createRejectedIdentityDossier();
+    vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(rejectedDossier);
+    renderDossierModal(rejectedDossier);
+    const dialogs = await screen.findAllByRole('dialog');
+    const rejectedDialog = dialogs[dialogs.length - 1];
+    await user.click(within(rejectedDialog).getByTestId('step-bubble-2'));
+    await user.click(await within(rejectedDialog).findByTestId('footer-reject-application-btn'));
     const confirmAppRejBtn = await screen.findByRole('button', { name: /Confirm Reject Application/i });
     expect(confirmAppRejBtn).toBeDisabled();
   });

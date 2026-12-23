@@ -47,7 +47,7 @@ describe('Backend Wake-Up & Cold-Start Auto-Retry', () => {
       },
     });
 
-    const result = await repo.login({ email: 'sevanest@admin.in', password: 'Sevanest@2026' });
+    const result = await repo.login({ email: 'sevanest@admin.in', password: 'password123' });
     expect(result.accessToken).toBe('test-access-token');
     expect(result.user.role).toBe('SUPER_ADMIN');
   });

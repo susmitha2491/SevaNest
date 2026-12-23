@@ -15,9 +15,9 @@ const envSchema = z.object({
   VITE_NOTIFICATION_POLL_INTERVAL_MS: z.coerce.number().int().min(3000).max(300000).default(10000),
   VITE_ENABLE_TELEMETRY: z.coerce.boolean().default(false),
   VITE_ENABLE_QUICK_LOGIN: z.preprocess((val) => {
-    if (val === undefined || val === '') return true;
+    if (val === undefined || val === '') return false;
     return val === 'true' || val === true;
-  }, z.boolean()).default(true).optional(),
+  }, z.boolean()).default(false),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;
@@ -37,20 +37,18 @@ export const env: AppEnv = parsedEnv.success
       VITE_API_TIMEOUT_MS: 45000,
       VITE_NOTIFICATION_POLL_INTERVAL_MS: 10000,
       VITE_ENABLE_TELEMETRY: false,
-      VITE_ENABLE_QUICK_LOGIN: true,
+      VITE_ENABLE_QUICK_LOGIN: false,
     };
 
 /**
- * Returns true if the Quick Login role selector should be enabled and rendered.
- * Enabled by default across all environments (development, test, Docker, and Vercel production),
- * allowing quick role selection for authorized staff personas. Can be explicitly disabled
- * via VITE_ENABLE_QUICK_LOGIN=false if required.
+ * Returns true only when Quick Login is explicitly opted in outside production builds.
+ * Always returns false in production builds and when VITE_ENABLE_QUICK_LOGIN is unset.
  */
 export function isQuickLoginEnabled(): boolean {
-  if (env.VITE_ENABLE_QUICK_LOGIN !== undefined) {
-    return env.VITE_ENABLE_QUICK_LOGIN;
+  if (import.meta.env.PROD) {
+    return false;
   }
-  return true;
+  return env.VITE_ENABLE_QUICK_LOGIN === true;
 }
 
 /**

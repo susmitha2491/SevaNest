@@ -2866,8 +2866,8 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
     }
   };
 
-  // Full unmasked mobile number for Verification Executive workflow
-  const displayMobileNumber = dossier?.phone || dossier?.phoneMasked || 'Unavailable';
+  // Primary mobile number rendered masked by default with accessible reveal toggle (DEF-001)
+  const displayMobileNumber = dossier?.phone || dossier?.phoneMasked || '';
 
   return (
     <div
@@ -6108,7 +6108,14 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                             </span>
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                               <Phone size={13} />
-                              {displayMobileNumber}
+                              <MaskedPhoneText
+                                phone={displayMobileNumber}
+                                unmaskedPhone={dossier?.phone}
+                                entityId={dossier?.workerId || dossierId}
+                                entityType="worker"
+                                fallbackText="Unavailable"
+                                testId="dossier-header-mobile"
+                              />
                             </span>
                           </div>
                         </div>
@@ -6236,7 +6243,14 @@ export const WorkerVerificationReviewModal: React.FC<WorkerVerificationReviewMod
                         <div>
                           <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', display: 'block' }}>Mobile Number</span>
                           <strong style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)' }}>
-                            {displayMobileNumber}
+                            <MaskedPhoneText
+                              phone={displayMobileNumber}
+                              unmaskedPhone={dossier?.phone}
+                              entityId={dossier?.workerId || dossierId}
+                              entityType="worker"
+                              fallbackText="Unavailable"
+                              testId="dossier-summary-mobile"
+                            />
                           </strong>
                         </div>
                         <div>

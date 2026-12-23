@@ -186,17 +186,30 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
   const canManageReplacement = canManage || hasPermission(user?.permissions, PERMISSIONS.REPLACEMENT_MANAGE);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const canLoadCategoriesCatalog =
+    canView &&
+    (hasPermission(user?.permissions, PERMISSIONS.CATEGORY_MANAGE) ||
+      hasPermission(user?.permissions, PERMISSIONS.CONFIG_MANAGE) ||
+      hasPermission(user?.permissions, PERMISSIONS.BOOKINGS_MANAGE) ||
+      hasPermission(user?.permissions, PERMISSIONS.MATCHING_RUN));
+  const canLoadAreasCatalog =
+    canView &&
+    (hasPermission(user?.permissions, PERMISSIONS.AREA_MANAGE) ||
+      hasPermission(user?.permissions, PERMISSIONS.CONFIG_MANAGE) ||
+      hasPermission(user?.permissions, PERMISSIONS.BOOKINGS_MANAGE) ||
+      hasPermission(user?.permissions, PERMISSIONS.MATCHING_RUN));
+
   const { data: categoriesCatalog = [] } = useQuery({
     queryKey: ['bookings', 'catalog', 'categories'],
     queryFn: () => workerRepository.getServiceCategoriesCatalog?.() ?? Promise.resolve([]),
-    enabled: canView,
+    enabled: canLoadCategoriesCatalog,
     staleTime: 5 * 60 * 1000,
   });
 
   const { data: areasCatalog = [] } = useQuery({
     queryKey: ['bookings', 'catalog', 'areas'],
     queryFn: () => workerRepository.getServiceAreasCatalog?.() ?? Promise.resolve([]),
-    enabled: canView,
+    enabled: canLoadAreasCatalog,
     staleTime: 5 * 60 * 1000,
   });
 

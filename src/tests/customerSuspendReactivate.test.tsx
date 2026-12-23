@@ -74,15 +74,16 @@ describe('SevaNest Admin Portal — Customer Suspension & Reactivation Action Wo
     );
   };
 
-  it('1. Confirms View Profile button is removed and Active customer displays Suspend action', async () => {
+  it('1. Displays View Profile button and Active customer displays Suspend action', async () => {
     setOpsAdminSession();
     renderApp('/customers');
 
     expect(await screen.findByText('Customer Accounts & Households', {}, { timeout: 4000 })).toBeInTheDocument();
     expect(await screen.findByText('Anand Sharma')).toBeInTheDocument();
 
-    // Verify View Profile button is completely removed
-    expect(screen.queryByText('View Profile')).not.toBeInTheDocument();
+    // Verify View Profile buttons are rendered in Actions column
+    const viewProfileBtns = screen.getAllByTestId('customer-view-profile-btn');
+    expect(viewProfileBtns.length).toBeGreaterThan(0);
 
     // Active customer displays Suspend button
     const suspendBtn = screen.getByRole('button', { name: /^Suspend customer Anand Sharma/i });
@@ -323,8 +324,8 @@ describe('SevaNest Admin Portal — Customer Suspension & Reactivation Action Wo
     expect(screen.queryByRole('button', { name: /\bUnsuspend\b/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /\bActivate\b/i })).not.toBeInTheDocument();
 
-    // View Profile is also removed
-    expect(screen.queryByText('View Profile')).not.toBeInTheDocument();
+    // View Profile remains accessible for read-only inspection
+    expect(screen.getAllByTestId('customer-view-profile-btn').length).toBeGreaterThan(0);
 
     // Row click still opens the read-only customer details view
     const row = screen.getByRole('button', { name: /View profile for Anand Sharma/i });
@@ -347,7 +348,7 @@ describe('SevaNest Admin Portal — Customer Suspension & Reactivation Action Wo
     fireEvent.click(row);
 
     // Bookings & History tab preserves past bookings
-    const bookingsTab = await screen.findByRole('button', { name: /Bookings & History/i });
+    const bookingsTab = await screen.findByRole('tab', { name: /Bookings & History/i });
     fireEvent.click(bookingsTab);
 
     expect(await screen.findByText('B-84920')).toBeInTheDocument();
@@ -416,9 +417,9 @@ describe('SevaNest Admin Portal — Customer Suspension & Reactivation Action Wo
 
     // Must default to registration date descending (Latest Registered first) regardless of name or status
     expect(getRenderedNames()).toEqual([
-      'Newest Aaron (C-NEW)',
-      'Middle Zara (C-MID)',
-      'Oldest Beta (C-OLD)',
+      'Newest Aaron',
+      'Middle Zara',
+      'Oldest Beta',
     ]);
 
     // Suspend the middle customer (Middle Zara)
@@ -434,9 +435,9 @@ describe('SevaNest Admin Portal — Customer Suspension & Reactivation Action Wo
 
     // Order must remain completely unchanged (Middle Zara must NOT move to the top)
     expect(getRenderedNames()).toEqual([
-      'Newest Aaron (C-NEW)',
-      'Middle Zara (C-MID)',
-      'Oldest Beta (C-OLD)',
+      'Newest Aaron',
+      'Middle Zara',
+      'Oldest Beta',
     ]);
     // TanStack Query cache was updated in-place without triggering a list refetch
     expect(getPageSpy).toHaveBeenCalledTimes(1);
@@ -448,9 +449,9 @@ describe('SevaNest Admin Portal — Customer Suspension & Reactivation Action Wo
 
     expect(await screen.findByRole('button', { name: /Suspend customer Middle Zara/i })).toBeInTheDocument();
     expect(getRenderedNames()).toEqual([
-      'Newest Aaron (C-NEW)',
-      'Middle Zara (C-MID)',
-      'Oldest Beta (C-OLD)',
+      'Newest Aaron',
+      'Middle Zara',
+      'Oldest Beta',
     ]);
     expect(getPageSpy).toHaveBeenCalledTimes(1);
 

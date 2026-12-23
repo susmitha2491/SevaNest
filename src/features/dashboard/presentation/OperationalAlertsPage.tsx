@@ -20,7 +20,7 @@ import { ConfirmDialog } from '../../../shared/components/ConfirmDialog/ConfirmD
 import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { useAuthStore } from '../../../core/auth/authStore';
-import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
+import { PERMISSIONS, hasPermission, hasExactPermission } from '../../../core/rbac/permissions';
 import { NoAccessView } from '../../../shared/components/NoAccessView/NoAccessView';
 
 export const OperationalAlertsPage: React.FC = () => {
@@ -28,7 +28,7 @@ export const OperationalAlertsPage: React.FC = () => {
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
 
-  const canViewAlerts = !user || hasPermission(user.permissions, PERMISSIONS.ALERT_VIEW);
+  const canViewAlerts = !user || hasExactPermission(user.permissions, PERMISSIONS.ALERT_VIEW);
   const canManageAlerts = Boolean(user && hasPermission(user.permissions, PERMISSIONS.ALERT_MANAGE));
   const canViewBookings = hasPermission(user?.permissions, PERMISSIONS.BOOKINGS_VIEW);
   const canViewSupport = hasPermission(user?.permissions, PERMISSIONS.SUPPORT_VIEW);

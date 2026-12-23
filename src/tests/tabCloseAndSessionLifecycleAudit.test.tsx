@@ -236,7 +236,7 @@ describe('SevaNest Admin Portal: Tab-Close Logout, Login Rate-Limit Audit & Inac
 
       const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       const passwordInput = screen.getByPlaceholderText('Enter password');
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
 
       await user.type(emailInput, 'support.exec@sevanest.internal');
       await user.type(passwordInput, 'password123');
@@ -257,7 +257,7 @@ describe('SevaNest Admin Portal: Tab-Close Logout, Login Rate-Limit Audit & Inac
 
       const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       const passwordInput = screen.getByPlaceholderText('Enter password');
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
 
       await user.type(emailInput, 'verif.exec@sevanest.internal');
       await user.type(passwordInput, 'password123');
@@ -276,7 +276,7 @@ describe('SevaNest Admin Portal: Tab-Close Logout, Login Rate-Limit Audit & Inac
 
       const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       const passwordInput = screen.getByPlaceholderText('Enter password');
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
 
       await user.type(emailInput, 'ops.admin@sevanest.internal');
       await user.type(passwordInput, 'password123');
@@ -297,7 +297,7 @@ describe('SevaNest Admin Portal: Tab-Close Logout, Login Rate-Limit Audit & Inac
 
       const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       const passwordInput = screen.getByPlaceholderText('Enter password');
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
 
       // First failed attempt
       await user.type(emailInput, 'ops.admin@sevanest.internal');
@@ -359,7 +359,7 @@ describe('SevaNest Admin Portal: Tab-Close Logout, Login Rate-Limit Audit & Inac
 
       const emailInput = await screen.findByPlaceholderText('name@sevanest.internal', {}, { timeout: 4000 });
       const passwordInput = screen.getByPlaceholderText('Enter password');
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
 
       await user.type(emailInput, 'ops.admin@sevanest.internal');
       await user.type(passwordInput, 'somePassword');

@@ -415,16 +415,22 @@ describe('Worker Application & Verification Complete Workflow', () => {
       expect(screen.getByText('2. KYC Verification')).toBeInTheDocument();
       expect(screen.getByText('Primary Skill & Experience')).toBeInTheDocument();
       expect(screen.getByText('Address & Locality')).toBeInTheDocument();
+      expect(screen.getByText(/\+91 \*{6}3210/i)).toBeInTheDocument();
+      expect(screen.queryByText(/\+91 98765 43210/i)).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Show mobile number' }));
       expect(screen.getByText(/\+91 98765 43210/i)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Hide mobile number' }));
+      expect(screen.getByText(/\+91 \*{6}3210/i)).toBeInTheDocument();
       expect(screen.getByText(/Deep Cleaning/i)).toBeInTheDocument();
 
       // Navigate to Step 2: KYC Verification
       const nextBtn = screen.getByRole('button', { name: /Next: Verify KYC/i });
       await user.click(nextBtn);
 
+      // W-10482 has Aadhaar Identity Card in documents
       expect(await screen.findByRole('heading', { name: /^Worker KYC Documents$/i })).toBeInTheDocument();
       expect(screen.getAllByText(/Submitted Documents/i).length).toBeGreaterThan(0);
-      expect(screen.getAllByText(/Aadhaar Card/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/Aadhaar (Card|Identity Card)/i).length).toBeGreaterThan(0);
       expect(screen.getAllByRole('button', { name: /Back to Worker Information/i }).length).toBeGreaterThan(0);
     });
 
@@ -497,10 +503,10 @@ describe('Worker Application & Verification Complete Workflow', () => {
       expect(await screen.findByRole('heading', { name: /^Worker KYC Documents$/i })).toBeInTheDocument();
       expect(screen.getAllByText(/Submitted Documents/i).length).toBeGreaterThan(0);
 
-      const nextFinalBtn = await screen.findByRole('button', { name: /Next: Final Worker Approval|Next: Final Approval/i });
-      await user.click(nextFinalBtn);
+      // Approved workers have Next: Final Approval disabled; open Step 3 via tab
+      await user.click(screen.getByRole('tab', { name: /3\. Final Worker Approval/i }));
 
-      expect(screen.getByRole('heading', { name: /^Approve Worker \(Verification Sign-Off\)$/i })).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { name: /^Approve Worker \(Verification Sign-Off\)$/i })).toBeInTheDocument();
       expect(screen.getByRole('heading', { name: 'Commercial Platform Activation' })).toBeInTheDocument();
 
       // Return to Step 1: Worker Information
@@ -530,8 +536,8 @@ describe('Worker Application & Verification Complete Workflow', () => {
       // Navigate to Final Approval via Next buttons
       const nextBtn = await screen.findByRole('button', { name: /Next: Verify KYC/i });
       await user.click(nextBtn);
-      const nextFinalBtn = await screen.findByRole('button', { name: /Next: Final Worker Approval|Next: Final Approval/i });
-      await user.click(nextFinalBtn);
+      // Approved workers have Next: Final Approval disabled; open Step 3 via tab
+      await user.click(screen.getByRole('tab', { name: /3\. Final Worker Approval/i }));
 
       expect(await screen.findByText(/Approve Worker \(Verification Sign-Off\)/i)).toBeInTheDocument();
 
@@ -610,8 +616,8 @@ describe('Worker Application & Verification Complete Workflow', () => {
       expect(screen.getByText('Reference / Number')).toBeInTheDocument();
       expect(screen.getByText('Status')).toBeInTheDocument();
 
-      // W-10482 has Aadhaar card in documents
-      expect((await screen.findAllByText(/Aadhaar Card/i)).length).toBeGreaterThan(0);
+      // W-10482 has Aadhaar Identity Card in documents
+      expect((await screen.findAllByText(/Aadhaar (Card|Identity Card)/i)).length).toBeGreaterThan(0);
 
       // Inspect Document button
       const inspectButtons = screen.getAllByRole('button', { name: /^Inspect Document$/i });
@@ -913,9 +919,9 @@ describe('Worker Application & Verification Complete Workflow', () => {
       renderWithProviders(<VerificationQueuePage />, '/verification');
 
       expect(await screen.findByText('Worker Verification & Trust Operations')).toBeInTheDocument();
-      // Unverified applicants appear in the queue
-      expect(screen.getAllByText(/Pending review/i).length).toBeGreaterThan(0);
-      expect(screen.getAllByRole('button', { name: /Start Review/i }).length).toBeGreaterThan(0);
+      // Unverified applicants appear in the queue (StatusBadge label: Pending)
+      expect((await screen.findAllByText(/^Pending$/i)).length).toBeGreaterThan(0);
+      expect((await screen.findAllByRole('button', { name: /Start Review/i })).length).toBeGreaterThan(0);
     });
 
     it('newly submitted application cannot be independently approved or rejected from Worker Management', async () => {

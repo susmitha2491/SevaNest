@@ -8,9 +8,16 @@ import { RateLimitExceededError } from '../core/errors/DomainError';
 import { normalizeAuthError } from '../core/errors/authErrorNormalizer';
 import { useAuthStore } from '../core/auth/authStore';
 import { QUICK_LOGIN_ROLES } from '../features/auth/presentation/quickLoginRoles';
+import * as envConfig from '../core/config/env';
 
 const EMAIL = 'operations.manager@sevanest.example.com';
-const PASSWORD = 'Operations@2026';
+const PASSWORD = 'password123';
+const ROLE_TEST_EMAILS: Record<string, string> = {
+  'super-admin': 'sevanest@admin.in',
+  'ops-admin': 'operations.manager@sevanest.example.com',
+  'verification-exec': 'verification.executive@sevanest.example.com',
+  'support-exec': 'support.executive@sevanest.example.com',
+};
 
 function renderSignIn() {
   return render(
@@ -141,7 +148,8 @@ describe('Login single-submission guarantee and 429 handling', () => {
       });
     });
 
-    it('Quick Login selection never auto-submits and a single confirm issues one request', async () => {
+    it('Quick Login selection never auto-submits or populates credentials even when enabled in test mode', async () => {
+      vi.spyOn(envConfig, 'isQuickLoginEnabled').mockReturnValue(true);
       const loginSpy = vi.spyOn(authRepository, 'login').mockResolvedValueOnce(successResult());
       renderSignIn();
 
@@ -153,6 +161,7 @@ describe('Login single-submission guarantee and 429 handling', () => {
 
       expect(loginSpy).not.toHaveBeenCalled();
 
+      fillCredentials();
       await act(async () => {
         fireEvent.click(submitButton());
       });
@@ -265,13 +274,14 @@ describe('Login single-submission guarantee and 429 handling', () => {
     });
   });
 
-  describe('Successful login for every Quick Login role', () => {
+  describe('Successful login for every supported role', () => {
     it.each(QUICK_LOGIN_ROLES)('authenticates role: $name ($role)', async (roleConfig) => {
+      const testEmail = ROLE_TEST_EMAILS[roleConfig.id];
       const loginSpy = vi.spyOn(authRepository, 'login').mockResolvedValueOnce({
         user: {
           id: `adm-${roleConfig.id}`,
           name: roleConfig.name,
-          email: roleConfig.email,
+          email: testEmail,
           role: roleConfig.role,
           permissions: roleConfig.role === 'SUPER_ADMIN' ? ['*'] : ['dashboard.view'],
         },
@@ -280,7 +290,7 @@ describe('Login single-submission guarantee and 429 handling', () => {
       });
 
       renderSignIn();
-      fireEvent.click(screen.getByTestId(`quick-login-card-${roleConfig.id}`));
+      fillCredentials(testEmail, PASSWORD);
 
       await act(async () => {
         fireEvent.click(submitButton());
@@ -288,7 +298,7 @@ describe('Login single-submission guarantee and 429 handling', () => {
 
       expect(loginSpy).toHaveBeenCalledTimes(1);
       expect(loginSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ email: roleConfig.email, password: roleConfig.password })
+        expect.objectContaining({ email: testEmail, password: PASSWORD })
       );
       expect(screen.getByTestId('landed')).toBeInTheDocument();
     });

@@ -388,10 +388,9 @@ describe('SevaNest Complete Verification Executive Module Data Integrity & Recon
     it('propagates genuine network errors without faking a successful empty queue', async () => {
       vi.spyOn(httpClient, 'get').mockRejectedValue(new Error('Network connection timeout'));
 
-      const res = await verifRepo.getVerificationQueue({ status: 'ALL' });
-      // Should gracefully return empty list without crashing or fabricating fake records
-      expect(res.items).toHaveLength(0);
-      expect(res.totalCount).toBe(0);
+      await expect(verifRepo.getVerificationQueue({ status: 'ALL' })).rejects.toThrow(
+        /Network connection timeout/i
+      );
     });
   });
 

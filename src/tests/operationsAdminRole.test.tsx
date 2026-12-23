@@ -135,7 +135,8 @@ describe('Operations Admin Role — End-to-End Workflow & Boundary Suite', () =>
 
       expect(await screen.findByText('Customer Accounts & Households')).toBeInTheDocument();
       expect(await screen.findByText('Anand Sharma')).toBeInTheDocument();
-      expect(screen.getByText('+91 98**** **12')).toBeInTheDocument();
+      expect(screen.getByText('+91 ******2312')).toBeInTheDocument();
+      expect(screen.queryByText('+91 98450 12312')).not.toBeInTheDocument();
     });
 
     it('allows Operations Admin to view worker roster and service categories', async () => {

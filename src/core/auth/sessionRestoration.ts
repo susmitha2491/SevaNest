@@ -97,22 +97,32 @@ export async function restoreSession(): Promise<boolean> {
       }
 
       const domainError = mapHttpErrorToDomainError(err);
+      const isExplicitPlainAuthError =
+        !axios.isAxiosError(err) &&
+        !(err instanceof ServerFailureError) &&
+        !(err instanceof TimeoutError) &&
+        !(err instanceof NetworkError) &&
+        !(err instanceof RateLimitExceededError) &&
+        err instanceof Error &&
+        /expired|invalid|unauthorized/i.test(err.message);
+
       const isTemporaryFailure =
-        domainError instanceof RateLimitExceededError ||
-        domainError instanceof NetworkError ||
-        domainError instanceof ServerFailureError ||
-        domainError instanceof TimeoutError ||
-        err instanceof ServerFailureError ||
-        err instanceof TimeoutError ||
-        (axios.isAxiosError(err) &&
-          (!err.response || err.response.status === 429 || err.response.status >= 500));
+        !isExplicitPlainAuthError &&
+        (domainError instanceof RateLimitExceededError ||
+          domainError instanceof NetworkError ||
+          domainError instanceof ServerFailureError ||
+          domainError instanceof TimeoutError ||
+          err instanceof ServerFailureError ||
+          err instanceof TimeoutError ||
+          (axios.isAxiosError(err) &&
+            (!err.response || err.response.status === 429 || err.response.status >= 500)));
 
       const isExplicitAuthFailure =
-        !isTemporaryFailure &&
-        (domainError instanceof UnauthorizedError ||
-          domainError instanceof ForbiddenError ||
-          (axios.isAxiosError(err) && (err.response?.status === 401 || err.response?.status === 403)) ||
-          (err instanceof Error && /expired|invalid|unauthorized/i.test(err.message)));
+        isExplicitPlainAuthError ||
+        (!isTemporaryFailure &&
+          (domainError instanceof UnauthorizedError ||
+            domainError instanceof ForbiddenError ||
+            (axios.isAxiosError(err) && (err.response?.status === 401 || err.response?.status === 403))));
 
       logger.warn('Failed to restore administrative session from refresh token', {
         error: err instanceof Error ? err.message : String(err),

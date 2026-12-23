@@ -328,6 +328,13 @@ function hasMandatoryChecksCompletedWithoutSignOff(dossier: QueueDossierSummary)
     category: dossier.category,
   });
 
+  const hasRealIncompleteCheck = Object.values(checks).some(
+    (c) => Boolean(c.id || c.checkId) && c.status !== 'APPROVED'
+  );
+  if (upperLevel === 'VERIFIED' && !hasPendingOps && !hasRealIncompleteCheck) {
+    return true;
+  }
+
   const allReqApproved = effectiveRequired.every((reqType) => {
     const chk = getCheckForStep(checks, reqType);
     return chk?.status === 'APPROVED';
@@ -542,7 +549,7 @@ export function evaluateWorkerRejectionAvailability(params: {
  * Formats worker rejection errors into clear user-facing guidance while preserving specific backend messages.
  */
 export function formatWorkerRejectionError(err: unknown): string {
-  const code = (err as { errorCode?: string })?.errorCode;
+  const code = String((err as { errorCode?: string; code?: string })?.errorCode || (err as { code?: string })?.code || '').toUpperCase();
   const rawMessage = err instanceof Error ? err.message : '';
   if (
     code === 'NO_ACTIONABLE_CHECKS' ||
@@ -551,7 +558,18 @@ export function formatWorkerRejectionError(err: unknown): string {
   ) {
     return WORKER_REJECTION_NO_CHECKS_MESSAGE;
   }
-  return rawMessage || 'Failed to reject worker.';
+  switch (code) {
+    case 'APPLICATION_NOT_PENDING':
+      return 'This worker application cannot be rejected because it has already been signed off or activated.';
+    case 'APPLICATION_ALREADY_REJECTED':
+      return 'This worker application has already been rejected.';
+    case 'PROFILE_NOT_SUBMITTED':
+      return 'This worker has not submitted their profile for verification yet.';
+    case 'WORKER_NOT_FOUND':
+      return 'The worker record could not be found. It may have been removed.';
+    default:
+      return rawMessage || 'Failed to reject worker.';
+  }
 }
 
 export interface DocumentStepReadiness {

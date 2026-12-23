@@ -29,7 +29,8 @@ import { formatRegistrationDateIST } from '../../../shared/formatters/dateTime';
 import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { SearchInput } from '../../../components/common/SearchInput';
-import { extractSearchMobileDigits, getCustomerPhone, matchesPhoneDigits, formatPhoneNumber, fetchCustomerUnmaskedPhone } from '../../../core/utils/phoneDirectory';
+import { extractSearchMobileDigits, getCustomerPhone, matchesPhoneDigits, fetchCustomerUnmaskedPhone } from '../../../core/utils/phoneDirectory';
+import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 
 
@@ -924,7 +925,7 @@ export const CustomersListPage: React.FC = () => {
                   resolvedPhones[customer.id] ||
                   (customer.maskedPhone && !customer.maskedPhone.includes('*') ? customer.maskedPhone : null) ||
                   '';
-                const displayCustomerMobile = rawCustomerMobile ? formatPhoneNumber(rawCustomerMobile) : '';
+                const displayCustomerMobile = rawCustomerMobile || customer.maskedPhone || '';
                 const bookingState = bookingCounts[customer.id];
                 const bookingsLabel = bookingState?.isError ? '—' : bookingState?.isLoading ? '...' : String(bookingState?.count ?? customer.totalBookings ?? 0);
                 return (
@@ -959,7 +960,20 @@ export const CustomersListPage: React.FC = () => {
                     <div className="mobile-record-meta-grid">
                       <div>
                         <div className="mobile-record-label">Contact</div>
-                        <div className="mobile-record-value" style={{ fontFamily: 'monospace' }}>{displayCustomerMobile || '—'}</div>
+                        <div className="mobile-record-value" style={{ fontFamily: 'monospace' }}>
+                          {displayCustomerMobile ? (
+                            <MaskedPhoneText
+                              phone={customer.maskedPhone || displayCustomerMobile}
+                              unmaskedPhone={rawCustomerMobile || undefined}
+                              entityId={customer.id}
+                              entityType="customer"
+                              testId={`customer-mobile-card-${customer.id}`}
+                              textStyle={{ fontFamily: 'monospace' }}
+                            />
+                          ) : (
+                            '—'
+                          )}
+                        </div>
                       </div>
                       <div>
                         <div className="mobile-record-label">Cluster Locality</div>
@@ -1207,19 +1221,21 @@ export const CustomersListPage: React.FC = () => {
                           resolvedPhones[customer.id] ||
                           (customer.maskedPhone && !customer.maskedPhone.includes('*') ? customer.maskedPhone : null) ||
                           '';
-                        const displayCustomerMobile = rawCustomerMobile ? formatPhoneNumber(rawCustomerMobile) : '';
+                        const displayCustomerMobile = rawCustomerMobile || customer.maskedPhone || '';
                         return displayCustomerMobile ? (
-                          <span
-                            data-testid="customer-mobile-text"
-                            style={{
+                          <MaskedPhoneText
+                            phone={customer.maskedPhone || displayCustomerMobile}
+                            unmaskedPhone={rawCustomerMobile || undefined}
+                            entityId={customer.id}
+                            entityType="customer"
+                            testId="customer-mobile-text"
+                            textStyle={{
                               color: 'var(--color-text-secondary, #475569)',
                               fontFamily: 'monospace',
                               fontSize: 'var(--font-size-xs, 12px)',
                               letterSpacing: '0.02em',
                             }}
-                          >
-                            {displayCustomerMobile}
-                          </span>
+                          />
                         ) : (
                           <span style={{ color: 'var(--color-text-muted)', fontSize: 'var(--font-size-xs, 12px)' }}>—</span>
                         );

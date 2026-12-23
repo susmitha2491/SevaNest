@@ -22,7 +22,7 @@ import { ConfirmDialog } from '../../../shared/components/ConfirmDialog/ConfirmD
 import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { useAuthStore } from '../../../core/auth/authStore';
-import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
+import { PERMISSIONS, hasPermission, hasExactPermission } from '../../../core/rbac/permissions';
 
 interface OperationalAlertsDrawerProps {
   isOpen: boolean;
@@ -35,6 +35,7 @@ export const OperationalAlertsDrawer: React.FC<OperationalAlertsDrawerProps> = (
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
+  const canViewAlerts = !user || hasExactPermission(user.permissions, PERMISSIONS.ALERT_VIEW);
   const canManageAlerts = hasPermission(user?.permissions, PERMISSIONS.ALERT_MANAGE);
   const canViewBookings = hasPermission(user?.permissions, PERMISSIONS.BOOKINGS_VIEW);
   const canViewSupport = hasPermission(user?.permissions, PERMISSIONS.SUPPORT_VIEW);
@@ -61,7 +62,7 @@ export const OperationalAlertsDrawer: React.FC<OperationalAlertsDrawerProps> = (
         limit: 15,
       });
     },
-    enabled: isOpen,
+    enabled: isOpen && canViewAlerts,
   });
 
   const invalidateAll = () => {

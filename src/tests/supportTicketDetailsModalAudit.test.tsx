@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, waitFor, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TicketDetailModal } from '../features/support/presentation/TicketDetailModal';
@@ -178,8 +178,13 @@ describe('Support Ticket Details Modal UI & Timezone (Asia/Kolkata IST) Audit', 
         </QueryClientProvider>
       );
 
-      // Complainant Phone, Booking Ref, Subject Worker
+      // Complainant Phone (masked by default with eye toggle), Booking Ref, Subject Worker
+      expect(screen.getByText('+91 ******3210')).toBeInTheDocument();
+      expect(screen.queryByText('+91 98765 43210')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Show mobile number' }));
       expect(screen.getByText('+91 98765 43210')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Hide mobile number' }));
+      expect(screen.getByText('+91 ******3210')).toBeInTheDocument();
       expect(screen.getByText('BK-55209')).toBeInTheDocument();
       expect(screen.getByText('Sunita Devi')).toBeInTheDocument();
 

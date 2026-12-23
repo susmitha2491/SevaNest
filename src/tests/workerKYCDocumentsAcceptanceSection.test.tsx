@@ -223,9 +223,10 @@ describe('WorkerDetailModal KYC Documents Section & Accept Button Workflow', () 
     const nextBtn = await screen.findByRole('button', { name: /Next: Verify KYC/i });
     await user.click(nextBtn);
 
-    // Click on the second document directly (Electricity Utility Bill) without touching Aadhaar first
+    // Click Inspect Document on the second document directly (Electricity Utility Bill) without touching Aadhaar first
     const addressDocText = await screen.findByText('Electricity Utility Bill');
-    await user.click(addressDocText);
+    const addressRow = addressDocText.closest('tr')!;
+    await user.click(within(addressRow).getByRole('button', { name: /^Inspect Document$/i }));
 
     // Verify secure vault preview opened for Electricity Utility Bill
     expect(await screen.findByText(/Authorized Document Vault Preview/i)).toBeInTheDocument();
@@ -289,7 +290,8 @@ describe('WorkerDetailModal KYC Documents Section & Accept Button Workflow', () 
 
     // Inspect the address document first
     const addressDocText = await screen.findByText('Electricity Utility Bill');
-    await user.click(addressDocText);
+    const addressRow = addressDocText.closest('tr')!;
+    await user.click(within(addressRow).getByRole('button', { name: /^Inspect Document$/i }));
     expect(await screen.findByText(/Authorized Document Vault Preview/i)).toBeInTheDocument();
 
     // Click Accept on the address document in the preview or table

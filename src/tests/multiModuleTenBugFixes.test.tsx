@@ -592,8 +592,8 @@ describe('Multi-Module Ten Bug Fixes Regression Suite', () => {
 
       expect(enriched.detailDataset?.title).toBe('Customer Registrations');
       expect(enriched.detailDataset?.rows).toHaveLength(68);
-      expect(enriched.detailDataset?.subtitle).toContain('68 directory profiles for 73 OTP accounts');
-      expect(enriched.detailDataset?.subtitle).toContain('5 OTP-verified accounts without completed customer profile');
+      expect(enriched.detailDataset?.subtitle).toContain('68 directory records for 73 reported customer accounts');
+      expect(enriched.detailDataset?.subtitle).toContain('5 not present in directory results');
       expect(enriched.detailDataset?.subtitle).not.toContain('/admin/');
     });
 

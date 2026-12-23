@@ -68,7 +68,7 @@ describe('Audit & Fix: Unnecessary /api/v1/users/me 401 Request on Unauthenticat
 
       // The login page must render normally
       expect(await screen.findByText('Staff Sign In', {}, { timeout: 4000 })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Sign In to Operations Console/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Sign In$/i })).toBeInTheDocument();
 
       // Zero calls to /users/me
       const usersMeCalls = getSpy.mock.calls.filter((call) => String(call[0]).includes('/users/me'));

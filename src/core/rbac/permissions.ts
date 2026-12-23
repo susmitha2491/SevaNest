@@ -123,6 +123,14 @@ export function mapLegacyPermissionToCanonical(code: string): string {
 
 export type PermissionKey = typeof PERMISSIONS[keyof typeof PERMISSIONS] | string;
 
+export function hasExactPermission(userPermissions: string[] | undefined, required: PermissionKey): boolean {
+  if (!userPermissions || !Array.isArray(userPermissions)) return false;
+  if (userPermissions.includes('*')) return true;
+  if (userPermissions.includes(required)) return true;
+  const canonicalRequired = mapLegacyPermissionToCanonical(required);
+  return userPermissions.some((p) => mapLegacyPermissionToCanonical(p) === canonicalRequired);
+}
+
 export function hasPermission(userPermissions: string[] | undefined, required: PermissionKey): boolean {
   if (!userPermissions || !Array.isArray(userPermissions)) return false;
   if (userPermissions.includes('*')) return true;

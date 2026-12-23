@@ -73,7 +73,7 @@ export const QuickLoginSection: React.FC<QuickLoginSectionProps> = ({
           lineHeight: 1.25,
         }}
       >
-        Choose an administrative persona below to populate development credentials.
+        Select a role overview below. Enter your assigned staff credentials above to sign in.
       </p>
 
       {/* Two-Column Grid: 2 cards per row */}
@@ -147,15 +147,13 @@ export const QuickLoginSection: React.FC<QuickLoginSectionProps> = ({
                   style={{
                     fontSize: '10px',
                     color: 'var(--color-text-secondary)',
-                    fontFamily: 'monospace',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
                     whiteSpace: 'nowrap',
                     lineHeight: 1.2,
                   }}
-                  title={role.email}
                 >
-                  {role.email}
+                  {role.badge}
                 </div>
               </div>
             </div>

@@ -155,7 +155,8 @@ describe('Operations Admin — Dashboard, Attendance & Daily Logs, Ratings & Rev
       expect(screen.getByText('Worker Overview')).toBeInTheDocument();
       expect(screen.getByText(/Unresolved Operational Alerts/i)).toBeInTheDocument();
       expect(screen.getByText('Matched worker did not respond in time')).toBeInTheDocument();
-      expect(screen.getByText(/Recent operational activity requires audit\.view/i)).toBeInTheDocument();
+      // Section H (Recent Operational Activity) is hidden when activityAvailable is false
+      expect(screen.queryByRole('region', { name: /Recent Operational Activity/i })).not.toBeInTheDocument();
 
       const ackSpy = vi
         .spyOn(dashboardRepository as Required<typeof dashboardRepository>, 'acknowledgeAlert')

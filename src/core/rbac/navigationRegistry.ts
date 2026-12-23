@@ -1,5 +1,5 @@
 import { LucideIcon, LayoutDashboard, Bell, Users, Briefcase, UserCheck, CalendarCheck, ClipboardCheck, Star, CreditCard, LifeBuoy, BarChart3, Sliders, History } from 'lucide-react';
-import { PERMISSIONS, hasPermission } from './permissions';
+import { PERMISSIONS, hasPermission, hasExactPermission } from './permissions';
 import { AdminUser } from '../auth/authTypes';
 
 export interface NavSubItem {
@@ -385,6 +385,11 @@ export function isRouteAccessibleForUser(
   // 1a. Notifications (accessible to all authenticated portal admin roles)
   if (normalized.startsWith('/notifications')) {
     return permissions.length > 0 || (user.role as string) !== 'UNKNOWN';
+  }
+
+  // 1b. Operational Alerts (requires exact alert.view permission; do not conflate with support.view)
+  if (normalized === '/alerts') {
+    return hasExactPermission(permissions, PERMISSIONS.ALERT_VIEW);
   }
 
   // 2. Customers

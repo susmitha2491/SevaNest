@@ -317,7 +317,7 @@ describe('SevaNest Backend Integration Foundation & Authentication', () => {
       vi.spyOn(httpClient, 'post').mockRejectedValueOnce(cfChallengeError);
 
       try {
-        await realRepo.login({ email: 'support.executive@sevanest.example.com', password: 'Support@2026' });
+        await realRepo.login({ email: 'support.executive@sevanest.example.com', password: 'password123' });
         expect.unreachable('Should have thrown RateLimitExceededError');
       } catch (err) {
         expect(err).toBeInstanceOf(RateLimitExceededError);

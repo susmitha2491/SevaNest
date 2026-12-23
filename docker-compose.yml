@@ -10,7 +10,7 @@ services:
         VITE_USE_MOCK_AUTH: "false"
         VITE_API_TIMEOUT_MS: "45000"
         VITE_ENABLE_TELEMETRY: "false"
-        VITE_ENABLE_QUICK_LOGIN: "true"
+        VITE_ENABLE_QUICK_LOGIN: "false"
     image: sevanest-admin-portal:latest
     container_name: sevanest-admin
     restart: unless-stopped

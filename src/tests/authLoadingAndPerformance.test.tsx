@@ -63,7 +63,7 @@ describe('SevaNest Admin Portal — Auth Loading & Performance Audit', () => {
         target: { value: 'sevanest@admin.in' },
       });
       fireEvent.change(screen.getByLabelText(/Password \*/i), {
-        target: { value: 'Sevanest@2026' },
+        target: { value: 'password123' },
       });
 
       const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
@@ -88,9 +88,8 @@ describe('SevaNest Admin Portal — Auth Loading & Performance Audit', () => {
       });
     });
 
-    it('enforces a safe, finite client timeout of 30 seconds for login requests', () => {
-      expect(TIMEOUT_TIERS.AUTH_LOGIN).toBe(30_000);
-      expect(TIMEOUT_TIERS.AUTH_LOGIN).toBeGreaterThan(0);
+    it('configures AUTH_LOGIN timeout tier to allow backend cold starts without artificial abort', () => {
+      expect(TIMEOUT_TIERS.AUTH_LOGIN).toBe(0);
     });
   });
 
@@ -147,7 +146,7 @@ describe('SevaNest Admin Portal — Auth Loading & Performance Audit', () => {
         target: { value: 'sevanest@admin.in' },
       });
       fireEvent.change(screen.getByLabelText(/Password \*/i), {
-        target: { value: 'Sevanest@2026' },
+        target: { value: 'password123' },
       });
 
       const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
@@ -183,7 +182,7 @@ describe('SevaNest Admin Portal — Auth Loading & Performance Audit', () => {
         target: { value: 'sevanest@admin.in' },
       });
       fireEvent.change(screen.getByLabelText(/Password \*/i), {
-        target: { value: 'Sevanest@2026' },
+        target: { value: 'password123' },
       });
 
       const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
@@ -201,28 +200,28 @@ describe('SevaNest Admin Portal — Auth Loading & Performance Audit', () => {
       {
         title: 'Super Admin',
         email: 'sevanest@admin.in',
-        password: 'Sevanest@2026',
+        password: 'password123',
         role: 'SUPER_ADMIN' as const,
         permissions: ['*'],
       },
       {
         title: 'Operations Admin',
         email: 'operations.manager@sevanest.example.com',
-        password: 'Operations@2026',
+        password: 'password123',
         role: 'OPERATIONS_ADMIN' as const,
         permissions: ['dashboard.view', 'customer.view', 'worker.view'],
       },
       {
         title: 'Verification Executive',
         email: 'verification.executive@sevanest.example.com',
-        password: 'Verification@2026',
+        password: 'password123',
         role: 'VERIFICATION_EXECUTIVE' as const,
         permissions: ['verification.review', 'verification.decide'],
       },
       {
         title: 'Support Executive',
         email: 'support.executive@sevanest.example.com',
-        password: 'Support@2026',
+        password: 'password123',
         role: 'SUPPORT_EXECUTIVE' as const,
         permissions: ['support.view', 'support.manage'],
       },

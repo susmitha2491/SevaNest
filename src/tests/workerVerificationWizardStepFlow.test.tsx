@@ -195,7 +195,7 @@ describe('Worker Verification & Onboarding Wizard (4 Steps & Progress Bubbles)',
     expect(screen.getByRole('heading', { name: /Step 1 — Worker Application Details/i })).toBeInTheDocument();
   });
 
-  it('displays full unmasked mobile number in Step 1 and Step 4', async () => {
+  it('displays masked mobile number by default in Step 1 and Step 4 with show/hide eye toggle', async () => {
     const user = userEvent.setup();
     vi.spyOn(verificationRepository, 'getDossierById').mockResolvedValue(
       JSON.parse(JSON.stringify(mockDossierAllApproved))
@@ -205,8 +205,13 @@ describe('Worker Verification & Onboarding Wizard (4 Steps & Progress Bubbles)',
 
     const dialog = await screen.findByRole('dialog');
 
-    // Step 1: Unmasked phone is displayed
+    // Step 1: Mobile is masked by default; eye toggle reveals/hides
+    expect(screen.getByText('+91 ******3210')).toBeInTheDocument();
+    expect(screen.queryByText('+91 98765 43210')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show mobile number' }));
     expect(screen.getByText('+91 98765 43210')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Hide mobile number' }));
+    expect(screen.getByText('+91 ******3210')).toBeInTheDocument();
 
     // Navigate to Step 2
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
@@ -219,7 +224,7 @@ describe('Worker Verification & Onboarding Wizard (4 Steps & Progress Bubbles)',
     // Navigate to Step 4: Final Review & Approval
     await user.click(within(dialog).getByRole('button', { name: /^Next/i }));
     expect(await screen.findByText(/Step 4 — Final Review & Approval/i)).toBeInTheDocument();
-    expect(screen.getAllByText('+91 98765 43210').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('+91 ******3210').length).toBeGreaterThan(0);
   });
 
   it('provides backward and forward navigation while gating Step 3 on approved Step 2 documents', async () => {

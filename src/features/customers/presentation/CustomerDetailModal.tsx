@@ -494,7 +494,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                       entityType="customer"
                       allowReveal={true}
                       textStyle={{ fontWeight: 600, color: 'var(--color-text-primary)', fontFamily: 'monospace' }}
-                      initialRevealed={Boolean(revealedPII?.phone || customer.unmaskedPhone)}
+                      initialRevealed={Boolean(revealedPII?.phone)}
                     />
                   </div>
                   <div style={{ minWidth: 0 }}>

@@ -190,6 +190,9 @@ const mockQueueItems: VerificationDossier[] = [
     phoneMasked: '+91 98765 *****',
     submissionTime: '2026-10-15T11:00:00Z',
     status: 'APPROVED',
+    applicationStatus: 'ACTIVE',
+    signedOffAt: '2026-10-16T10:00:00Z',
+    activatedAt: '2026-10-16T10:05:00Z',
     preCheckOtpVerified: true,
     checks: {
       IDENTITY: {
@@ -198,6 +201,27 @@ const mockQueueItems: VerificationDossier[] = [
         title: 'Identity Proof',
         status: 'APPROVED',
         evaluationMethod: 'DOCUMENT_INSPECTION',
+      },
+      ADDRESS: {
+        id: 'chk-address-105',
+        type: 'ADDRESS',
+        title: 'Address Proof',
+        status: 'APPROVED',
+        evaluationMethod: 'DOCUMENT_INSPECTION',
+      },
+      EMERGENCY_CONTACT: {
+        id: 'chk-ec-105',
+        type: 'EMERGENCY_CONTACT',
+        title: 'Emergency Contact',
+        status: 'APPROVED',
+        evaluationMethod: 'TELEPHONIC_VETTING',
+      },
+      POLICE_CLEARANCE: {
+        id: 'chk-pc-105',
+        type: 'POLICE_CLEARANCE',
+        title: 'Police Certificate',
+        status: 'APPROVED',
+        evaluationMethod: 'CERTIFICATE_TRACKING',
       },
     } as unknown as Record<VerificationCheckType, VerificationCheck>,
   },

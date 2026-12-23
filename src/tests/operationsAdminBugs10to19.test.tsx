@@ -1374,7 +1374,7 @@ describe('Operations Admin Sheet Bugs (BUG-10 to BUG-19)', () => {
       // Read-only viewer (customer.view only) cannot see Reveal Contact, Suspend, or Add Note
       expect(within(modal).queryByRole('button', { name: /Reveal Contact/i })).not.toBeInTheDocument();
       expect(within(modal).queryByRole('button', { name: /Suspend/i })).not.toBeInTheDocument();
-      await user.click(within(modal).getByRole('button', { name: /Notes/i }));
+      await user.click(within(modal).getByRole('tab', { name: /Notes/i }));
       expect(within(modal).queryByText(/Record New Operational Note/i)).not.toBeInTheDocument();
     });
 

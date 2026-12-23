@@ -530,13 +530,28 @@ describe('Critical KYC Workflow Correction Audit', () => {
       const approveBtn = within(polCard).getByRole('button', { name: /Approve Check/i });
       await user.click(approveBtn);
 
+      // Provide required Police Clearance reference number and future expiration date
+      const refInput = await screen.findByTestId('police-ref-number-input');
+      await user.type(refInput, 'PCC-2026-8844');
+      const expiryInput = document.getElementById('police-expiry-date-input') as HTMLInputElement;
+      expect(expiryInput).not.toBeNull();
+      await user.type(expiryInput, '2028-12-31');
+
       // Confirm in dialog
       const confirmBtn = await screen.findByRole('button', { name: /Confirm Approval/i });
       await user.click(confirmBtn);
 
       await waitFor(() => {
         expect(claimSpy).toHaveBeenCalledWith('chk-5');
-        expect(approveSpy).toHaveBeenCalledWith('chk-5', 'POLICE_CLEARANCE', expect.any(String));
+        expect(approveSpy).toHaveBeenCalledWith(
+          'chk-5',
+          'POLICE_CLEARANCE',
+          expect.any(String),
+          expect.objectContaining({
+            referenceNumber: 'PCC-2026-8844',
+            expiresOn: '2028-12-31',
+          })
+        );
       });
     });
 
@@ -589,8 +604,8 @@ describe('Critical KYC Workflow Correction Audit', () => {
       const user = userEvent.setup();
       renderModal({ dossierId: fullDossier.workerId, initialDossier: fullDossier });
 
-      // In Step 1, all criteria satisfied banner appears
-      expect(await screen.findByText(/All 6 Mandatory KYC Verification Criteria Satisfied/i)).toBeInTheDocument();
+      // In Step 1, all criteria satisfied banner appears (5 mandatory checks: OTP + 4 core KYC checks)
+      expect(await screen.findByText(/All 5 Mandatory KYC Verification Criteria Satisfied/i)).toBeInTheDocument();
 
       // Advance to Step 4 Final Review & Approval
       const step4Bubble = screen.getByTestId('step-bubble-4');

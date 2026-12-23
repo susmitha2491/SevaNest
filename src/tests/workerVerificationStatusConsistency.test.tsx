@@ -231,7 +231,8 @@ describe('Worker Verification Status Consistency Across Directory and Profile', 
 
     renderWithProviders(<WorkersListPage />);
 
-    const dollRow = await screen.findByRole('button', { name: new RegExp(`View profile for Doll \\(${DOLL_ID}\\)`, 'i') });
+    const dollName = await screen.findByText('Doll');
+    const dollRow = dollName.closest('tr')!;
     expect(within(dollRow).getByText('Verified')).toBeInTheDocument();
     expect(within(dollRow).getByText('Active')).toBeInTheDocument();
 

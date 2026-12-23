@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { X, Phone, UserCheck, ShieldCheck, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { SupportMessage, SupportTicketDetail } from '../domain/types';
@@ -44,22 +44,22 @@ export const UpdateEmergencyContactModal: React.FC<UpdateEmergencyContactModalPr
   const requestedPhoneHint = extractRequestedEmergencyPhone(ticket, messages);
 
   const [contactName, setContactName] = useState('');
+  const [hasUserEditedName, setHasUserEditedName] = useState(false);
   const [newMobile, setNewMobile] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
   const [mobileError, setMobileError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const prefilledWorkerRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) {
       setContactName('');
+      setHasUserEditedName(false);
       setNewMobile('');
       setNameError(null);
       setMobileError(null);
       setSubmitError(null);
       setSuccessMessage(null);
-      prefilledWorkerRef.current = null;
     }
   }, [isOpen, ticket?.id]);
 
@@ -102,14 +102,9 @@ export const UpdateEmergencyContactModal: React.FC<UpdateEmergencyContactModalPr
   });
 
   const existingContact = revealedContact || worker?.emergencyContact || null;
-
-  useEffect(() => {
-    if (!isOpen || !worker?.id) return;
-    if (prefilledWorkerRef.current !== worker.id && existingContact?.name?.trim() && !contactName.trim()) {
-      setContactName(existingContact.name.trim());
-      prefilledWorkerRef.current = worker.id;
-    }
-  }, [isOpen, worker?.id, existingContact?.name, contactName]);
+  const resolvedContactName = hasUserEditedName
+    ? contactName
+    : (existingContact?.name?.trim() || contactName);
 
   const updateMutation = useMutation({
     mutationFn: async ({
@@ -203,7 +198,7 @@ export const UpdateEmergencyContactModal: React.FC<UpdateEmergencyContactModalPr
     }
 
     const validation = validateEmergencyContactUpdateForm({
-      name: contactName,
+      name: resolvedContactName,
       mobile: newMobile,
       existingMobile: existingContact?.mobile || null,
     });
@@ -471,8 +466,9 @@ export const UpdateEmergencyContactModal: React.FC<UpdateEmergencyContactModalPr
             <input
               id="emergency-contact-name-input"
               type="text"
-              value={contactName}
+              value={resolvedContactName}
               onChange={(e) => {
+                setHasUserEditedName(true);
                 setContactName(e.target.value);
                 if (nameError) setNameError(null);
               }}

@@ -158,7 +158,8 @@ describe('Worker Management (/workers) — Simplified Table, Filters, Sorting & 
 
     // Zoya Khan row: name + mobile, primary skill + +2 skills, Verified, 0 yrs, Active, View Profile
     const zoyaRow = screen.getByText('Zoya Khan').closest('tr')!;
-    expect(within(zoyaRow).getByText('+91 98111 00001')).toBeInTheDocument();
+    expect(within(zoyaRow).getByText('+91 ******0001')).toBeInTheDocument();
+    expect(within(zoyaRow).queryByText('+91 98111 00001')).not.toBeInTheDocument();
     expect(within(zoyaRow).getByText('House Maid')).toBeInTheDocument();
     expect(within(zoyaRow).getByText('+2 skills')).toBeInTheDocument();
     expect(within(zoyaRow).getByText('Verified')).toBeInTheDocument();
@@ -204,7 +205,7 @@ describe('Worker Management (/workers) — Simplified Table, Filters, Sorting & 
     expect(screen.queryByRole('menu', { name: 'Sort options' })).not.toBeInTheDocument();
 
     // Default sort is Recently Added (Asha Devi 2026-11-25 is first, Rekha Sharma 2026-11-19 is last)
-    const rowsBeforeSort = screen.getAllByRole('button', { name: /View profile for .* \(W-\d+\)/i });
+    const rowsBeforeSort = within(screen.getByRole('table')).getAllByRole('row').slice(1);
     expect(within(rowsBeforeSort[0]).getByText('Asha Devi')).toBeInTheDocument();
     expect(within(rowsBeforeSort[rowsBeforeSort.length - 1]).getByText('Rekha Sharma')).toBeInTheDocument();
 
@@ -216,7 +217,7 @@ describe('Worker Management (/workers) — Simplified Table, Filters, Sorting & 
     // Switch to Name A–Z
     fireEvent.click(within(sortMenu).getByRole('menuitemradio', { name: 'Name A–Z' }));
     expect(screen.queryByRole('menu', { name: 'Sort options' })).not.toBeInTheDocument();
-    const rowsAlpha = screen.getAllByRole('button', { name: /View profile for .* \(W-\d+\)/i });
+    const rowsAlpha = within(screen.getByRole('table')).getAllByRole('row').slice(1);
     expect(within(rowsAlpha[0]).getByText('Asha Devi')).toBeInTheDocument();
     expect(within(rowsAlpha[rowsAlpha.length - 1]).getByText('Zoya Khan')).toBeInTheDocument();
   });

@@ -45,7 +45,7 @@ import { enrichInReviewChecksWithDossierHistory } from '../../verification/data/
 import { fetchVerifiedActiveWorkerCount } from '../../workers/data/workerRepository';
 import { env } from '../../../core/config/env';
 import { useAuthStore } from '../../../core/auth/authStore';
-import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
+import { PERMISSIONS, hasPermission, hasExactPermission } from '../../../core/rbac/permissions';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
 import { ServerFailureError } from '../../../core/errors/DomainError';
 import { formatCurrencyINR } from '../../../shared/formatters/currency';
@@ -128,14 +128,30 @@ async function fetchAllPaginatedEndpoint(
   });
 
   const payload = firstRes?.data;
-  const items = [...extractRows(payload)];
+  const seenRowKeys = new Set<string>();
+  const getRowKey = (row: Record<string, unknown>): string | null => {
+    const rawKey = row.checkId ?? row.id ?? row.workerId;
+    return rawKey !== undefined && rawKey !== null && String(rawKey).trim() !== ''
+      ? String(rawKey).trim()
+      : null;
+  };
+  const items: Record<string, unknown>[] = [];
+  for (const row of extractRows(payload)) {
+    const key = getRowKey(row);
+    if (key) {
+      if (seenRowKeys.has(key)) continue;
+      seenRowKeys.add(key);
+    }
+    items.push(row);
+  }
   const metaTotal = !Array.isArray(payload)
     ? (payload?.meta?.total ?? payload?.meta?.totalItems ?? payload?.totalCount)
     : undefined;
   const metaTotalPages = !Array.isArray(payload)
     ? (payload?.meta?.totalPages ?? payload?.totalPages)
     : undefined;
-  const pageLimit = (!Array.isArray(payload) ? payload?.meta?.limit : undefined) ?? (items.length > 0 ? items.length : 100);
+  const explicitLimit = !Array.isArray(payload) ? payload?.meta?.limit : undefined;
+  const pageLimit = explicitLimit ?? (items.length > 0 ? items.length : 100);
 
   const totalPages =
     typeof metaTotalPages === 'number' && metaTotalPages > 1
@@ -159,7 +175,19 @@ async function fetchAllPaginatedEndpoint(
     );
     for (const more of pageRows) {
       if (more.length === 0) break;
-      items.push(...more);
+      let addedCount = 0;
+      for (const row of more) {
+        const key = getRowKey(row);
+        if (key) {
+          if (seenRowKeys.has(key)) continue;
+          seenRowKeys.add(key);
+        }
+        items.push(row);
+        addedCount++;
+      }
+      if (addedCount === 0 && explicitLimit === undefined && metaTotalPages === undefined) {
+        break;
+      }
     }
   }
 
@@ -1511,7 +1539,7 @@ export class RealDashboardRepository implements IDashboardRepository {
     const perms = useAuthStore.getState().user?.permissions;
     const canReports = hasPermission(perms, PERMISSIONS.REPORTS_VIEW);
     const canCustomers = hasPermission(perms, PERMISSIONS.CUSTOMER_VIEW);
-    const canAlerts = hasPermission(perms, PERMISSIONS.ALERT_VIEW);
+    const canAlerts = hasExactPermission(perms, PERMISSIONS.ALERT_VIEW);
     const canAudit = hasPermission(perms, PERMISSIONS.AUDIT_VIEW);
 
     const [
@@ -2726,9 +2754,20 @@ export class RealDashboardRepository implements IDashboardRepository {
       const now = Date.now();
 
       const openTicketsList = rawTickets.filter((t) => !t.status || t.status === 'OPEN' || t.status === 'CREATED');
-      const unassignedTickets = rawTickets.filter(
-        (t) => !t.assignedToUserId && !t.assignedToStaffId && !t.assigneeUserId && t.status !== 'CLOSED' && t.status !== 'RESOLVED'
-      );
+      const unassignedTickets = rawTickets.filter((t) => {
+        const s = String(t.status || '').toUpperCase();
+        if (
+          s === 'CLOSED' ||
+          s === 'RESOLVED' ||
+          s === 'ESCALATED' ||
+          s === 'IN_PROGRESS' ||
+          s === 'ASSIGNED' ||
+          s === 'INVESTIGATION_PENDING'
+        ) {
+          return false;
+        }
+        return !t.assignedToUserId && !t.assignedToStaffId && !t.assigneeUserId && !t.assignedAt;
+      });
       const myCasesTickets = rawTickets.filter((t) => {
         if (t.status === 'CLOSED' || t.status === 'RESOLVED') return false;
         if (currentUserId && (t.assignedToUserId === currentUserId || t.assignedToStaffId === currentUserId || t.assigneeUserId === currentUserId)) return true;

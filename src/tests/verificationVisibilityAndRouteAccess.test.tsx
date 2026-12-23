@@ -382,7 +382,8 @@ describe('Verification Management Visibility and Route Access Verification', () 
 
       // Blocked purely by permission check
       expect(await screen.findByRole('heading', { name: /Access Restricted/i })).toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: /Verification/i })).not.toBeInTheDocument();
+      const nav = screen.getByRole('navigation');
+      expect(nav.querySelector('a[href="/verification"]')).not.toBeInTheDocument();
       expect(getQueueSpy).not.toHaveBeenCalled();
     });
   });

@@ -69,8 +69,9 @@ describe('Worker Management Module Audit & Validation (PRD Section 7 & Section 3
       expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
       expect(await screen.findByText('Ramesh Yadav')).toBeInTheDocument();
 
-      // Contacts displayed beneath worker name (Worker ID column omitted from main table)
-      expect(screen.getAllByText(/\+91 98765 43210/i).length).toBeGreaterThan(0);
+      // Contacts displayed masked by default beneath worker name (Worker ID column omitted from main table)
+      expect(screen.getAllByText(/\+91 \*{6}3210/i).length).toBeGreaterThan(0);
+      expect(screen.queryByText(/\+91 98765 43210/i)).not.toBeInTheDocument();
       expect(screen.queryByText('W-10482')).not.toBeInTheDocument();
 
       // Primary skills & compact experience
@@ -127,7 +128,7 @@ describe('Worker Management Module Audit & Validation (PRD Section 7 & Section 3
       fireEvent.click(nextBtn);
 
       expect(await screen.findByText(/KYC Verification & Compliance/i)).toBeInTheDocument();
-      expect(screen.getAllByText('Aadhaar Card (Front & Back)').length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/Aadhaar (Card \(Front & Back\)|Identity Card)/i).length).toBeGreaterThan(0);
       expect(screen.getAllByText('XXXX-XXXX-8921').length).toBeGreaterThan(0);
       expect(screen.getAllByRole('button', { name: /Back to Worker Information/i }).length).toBeGreaterThan(0);
     });

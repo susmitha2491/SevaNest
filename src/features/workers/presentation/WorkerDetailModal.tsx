@@ -2384,7 +2384,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                         canReveal={canRevealPii}
                         allowReveal={true}
                         textStyle={{ fontFamily: 'monospace', fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)', fontWeight: 700 }}
-                        initialRevealed={Boolean(worker.phone && !worker.phone.includes('*'))}
+                        initialRevealed={false}
                       />
                     </div>
                     <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)', marginTop: '2px' }}>

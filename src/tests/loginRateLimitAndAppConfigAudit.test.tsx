@@ -7,6 +7,15 @@ import { authRepository } from '../features/auth/data/authRepository';
 import { RateLimitExceededError, UnauthorizedError } from '../core/errors/DomainError';
 import { useAuthStore } from '../core/auth/authStore';
 import { QUICK_LOGIN_ROLES } from '../features/auth/presentation/quickLoginRoles';
+import * as envConfig from '../core/config/env';
+
+const ROLE_TEST_EMAILS: Record<string, string> = {
+  'super-admin': 'sevanest@admin.in',
+  'ops-admin': 'operations.manager@sevanest.example.com',
+  'verification-exec': 'verification.executive@sevanest.example.com',
+  'support-exec': 'support.executive@sevanest.example.com',
+};
+const TEST_PASSWORD = 'password123';
 
 describe('Login Rate-Limiting, Duplicate Submission Guard, and App-Config Audit', () => {
   beforeEach(() => {
@@ -18,10 +27,11 @@ describe('Login Rate-Limiting, Duplicate Submission Guard, and App-Config Audit'
 
   describe('1. Successful Login for Each Supported Admin Role', () => {
     it.each(QUICK_LOGIN_ROLES)('logs in successfully for role: $name ($role)', async (roleConfig) => {
+      const testEmail = ROLE_TEST_EMAILS[roleConfig.id];
       const loginSpy = vi.spyOn(authRepository, 'login').mockResolvedValueOnce({
         user: {
           id: `adm-${roleConfig.id}`,
-          email: roleConfig.email,
+          email: testEmail,
           name: roleConfig.name,
           role: roleConfig.role,
           permissions: roleConfig.role === 'SUPER_ADMIN' ? ['*'] : ['dashboard.view'],
@@ -40,14 +50,10 @@ describe('Login Rate-Limiting, Duplicate Submission Guard, and App-Config Audit'
         </MemoryRouter>
       );
 
-      // Select quick login role
-      const roleCard = screen.getByTestId(`quick-login-card-${roleConfig.id}`);
-      fireEvent.click(roleCard);
+      fireEvent.change(screen.getByLabelText(/Admin Email Address/i), { target: { value: testEmail } });
+      fireEvent.change(screen.getByLabelText(/Password \*/i), { target: { value: TEST_PASSWORD } });
 
-      const emailInput = screen.getByLabelText(/Admin Email Address/i) as HTMLInputElement;
-      expect(emailInput.value).toBe(roleConfig.email);
-
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await act(async () => {
         fireEvent.click(submitBtn);
       });
@@ -55,8 +61,8 @@ describe('Login Rate-Limiting, Duplicate Submission Guard, and App-Config Audit'
       expect(loginSpy).toHaveBeenCalledTimes(1);
       expect(loginSpy).toHaveBeenCalledWith(
         expect.objectContaining({
-          email: roleConfig.email,
-          password: roleConfig.password,
+          email: testEmail,
+          password: TEST_PASSWORD,
         })
       );
       expect(useAuthStore.getState().isAuthenticated).toBe(true);
@@ -85,10 +91,10 @@ describe('Login Rate-Limiting, Duplicate Submission Guard, and App-Config Audit'
         target: { value: 'operations.manager@sevanest.example.com' },
       });
       fireEvent.change(screen.getByLabelText(/Password \*/i), {
-        target: { value: 'Operations@2026' },
+        target: { value: 'password123' },
       });
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
 
       // Click rapidly 4 times
       await act(async () => {
@@ -110,6 +116,7 @@ describe('Login Rate-Limiting, Duplicate Submission Guard, and App-Config Audit'
     });
 
     it('disables Quick Login cards while submission is in-flight or cooldown is active', async () => {
+      vi.spyOn(envConfig, 'isQuickLoginEnabled').mockReturnValue(true);
       let resolveLogin: (val: unknown) => void;
       const inFlightPromise = new Promise((resolve) => {
         resolveLogin = resolve;
@@ -125,10 +132,14 @@ describe('Login Rate-Limiting, Duplicate Submission Guard, and App-Config Audit'
         </MemoryRouter>
       );
 
-      const opsCard = screen.getByTestId('quick-login-card-ops-admin');
-      fireEvent.click(opsCard);
+      fireEvent.change(screen.getByLabelText(/Admin Email Address/i), {
+        target: { value: 'operations.manager@sevanest.example.com' },
+      });
+      fireEvent.change(screen.getByLabelText(/Password \*/i), {
+        target: { value: TEST_PASSWORD },
+      });
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await act(async () => {
         fireEvent.click(submitBtn);
       });
@@ -169,7 +180,7 @@ describe('Login Rate-Limiting, Duplicate Submission Guard, and App-Config Audit'
       fireEvent.change(emailInput, { target: { value: 'ops@sevanest.internal' } });
       fireEvent.change(passInput, { target: { value: 'WrongPassword' } });
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await act(async () => {
         fireEvent.click(submitBtn);
       });
@@ -205,10 +216,10 @@ describe('Login Rate-Limiting, Duplicate Submission Guard, and App-Config Audit'
         target: { value: 'operations.manager@sevanest.example.com' },
       });
       fireEvent.change(screen.getByLabelText(/Password \*/i), {
-        target: { value: 'Operations@2026' },
+        target: { value: 'password123' },
       });
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await act(async () => {
         fireEvent.click(submitBtn);
       });
@@ -260,7 +271,7 @@ describe('Login Rate-Limiting, Duplicate Submission Guard, and App-Config Audit'
         target: { value: 'Pass123' },
       });
 
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       await act(async () => {
         fireEvent.click(submitBtn);
       });
@@ -310,7 +321,7 @@ describe('Login Rate-Limiting, Duplicate Submission Guard, and App-Config Audit'
       expect(loginSpy).not.toHaveBeenCalled();
 
       // Form remains functional and ready for user input
-      const submitBtn = screen.getByRole('button', { name: /Sign In to Operations Console/i });
+      const submitBtn = screen.getByRole('button', { name: /^Sign In$/i });
       expect(submitBtn).not.toBeDisabled();
     });
   });
