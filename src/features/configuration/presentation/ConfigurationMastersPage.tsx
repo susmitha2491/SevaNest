@@ -555,6 +555,8 @@ export const ConfigurationMastersPage: React.FC = () => {
 
   // Draft states for Fees
   const [editingFees, setEditingFees] = useState<FeePlanItem[] | null>(null);
+  const [feeRawInputs, setFeeRawInputs] = useState<Record<string, string>>({});
+  const [feeInputErrors, setFeeInputErrors] = useState<Record<string, string>>({});
   const [isPublishFeesOpen, setIsPublishFeesOpen] = useState(false);
   const [isDiffPreviewOpen, setIsDiffPreviewOpen] = useState(false);
 
@@ -764,6 +766,8 @@ export const ConfigurationMastersPage: React.FC = () => {
       configurationRepository.publishFeeSchedule(fees, rationale),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['config', 'fees'] });
+      setFeeRawInputs({});
+      setFeeInputErrors({});
       setIsPublishFeesOpen(false);
       setSuccessToast('Commercial fee schedule published successfully and recorded in audit trail.');
       setTimeout(() => setSuccessToast(null), 4000);
@@ -853,8 +857,12 @@ export const ConfigurationMastersPage: React.FC = () => {
   };
 
   const handleSaveArea = () => {
-    const trimmedCluster = areaDraft.clusterName.trim();
-    const trimmedCity = areaDraft.cityName.trim();
+    const rawCluster = areaDraft.clusterName;
+    const rawCity = areaDraft.cityName;
+    const trimmedCluster = rawCluster.trim();
+    const trimmedCity = rawCity.trim();
+    const hasControlChars = (val: string) => /[\r\n\t]/.test(val);
+    const hasMarkupChars = (val: string) => /[<>]/.test(val);
 
     if (!trimmedCluster) {
       setAreaModalError('Cluster / Locality Name is required.');
@@ -862,6 +870,18 @@ export const ConfigurationMastersPage: React.FC = () => {
     }
     if (trimmedCluster.length < 2) {
       setAreaModalError('Cluster / Locality Name must be at least 2 characters.');
+      return;
+    }
+    if (trimmedCluster.length > 100) {
+      setAreaModalError('Cluster / Locality Name must not exceed 100 characters.');
+      return;
+    }
+    if (hasControlChars(rawCluster)) {
+      setAreaModalError('Cluster / Locality Name cannot contain line breaks or tabs.');
+      return;
+    }
+    if (hasMarkupChars(trimmedCluster)) {
+      setAreaModalError('Cluster / Locality Name cannot contain HTML or script tags (< or >).');
       return;
     }
     if (!trimmedCity) {
@@ -872,12 +892,32 @@ export const ConfigurationMastersPage: React.FC = () => {
       setAreaModalError('City Name must be at least 2 characters.');
       return;
     }
+    if (trimmedCity.length > 100) {
+      setAreaModalError('City Name must not exceed 100 characters.');
+      return;
+    }
+    if (hasControlChars(rawCity)) {
+      setAreaModalError('City Name cannot contain line breaks or tabs.');
+      return;
+    }
+    if (hasMarkupChars(trimmedCity)) {
+      setAreaModalError('City Name cannot contain HTML or script tags (< or >).');
+      return;
+    }
 
     let finalPincodes = [...areaDraft.pincodes];
     const pendingPin = newPincodeInput.trim();
-    if (pendingPin && validatePincodeFormat(pendingPin).isValid && !finalPincodes.includes(pendingPin)) {
-      finalPincodes.push(pendingPin);
-      setAreaDraft((prev) => ({ ...prev, pincodes: finalPincodes }));
+    if (pendingPin) {
+      const pendingValidation = validatePincodeFormat(pendingPin);
+      if (!pendingValidation.isValid) {
+        setPincodeError(pendingValidation.error || 'PIN code must be a valid 6-digit number.');
+        setAreaModalError(pendingValidation.error || 'PIN code must be a valid 6-digit number.');
+        return;
+      }
+      if (!finalPincodes.includes(pendingPin)) {
+        finalPincodes.push(pendingPin);
+        setAreaDraft((prev) => ({ ...prev, pincodes: finalPincodes }));
+      }
       setNewPincodeInput('');
       setPincodeError(null);
     }
@@ -1040,13 +1080,56 @@ export const ConfigurationMastersPage: React.FC = () => {
   }
   hasMountedShellRef.current = true;
 
-  const handleFeeChange = (id: string, value: number) => {
+  const handleFeeInputChange = (id: string, rawValue: string) => {
     if (!editingFees) return;
+    setFeeRawInputs((prev) => ({ ...prev, [id]: rawValue }));
+
+    const trimmed = rawValue.trim();
+    if (trimmed === '') {
+      setFeeInputErrors((prev) => ({ ...prev, [id]: 'Enter a valid non-negative fee amount.' }));
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      setFeeInputErrors((prev) => ({ ...prev, [id]: 'Enter a valid non-negative fee amount.' }));
+      return;
+    }
+    if (parsed < 0) {
+      setFeeInputErrors((prev) => ({ ...prev, [id]: 'Fee amount cannot be negative.' }));
+      return;
+    }
+
+    setFeeInputErrors((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
     setEditingFees(
-      editingFees.map((fee) => (fee.id === id ? { ...fee, draftValueINR: Math.max(0, value) } : fee))
+      editingFees.map((fee) => (fee.id === id ? { ...fee, draftValueINR: parsed } : fee))
     );
   };
 
+  const handleFeeReset = (id: string, liveValueINR: number) => {
+    if (!editingFees) return;
+    setFeeRawInputs((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setFeeInputErrors((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setEditingFees(
+      editingFees.map((fee) => (fee.id === id ? { ...fee, draftValueINR: liveValueINR } : fee))
+    );
+  };
+
+  const hasFeeInputErrors = Object.keys(feeInputErrors).length > 0;
   const isFeeDraftModified = editingFees?.some((f) => f.draftValueINR !== f.liveValueINR);
 
   const handleTogglePermission = (role: string, permKey: string) => {
@@ -1298,6 +1381,7 @@ export const ConfigurationMastersPage: React.FC = () => {
               </div>
               <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
                 <button
+                  disabled={hasFeeInputErrors}
                   onClick={() => setIsDiffPreviewOpen(true)}
                   style={{
                     padding: '8px 14px',
@@ -1306,7 +1390,8 @@ export const ConfigurationMastersPage: React.FC = () => {
                     backgroundColor: 'var(--color-surface)',
                     fontSize: 'var(--font-size-xs)',
                     fontWeight: 600,
-                    cursor: 'pointer',
+                    cursor: hasFeeInputErrors ? 'not-allowed' : 'pointer',
+                    opacity: hasFeeInputErrors ? 0.6 : 1,
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '4px',
@@ -1315,16 +1400,16 @@ export const ConfigurationMastersPage: React.FC = () => {
                   <Eye size={14} /> View Diff Preview
                 </button>
                 <button
-                  disabled={!isFeeDraftModified}
+                  disabled={!isFeeDraftModified || hasFeeInputErrors}
                   onClick={() => setIsPublishFeesOpen(true)}
                   style={{
                     padding: '8px 16px',
                     borderRadius: 'var(--radius-md)',
-                    backgroundColor: isFeeDraftModified ? 'var(--color-brand-600)' : 'var(--color-bg-subtle)',
-                    color: isFeeDraftModified ? '#ffffff' : 'var(--color-text-tertiary)',
+                    backgroundColor: isFeeDraftModified && !hasFeeInputErrors ? 'var(--color-brand-600)' : 'var(--color-bg-subtle)',
+                    color: isFeeDraftModified && !hasFeeInputErrors ? '#ffffff' : 'var(--color-text-tertiary)',
                     fontSize: 'var(--font-size-xs)',
                     fontWeight: 700,
-                    cursor: isFeeDraftModified ? 'pointer' : 'not-allowed',
+                    cursor: isFeeDraftModified && !hasFeeInputErrors ? 'pointer' : 'not-allowed',
                     border: 'none',
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -1392,8 +1477,16 @@ export const ConfigurationMastersPage: React.FC = () => {
                               width: '130px',
                               height: '36px',
                               minHeight: '36px',
-                              backgroundColor: isChanged ? 'var(--color-primary-subtle, #f0fdfa)' : 'var(--color-bg-surface, #ffffff)',
-                              border: isChanged ? '1.5px solid var(--color-primary, #0f766e)' : '1px solid var(--color-border, #cbd5e1)',
+                              backgroundColor: feeInputErrors[fee.id]
+                                ? 'var(--color-status-danger-bg, #fef2f2)'
+                                : isChanged
+                                ? 'var(--color-primary-subtle, #f0fdfa)'
+                                : 'var(--color-bg-surface, #ffffff)',
+                              border: feeInputErrors[fee.id]
+                                ? '1.5px solid var(--color-status-danger-text, #dc2626)'
+                                : isChanged
+                                ? '1.5px solid var(--color-primary, #0f766e)'
+                                : '1px solid var(--color-border, #cbd5e1)',
                               borderRadius: 'var(--radius-md, 8px)',
                               boxSizing: 'border-box',
                             }}
@@ -1417,8 +1510,9 @@ export const ConfigurationMastersPage: React.FC = () => {
                             <input
                               type="number"
                               min={0}
-                              value={fee.draftValueINR}
-                              onChange={(e) => handleFeeChange(fee.id, Number(e.target.value))}
+                              value={feeRawInputs[fee.id] ?? String(fee.draftValueINR)}
+                              onChange={(e) => handleFeeInputChange(fee.id, e.target.value)}
+                              aria-invalid={Boolean(feeInputErrors[fee.id])}
                               className="currency-draft-input hide-number-spinners"
                               style={{
                                 width: '100%',
@@ -1436,8 +1530,9 @@ export const ConfigurationMastersPage: React.FC = () => {
                               aria-label={`Draft value for ${fee.parameterName}`}
                             />
                           </div>
-                          {isChanged && (
+                          {(isChanged || feeInputErrors[fee.id]) && (
                             <>
+                              {!feeInputErrors[fee.id] && (
                               <span
                                 style={{
                                   fontSize: '11px',
@@ -1451,10 +1546,11 @@ export const ConfigurationMastersPage: React.FC = () => {
                               >
                                 (Draft Modified)
                               </span>
+                              )}
                               <button
                                 type="button"
                                 aria-label={`Reset ${fee.parameterName} to live value`}
-                                onClick={() => handleFeeChange(fee.id, fee.liveValueINR)}
+                                onClick={() => handleFeeReset(fee.id, fee.liveValueINR)}
                                 style={{
                                   display: 'inline-flex',
                                   alignItems: 'center',
@@ -1474,6 +1570,19 @@ export const ConfigurationMastersPage: React.FC = () => {
                             </>
                           )}
                         </div>
+                        {feeInputErrors[fee.id] && (
+                          <div
+                            role="alert"
+                            style={{
+                              fontSize: '11px',
+                              fontWeight: 600,
+                              color: 'var(--color-status-danger-text, #dc2626)',
+                              marginTop: '4px',
+                            }}
+                          >
+                            {feeInputErrors[fee.id]}
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -1551,8 +1660,16 @@ export const ConfigurationMastersPage: React.FC = () => {
                                 width: '130px',
                                 height: '36px',
                                 minHeight: '36px',
-                                backgroundColor: isChanged ? 'var(--color-primary-subtle, #f0fdfa)' : 'var(--color-bg-surface, #ffffff)',
-                                border: isChanged ? '1.5px solid var(--color-primary, #0f766e)' : '1px solid var(--color-border, #cbd5e1)',
+                                backgroundColor: feeInputErrors[fee.id]
+                                  ? 'var(--color-status-danger-bg, #fef2f2)'
+                                  : isChanged
+                                  ? 'var(--color-primary-subtle, #f0fdfa)'
+                                  : 'var(--color-bg-surface, #ffffff)',
+                                border: feeInputErrors[fee.id]
+                                  ? '1.5px solid var(--color-status-danger-text, #dc2626)'
+                                  : isChanged
+                                  ? '1.5px solid var(--color-primary, #0f766e)'
+                                  : '1px solid var(--color-border, #cbd5e1)',
                                 borderRadius: 'var(--radius-md, 8px)',
                                 boxSizing: 'border-box',
                                 boxShadow: 'var(--shadow-sm, 0 1px 2px 0 rgba(0, 0, 0, 0.05))',
@@ -1579,8 +1696,9 @@ export const ConfigurationMastersPage: React.FC = () => {
                               <input
                                 type="number"
                                 min={0}
-                                value={fee.draftValueINR}
-                                onChange={(e) => handleFeeChange(fee.id, Number(e.target.value))}
+                                value={feeRawInputs[fee.id] ?? String(fee.draftValueINR)}
+                                onChange={(e) => handleFeeInputChange(fee.id, e.target.value)}
+                                aria-invalid={Boolean(feeInputErrors[fee.id])}
                                 className="currency-draft-input hide-number-spinners"
                                 style={{
                                   width: '100%',
@@ -1599,8 +1717,9 @@ export const ConfigurationMastersPage: React.FC = () => {
                                 aria-label={`Draft value for ${fee.parameterName}`}
                               />
                             </div>
-                            {isChanged && (
+                            {(isChanged || feeInputErrors[fee.id]) && (
                               <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                {!feeInputErrors[fee.id] && (
                                 <span
                                   style={{
                                     fontSize: '11px',
@@ -1615,13 +1734,14 @@ export const ConfigurationMastersPage: React.FC = () => {
                                 >
                                   (Draft Modified)
                                 </span>
+                                )}
                                 <button
                                   type="button"
                                   aria-label={`Reset ${fee.parameterName} to live value`}
                                   title={`Reset to live value ₹${fee.liveValueINR}`}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    handleFeeChange(fee.id, fee.liveValueINR);
+                                    handleFeeReset(fee.id, fee.liveValueINR);
                                   }}
                                   style={{
                                     display: 'inline-flex',
@@ -1643,6 +1763,19 @@ export const ConfigurationMastersPage: React.FC = () => {
                               </div>
                             )}
                           </div>
+                          {feeInputErrors[fee.id] && (
+                            <div
+                              role="alert"
+                              style={{
+                                fontSize: '11px',
+                                fontWeight: 600,
+                                color: 'var(--color-status-danger-text, #dc2626)',
+                                marginTop: '4px',
+                              }}
+                            >
+                              {feeInputErrors[fee.id]}
+                            </div>
+                          )}
                         </td>
                         <td style={{ padding: 'var(--space-4)' }}>
                           {fee.decisionStatus === 'PENDING_DECISION' ? (
@@ -4466,6 +4599,7 @@ export const ConfigurationMastersPage: React.FC = () => {
               <input
                 id="area-cluster-name"
                 type="text"
+                maxLength={100}
                 placeholder="e.g. Kondapur Hub"
                 value={areaDraft.clusterName}
                 disabled={isSubmittingArea}
@@ -4492,6 +4626,7 @@ export const ConfigurationMastersPage: React.FC = () => {
               <input
                 id="area-city-name"
                 type="text"
+                maxLength={100}
                 placeholder="e.g. Hyderabad"
                 value={areaDraft.cityName}
                 disabled={isSubmittingArea}
@@ -5182,6 +5317,7 @@ export const ConfigurationMastersPage: React.FC = () => {
               <label style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600 }}>Administrator Email <RequiredIndicator /></label>
               <input
                 type="email"
+                maxLength={254}
                 placeholder="name@sevanest.internal"
                 value={createAdminDraft.email}
                 onChange={(e) => setCreateAdminDraft({ ...createAdminDraft, email: e.target.value })}
@@ -5190,9 +5326,11 @@ export const ConfigurationMastersPage: React.FC = () => {
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
-              <label style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600 }}>Temporary Password (min 8 characters) <RequiredIndicator /></label>
+              <label style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600 }}>Temporary Password (min 12 characters) <RequiredIndicator /></label>
               <input
                 type="password"
+                minLength={12}
+                maxLength={256}
                 placeholder="••••••••••••"
                 value={createAdminDraft.password}
                 onChange={(e) => setCreateAdminDraft({ ...createAdminDraft, password: e.target.value })}
@@ -5556,6 +5694,7 @@ export const ConfigurationMastersPage: React.FC = () => {
               <label style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600 }}>Category Machine Code (e.g. COOK, CHEF)</label>
               <input
                 type="text"
+                maxLength={50}
                 placeholder="COOK"
                 value={createCategoryDraft.code}
                 onChange={(e) => {
@@ -5570,6 +5709,7 @@ export const ConfigurationMastersPage: React.FC = () => {
               <label style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600 }}>Display Name</label>
               <input
                 type="text"
+                maxLength={100}
                 placeholder="Cook & Chef"
                 value={createCategoryDraft.name}
                 onChange={(e) => {
@@ -5584,6 +5724,7 @@ export const ConfigurationMastersPage: React.FC = () => {
               <label style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600 }}>Description / Tagline</label>
               <input
                 type="text"
+                maxLength={500}
                 placeholder="Professional meal prep and home chef services"
                 value={createCategoryDraft.description}
                 onChange={(e) => {
@@ -5608,7 +5749,31 @@ export const ConfigurationMastersPage: React.FC = () => {
               <button
                 type="button"
                 disabled={!createCategoryDraft.code.trim() || !createCategoryDraft.name.trim() || createCategoryMutation.isPending}
-                onClick={() => createCategoryMutation.mutate(createCategoryDraft)}
+                onClick={() => {
+                  const code = createCategoryDraft.code.trim();
+                  const name = createCategoryDraft.name.trim();
+                  if (!/^[A-Z][A-Z0-9_]{1,49}$/.test(code)) {
+                    setCreateCategoryError('Category code must be UPPER_SNAKE_CASE, 2-50 characters, starting with a letter.');
+                    return;
+                  }
+                  if (name.length < 2 || name.length > 100) {
+                    setCreateCategoryError('Display name must be between 2 and 100 characters.');
+                    return;
+                  }
+                  if (/[\r\n\t<>]/.test(createCategoryDraft.name)) {
+                    setCreateCategoryError('Display name cannot contain line breaks, tabs, or HTML tags (< or >).');
+                    return;
+                  }
+                  if (createCategoryDraft.description.length > 500) {
+                    setCreateCategoryError('Description must not exceed 500 characters.');
+                    return;
+                  }
+                  createCategoryMutation.mutate({
+                    code,
+                    name,
+                    description: createCategoryDraft.description.trim() || undefined,
+                  });
+                }}
                 style={{ padding: '8px 16px', borderRadius: 'var(--radius-md)', backgroundColor: 'var(--color-brand-600, #0d9488)', color: '#ffffff', fontSize: 'var(--font-size-xs)', fontWeight: 600, border: 'none', cursor: 'pointer' }}
               >
                 {createCategoryMutation.isPending ? 'Provisioning...' : 'Provision Category'}
@@ -5771,6 +5936,7 @@ export const ConfigurationMastersPage: React.FC = () => {
                 <input
                   id="create-template-title"
                   type="text"
+                  maxLength={120}
                   placeholder="Booking Confirmed!"
                   value={createTemplateDraft.title}
                   onChange={(e) => setCreateTemplateDraft({ ...createTemplateDraft, title: e.target.value })}
@@ -5793,6 +5959,7 @@ export const ConfigurationMastersPage: React.FC = () => {
                 <textarea
                   id="create-template-body"
                   rows={3}
+                  maxLength={1000}
                   placeholder="Your booking #{{bookingId}} has been confirmed with {{workerName}}."
                   value={createTemplateDraft.body}
                   onChange={(e) => setCreateTemplateDraft({ ...createTemplateDraft, body: e.target.value })}
@@ -5828,6 +5995,7 @@ export const ConfigurationMastersPage: React.FC = () => {
                   <input
                     id="create-template-dlt-id"
                     type="text"
+                    maxLength={64}
                     placeholder="1107161234567890123"
                     value={createTemplateDraft.dltTemplateId}
                     onChange={(e) => setCreateTemplateDraft({ ...createTemplateDraft, dltTemplateId: e.target.value })}

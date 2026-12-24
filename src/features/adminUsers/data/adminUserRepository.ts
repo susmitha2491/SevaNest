@@ -145,12 +145,18 @@ export class RealAdminUserRepository implements IAdminUserRepository {
     const password = dto.password;
     const roleCode = dto.roleCode;
 
-    if (!email || !email.includes('@')) {
-      throw new ValidationError('A valid email address is required for administrator provisioning.');
+    if (!email || email.length > 254 || !email.includes('@')) {
+      throw new ValidationError('A valid email address (max 254 characters) is required for administrator provisioning.');
     }
 
-    if (!password || password.length < 8) {
-      throw new ValidationError('Password must be at least 8 characters long.');
+    if (!password || !password.trim()) {
+      throw new ValidationError('Password cannot be blank.');
+    }
+    if (password.length < 12) {
+      throw new ValidationError('Password must be at least 12 characters long.');
+    }
+    if (password.length > 256) {
+      throw new ValidationError('Password must not exceed 256 characters.');
     }
 
     if (!VALID_ADMIN_ROLES.includes(roleCode)) {
@@ -306,11 +312,17 @@ export class MockAdminUserRepository implements IAdminUserRepository {
   }
 
   async createAdminUser(dto: CreateAdminAccountDto): Promise<AdminAccountItem> {
-    if (!dto.email?.trim() || !dto.email.includes('@')) {
-      throw new ValidationError('A valid email address is required.');
+    if (!dto.email?.trim() || dto.email.trim().length > 254 || !dto.email.includes('@')) {
+      throw new ValidationError('A valid email address (max 254 characters) is required.');
     }
-    if (!dto.password || dto.password.length < 8) {
-      throw new ValidationError('Password must be at least 8 characters long.');
+    if (!dto.password || !dto.password.trim()) {
+      throw new ValidationError('Password cannot be blank.');
+    }
+    if (dto.password.length < 12) {
+      throw new ValidationError('Password must be at least 12 characters long.');
+    }
+    if (dto.password.length > 256) {
+      throw new ValidationError('Password must not exceed 256 characters.');
     }
     if (this.accounts.some((a) => a.email.toLowerCase() === dto.email.trim().toLowerCase())) {
       throw new ValidationError(`An account with email "${dto.email}" already exists.`);
