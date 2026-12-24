@@ -181,6 +181,7 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
   const [cancelCategory, setCancelCategory] = useState('Customer Request');
 
   const canView = hasPermission(user?.permissions, PERMISSIONS.BOOKINGS_VIEW);
+  const canViewReplacements = hasPermission(user?.permissions, PERMISSIONS.REPLACEMENT_VIEW);
   const canManage = hasPermission(user?.permissions, PERMISSIONS.BOOKINGS_MANAGE);
   const canMatch = canManage || hasPermission(user?.permissions, PERMISSIONS.MATCHING_RUN);
   const canManageReplacement = canManage || hasPermission(user?.permissions, PERMISSIONS.REPLACEMENT_MANAGE);
@@ -298,6 +299,10 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
       setIsCancelOpen(false);
     },
   });
+
+  if (defaultStatus === 'REPLACEMENT_REQUESTED' && !canViewReplacements) {
+    return <NoAccessView moduleName="Replacement Management" requiredPermission={PERMISSIONS.REPLACEMENT_VIEW} />;
+  }
 
   if (!canView) {
     return <NoAccessView moduleName="Booking & Service Management" requiredPermission={PERMISSIONS.BOOKINGS_VIEW} />;
@@ -469,7 +474,9 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
                 { value: 'CONFIRMED', label: 'Confirmed' },
                 { value: 'SERVICE_ACTIVE', label: 'Active Services' },
                 { value: 'COMPLETED', label: 'Completed' },
-                { value: 'REPLACEMENT_REQUESTED', label: 'Replacements' },
+                ...(canViewReplacements
+                  ? [{ value: 'REPLACEMENT_REQUESTED', label: 'Replacements' }]
+                  : []),
                 { value: 'CANCELLED', label: 'Cancelled' },
               ]}
               ariaLabel="Filter bookings by status"

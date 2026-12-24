@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { render, screen, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider, RouteObject } from 'react-router-dom';
@@ -173,6 +173,13 @@ function renderAppWithRouter(initialEntries: string[], initialIndex = 0) {
 }
 
 describe('Worker Profile Navigation & History Preservation', () => {
+  beforeAll(async () => {
+    await Promise.all([
+      import('../features/verification/presentation/VerificationQueuePage'),
+      import('../features/workers/presentation/WorkersListPage'),
+    ]);
+  }, 30000);
+
   beforeEach(() => {
     useAuthStore.getState().clearSession();
     useAuthStore.setState({

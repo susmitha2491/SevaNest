@@ -51,6 +51,7 @@ describe('Booking Management — Complete Audit & Data Integrity Regressions', (
           PERMISSIONS.REPLACEMENT_MANAGE,
           PERMISSIONS.ATTENDANCE_VIEW,
           PERMISSIONS.ATTENDANCE_MANAGE,
+          PERMISSIONS.PAYMENTS_VIEW,
         ],
       },
       isAuthenticated: true,

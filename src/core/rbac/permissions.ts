@@ -24,6 +24,7 @@ export const PERMISSIONS = {
   WORKER_RECONSIDER: 'worker.reconsider',
   WORKER_REVEAL_EMERGENCY_CONTACT: 'worker.reveal_emergency_contact',
   WORKER_EMERGENCY_CONTACT_UPDATE: 'worker.emergency_contact.update',
+  WORKER_EMERGENCY_CONTACT_OVERRIDE: 'worker.emergency_contact.override',
   WORKER_BLACKLIST: 'worker.blacklist',
   WORKER_BLACKLIST_LIFT: 'worker.blacklist.lift',
   VERIFICATION_REVIEW: 'verification.review',
@@ -54,7 +55,7 @@ export const PERMISSIONS = {
   SUPPORT_CATEGORY_MANAGE: 'support.category.manage',
   EMERGENCY_CONTACT_REQUEST_VIEW: 'emergency_contact_request.view',
   EMERGENCY_CONTACT_REQUEST_REVIEW: 'emergency_contact_request.review',
-  EMERGENCY_CONTACT_REQUEST_OVERRIDE: 'emergency_contact_request.override',
+  EMERGENCY_CONTACT_REQUEST_OVERRIDE: 'worker.emergency_contact.override', // Backward-compatible alias for canonical backend code
   REPORT_VIEW: 'report.view',
   REPORTS_VIEW: 'reports.view',
   EXPORTS_GENERATE: 'exports.generate',
@@ -75,7 +76,7 @@ export const SUPER_ADMIN_ONLY_PERMISSIONS: ReadonlySet<string> = new Set([
   'role.manage',
   'worker.blacklist.lift',
   'worker.reconsider',
-  'emergency_contact_request.override',
+  'worker.emergency_contact.override',
 ]);
 
 export function isSuperAdminOnlyPermission(code: string): boolean {
@@ -116,6 +117,8 @@ export function mapLegacyPermissionToCanonical(code: string): string {
       return 'config.manage';
     case 'roles.manage':
       return 'role.manage';
+    case 'emergency_contact_request.override':
+      return 'worker.emergency_contact.override';
     default:
       return code;
   }

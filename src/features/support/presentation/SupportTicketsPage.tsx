@@ -715,6 +715,23 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
             >
               {viewConfig.badge}
             </span>
+            {!canManage && (
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  padding: '3px 10px',
+                  borderRadius: 'var(--radius-full)',
+                  backgroundColor: '#f1f5f9',
+                  color: '#475569',
+                  border: '1px solid #cbd5e1',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                }}
+              >
+                View-Only
+              </span>
+            )}
           </div>
           <p style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', marginTop: 'var(--space-1)' }}>
             {viewConfig.subtitle}

@@ -262,7 +262,7 @@ export const routes: RouteObject[] = [
       {
         path: 'replacements',
         element: (
-          <ProtectedRoute permission={PERMISSIONS.BOOKINGS_VIEW}>
+          <ProtectedRoute permission={PERMISSIONS.REPLACEMENT_VIEW}>
             <LazyRoute label="Loading replacement management...">
               <BookingsListPage defaultStatus="REPLACEMENT_REQUESTED" />
             </LazyRoute>
@@ -404,7 +404,7 @@ export const routes: RouteObject[] = [
       {
         path: 'support/emergency-contact-requests',
         element: (
-          <ProtectedRoute permission={PERMISSIONS.SUPPORT_VIEW}>
+          <ProtectedRoute>
             <LazyRoute label="Loading emergency contact requests...">
               <EmergencyContactRequestsPage scope="support" />
             </LazyRoute>
@@ -414,7 +414,7 @@ export const routes: RouteObject[] = [
       {
         path: 'emergency-contact-requests',
         element: (
-          <ProtectedRoute permission={PERMISSIONS.WORKER_EMERGENCY_CONTACT_UPDATE}>
+          <ProtectedRoute>
             <LazyRoute label="Loading emergency contact governance...">
               <EmergencyContactRequestsPage scope="super-admin" />
             </LazyRoute>

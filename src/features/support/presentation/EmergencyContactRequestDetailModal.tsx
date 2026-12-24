@@ -69,7 +69,7 @@ export const EmergencyContactRequestDetailModal: React.FC<
     ]);
   const canOverride =
     isSuperAdmin ||
-    hasPermission(user?.permissions, PERMISSIONS.EMERGENCY_CONTACT_REQUEST_OVERRIDE);
+    hasPermission(user?.permissions, PERMISSIONS.WORKER_EMERGENCY_CONTACT_OVERRIDE);
   const canRevealEmergencyContact =
     isSuperAdmin ||
     hasPermission(user?.permissions, PERMISSIONS.WORKER_REVEAL_EMERGENCY_CONTACT);

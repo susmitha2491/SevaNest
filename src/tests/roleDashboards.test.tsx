@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -27,6 +27,13 @@ function renderApp(initialEntry = '/dashboard') {
 }
 
 describe('Role-Based Operational Dashboards', () => {
+  beforeAll(async () => {
+    await Promise.all([
+      import('../features/dashboard/presentation/DashboardPage'),
+      import('../features/bookings/presentation/BookingsListPage'),
+    ]);
+  }, 30000);
+
   beforeEach(() => {
     useAuthStore.getState().clearSession();
   });

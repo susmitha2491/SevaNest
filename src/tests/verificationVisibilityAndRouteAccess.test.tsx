@@ -121,7 +121,10 @@ describe('Verification Management Visibility and Route Access Verification', () 
       expect(screen.getByText('Customer Management')).toBeInTheDocument();
       expect(screen.getByText('Worker Management')).toBeInTheDocument();
       expect(screen.getByText('Booking Management')).toBeInTheDocument();
-      expect(screen.getByText('Payments Management')).toBeInTheDocument();
+      expect(screen.getByText('Payments')).toBeInTheDocument();
+      expect(screen.queryByText('Payments Management')).not.toBeInTheDocument();
+      expect(screen.getByText('Support')).toBeInTheDocument();
+      expect(screen.queryByText('Support Management')).not.toBeInTheDocument();
 
       // Verification Management is strictly HIDDEN
       expect(screen.queryByText('Verification Management')).not.toBeInTheDocument();

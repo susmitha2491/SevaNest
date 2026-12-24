@@ -529,11 +529,32 @@ export const PaymentsListPage: React.FC = () => {
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 'var(--space-4)' }}>
         <div>
-          <h1 style={{ fontSize: 'var(--font-size-3xl)', fontWeight: 700, color: 'var(--color-navy)' }}>
-            Financial Transactions
-          </h1>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+            <h1 style={{ fontSize: 'var(--font-size-3xl)', fontWeight: 700, color: 'var(--color-navy)', margin: 0 }}>
+              Financial Transactions
+            </h1>
+            {!canManagePayment && !canRefund && (
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  padding: '3px 10px',
+                  borderRadius: 'var(--radius-full)',
+                  backgroundColor: '#f1f5f9',
+                  color: '#475569',
+                  border: '1px solid #cbd5e1',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                }}
+              >
+                View-Only
+              </span>
+            )}
+          </div>
           <p style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', marginTop: 'var(--space-1)' }}>
-            Commercial operations: transaction status tracking, fee records, refunds, and audited reference exports.
+            {canManagePayment || canRefund
+              ? 'Commercial operations: transaction status tracking, fee records, refunds, and audited reference exports.'
+              : 'Commercial operations: transaction status tracking, fee records, and read-only ledger inspection.'}
           </p>
         </div>
 

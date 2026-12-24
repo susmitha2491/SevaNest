@@ -242,9 +242,12 @@ export function getAccessibleNavigation(user: AdminUser | null | undefined): Nav
 
   // 6. Payments
   if (hasPermission(permissions, PERMISSIONS.PAYMENTS_VIEW)) {
+    const canManagePayments =
+      hasPermission(permissions, PERMISSIONS.PAYMENT_MANAGE) ||
+      hasPermission(permissions, PERMISSIONS.PAYMENT_REFUND);
     modules.push({
       id: 'payments',
-      name: isOpsAdmin ? 'Payments Management' : 'Payments',
+      name: isOpsAdmin && canManagePayments ? 'Payments Management' : 'Payments',
       path: '/payments',
       icon: CreditCard,
       requiredPermission: PERMISSIONS.PAYMENTS_VIEW,
@@ -254,9 +257,10 @@ export function getAccessibleNavigation(user: AdminUser | null | undefined): Nav
 
   // 7. Support Management
   if (hasPermission(permissions, PERMISSIONS.SUPPORT_VIEW)) {
+    const canManageSupport = hasPermission(permissions, PERMISSIONS.SUPPORT_MANAGE);
     modules.push({
       id: 'support',
-      name: isOpsAdmin ? 'Support Management' : 'Support',
+      name: isOpsAdmin && canManageSupport ? 'Support Management' : 'Support',
       path: '/support',
       icon: LifeBuoy,
       requiredPermission: PERMISSIONS.SUPPORT_VIEW,
@@ -329,7 +333,7 @@ export function getRequiredPermissionForRoute(pathname: string): string {
   if (normalized === '/workers') return PERMISSIONS.WORKER_VIEW;
   if (normalized.startsWith('/verification') || normalized === '/reviews-history') return PERMISSIONS.VERIFICATION_REVIEW;
   if (normalized === '/bookings') return PERMISSIONS.BOOKINGS_VIEW;
-  if (normalized === '/replacements') return PERMISSIONS.BOOKINGS_VIEW;
+  if (normalized === '/replacements') return PERMISSIONS.REPLACEMENT_VIEW;
   if (normalized === '/attendance') return PERMISSIONS.ATTENDANCE_VIEW;
   if (normalized === '/ratings') return PERMISSIONS.RATING_VIEW;
   if (normalized === '/payments') return PERMISSIONS.PAYMENTS_VIEW;
@@ -412,7 +416,7 @@ export function isRouteAccessibleForUser(
     return hasPermission(permissions, PERMISSIONS.BOOKINGS_VIEW);
   }
   if (normalized === '/replacements') {
-    return hasPermission(permissions, PERMISSIONS.BOOKINGS_VIEW);
+    return hasPermission(permissions, PERMISSIONS.REPLACEMENT_VIEW);
   }
 
   // 5a. Attendance

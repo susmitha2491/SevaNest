@@ -60,7 +60,7 @@ function assertAuthorizedEmergencyRequestPermission(
     const isSuperAdmin =
       activeUser.role === 'SUPER_ADMIN' ||
       perms.includes('*') ||
-      perms.includes(PERMISSIONS.EMERGENCY_CONTACT_REQUEST_OVERRIDE);
+      perms.includes(PERMISSIONS.WORKER_EMERGENCY_CONTACT_OVERRIDE);
     if (!isSuperAdmin) {
       throw new ForbiddenError(`Only Super Administrators may ${actionLabel}.`);
     }
@@ -521,7 +521,7 @@ export class RealEmergencyContactRequestRepository implements IEmergencyContactR
     etag?: string
   ): Promise<EmergencyContactUpdateRequest> {
     assertAuthorizedEmergencyRequestPermission(
-      [PERMISSIONS.EMERGENCY_CONTACT_REQUEST_OVERRIDE],
+      [PERMISSIONS.WORKER_EMERGENCY_CONTACT_OVERRIDE],
       'override emergency contact update requests',
       true
     );

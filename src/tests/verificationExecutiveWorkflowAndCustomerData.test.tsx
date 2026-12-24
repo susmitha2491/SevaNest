@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -58,6 +58,14 @@ const VERIFICATION_EXECUTIVE_WITHOUT_CUSTOMER_VIEW = {
 };
 
 describe('SevaNest Admin Portal: Verification Executive Workflow & Customer Data', () => {
+  beforeAll(async () => {
+    await Promise.all([
+      import('../features/customers/presentation/CustomersListPage'),
+      import('../features/workers/presentation/WorkersListPage'),
+      import('../features/verification/presentation/VerificationQueuePage'),
+    ]);
+  }, 30000);
+
   beforeEach(() => {
     useAuthStore.getState().clearSession();
     window.localStorage.clear();

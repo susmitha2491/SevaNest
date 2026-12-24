@@ -2665,12 +2665,27 @@ export class RealBookingRepository implements IBookingRepository {
 
   async getBookingHistory(bookingId: string): Promise<BookingHistoryData> {
     try {
+      const perms = useAuthStore.getState().user?.permissions;
+      const canViewReplacements =
+        !perms ||
+        hasPermission(perms, PERMISSIONS.REPLACEMENT_VIEW) ||
+        hasPermission(perms, PERMISSIONS.REPLACEMENT_MANAGE) ||
+        hasPermission(perms, PERMISSIONS.BOOKINGS_MANAGE);
+      const canViewPayments = !perms || hasPermission(perms, PERMISSIONS.PAYMENTS_VIEW);
+      const canViewAudit = !perms || hasPermission(perms, PERMISSIONS.AUDIT_VIEW);
+
       const [detailRes, interviewsRes, chainRes, paymentsRes, auditRes, workerMap] = await Promise.all([
         httpClient.get<{ data?: Record<string, unknown> } | Record<string, unknown>>(`/admin/bookings/${bookingId}`).catch(() => null),
         httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>(`/admin/bookings/${bookingId}/interviews`).catch(() => null),
-        httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>(`/admin/bookings/${bookingId}/replacement-chain`).catch(() => null),
-        httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>('/admin/payments', { params: { bookingId, limit: 100 } }).catch(() => null),
-        httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>('/admin/audit-logs', { params: { entityType: 'booking', entityId: bookingId, limit: 100 } }).catch(() => null),
+        canViewReplacements
+          ? httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>(`/admin/bookings/${bookingId}/replacement-chain`).catch(() => null)
+          : Promise.resolve(null),
+        canViewPayments
+          ? httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>('/admin/payments', { params: { bookingId, limit: 100 } }).catch(() => null)
+          : Promise.resolve(null),
+        canViewAudit
+          ? httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>('/admin/audit-logs', { params: { entityType: 'booking', entityId: bookingId, limit: 100 } }).catch(() => null)
+          : Promise.resolve(null),
         getWorkerRegistry(),
       ]);
       const rawDetail = (detailRes?.data && typeof detailRes.data === 'object' && 'data' in detailRes.data ? (detailRes.data as { data?: Record<string, unknown> }).data : detailRes?.data) as Record<string, unknown> | undefined;

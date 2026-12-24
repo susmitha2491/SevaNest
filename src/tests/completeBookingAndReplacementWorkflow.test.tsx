@@ -69,7 +69,11 @@ describe('Complete Booking & Replacement Management Workflow Suite', () => {
         name: 'Operations Officer',
         email: 'ops@sevanest.in',
         role: 'OPERATIONS_ADMIN',
-        permissions: [PERMISSIONS.BOOKINGS_VIEW, PERMISSIONS.BOOKINGS_MANAGE],
+        permissions: [
+          PERMISSIONS.BOOKINGS_VIEW,
+          PERMISSIONS.BOOKINGS_MANAGE,
+          PERMISSIONS.REPLACEMENT_VIEW,
+        ],
       },
       isAuthenticated: true,
       isLoading: false,

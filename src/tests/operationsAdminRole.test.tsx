@@ -53,6 +53,7 @@ describe('Operations Admin Role — End-to-End Workflow & Boundary Suite', () =>
           'verification.reassign',
           PERMISSIONS.BOOKINGS_VIEW,
           PERMISSIONS.BOOKINGS_MANAGE,
+          PERMISSIONS.REPLACEMENT_VIEW,
           PERMISSIONS.ATTENDANCE_VIEW,
           PERMISSIONS.ATTENDANCE_MANAGE,
           PERMISSIONS.RATING_VIEW,
@@ -265,7 +266,8 @@ describe('Operations Admin Role — End-to-End Workflow & Boundary Suite', () =>
       expect(screen.getByText('Booking Management')).toBeInTheDocument();
       expect(screen.getByText('Attendance & Daily Logs')).toBeInTheDocument();
       expect(screen.getByText('Ratings & Reviews')).toBeInTheDocument();
-      expect(screen.getByText('Payments Management')).toBeInTheDocument();
+      expect(screen.getByText('Payments')).toBeInTheDocument();
+      expect(screen.queryByText('Payments Management')).not.toBeInTheDocument();
       expect(screen.getByText('Support Management')).toBeInTheDocument();
       expect(screen.getByText('Reports & Analytics')).toBeInTheDocument();
 
@@ -334,8 +336,10 @@ describe('Operations Admin Role — End-to-End Workflow & Boundary Suite', () =>
       expect(screen.getByText('Booking Management')).toBeInTheDocument();
       expect(screen.getByText('Attendance & Daily Logs')).toBeInTheDocument();
       expect(screen.getByText('Ratings & Reviews')).toBeInTheDocument();
-      expect(screen.getByText('Payments Management')).toBeInTheDocument();
-      expect(screen.getByText('Support Management')).toBeInTheDocument();
+      expect(screen.getByText('Payments')).toBeInTheDocument();
+      expect(screen.getByText('Support')).toBeInTheDocument();
+      expect(screen.queryByText('Payments Management')).not.toBeInTheDocument();
+      expect(screen.queryByText('Support Management')).not.toBeInTheDocument();
       expect(screen.getByText('Reports & Analytics')).toBeInTheDocument();
 
       // Verification Management is strictly hidden because Operations Admin lacks verification.review
