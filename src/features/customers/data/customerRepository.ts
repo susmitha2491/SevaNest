@@ -1014,9 +1014,9 @@ export class RealCustomerRepository implements ICustomerRepository {
       baseParams.verificationStatus = filter.verificationStatus;
     }
 
-    const firstRes = await httpClient
-      .get<unknown>('/admin/customers', { params: { ...baseParams, page: 1 } })
-      .catch(() => null);
+    const firstRes = await httpClient.get<unknown>('/admin/customers', {
+      params: { ...baseParams, page: 1 },
+    });
     if (!firstRes?.data) return [];
 
     const firstParsed = parseCustomerListPayload(firstRes.data);
@@ -1235,14 +1235,20 @@ export class RealCustomerRepository implements ICustomerRepository {
             limit,
             hasMore: false,
           };
-        } catch {
-          return {
-            items: [],
-            total: 0,
-            page: 1,
-            limit,
-            hasMore: false,
-          };
+        } catch (err: unknown) {
+          const statusCode =
+            (err as { statusCode?: number; response?: { status?: number } })?.statusCode ??
+            (err as { response?: { status?: number } })?.response?.status;
+          if (statusCode === 404) {
+            return {
+              items: [],
+              total: 0,
+              page: 1,
+              limit,
+              hasMore: false,
+            };
+          }
+          throw mapHttpErrorToDomainError(err);
         }
       }
 

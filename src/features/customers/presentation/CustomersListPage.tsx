@@ -2,7 +2,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, RefreshCw, CheckCircle, X, ChevronLeft, ChevronRight, Eye } from 'lucide-react';
+import { AlertTriangle, Ban, RefreshCw, CheckCircle, X, ChevronLeft, ChevronRight, Eye, Loader2 } from 'lucide-react';
 import {
   customerRepository,
   clearCustomerBookingCountCache,
@@ -668,23 +668,61 @@ export const CustomersListPage: React.FC = () => {
 
   if (isError && allCustomers.length === 0 && !searchTerm) {
     return (
-      <div style={{ textAlign: 'center', padding: 'var(--space-8)' }}>
-        <p style={{ color: 'var(--color-status-danger-text)', marginBottom: 'var(--space-4)' }}>
-          {error instanceof Error ? error.message : 'Failed to load customer profiles.'}
-        </p>
-        <button
-          onClick={() => refetch()}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+        <div>
+          <h1 style={{ fontSize: 'var(--font-size-3xl)', fontWeight: 700, color: 'var(--color-navy)' }}>
+            Customer Accounts & Households
+          </h1>
+          <p style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', marginTop: 'var(--space-1)' }}>
+            Directory of registered households, booking history, address profiles, and privacy compliance.
+          </p>
+        </div>
+        <div
+          role="alert"
+          data-testid="customers-error-state"
           style={{
-            padding: '8px 16px',
-            backgroundColor: 'var(--color-primary)',
-            color: '#fff',
-            borderRadius: 'var(--radius-md)',
-            fontWeight: 600,
-            cursor: 'pointer',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 'var(--space-3)',
+            padding: 'var(--space-8)',
+            backgroundColor: 'var(--color-status-danger-bg)',
+            border: '1px solid var(--color-status-danger-border)',
+            borderRadius: 'var(--radius-lg)',
+            textAlign: 'center',
           }}
         >
-          Retry
-        </button>
+          <AlertTriangle size={32} color="var(--color-status-danger-text)" aria-hidden="true" />
+          <div style={{ fontSize: 'var(--font-size-base)', fontWeight: 700, color: 'var(--color-status-danger-text)' }}>
+            Failed to load customer accounts
+          </div>
+          <p style={{ color: 'var(--color-status-danger-text)', margin: 0, fontSize: 'var(--font-size-sm)' }}>
+            {error instanceof Error && error.message
+              ? error.message
+              : 'An unexpected error occurred while loading customer profiles. Please try again.'}
+          </p>
+          <button
+            type="button"
+            disabled={isFetching}
+            onClick={() => void refetch()}
+            style={{
+              padding: '8px 18px',
+              backgroundColor: 'var(--color-primary)',
+              color: '#fff',
+              borderRadius: 'var(--radius-md)',
+              border: 'none',
+              fontWeight: 600,
+              cursor: isFetching ? 'not-allowed' : 'pointer',
+              opacity: isFetching ? 0.7 : 1,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+            }}
+          >
+            {isFetching && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
+            <span>{isFetching ? 'Retrying...' : 'Retry'}</span>
+          </button>
+        </div>
       </div>
     );
   }
@@ -738,9 +776,12 @@ export const CustomersListPage: React.FC = () => {
             bookingCountsRef.current = {};
             setBookingCounts({});
             setBookingCountsTrigger((prev) => prev + 1);
-            await refetch();
-            setSuccessBanner('Customer directory refreshed successfully with latest records.');
-            setTimeout(() => setSuccessBanner(null), 3000);
+            setSuccessBanner(null);
+            const result = await refetch();
+            if (!result.isError) {
+              setSuccessBanner('Customer directory refreshed successfully with latest records.');
+              setTimeout(() => setSuccessBanner(null), 3000);
+            }
           }}
           disabled={isFetching}
           aria-label="Refresh"
@@ -764,6 +805,83 @@ export const CustomersListPage: React.FC = () => {
           <span>{isFetching ? 'Refreshing...' : 'Refresh'}</span>
         </button>
       </div>
+
+      {/* Persistent Error Banner when refetch/pagination fails while stale rows exist */}
+      {isError && (
+        <div
+          role="alert"
+          data-testid="customers-error-banner"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 'var(--space-3)',
+            flexWrap: 'wrap',
+            padding: 'var(--space-3) var(--space-4)',
+            backgroundColor: 'var(--color-status-danger-bg)',
+            border: '1px solid var(--color-status-danger-border)',
+            borderRadius: 'var(--radius-md)',
+            color: 'var(--color-status-danger-text)',
+            fontSize: 'var(--font-size-sm)',
+            fontWeight: 500,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+            <AlertTriangle size={16} aria-hidden="true" />
+            <span>
+              {error instanceof Error && error.message
+                ? `Failed to load customer accounts: ${error.message}`
+                : 'Failed to load customer accounts. Please try again.'}
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={isFetching}
+            onClick={() => void refetch()}
+            style={{
+              padding: '5px 12px',
+              backgroundColor: 'var(--color-primary)',
+              color: '#fff',
+              borderRadius: 'var(--radius-sm)',
+              border: 'none',
+              fontSize: 'var(--font-size-xs)',
+              fontWeight: 600,
+              cursor: isFetching ? 'not-allowed' : 'pointer',
+            }}
+          >
+            {isFetching ? 'Retrying...' : 'Retry'}
+          </button>
+        </div>
+      )}
+
+      {/* Non-intrusive loading feedback during delayed refreshes / pagination / re-fetches */}
+      {isFetching && Boolean(data) && (
+        <div
+          role="status"
+          aria-live="polite"
+          aria-busy="true"
+          data-testid="customers-loading-indicator"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 'var(--space-2)',
+            padding: 'var(--space-2) var(--space-3)',
+            backgroundColor: 'var(--color-primary-subtle)',
+            border: '1px solid var(--color-border)',
+            borderRadius: 'var(--radius-md)',
+            color: 'var(--color-navy)',
+            fontSize: 'var(--font-size-xs)',
+            fontWeight: 600,
+          }}
+        >
+          <Loader2
+            size={14}
+            aria-hidden="true"
+            style={{ animation: 'spin 1s linear infinite', color: 'var(--color-primary)', flexShrink: 0 }}
+          />
+          <span>Loading customer records...</span>
+        </div>
+      )}
 
       {/* Success Notification Banner */}
       {successBanner && (
@@ -920,6 +1038,7 @@ export const CustomersListPage: React.FC = () => {
           width: '100%',
           maxWidth: '100%',
         }}
+        aria-busy={isFetching}
       >
         {isMobile ? (
           isLoading && !data ? (
@@ -927,8 +1046,36 @@ export const CustomersListPage: React.FC = () => {
               <LoadingSpinner message="Loading customer directory..." />
             </div>
           ) : isError ? (
-            <div style={{ textAlign: 'center', padding: 'var(--space-8)', color: 'var(--color-status-danger-text)' }}>
-              <span>{error instanceof Error ? error.message : 'Failed to search customer records.'}</span>
+            <div
+              role="alert"
+              style={{
+                textAlign: 'center',
+                padding: 'var(--space-8)',
+                color: 'var(--color-status-danger-text)',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: 'var(--space-2)',
+              }}
+            >
+              <span>{error instanceof Error ? error.message : 'Failed to load customer records.'}</span>
+              <button
+                type="button"
+                disabled={isFetching}
+                onClick={() => void refetch()}
+                style={{
+                  padding: '6px 14px',
+                  backgroundColor: 'var(--color-primary)',
+                  color: '#fff',
+                  borderRadius: 'var(--radius-md)',
+                  fontSize: 'var(--font-size-xs)',
+                  fontWeight: 600,
+                  cursor: isFetching ? 'not-allowed' : 'pointer',
+                  border: 'none',
+                }}
+              >
+                {isFetching ? 'Retrying...' : 'Retry'}
+              </button>
             </div>
           ) : filteredAndSortedCustomers.length === 0 ? (
             <div style={{ textAlign: 'center', padding: 'var(--space-8)', color: 'var(--color-text-muted)' }}>
@@ -1158,32 +1305,56 @@ export const CustomersListPage: React.FC = () => {
               ) : isError ? (
                 <tr>
                   <td colSpan={7} style={{ textAlign: 'center', padding: 'var(--space-8)', color: 'var(--color-status-danger-text)' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--space-2)' }}>
-                      <span>{error instanceof Error ? error.message : 'Failed to search customer records.'}</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSearchTerm('');
-                          setSearchParams((prev) => {
-                            const next = new window.URLSearchParams(prev);
-                            next.delete('search');
-                            return next;
-                          }, { replace: true });
-                          refetch();
-                        }}
-                        style={{
-                          padding: '6px 14px',
-                          backgroundColor: 'var(--color-primary)',
-                          color: '#fff',
-                          borderRadius: 'var(--radius-md)',
-                          fontSize: 'var(--font-size-xs)',
-                          fontWeight: 600,
-                          cursor: 'pointer',
-                          border: 'none',
-                        }}
-                      >
-                        Clear Search & Reload
-                      </button>
+                    <div
+                      role="alert"
+                      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--space-2)' }}
+                    >
+                      <span>{error instanceof Error ? error.message : 'Failed to load customer records.'}</span>
+                      <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
+                        <button
+                          type="button"
+                          disabled={isFetching}
+                          onClick={() => void refetch()}
+                          style={{
+                            padding: '6px 14px',
+                            backgroundColor: 'var(--color-primary)',
+                            color: '#fff',
+                            borderRadius: 'var(--radius-md)',
+                            fontSize: 'var(--font-size-xs)',
+                            fontWeight: 600,
+                            cursor: isFetching ? 'not-allowed' : 'pointer',
+                            border: 'none',
+                          }}
+                        >
+                          {isFetching ? 'Retrying...' : 'Retry'}
+                        </button>
+                        {searchTerm && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSearchTerm('');
+                              setSearchParams((prev) => {
+                                const next = new window.URLSearchParams(prev);
+                                next.delete('search');
+                                return next;
+                              }, { replace: true });
+                              refetch();
+                            }}
+                            style={{
+                              padding: '6px 14px',
+                              backgroundColor: 'var(--color-bg-surface)',
+                              color: 'var(--color-text-primary)',
+                              borderRadius: 'var(--radius-md)',
+                              fontSize: 'var(--font-size-xs)',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              border: '1px solid var(--color-border)',
+                            }}
+                          >
+                            Clear Search & Reload
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </td>
                 </tr>
