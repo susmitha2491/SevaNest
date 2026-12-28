@@ -308,7 +308,8 @@ describe('KYC Approval Reliability and Error Handling', () => {
     const mappedCf = mapHttpErrorToDomainError(cfHtmlErr);
     expect(mappedCf).toBeInstanceOf(RateLimitExceededError);
     expect(mappedCf.errorCode).toBe('CLOUDFLARE_CHALLENGE');
-    expect(mappedCf.message).toContain('Blocked by Cloudflare security challenge');
+    expect(mappedCf.message).toContain('Blocked by gateway security challenge');
+    expect(mappedCf.message).not.toMatch(/cloudflare/i);
     expect(mappedCf.message).not.toContain('<html>');
 
     // Verify Cloudflare 403 on /auth/token/refresh does NOT wipe out the valid session
@@ -332,7 +333,7 @@ describe('KYC Approval Reliability and Error Handling', () => {
     const feedbackBanner = await screen.findByTestId('dossier-feedback-banner');
     expect(feedbackBanner).toHaveAttribute('data-tone', 'error');
     expect(feedbackBanner.style.backgroundColor).toBe('var(--color-status-danger-bg)');
-    expect(feedbackBanner).toHaveTextContent(/Blocked by Cloudflare security challenge/i);
+    expect(feedbackBanner).toHaveTextContent(/Blocked by gateway security challenge/i);
   });
 
   it('5. Refreshes expired access token on HTTP 401 and completes check approval seamlessly with refreshed bearer token', async () => {

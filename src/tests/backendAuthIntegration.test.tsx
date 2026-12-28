@@ -323,7 +323,8 @@ describe('SevaNest Backend Integration Foundation & Authentication', () => {
         expect(err).toBeInstanceOf(RateLimitExceededError);
         expect((err as RateLimitExceededError).errorCode).toBe('CLOUDFLARE_CHALLENGE');
         expect((err as RateLimitExceededError).correlationId).toBe('a593c2bbbffdb2a9-MAA');
-        expect((err as RateLimitExceededError).message).toContain('Cloudflare security challenge');
+        expect((err as RateLimitExceededError).message).toContain('gateway security challenge');
+        expect((err as RateLimitExceededError).message).not.toMatch(/cloudflare/i);
       }
     });
 
@@ -349,7 +350,8 @@ describe('SevaNest Backend Integration Foundation & Authentication', () => {
         expect(err).toBeInstanceOf(ServerFailureError);
         expect((err as ServerFailureError).errorCode).toBe('BACKEND_WAKING_UP');
         expect((err as ServerFailureError).correlationId).toBe('2e64332a-00a9-484f');
-        expect((err as ServerFailureError).message).toContain('waking up on Render');
+        expect((err as ServerFailureError).message).toContain('starting up');
+        expect((err as ServerFailureError).message).not.toMatch(/render/i);
       }
 
       const gateway502Error = {

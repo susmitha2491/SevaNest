@@ -221,7 +221,7 @@ describe('BUG 005 — Directory Workers Skill Category Filter Specification', ()
       expect(screen.getByText('Lakshmi Bai')).toBeInTheDocument();
 
       // Change category filter to Cook
-      const categorySelect = screen.getByLabelText(/Filter by skill category/i);
+      const categorySelect = screen.getByLabelText(/Filter by skill category/i, { selector: 'select' });
       fireEvent.change(categorySelect, { target: { value: 'COOK' } });
 
       await waitFor(() => {
@@ -262,7 +262,7 @@ describe('BUG 005 — Directory Workers Skill Category Filter Specification', ()
       expect(await screen.findByText('Radha Devi')).toBeInTheDocument();
       expect(screen.getByText('Ramesh Kumar')).toBeInTheDocument();
 
-      const categorySelect = screen.getByLabelText(/Filter by skill category/i);
+      const categorySelect = screen.getByLabelText(/Filter by skill category/i, { selector: 'select' });
       fireEvent.change(categorySelect, { target: { value: 'COOK' } });
 
       await waitFor(() => {

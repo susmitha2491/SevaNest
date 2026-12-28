@@ -1,4 +1,4 @@
-/* global HTMLDivElement, HTMLTextAreaElement, KeyboardEvent */
+/* global HTMLDivElement, HTMLTextAreaElement */
 import React, { useState, useEffect, useRef, useContext } from 'react';
 import { UNSAFE_NavigationContext } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -47,6 +47,7 @@ import { ConcurrencyConflictError } from '../../../core/errors/DomainError';
 import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
+import { useDialogA11y } from '../../../shared/hooks/useDialogA11y';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 import { isEmergencyContactUpdateTicket } from '../domain/emergencyContactSupport';
 import { UpdateEmergencyContactModal } from './UpdateEmergencyContactModal';
@@ -89,8 +90,14 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
   // Global reference-counted modal scroll lock
   useBodyScrollLock(isOpen);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useDialogA11y(dialogRef, {
+    isOpen: isOpen && Boolean(ticket),
+    onClose,
+  });
 
   // Complainant Name Resolution (Worker or Customer)
   const isWorker = ticket?.complainantType === 'WORKER';
@@ -310,18 +317,6 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
     }
   }, [isOpen, ticket?.id]);
 
-  // Handle ESC key to dismiss modal
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isEmergencyUpdateOpen) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isEmergencyUpdateOpen, onClose]);
-
   if (!isOpen || !ticket) return null;
 
   const isClosed = ticket.status === 'RESOLVED' || ticket.status === 'CLOSED';
@@ -398,6 +393,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
       }}
     >
       <div
+        ref={dialogRef}
         className="modal-content"
         style={{
           backgroundColor: 'var(--color-bg-surface, #ffffff)',

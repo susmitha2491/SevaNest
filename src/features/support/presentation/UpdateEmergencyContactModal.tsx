@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+/* global HTMLDivElement */
+import React, { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { X, Phone, UserCheck, ShieldCheck, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { SupportMessage, SupportTicketDetail } from '../domain/types';
@@ -9,6 +10,7 @@ import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
 import { ForbiddenError } from '../../../core/errors/DomainError';
 import { formatPhoneNumber } from '../../../core/utils/phoneDirectory';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
+import { useDialogA11y } from '../../../shared/hooks/useDialogA11y';
 import {
   extractRequestedEmergencyPhone,
   getLinkedWorkerReferenceId,
@@ -32,6 +34,7 @@ export const UpdateEmergencyContactModal: React.FC<UpdateEmergencyContactModalPr
 }) => {
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
+  const dialogRef = useRef<HTMLDivElement>(null);
   useBodyScrollLock(isOpen);
 
   const canUpdateEmergencyContact = hasPermission(user?.permissions, PERMISSIONS.WORKER_EMERGENCY_CONTACT_UPDATE);
@@ -178,6 +181,12 @@ export const UpdateEmergencyContactModal: React.FC<UpdateEmergencyContactModalPr
     },
   });
 
+  useDialogA11y(dialogRef, {
+    isOpen: isOpen && Boolean(ticket),
+    onClose,
+    isBusy: updateMutation.isPending,
+  });
+
   if (!isOpen || !ticket) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -246,6 +255,7 @@ export const UpdateEmergencyContactModal: React.FC<UpdateEmergencyContactModalPr
       }}
     >
       <div
+        ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
         style={{
           backgroundColor: 'var(--color-surface, #ffffff)',

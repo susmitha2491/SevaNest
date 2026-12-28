@@ -297,7 +297,7 @@ describe('BUG 006 — Directory Workers Pagination Specification (10 records per
       });
 
       // Change category filter to Cook
-      const categorySelect = screen.getByLabelText(/filter by skill category/i);
+      const categorySelect = screen.getByLabelText(/filter by skill category/i, { selector: 'select' });
       fireEvent.change(categorySelect, { target: { value: 'COOK' } });
 
       await waitFor(() => {
@@ -399,7 +399,7 @@ describe('BUG 006 — Directory Workers Pagination Specification (10 records per
       });
 
       // Filter by Driver
-      const categorySelect = screen.getByLabelText(/filter by skill category/i);
+      const categorySelect = screen.getByLabelText(/filter by skill category/i, { selector: 'select' });
       fireEvent.change(categorySelect, { target: { value: 'DRIVER' } });
 
       await waitFor(() => {

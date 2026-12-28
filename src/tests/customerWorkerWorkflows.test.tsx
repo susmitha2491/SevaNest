@@ -165,7 +165,7 @@ describe('Customer & Worker Management Workflows', () => {
       renderApp('/workers');
 
       const filterTabs = await screen.findByRole('tablist', { name: 'Worker verification filters' });
-      fireEvent.click(within(filterTabs).getByRole('button', { name: 'Active' }));
+      fireEvent.click(within(filterTabs).getByRole('tab', { name: 'Active' }));
 
       expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
       expect(screen.queryByText('Ramesh Yadav')).not.toBeInTheDocument();

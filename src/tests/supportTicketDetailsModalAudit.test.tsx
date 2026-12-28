@@ -347,7 +347,7 @@ describe('Support Ticket Details Modal UI & Timezone (Asia/Kolkata IST) Audit', 
         </QueryClientProvider>
       );
 
-      const prioritySelect = screen.getByLabelText(/Select ticket priority/i);
+      const prioritySelect = screen.getByLabelText(/Select ticket priority/i, { selector: 'select' });
       await user.selectOptions(prioritySelect, 'LOW');
 
       await waitFor(() => {

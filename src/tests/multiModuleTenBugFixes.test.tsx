@@ -225,7 +225,7 @@ describe('Multi-Module Ten Bug Fixes Regression Suite', () => {
 
       renderWithProviders(<WorkersListPage />);
 
-      const activeTab = await screen.findByRole('button', { name: /^Active$/i });
+      const activeTab = await screen.findByRole('tab', { name: /^Active$/i });
       await user.click(activeTab);
 
       await waitFor(() => {

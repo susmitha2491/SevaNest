@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+/* global HTMLDivElement */
+import React, { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   X,
@@ -26,6 +27,7 @@ import {
 } from '../domain/emergencyContactRequests';
 import { emergencyContactRequestRepository } from '../data/emergencyContactRequestRepository';
 import { workerRepository } from '../../workers/data/workerRepository';
+import { useDialogA11y } from '../../../shared/hooks/useDialogA11y';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasAnyPermission, hasPermission } from '../../../core/rbac/permissions';
 import { ConcurrencyConflictError } from '../../../core/errors/DomainError';
@@ -249,6 +251,12 @@ export const EmergencyContactRequestDetailModal: React.FC<
     onError: (err) => handleMutationError(err, (msg) => setOverrideError(msg)),
   });
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogA11y(dialogRef, {
+    isOpen: isOpen && Boolean(requestId),
+    onClose,
+  });
+
   if (!isOpen || !requestId) return null;
 
   const canStart = canReview && canStartReviewRequest(request, user?.id);
@@ -292,6 +300,7 @@ export const EmergencyContactRequestDetailModal: React.FC<
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
         style={{
           backgroundColor: 'var(--color-surface, #ffffff)',

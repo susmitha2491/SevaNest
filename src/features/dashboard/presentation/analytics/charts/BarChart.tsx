@@ -63,6 +63,9 @@ export const BarChart: React.FC<BarChartProps> = ({
     <div style={{ position: 'relative', width: '100%' }}>
       <div
         data-testid={needsScrollableLayout ? 'bar-chart-scroll-container' : undefined}
+        tabIndex={needsScrollableLayout ? 0 : undefined}
+        role={needsScrollableLayout ? 'region' : undefined}
+        aria-label={needsScrollableLayout ? `${ariaLabel} (scrollable)` : undefined}
         style={{
           width: '100%',
           overflowX: needsScrollableLayout ? 'auto' : 'visible',

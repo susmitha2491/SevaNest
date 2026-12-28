@@ -81,12 +81,12 @@ describe('SevaNest Admin Portal: Verification Executive Workflow & Customer Data
     it('renders the complete worker directory with all 6 operational verification tabs', async () => {
       renderApp('/workers');
 
-      expect(await screen.findByRole('button', { name: /^All Workers$/i }, { timeout: 10000 })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /^Active$/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /^Pending Verification$/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /^In Review$/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /^Rejected \/ Corrections$/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /^Re-check Due$/i })).toBeInTheDocument();
+      expect(await screen.findByRole('tab', { name: /^All Workers$/i }, { timeout: 10000 })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /^Active$/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /^Pending Verification$/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /^In Review$/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /^Rejected \/ Corrections$/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /^Re-check Due$/i })).toBeInTheDocument();
     });
 
     it('displays actual backend-provided worker records and verification statuses', async () => {
@@ -115,7 +115,7 @@ describe('SevaNest Admin Portal: Verification Executive Workflow & Customer Data
       renderApp('/workers');
 
       // Click "Active" tab
-      const verifiedTab = await screen.findByRole('button', { name: /^Active$/i });
+      const verifiedTab = await screen.findByRole('tab', { name: /^Active$/i });
       fireEvent.click(verifiedTab);
 
       // Sunita Devi is verified and should remain visible

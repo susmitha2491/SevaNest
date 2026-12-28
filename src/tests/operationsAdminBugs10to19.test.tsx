@@ -213,8 +213,10 @@ describe('Operations Admin Sheet Bugs (BUG-10 to BUG-19)', () => {
       expect(within(summarySection).queryByText('Exceptions')).not.toBeInTheDocument();
 
       // Verify EXCEPTION records remain supported in status filtering and table rows
-      const statusSelect = screen.getByRole('combobox', { name: 'Filter by attendance status' });
-      fireEvent.change(statusSelect, { target: { value: 'EXCEPTION' } });
+      const statusCombobox = screen.getByRole('combobox', { name: 'Filter by attendance status' });
+      const statusSelect = statusCombobox.closest('.custom-select-wrapper')?.querySelector('select');
+      expect(statusSelect).not.toBeNull();
+      fireEvent.change(statusSelect!, { target: { value: 'EXCEPTION' } });
 
       await waitFor(() => {
         expect(screen.getByText(formatDateIST('2026-11-05'))).toBeInTheDocument();

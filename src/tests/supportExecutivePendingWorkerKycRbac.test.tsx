@@ -166,7 +166,7 @@ describe('Support Executive Pending Worker KYC RBAC Protection', () => {
     renderWithProviders(<WorkersListPage />, '/workers');
 
     // Open Pending Worker Directory (Pending Verification tab)
-    const pendingTab = await screen.findByRole('button', { name: /^Pending Verification$/i });
+    const pendingTab = await screen.findByRole('tab', { name: /^Pending Verification$/i });
     await user.click(pendingTab);
 
     // Pending worker is listed in Pending Worker Directory

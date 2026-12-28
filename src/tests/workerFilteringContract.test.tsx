@@ -310,7 +310,7 @@ describe('Worker Management and Directory Filtering — Contract & Backend Align
       expect(await screen.findByText(/Domestic Worker Roster/i)).toBeInTheDocument();
 
       // Find the Category filter select and change to Cook
-      const categorySelect = screen.getByLabelText(/Filter by skill category/i);
+      const categorySelect = screen.getByLabelText(/Filter by skill category/i, { selector: 'select' });
       fireEvent.change(categorySelect, { target: { value: 'Cook' } });
 
       await waitFor(() => {
@@ -337,7 +337,7 @@ describe('Worker Management and Directory Filtering — Contract & Backend Align
       expect(await screen.findByText(/Workers Directory/i)).toBeInTheDocument();
 
       // Filter by Driver category (value in DirectoryPage is DRIVER)
-      const categorySelect = screen.getByLabelText(/Filter by skill category/i);
+      const categorySelect = screen.getByLabelText(/Filter by skill category/i, { selector: 'select' });
       fireEvent.change(categorySelect, { target: { value: 'DRIVER' } });
 
       await waitFor(() => {
@@ -362,7 +362,7 @@ describe('Worker Management and Directory Filtering — Contract & Backend Align
 
       expect(await screen.findByText(/Workers Directory/i)).toBeInTheDocument();
 
-      const categorySelect = screen.getByLabelText(/Filter by skill category/i);
+      const categorySelect = screen.getByLabelText(/Filter by skill category/i, { selector: 'select' });
       fireEvent.change(categorySelect, { target: { value: 'CLEANING' } });
 
       await waitFor(() => {

@@ -191,13 +191,13 @@ describe('Worker Management (/workers) — Simplified Table, Filters, Sorting & 
 
     // Core filters present (single status filter tablist per BUG-043 — duplicate Verification dropdown removed)
     expect(screen.getByLabelText('Search workers')).toBeInTheDocument();
-    expect(screen.getByLabelText('Filter by skill category')).toBeInTheDocument();
+    expect(screen.getByLabelText('Filter by skill category', { selector: 'select' })).toBeInTheDocument();
     expect(screen.getByRole('tablist', { name: 'Worker verification filters' })).toBeInTheDocument();
-    expect(screen.queryByLabelText('Filter by verification state')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Filter by verification state', { selector: 'select' })).not.toBeInTheDocument();
 
     // Removed dropdowns are gone
-    expect(screen.queryByLabelText('Filter by account status')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Filter by operating locality')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Filter by account status', { selector: 'select' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Filter by operating locality', { selector: 'select' })).not.toBeInTheDocument();
 
     // Compact sort button beside Worker Directory heading opens a small menu with Recently Added and Name A–Z
     const sortButton = screen.getByRole('button', { name: 'Sort worker roster' });
@@ -301,7 +301,7 @@ describe('Worker Management (/workers) — Simplified Table, Filters, Sorting & 
       'Rejected / Corrections',
       'Re-check Due',
     ]) {
-      expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: label })).toBeInTheDocument();
     }
 
     // Clicking View Profile exposes complete Worker ID, locality, matching eligibility, rating, and skills inside modal

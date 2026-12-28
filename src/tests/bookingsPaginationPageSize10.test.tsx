@@ -195,11 +195,11 @@ describe('Bookings Pagination — 10 Records Per Page', () => {
     expect(await screen.findByText('Page 2 of 3 (27 total bookings)')).toBeInTheDocument();
 
     // Locality filter resets back to Page 1
-    await user.selectOptions(screen.getByLabelText('Filter by locality cluster'), 'Kondapur');
+    await user.selectOptions(screen.getByLabelText('Filter by locality cluster', { selector: 'select' }), 'Kondapur');
     expect(await screen.findByText('Page 1 of 3 (27 total bookings)')).toBeInTheDocument();
 
     // Category filter keeps filtered count accurate
-    await user.selectOptions(screen.getByLabelText('Filter by service category'), 'House Maid');
+    await user.selectOptions(screen.getByLabelText('Filter by service category', { selector: 'select' }), 'House Maid');
     await waitFor(() => {
       expect(bookingRepository.getBookings).toHaveBeenLastCalledWith(
         expect.objectContaining({

@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from 'react';
+/* global HTMLDivElement */
+import React, { useState, useEffect, useRef } from 'react';
 import { X, FileSpreadsheet, CheckCircle2 } from 'lucide-react';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
+import { useDialogA11y } from '../../../shared/hooks/useDialogA11y';
 import { ReportItem } from '../domain/types';
 import { reportRepository } from '../data/reportRepository';
 
@@ -17,7 +19,12 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
   onClose,
   canExport = true,
 }) => {
+  const dialogRef = useRef<HTMLDivElement>(null);
   useBodyScrollLock(isOpen && Boolean(report));
+  useDialogA11y(dialogRef, {
+    isOpen: isOpen && Boolean(report),
+    onClose,
+  });
 
   const [exportFeedback, setExportFeedback] = useState<string | null>(null);
   const [loadedReport, setLoadedReport] = useState<ReportItem | null>(null);
@@ -110,6 +117,7 @@ export const ReportPreviewModal: React.FC<ReportPreviewModalProps> = ({
       aria-labelledby="report-preview-title"
     >
       <div
+        ref={dialogRef}
         className="modal-content"
         style={{
           backgroundColor: 'var(--color-surface)',

@@ -338,7 +338,7 @@ describe('Customer Management Search Regression Suite (Support Executive & Local
       expect(screen.getByText('Showing 1 to 20 of 25 customers')).toBeInTheDocument();
     });
 
-    const localitySelect = screen.getByLabelText('Filter by cluster locality');
+    const localitySelect = screen.getByLabelText('Filter by cluster locality', { selector: 'select' });
     const madhapurOptions = Array.from(localitySelect.querySelectorAll('option')).filter((o) =>
       o.value.toLowerCase().includes('madhapur')
     );
@@ -354,7 +354,7 @@ describe('Customer Management Search Regression Suite (Support Executive & Local
     });
 
     // Combine with Status filter (SUSPENDED -> only suspended Madhapur accounts)
-    fireEvent.change(screen.getByLabelText('Filter by account status'), { target: { value: 'SUSPENDED' } });
+    fireEvent.change(screen.getByLabelText('Filter by account status', { selector: 'select' }), { target: { value: 'SUSPENDED' } });
     await waitFor(() => {
       expect(screen.getByText('Anand Sharma')).toBeInTheDocument();
     });

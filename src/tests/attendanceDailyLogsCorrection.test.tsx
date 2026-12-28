@@ -226,8 +226,10 @@ describe('Attendance & Daily Logs — Redesigned Attendance-First View & Backend
     });
 
     // Filtering status to EXCEPTION hides contextual NOT_RECORDED row for Ananya Rao
-    const statusSelect = screen.getByRole('combobox', { name: 'Filter by attendance status' });
-    fireEvent.change(statusSelect, { target: { value: 'EXCEPTION' } });
+    const statusCombobox = screen.getByRole('combobox', { name: 'Filter by attendance status' });
+    const statusSelect = statusCombobox.closest('.custom-select-wrapper')?.querySelector('select');
+    expect(statusSelect).not.toBeNull();
+    fireEvent.change(statusSelect!, { target: { value: 'EXCEPTION' } });
     await waitFor(() => {
       expect(screen.queryByText('Ananya Rao')).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Record Attendance/i })).not.toBeInTheDocument();
@@ -1405,8 +1407,10 @@ describe('Attendance & Daily Logs — Section 10: 18 Comprehensive Verification 
     });
     expect(within(summarySection).getByText('2')).toBeInTheDocument();
 
-    const statusSelect = screen.getByRole('combobox', { name: /Filter by attendance status/i });
-    fireEvent.change(statusSelect, { target: { value: 'PRESENT' } });
+    const statusCombobox = screen.getByRole('combobox', { name: /Filter by attendance status/i });
+    const statusSelect = statusCombobox.closest('.custom-select-wrapper')?.querySelector('select');
+    expect(statusSelect).not.toBeNull();
+    fireEvent.change(statusSelect!, { target: { value: 'PRESENT' } });
 
     expect(within(summarySection).getByText('2')).toBeInTheDocument();
   });

@@ -225,7 +225,8 @@ describe('Login Offline Detection, Error Classification & Render Wake-Up Handlin
     const domainError = mapHttpErrorToDomainError(renderHibernate503);
     expect(domainError).toBeInstanceOf(ServerFailureError);
     expect((domainError as ServerFailureError).errorCode).toBe('BACKEND_WAKING_UP');
-    expect(domainError.message).toContain('waking up on Render');
+    expect(domainError.message).toContain('starting up');
+    expect(domainError.message).not.toMatch(/render/i);
 
     const repo = new RealAuthRepository();
     vi.spyOn(httpClient, 'post')

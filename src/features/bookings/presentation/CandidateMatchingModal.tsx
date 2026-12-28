@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+/* global HTMLDivElement */
+import React, { useMemo, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   X,
@@ -21,6 +22,7 @@ import {
 } from '../../../shared/formatters/experience';
 import { formatLanguageName, languagesMatchFilter } from '../../../shared/formatters/languages';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
+import { useDialogA11y } from '../../../shared/hooks/useDialogA11y';
 
 interface CandidateMatchingModalProps {
   booking: BookingDetail | null;
@@ -45,6 +47,7 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
   onTrialScheduled,
 }) => {
   const queryClient = useQueryClient();
+  const dialogRef = useRef<HTMLDivElement>(null);
   const [selectedCandidate, setSelectedCandidate] = useState<CandidateMatch | null>(null);
 
   // Global reference-counted modal scroll lock
@@ -220,9 +223,15 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
     },
   });
 
-  if (!isOpen || !booking) return null;
-
   const isBusy = scheduleMutation.isPending || assignMatchMutation.isPending;
+
+  useDialogA11y(dialogRef, {
+    isOpen: isOpen && Boolean(booking),
+    onClose,
+    isBusy,
+  });
+
+  if (!isOpen || !booking) return null;
 
   return (
     <div
@@ -244,6 +253,7 @@ export const CandidateMatchingModal: React.FC<CandidateMatchingModalProps> = ({
       aria-labelledby="matching-modal-title"
     >
       <div
+        ref={dialogRef}
         className="modal-content"
         style={{
           backgroundColor: 'var(--color-surface)',

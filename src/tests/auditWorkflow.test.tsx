@@ -56,7 +56,7 @@ describe('Authoritative Audit Trail Workflows', () => {
     const user = userEvent.setup();
     renderWithProviders(<AuditTrailPage />);
 
-    const filterSelect = await screen.findByLabelText(/Filter by action type/i);
+    const filterSelect = await screen.findByLabelText(/Filter by action type/i, { selector: 'select' });
     await user.selectOptions(filterSelect, 'CONFIG_PUBLISH_FEES');
 
     expect(await screen.findByText('AUD-902')).toBeInTheDocument();

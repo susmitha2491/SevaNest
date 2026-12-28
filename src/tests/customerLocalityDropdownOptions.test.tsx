@@ -170,7 +170,7 @@ function renderCustomersPage(initialRoute = '/customers') {
 }
 
 function getSelectTrigger(ariaLabel: string) {
-  const nativeSelect = screen.getByLabelText(ariaLabel);
+  const nativeSelect = screen.getByLabelText(ariaLabel, { selector: 'select' });
   const trigger = nativeSelect.parentElement?.querySelector('button.custom-select-trigger');
   if (!trigger) {
     throw new Error(`Expected custom-select-trigger button for "${ariaLabel}"`);

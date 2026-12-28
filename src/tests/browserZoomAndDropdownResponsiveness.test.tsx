@@ -155,7 +155,7 @@ describe('Browser Zoom & Dropdown Responsiveness Audit', () => {
       });
 
       // Complainant role filter
-      const complainantSelect = screen.getByLabelText('Filter by complainant role') as HTMLSelectElement;
+      const complainantSelect = screen.getByLabelText('Filter by complainant role', { selector: 'select' }) as HTMLSelectElement;
       expect(complainantSelect).toBeInTheDocument();
       expect(complainantSelect.style.minWidth).toBe('150px');
       expect(complainantSelect.options.length).toBe(3);
@@ -164,7 +164,7 @@ describe('Browser Zoom & Dropdown Responsiveness Audit', () => {
       expect(complainantSelect.options[2].text).toBe('Worker Inquiries');
 
       // Priority filter
-      const prioritySelect = screen.getByLabelText('Filter by priority') as HTMLSelectElement;
+      const prioritySelect = screen.getByLabelText('Filter by priority', { selector: 'select' }) as HTMLSelectElement;
       expect(prioritySelect).toBeInTheDocument();
       expect(prioritySelect.style.minWidth).toBe('130px');
       expect(prioritySelect.options.length).toBe(5);
@@ -224,11 +224,11 @@ describe('Browser Zoom & Dropdown Responsiveness Audit', () => {
         expect(screen.getByText('Booking & Service Management')).toBeInTheDocument();
       });
 
-      const categorySelect = screen.getByLabelText('Filter by service category') as HTMLSelectElement;
+      const categorySelect = screen.getByLabelText('Filter by service category', { selector: 'select' }) as HTMLSelectElement;
       expect(categorySelect).toBeInTheDocument();
       expect(categorySelect.style.minWidth).toBe('130px');
 
-      const localitySelect = screen.getByLabelText('Filter by locality cluster') as HTMLSelectElement;
+      const localitySelect = screen.getByLabelText('Filter by locality cluster', { selector: 'select' }) as HTMLSelectElement;
       expect(localitySelect).toBeInTheDocument();
       expect(localitySelect.style.minWidth).toBe('130px');
 
@@ -263,7 +263,7 @@ describe('Browser Zoom & Dropdown Responsiveness Audit', () => {
         expect(screen.getByText('Financial Transactions')).toBeInTheDocument();
       });
 
-      const feeSelect = screen.getByLabelText('Filter by fee classification');
+      const feeSelect = screen.getByLabelText('Filter by fee classification', { selector: 'select' });
       expect(feeSelect).toBeInTheDocument();
       expect(feeSelect.style.minWidth).toBe('180px');
 

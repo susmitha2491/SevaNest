@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from 'react';
+/* global HTMLDivElement */
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ExternalLink, X } from 'lucide-react';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
+import { useDialogA11y } from '../../../shared/hooks/useDialogA11y';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 
 import {
@@ -61,7 +63,12 @@ export const AttendanceDetailModal: React.FC<AttendanceDetailModalProps> = ({
   onNavigateToBooking,
   onClose,
 }) => {
+  const dialogRef = useRef<HTMLDivElement>(null);
   useBodyScrollLock(Boolean(entry));
+  useDialogA11y(dialogRef, {
+    isOpen: Boolean(entry),
+    onClose,
+  });
 
   if (!entry) return null;
 
@@ -85,6 +92,7 @@ export const AttendanceDetailModal: React.FC<AttendanceDetailModalProps> = ({
       }}
     >
       <div
+        ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
         className="modal-content"
         style={{
@@ -441,7 +449,13 @@ export const RecordAttendanceModal: React.FC<RecordAttendanceModalProps> = ({
   onSubmit,
   onClose,
 }) => {
+  const dialogRef = useRef<HTMLDivElement>(null);
   useBodyScrollLock(isOpen && Boolean(booking));
+  useDialogA11y(dialogRef, {
+    isOpen: isOpen && Boolean(booking),
+    onClose,
+    isBusy: isSubmitting,
+  });
 
   const [date, setDate] = useState(() => initialDate || getTodayISTDate());
   const [status, setStatus] = useState<BackendAttendanceStatus>('PRESENT');
@@ -510,6 +524,7 @@ export const RecordAttendanceModal: React.FC<RecordAttendanceModalProps> = ({
       }}
     >
       <div
+        ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
         className="modal-content"
         style={{

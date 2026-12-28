@@ -1341,7 +1341,14 @@ export const PaymentsListPage: React.FC = () => {
                             {canViewBookings && txn.bookingId ? (
                               <Link
                                 to={`/bookings?search=${encodeURIComponent(txn.bookingRef)}`}
-                                style={{ color: 'var(--color-brand-600)', fontWeight: 600, textDecoration: 'none' }}
+                                style={{
+                                  color: 'var(--color-brand-600)',
+                                  fontWeight: 600,
+                                  textDecoration: 'none',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  minHeight: '24px',
+                                }}
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 {txn.bookingRef}
@@ -1372,7 +1379,11 @@ export const PaymentsListPage: React.FC = () => {
                             </td>
                           )}
                           <td style={{ padding: 'var(--space-3) var(--space-4)', color: 'var(--color-text-secondary)' }}>
-                            {txn.paymentMethod}
+                            {txn.paymentMethod
+                              ? /^(upi|neft|rtgs|imps|emi|cod)$/i.test(txn.paymentMethod.trim())
+                                ? txn.paymentMethod.trim().toUpperCase()
+                                : txn.paymentMethod
+                              : '—'}
                           </td>
                           <td style={{ padding: 'var(--space-3) var(--space-4)' }}>
                             <StatusBadge status={txn.status} />

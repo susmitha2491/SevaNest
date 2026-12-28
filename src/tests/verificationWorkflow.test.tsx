@@ -62,7 +62,7 @@ describe('Worker Verification & Trust Workstation', () => {
     expect(screen.getByPlaceholderText(/Search by worker name, ID, locality/i)).toBeInTheDocument();
     const statusSelect = screen.getByTestId('verification-status-filter');
     expect(statusSelect).toHaveValue('ALL');
-    expect(screen.getByLabelText(/Filter by category/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Filter by category/i, { selector: 'select' })).toBeInTheDocument();
 
     // Verify worker items in queue table
     expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();

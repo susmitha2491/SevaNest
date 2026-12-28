@@ -256,12 +256,12 @@ describe('Workers Management in Verification Executive Sidebar', () => {
       expect(screen.getByText('Ramesh Kumar')).toBeInTheDocument();
 
       // All 6 tabs must be present
-      expect(screen.getByRole('button', { name: /^All Workers$/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /^Active$/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /^Pending Verification$/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /^In Review$/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /^Rejected \/ Corrections$/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /^Re-check Due$/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /^All Workers$/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /^Active$/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /^Pending Verification$/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /^In Review$/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /^Rejected \/ Corrections$/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /^Re-check Due$/i })).toBeInTheDocument();
 
       expect(workerRepository.getWorkersPage).toHaveBeenCalled();
     });

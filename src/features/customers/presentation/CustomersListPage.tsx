@@ -1099,18 +1099,8 @@ export const CustomersListPage: React.FC = () => {
                 return (
                   <div
                     key={customer.id}
-                    role={canView ? 'button' : undefined}
-                    tabIndex={canView ? 0 : undefined}
-                    aria-label={canView ? `View profile for ${customer.name} (${customer.id})` : undefined}
                     className="mobile-record-card"
                     onClick={() => canView && handleOpenDetailModal(customer.id)}
-                    onKeyDown={(e) => {
-                      if (!canView) return;
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        handleOpenDetailModal(customer.id);
-                      }
-                    }}
                     style={{ cursor: canView ? 'pointer' : 'default' }}
                   >
                     <div className="mobile-record-card-header">

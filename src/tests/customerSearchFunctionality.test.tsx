@@ -249,25 +249,25 @@ describe('Customer Accounts & Households Search Functionality', () => {
     expect(screen.queryByText('Meera Nair')).not.toBeInTheDocument();
 
     // 7. Combine with Status: Suspended
-    fireEvent.change(screen.getByLabelText('Filter by account status'), { target: { value: 'SUSPENDED' } });
+    fireEvent.change(screen.getByLabelText('Filter by account status', { selector: 'select' }), { target: { value: 'SUSPENDED' } });
     await waitFor(() => {
       expect(screen.getByText('Anand Sharma')).toBeInTheDocument();
       expect(screen.queryByText('QA Functional Customer')).not.toBeInTheDocument();
     });
 
     // Reset Status back to ALL, then combine with Locality: Kondapur
-    fireEvent.change(screen.getByLabelText('Filter by account status'), { target: { value: 'ALL' } });
+    fireEvent.change(screen.getByLabelText('Filter by account status', { selector: 'select' }), { target: { value: 'ALL' } });
     await waitFor(() => {
       expect(screen.getByText('QA Functional Customer')).toBeInTheDocument();
     });
-    fireEvent.change(screen.getByLabelText('Filter by cluster locality'), { target: { value: 'Kondapur' } });
+    fireEvent.change(screen.getByLabelText('Filter by cluster locality', { selector: 'select' }), { target: { value: 'Kondapur' } });
     await waitFor(() => {
       expect(screen.getByText('Anand Sharma')).toBeInTheDocument();
       expect(screen.queryByText('QA Functional Customer')).not.toBeInTheDocument();
     });
 
     // Reset Locality to ALL, then verify 11. Empty state on non-matching search
-    fireEvent.change(screen.getByLabelText('Filter by cluster locality'), { target: { value: 'ALL' } });
+    fireEvent.change(screen.getByLabelText('Filter by cluster locality', { selector: 'select' }), { target: { value: 'ALL' } });
     await user.clear(searchInput);
     await user.type(searchInput, 'NonExistentCityXYZ');
     expect(await screen.findByText('No customer accounts match your search and filter criteria.')).toBeInTheDocument();

@@ -242,7 +242,7 @@ describe('Worker Management — Continuous Scrollable Table & Infinite Loading',
     // Go to Page 2 again, then change verification tab -> resets to Page 1
     fireEvent.click(screen.getByRole('button', { name: /Next page/i }));
     expect(await screen.findByText('Showing 11–12 of 25 workers | Page 2 of 3')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /^Pending Verification$/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Pending Verification$/i }));
     await waitFor(() => {
       expect(getPageSpy).toHaveBeenLastCalledWith(
         expect.objectContaining({ verificationStatus: 'PENDING' }),
@@ -401,12 +401,12 @@ describe('Worker Management — Continuous Scrollable Table & Infinite Loading',
     expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
 
     // Verify all 6 tabs exist
-    const tabAll = screen.getByRole('button', { name: /^All Workers$/i });
-    const tabActive = screen.getByRole('button', { name: /^Active$/i });
-    const tabPending = screen.getByRole('button', { name: /^Pending Verification$/i });
-    const tabInReview = screen.getByRole('button', { name: /^In Review$/i });
-    const tabRejected = screen.getByRole('button', { name: /^Rejected \/ Corrections$/i });
-    const tabRecheck = screen.getByRole('button', { name: /^Re-check Due$/i });
+    const tabAll = screen.getByRole('tab', { name: /^All Workers$/i });
+    const tabActive = screen.getByRole('tab', { name: /^Active$/i });
+    const tabPending = screen.getByRole('tab', { name: /^Pending Verification$/i });
+    const tabInReview = screen.getByRole('tab', { name: /^In Review$/i });
+    const tabRejected = screen.getByRole('tab', { name: /^Rejected \/ Corrections$/i });
+    const tabRecheck = screen.getByRole('tab', { name: /^Re-check Due$/i });
 
     expect(tabAll).toBeInTheDocument();
     expect(tabActive).toBeInTheDocument();
@@ -447,7 +447,7 @@ describe('Worker Management — Continuous Scrollable Table & Infinite Loading',
     });
 
     // Test category filter
-    const categorySelect = await screen.findByLabelText(/Filter by skill category/i);
+    const categorySelect = await screen.findByLabelText(/Filter by skill category/i, { selector: 'select' });
     fireEvent.change(categorySelect, { target: { value: 'House Maid' } });
 
     await waitFor(() => {

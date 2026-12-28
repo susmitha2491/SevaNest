@@ -464,7 +464,7 @@ describe('Customer Management — Booking Counts Using Real Backend Data', () =>
     expect(await screen.findByText('Customer 3 Bookings')).toBeInTheDocument();
 
     // Select "Sort: Most Bookings"
-    const sortSelect = screen.getByLabelText(/Sort customer records/i);
+    const sortSelect = screen.getByLabelText(/Sort customer records/i, { selector: 'select' });
     fireEvent.change(sortSelect, { target: { value: 'totalBookings-desc' } });
 
     await waitFor(() => {

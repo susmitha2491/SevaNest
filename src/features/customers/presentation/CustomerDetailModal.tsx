@@ -24,6 +24,7 @@ import { PermissionGate } from '../../../core/rbac/PermissionGate';
 import { PERMISSIONS } from '../../../core/rbac/permissions';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
+import { DialogA11yTrap } from '../../../components/modals/DialogA11yTrap';
 
 
 const LANGUAGE_LABELS: Record<string, string> = {
@@ -183,11 +184,12 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
         ? error.message
         : 'Unable to load customer profile. The customer record may be unavailable.';
     return (
-      <div
+      <DialogA11yTrap
         className="modal-backdrop"
         role="dialog"
         aria-modal="true"
         aria-label="Customer profile error"
+        onClose={onClose}
         onClick={onClose}
         style={{
           position: 'fixed',
@@ -260,7 +262,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
             </button>
           </div>
         </div>
-      </div>
+      </DialogA11yTrap>
     );
   }
 
@@ -269,11 +271,12 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   const isPIIRevealed = Boolean(revealedPII || (customer.unmaskedEmail && !customer.unmaskedEmail.includes('*')) || (customer.email && !customer.email.includes('*')));
 
   return (
-    <div
+    <DialogA11yTrap
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="customer-modal-title"
+      onClose={onClose}
       style={{
         position: 'fixed',
         inset: 0,
@@ -1062,10 +1065,11 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
 
       {/* PII Reveal Dialog */}
       {isRevealDialogOpen && (
-        <div
+        <DialogA11yTrap
           role="dialog"
           aria-modal="true"
           className="modal-backdrop"
+          onClose={() => setIsRevealDialogOpen(false)}
           style={{
             position: 'fixed',
             inset: 0,
@@ -1166,7 +1170,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </DialogA11yTrap>
       )}
 
       {/* Suspend Confirmation Dialog */}
@@ -1207,6 +1211,6 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
           }
         }}
       />
-    </div>
+    </DialogA11yTrap>
   );
 };

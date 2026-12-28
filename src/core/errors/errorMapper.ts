@@ -181,11 +181,8 @@ export function mapHttpErrorToDomainError(error: unknown): DomainError {
       case 403: {
         const retrySec = parseRetryAfterSeconds(headers, payload);
         if (isCfChallenge) {
-          const cfBase =
-            'Blocked by Cloudflare security challenge at the backend gateway. Please wait a moment and try again.';
-          const cfMsg = retrySec && retrySec > 0 ? `${cfBase} Retry after ${retrySec}s.` : cfBase;
           return new RateLimitExceededError(
-            cfMsg,
+            'Blocked by gateway security challenge. Please wait a moment and try again.',
             correlationId,
             'CLOUDFLARE_CHALLENGE',
             retrySec ?? undefined
@@ -303,7 +300,7 @@ export function mapHttpErrorToDomainError(error: unknown): DomainError {
 
         if (isCfChallenge) {
           return new RateLimitExceededError(
-            'Blocked by Cloudflare security challenge at the backend gateway. Please wait a moment and try again.',
+            'Blocked by gateway security challenge. Please wait a moment and try again.',
             correlationId,
             'CLOUDFLARE_CHALLENGE',
             retrySec ?? undefined
@@ -347,7 +344,7 @@ export function mapHttpErrorToDomainError(error: unknown): DomainError {
             const retrySec = parseRetryAfterSeconds(headers, payload);
             if (isCfChallenge) {
               const cfBase =
-                'Blocked by Cloudflare security challenge at the backend gateway. Please wait a moment and try again.';
+                'Blocked by gateway security challenge. Please wait a moment and try again.';
               const cfMsg = retrySec && retrySec > 0 ? `${cfBase} Retry after ${retrySec}s.` : cfBase;
               return new RateLimitExceededError(
                 cfMsg,
@@ -367,10 +364,10 @@ export function mapHttpErrorToDomainError(error: unknown): DomainError {
             const isAuthRoute = requestUrl.includes('/auth/');
             const baseUnavailableMsg = isAuthRoute
               ? isHibernateError
-                ? 'Authentication backend is waking up on Render (HTTP 503). Please retry in a few seconds.'
+                ? 'Authentication service is starting up (HTTP 503). Please retry in a few seconds.'
                 : `Authentication service is temporarily unavailable (HTTP ${status}). Please try again in a few moments.`
               : isHibernateError
-                ? 'Backend service is waking up on Render (HTTP 503). Please retry in a few seconds.'
+                ? 'Service is starting up (HTTP 503). Please retry in a few seconds.'
                 : `Backend service is temporarily unavailable (HTTP ${status}). Please wait a moment and try again.`;
             const defaultMsg =
               retrySec && retrySec > 0 ? `${baseUnavailableMsg} Retry after ${retrySec}s.` : baseUnavailableMsg;

@@ -407,7 +407,7 @@ export const SignInPage: React.FC = () => {
             }}
           />
           <span>
-            Backend server is waking up on Render (attempt {wakeUpStatus.attempt}/{wakeUpStatus.maxRetries}). Please hold on, connecting automatically...
+            Service is starting up (attempt {wakeUpStatus.attempt}/{wakeUpStatus.maxRetries}). Please hold on, connecting automatically...
           </span>
         </div>
       )}

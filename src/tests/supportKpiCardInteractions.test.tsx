@@ -214,14 +214,14 @@ describe('Support KPI Summary Cards Interactions', () => {
     expect(screen.queryByText('TKT-OPEN-3')).not.toBeInTheDocument();
     expect(screen.queryByText('TKT-RES-13')).not.toBeInTheDocument();
     expect(slaCardBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByLabelText('Filter by SLA status')).toHaveValue('AT_RISK_OR_BREACHED');
+    expect(screen.getByLabelText('Filter by SLA status', { selector: 'select' })).toHaveValue('AT_RISK_OR_BREACHED');
     expect(repoSpy.mock.calls.at(-1)?.[0]).toMatchObject({ status: 'ALL', slaStatus: 'AT_RISK_OR_BREACHED', page: 1 });
     assertKpiCountsUnchanged();
 
     // 8. Returning to All Tickets resets SLA filter and preserves working All Tickets pagination
     await user.click(screen.getByRole('button', { name: /^All Tickets$/i }));
     expect(await screen.findByText('Page 1 of 2 (15 grievance cases)')).toBeInTheDocument();
-    expect(screen.getByLabelText('Filter by SLA status')).toHaveValue('ALL');
+    expect(screen.getByLabelText('Filter by SLA status', { selector: 'select' })).toHaveValue('ALL');
     await user.click(screen.getByRole('button', { name: /Next/i }));
     expect(await screen.findByText('Page 2 of 2 (15 grievance cases)')).toBeInTheDocument();
     expect(screen.getByText('TKT-ESC-12')).toBeInTheDocument();
@@ -358,7 +358,7 @@ describe('Support KPI Summary Cards Interactions', () => {
     });
 
     // Apply Priority = HIGH -> KPI counts reflect HIGH subset (SLA=2: INV-7 & OPEN-HIGH-17; Open=1; Escalated=0; Resolved=1)
-    fireEvent.change(screen.getByLabelText('Filter by priority'), { target: { value: 'HIGH' } });
+    fireEvent.change(screen.getByLabelText('Filter by priority', { selector: 'select' }), { target: { value: 'HIGH' } });
     await waitFor(() => {
       expect(slaCardBtn).toHaveTextContent('2');
       expect(openCardBtn).toHaveTextContent('1');

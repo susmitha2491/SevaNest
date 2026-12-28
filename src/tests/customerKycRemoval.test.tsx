@@ -170,12 +170,12 @@ describe('Customer Management — KYC Verification Presentation Removal', () => 
       expect(await screen.findByText('Ananya Sharma')).toBeInTheDocument();
 
       // Verification dropdown must NOT exist
-      expect(screen.queryByLabelText(/Filter by customer verification status/i)).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/Filter by customer verification status/i, { selector: 'select' })).not.toBeInTheDocument();
       expect(screen.queryByText(/Verification: All/i)).not.toBeInTheDocument();
 
       // Preserved filters
-      expect(screen.getByLabelText(/Filter by account status/i)).toBeInTheDocument();
-      expect(screen.getByLabelText(/Filter by cluster locality/i)).toBeInTheDocument();
+      expect(screen.getByLabelText(/Filter by account status/i, { selector: 'select' })).toBeInTheDocument();
+      expect(screen.getByLabelText(/Filter by cluster locality/i, { selector: 'select' })).toBeInTheDocument();
       expect(screen.getByPlaceholderText(/Search by customer name, ID, mobile number, or locality/i)).toBeInTheDocument();
     });
 

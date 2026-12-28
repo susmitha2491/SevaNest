@@ -328,7 +328,7 @@ describe('Booking Management — Locality Search & Dropdown Deduplication', () =
     });
 
     // Verify Locality dropdown has no duplicate HITEC/Hitech or Madhapur/madhapur options
-    const localitySelect = screen.getByLabelText('Filter by locality cluster');
+    const localitySelect = screen.getByLabelText('Filter by locality cluster', { selector: 'select' });
     const localityLabels = Array.from(localitySelect.querySelectorAll('option')).map((o) => o.textContent);
     expect(localityLabels.filter((l) => /hitec/i.test(l || ''))).toEqual(['HITEC City']);
     expect(localityLabels.filter((l) => /madhapur/i.test(l || ''))).toEqual(['Madhapur']);

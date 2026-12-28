@@ -93,7 +93,7 @@ describe('Super Admin Configuration & System Masters Workflows', () => {
     const user = userEvent.setup();
     renderWithProviders(<ConfigurationMastersPage />);
 
-    const categoriesTab = await screen.findByRole('button', { name: /Service Categories & Skills/i });
+    const categoriesTab = await screen.findByRole('tab', { name: /Service Categories & Skills/i });
     await user.click(categoriesTab);
 
     expect(await screen.findByRole('heading', { name: /Service Categories & Workforce Skills Taxonomy/i })).toBeInTheDocument();

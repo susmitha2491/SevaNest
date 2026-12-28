@@ -1074,7 +1074,10 @@ export const AttendanceLogsPage: React.FC = () => {
                                 style={{
                                   background: 'none',
                                   border: 'none',
-                                  padding: 0,
+                                  padding: '2px 0',
+                                  minHeight: '24px',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
                                   color: 'var(--color-primary)',
                                   fontFamily: 'monospace',
                                   fontWeight: 700,
@@ -1169,7 +1172,10 @@ export const AttendanceLogsPage: React.FC = () => {
                               style={{
                                 background: 'none',
                                 border: 'none',
-                                padding: 0,
+                                padding: '2px 0',
+                                minHeight: '24px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
                                 color: 'var(--color-primary)',
                                 fontFamily: 'monospace',
                                 fontWeight: 700,

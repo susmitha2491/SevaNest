@@ -78,6 +78,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
   const generatedId = useId();
   const selectId = id || `select-${generatedId}`;
   const listboxId = `listbox-${generatedId}`;
+  const [associatedLabelText, setAssociatedLabelText] = useState<string | undefined>(undefined);
 
   const [isOpen, setIsOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState<number>(-1);
@@ -97,6 +98,18 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
   const selectedOption = options.find((opt) => opt.value === value);
   const baseDisplayLabel = selectedOption ? selectedOption.label : placeholder || (options[0]?.label ?? '');
   const displayLabel = selectedLabelPrefix ? `${selectedLabelPrefix}${baseDisplayLabel}` : baseDisplayLabel;
+
+  useEffect(() => {
+    if (ariaLabel || typeof document === 'undefined' || !id) {
+      setAssociatedLabelText(undefined);
+      return;
+    }
+    const labelEl = document.querySelector(`label[for="${id.replace(/"/g, '\\"')}"]`);
+    const text = labelEl?.textContent?.trim();
+    setAssociatedLabelText(text ? text.replace(/\s*\*\s*$/, '').trim() : undefined);
+  }, [ariaLabel, id]);
+
+  const triggerAriaLabel = ariaLabel || associatedLabelText || placeholder || displayLabel || 'Select option';
 
   // Calculate position in viewport
   const updatePosition = useCallback(() => {
@@ -314,6 +327,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
         name={name}
         data-testid={effectiveTestId}
         aria-label={ariaLabel}
+        aria-hidden="true"
         disabled={disabled}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -355,6 +369,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
         ref={triggerRef}
         type="button"
         role="combobox"
+        aria-label={triggerAriaLabel}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         aria-controls={listboxId}

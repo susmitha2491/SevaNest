@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+/* global HTMLDivElement */
+import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import {
   X,
@@ -29,6 +30,7 @@ import { env } from '../../../core/config/env';
 import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
+import { useDialogA11y } from '../../../shared/hooks/useDialogA11y';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 
 
@@ -69,8 +71,14 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
   const isVerifyingStatus = isVerifying || isReconciling;
   const refundAction = onProcessRefund || onInitiateRefund;
 
+  const dialogRef = useRef<HTMLDivElement>(null);
   // Global reference-counted modal scroll lock
   useBodyScrollLock(isOpen && Boolean(transaction));
+  useDialogA11y(dialogRef, {
+    isOpen: isOpen && Boolean(transaction),
+    onClose,
+    isBusy: isVerifyingStatus || isProcessingRefund,
+  });
 
   const [resolvedContact, setResolvedContact] = useState<string | undefined>(() => {
     if (!transaction) return undefined;
@@ -216,7 +224,7 @@ export const TransactionDetailModal: React.FC<TransactionDetailModalProps> = ({
       aria-modal="true"
       aria-labelledby="txn-modal-title"
     >
-      <div className="txn-detail-modal-content">
+      <div ref={dialogRef} className="txn-detail-modal-content">
         {/* Header */}
         <div className="modal-header-container">
           <div className="modal-header-content" style={{ display: 'flex', flexDirection: 'column', gap: '6px', width: '100%' }}>

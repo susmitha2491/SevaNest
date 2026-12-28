@@ -96,7 +96,7 @@ describe('SevaNest Admin Portal — Customer Suspension & Reactivation Action Wo
     renderApp('/customers');
 
     // Filter by SUSPENDED to show Rajesh Kumar
-    const statusSelect = await screen.findByLabelText(/Filter by account status/i);
+    const statusSelect = await screen.findByLabelText(/Filter by account status/i, { selector: 'select' });
     fireEvent.change(statusSelect, { target: { value: 'SUSPENDED' } });
 
     expect(await screen.findByText('Rajesh Kumar')).toBeInTheDocument();
@@ -231,7 +231,7 @@ describe('SevaNest Admin Portal — Customer Suspension & Reactivation Action Wo
 
     renderApp('/customers');
 
-    const statusSelect = await screen.findByLabelText(/Filter by account status/i);
+    const statusSelect = await screen.findByLabelText(/Filter by account status/i, { selector: 'select' });
     fireEvent.change(statusSelect, { target: { value: 'SUSPENDED' } });
 
     expect(await screen.findByText('Rajesh Kumar')).toBeInTheDocument();
@@ -260,7 +260,7 @@ describe('SevaNest Admin Portal — Customer Suspension & Reactivation Action Wo
 
     renderApp('/customers');
 
-    const statusSelect = await screen.findByLabelText(/Filter by account status/i);
+    const statusSelect = await screen.findByLabelText(/Filter by account status/i, { selector: 'select' });
     fireEvent.change(statusSelect, { target: { value: 'SUSPENDED' } });
 
     expect(await screen.findByText('Rajesh Kumar')).toBeInTheDocument();
@@ -293,7 +293,7 @@ describe('SevaNest Admin Portal — Customer Suspension & Reactivation Action Wo
 
     renderApp('/customers');
 
-    const statusSelect = await screen.findByLabelText(/Filter by account status/i);
+    const statusSelect = await screen.findByLabelText(/Filter by account status/i, { selector: 'select' });
     fireEvent.change(statusSelect, { target: { value: 'SUSPENDED' } });
 
     expect(await screen.findByText('Rajesh Kumar')).toBeInTheDocument();

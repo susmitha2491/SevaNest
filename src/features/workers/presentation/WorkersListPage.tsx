@@ -733,6 +733,8 @@ export const WorkersListPage: React.FC = () => {
             <button
               key={tab.key}
               type="button"
+              role="tab"
+              aria-selected={isActive}
               onClick={() => handleVerificationFilterChange(tab.key)}
               style={{
                 padding: '6px 12px',

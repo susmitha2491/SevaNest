@@ -178,7 +178,7 @@ describe('Worker Management Verification Status Filtering: Pending vs In Review'
       renderWithProviders(<WorkersListPage />);
 
       // Switch to Pending Verification tab
-      const pendingTab = await screen.findByRole('button', { name: /^Pending Verification$/i });
+      const pendingTab = await screen.findByRole('tab', { name: /^Pending Verification$/i });
       await user.click(pendingTab);
 
       // Verify exact PENDING workers are displayed
@@ -218,7 +218,7 @@ describe('Worker Management Verification Status Filtering: Pending vs In Review'
       renderWithProviders(<WorkersListPage />);
 
       // Switch to In Review tab
-      const inReviewTab = await screen.findByRole('button', { name: /^In Review$/i });
+      const inReviewTab = await screen.findByRole('tab', { name: /^In Review$/i });
       await user.click(inReviewTab);
 
       // Verify exact IN_REVIEW workers are displayed

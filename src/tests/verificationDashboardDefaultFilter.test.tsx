@@ -395,7 +395,7 @@ describe('Verification Dashboard Status Filter Defaults & Interactions', () => {
     // Default trigger displays "Verification: All" while Service Categories stays untouched
     expect(statusTrigger).toHaveTextContent('Verification: All');
     const categoryTrigger = screen
-      .getByLabelText('Filter by category')
+      .getByLabelText('Filter by category', { selector: 'select' })
       .parentElement!.querySelector('button.custom-select-trigger')!;
     expect(categoryTrigger).toHaveTextContent('All Service Categories');
 

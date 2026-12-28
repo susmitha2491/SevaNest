@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+/* global HTMLDivElement */
+import React, { useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   X,
@@ -30,6 +31,7 @@ import { bookingRepository } from '../data/bookingRepository';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { RequiredIndicator } from '../../../components/common/RequiredIndicator';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
+import { useDialogA11y } from '../../../shared/hooks/useDialogA11y';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { formatExperienceBadge } from '../../../shared/formatters/experience';
@@ -49,10 +51,15 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
   onReplacementProcessed,
 }) => {
   const queryClient = useQueryClient();
+  const dialogRef = useRef<HTMLDivElement>(null);
   const [selectedCandidate, setSelectedCandidate] = useState<CandidateMatch | null>(null);
 
   // Global reference-counted modal scroll lock
   useBodyScrollLock(isOpen && Boolean(booking));
+  useDialogA11y(dialogRef, {
+    isOpen: isOpen && Boolean(booking),
+    onClose,
+  });
   const [remarks, setRemarks] = useState('');
   const [confirmedPolicy, setConfirmedPolicy] = useState(false);
   const [rejectRemarks, setRejectRemarks] = useState('');
@@ -409,6 +416,7 @@ export const ReplacementFulfillmentModal: React.FC<ReplacementFulfillmentModalPr
       aria-labelledby="replacement-modal-title"
     >
       <div
+        ref={dialogRef}
         className="modal-content"
         style={{
           backgroundColor: 'var(--color-surface)',

@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
+/* global HTMLDivElement */
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -27,6 +28,7 @@ import { VerificationBadge } from '../../../shared/components/VerificationBadge/
 import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
+import { useDialogA11y } from '../../../shared/hooks/useDialogA11y';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 import { getDocumentTypeDisplayName } from '../../verification/domain/documentUtils';
 import { useAuthStore } from '../../../core/auth/authStore';
@@ -248,6 +250,12 @@ export const WorkerDirectoryModal: React.FC<WorkerDirectoryModalProps> = ({ work
     }
   };
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogA11y(dialogRef, {
+    isOpen: Boolean(workerId),
+    onClose,
+  });
+
   const docUrl = docLinkData?.signedUrl || docLinkData?.url || inspectingDoc?.url;
   const isImage = docUrl && /\.(jpg|jpeg|png|webp|gif)($|\?)/i.test(docUrl);
   const isPdf = docUrl && /\.pdf($|\?)/i.test(docUrl);
@@ -270,6 +278,7 @@ export const WorkerDirectoryModal: React.FC<WorkerDirectoryModalProps> = ({ work
       aria-labelledby="worker-directory-modal-title"
     >
       <div
+        ref={dialogRef}
         style={{
           backgroundColor: 'var(--color-surface, #ffffff)',
           borderRadius: 'var(--radius-xl, 12px)',

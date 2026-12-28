@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+/* global HTMLDivElement */
+import React, { useRef, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import { RequiredIndicator } from '../common/RequiredIndicator';
 import { useBodyScrollLock } from '../../shared/hooks/useBodyScrollLock';
+import { useDialogA11y } from '../../shared/hooks/useDialogA11y';
 
 interface ConfirmDialogProps {
   isOpen: boolean;
@@ -53,9 +55,15 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   const [remarks, setRemarks] = useState('');
   const [hasEditedRemarks, setHasEditedRemarks] = useState(false);
   const [isConfirmedCheckbox, setIsConfirmedCheckbox] = useState(!isDestructive);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   // Global reference-counted modal scroll lock
   useBodyScrollLock(isOpen);
+  useDialogA11y(dialogRef, {
+    isOpen,
+    onClose: onCancel,
+    isBusy: isLoading,
+  });
 
   React.useEffect(() => {
     if (isOpen) {
@@ -116,6 +124,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       }}
     >
       <div
+        ref={dialogRef}
         className="modal-content modal-scrollable-body"
         style={{
           backgroundColor: 'var(--color-bg-surface)',

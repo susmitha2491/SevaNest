@@ -102,7 +102,7 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
     it('filters customer directory by account status', async () => {
       renderApp('/customers');
 
-      const statusSelect = await screen.findByLabelText(/Filter by account status/i);
+      const statusSelect = await screen.findByLabelText(/Filter by account status/i, { selector: 'select' });
       fireEvent.change(statusSelect, { target: { value: 'SUSPENDED' } });
 
       expect(await screen.findByText('Rajesh Kumar')).toBeInTheDocument();
@@ -503,7 +503,7 @@ describe('Customer Management Module — PRD Capability Audit & Validation', () 
       renderApp('/customers');
 
       // Filter by SUSPENDED to locate suspended customer Rajesh Kumar
-      const statusSelect = await screen.findByLabelText(/Filter by account status/i);
+      const statusSelect = await screen.findByLabelText(/Filter by account status/i, { selector: 'select' });
       fireEvent.change(statusSelect, { target: { value: 'SUSPENDED' } });
 
       expect(await screen.findByText('Rajesh Kumar')).toBeInTheDocument();

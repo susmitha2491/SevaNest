@@ -72,6 +72,7 @@ import {
 } from '../../../core/rbac/permissions';
 import { NoAccessView } from '../../../shared/components/NoAccessView/NoAccessView';
 import { CustomSelect } from '../../../components/common/CustomSelect';
+import { DialogA11yTrap } from '../../../components/modals/DialogA11yTrap';
 import { useIsMobile } from '../../../shared/hooks/useIsMobile';
 
 const CONFIGURATION_SECTIONS: Array<{
@@ -1364,6 +1365,8 @@ export const ConfigurationMastersPage: React.FC = () => {
       {/* Configuration Section Selector (Responsive Button Cards) */}
       <div
         data-testid="configuration-section-selector"
+        role="tablist"
+        aria-label="Configuration sections"
         style={{
           display: 'flex',
           flexWrap: 'wrap',
@@ -1378,6 +1381,7 @@ export const ConfigurationMastersPage: React.FC = () => {
             <button
               key={section.id}
               type="button"
+              role="tab"
               data-testid={`config-section-${section.id}`}
               onClick={() => setActiveTab(section.id)}
               aria-selected={isActive}
@@ -1716,24 +1720,12 @@ export const ConfigurationMastersPage: React.FC = () => {
                     return (
                       <tr
                         key={fee.id}
-                        tabIndex={0}
-                        role="button"
-                        aria-label={`Configure ${fee.parameterName}`}
                         className="clickable-table-row"
                         onClick={(e) => {
                           const target = e.target as { closest?: (selector: string) => unknown };
                           if (target?.closest && target.closest('input, button, a, select') && target !== e.currentTarget) return;
                           const inputEl = (e.currentTarget as { querySelector?: (selector: string) => { focus?: () => void } | null }).querySelector?.('input');
                           inputEl?.focus?.();
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            const target = e.target as { closest?: (selector: string) => unknown };
-                            if (target?.closest && target.closest('input, button, a, select') && target !== e.currentTarget) return;
-                            e.preventDefault();
-                            const inputEl = (e.currentTarget as { querySelector?: (selector: string) => { focus?: () => void } | null }).querySelector?.('input');
-                            inputEl?.focus?.();
-                          }
                         }}
                         style={{ borderBottom: '1px solid var(--color-border)', cursor: 'pointer' }}
                       >
@@ -4119,8 +4111,9 @@ export const ConfigurationMastersPage: React.FC = () => {
 
       {/* MODAL: Edit Service Category */}
       {isCategoryModalOpen && categoryDraft && (
-        <div
+        <DialogA11yTrap
           className="modal-backdrop"
+          onClose={() => setIsCategoryModalOpen(false)}
           style={{
             position: 'fixed',
             inset: 0,
@@ -4618,13 +4611,14 @@ export const ConfigurationMastersPage: React.FC = () => {
               </div>
             </div>
           </div>
-        </div>
+        </DialogA11yTrap>
       )}
 
       {/* MODAL: Operational Area & Cluster (Create & Edit) */}
       {isAreaModalOpen && areaDraft && (
-        <div
+        <DialogA11yTrap
           className="modal-backdrop"
+          onClose={() => setIsAreaModalOpen(false)}
           style={{
             position: 'fixed',
             inset: 0,
@@ -4956,13 +4950,14 @@ export const ConfigurationMastersPage: React.FC = () => {
               </button>
             </div>
           </div>
-        </div>
+        </DialogA11yTrap>
       )}
 
       {/* MODAL: Edit Notification Template */}
       {isTemplateModalOpen && templateDraft && (
-        <div
+        <DialogA11yTrap
           className="modal-backdrop"
+          onClose={() => setIsTemplateModalOpen(false)}
           style={{
             position: 'fixed',
             inset: 0,
@@ -5047,7 +5042,7 @@ export const ConfigurationMastersPage: React.FC = () => {
               </button>
             </div>
           </div>
-        </div>
+        </DialogA11yTrap>
       )}
 
       {/* CONFIRM DIALOG: Publish Category */}
@@ -5270,8 +5265,9 @@ export const ConfigurationMastersPage: React.FC = () => {
 
       {/* MODAL: View Fee Diff Preview */}
       {isDiffPreviewOpen && (
-        <div
+        <DialogA11yTrap
           className="modal-backdrop"
+          onClose={() => setIsDiffPreviewOpen(false)}
           style={{
             position: 'fixed',
             inset: 0,
@@ -5361,13 +5357,15 @@ export const ConfigurationMastersPage: React.FC = () => {
               </button>
             </div>
           </div>
-        </div>
+        </DialogA11yTrap>
       )}
 
       {/* MODAL: Provision Administrator */}
       {isCreateAdminModalOpen && (
-        <div
+        <DialogA11yTrap
           className="modal-backdrop"
+          onClose={() => setIsCreateAdminModalOpen(false)}
+          isBusy={createAdminMutation.isPending}
           style={{
             position: 'fixed',
             inset: 0,
@@ -5556,13 +5554,15 @@ export const ConfigurationMastersPage: React.FC = () => {
               </button>
             </div>
           </div>
-        </div>
+        </DialogA11yTrap>
       )}
 
       {/* MODAL: Change Role */}
       {isChangeRoleModalOpen && targetAdminForRole && (
-        <div
+        <DialogA11yTrap
           className="modal-backdrop"
+          onClose={() => setIsChangeRoleModalOpen(false)}
+          isBusy={changeRoleMutation.isPending}
           style={{
             position: 'fixed',
             inset: 0,
@@ -5695,13 +5695,15 @@ export const ConfigurationMastersPage: React.FC = () => {
               </button>
             </div>
           </div>
-        </div>
+        </DialogA11yTrap>
       )}
 
       {/* MODAL: Suspend / Reactivate Status */}
       {isStatusModalOpen && targetAdminForStatus && (
-        <div
+        <DialogA11yTrap
           className="modal-backdrop"
+          onClose={() => setIsStatusModalOpen(false)}
+          isBusy={updateStatusMutation.isPending}
           style={{
             position: 'fixed',
             inset: 0,
@@ -5826,13 +5828,15 @@ export const ConfigurationMastersPage: React.FC = () => {
               </button>
             </div>
           </div>
-        </div>
+        </DialogA11yTrap>
       )}
 
       {/* MODAL: Create Service Category */}
       {isCreateCategoryModalOpen && (
-        <div
+        <DialogA11yTrap
           className="modal-backdrop"
+          onClose={() => setIsCreateCategoryModalOpen(false)}
+          isBusy={createCategoryMutation.isPending}
           style={{
             position: 'fixed',
             inset: 0,
@@ -5999,13 +6003,15 @@ export const ConfigurationMastersPage: React.FC = () => {
               </button>
             </div>
           </div>
-        </div>
+        </DialogA11yTrap>
       )}
 
       {/* MODAL: Create Notification Template */}
       {isCreateTemplateModalOpen && (
-        <div
+        <DialogA11yTrap
           className="modal-backdrop"
+          onClose={() => setIsCreateTemplateModalOpen(false)}
+          isBusy={createTemplateMutation.isPending}
           style={{
             position: 'fixed',
             inset: 0,
@@ -6302,7 +6308,7 @@ export const ConfigurationMastersPage: React.FC = () => {
               </button>
             </div>
           </div>
-        </div>
+        </DialogA11yTrap>
       )}
     </div>
   );

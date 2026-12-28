@@ -293,18 +293,18 @@ describe('Support KPI Counts & All Tickets Reconciliation Regression Suite', () 
     expect(await screen.findByText('Page 1 of 3 (26 grievance cases)')).toBeInTheDocument();
 
     // 1. Complainant Role = WORKER: 1 OPEN + 5 ESCALATED + 5 CLOSED = 11 total
-    fireEvent.change(screen.getByLabelText('Filter by complainant role'), { target: { value: 'WORKER' } });
+    fireEvent.change(screen.getByLabelText('Filter by complainant role', { selector: 'select' }), { target: { value: 'WORKER' } });
     expect(await screen.findByText('Page 1 of 2 (11 grievance cases)')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Filter queue: Open Inquiries' })).toHaveTextContent('1');
     expect(screen.getByRole('button', { name: 'Filter queue: Escalated to Operations' })).toHaveTextContent('5');
     expect(screen.getByRole('button', { name: 'Filter queue: Resolved Cases' })).toHaveTextContent('5');
 
     // Reset role to ALL
-    fireEvent.change(screen.getByLabelText('Filter by complainant role'), { target: { value: 'ALL' } });
+    fireEvent.change(screen.getByLabelText('Filter by complainant role', { selector: 'select' }), { target: { value: 'ALL' } });
     expect(await screen.findByText('Page 1 of 3 (26 grievance cases)')).toBeInTheDocument();
 
     // 2. Priority = HIGH: 4 ESCALATED tickets
-    fireEvent.change(screen.getByLabelText('Filter by priority'), { target: { value: 'HIGH' } });
+    fireEvent.change(screen.getByLabelText('Filter by priority', { selector: 'select' }), { target: { value: 'HIGH' } });
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Filter queue: Escalated to Operations' })).toHaveTextContent('4');
       expect(screen.getByRole('button', { name: 'Filter queue: Open Inquiries' })).toHaveTextContent('0');
@@ -312,14 +312,14 @@ describe('Support KPI Counts & All Tickets Reconciliation Regression Suite', () 
     });
 
     // 3. Priority = CRITICAL must NOT send invalid param (HTTP 400); safely shows 0 across table & KPIs
-    fireEvent.change(screen.getByLabelText('Filter by priority'), { target: { value: 'CRITICAL' } });
+    fireEvent.change(screen.getByLabelText('Filter by priority', { selector: 'select' }), { target: { value: 'CRITICAL' } });
     await waitFor(() => {
       expect(screen.queryByText('Failed to load support tickets')).not.toBeInTheDocument();
       expect(screen.getByText('No support tickets found matching the selected criteria.')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Filter queue: Escalated to Operations' })).toHaveTextContent('0');
     });
 
-    fireEvent.change(screen.getByLabelText('Filter by priority'), { target: { value: 'ALL' } });
+    fireEvent.change(screen.getByLabelText('Filter by priority', { selector: 'select' }), { target: { value: 'ALL' } });
     expect(await screen.findByText('Page 1 of 3 (26 grievance cases)')).toBeInTheDocument();
 
     // 4. Search updates KPI counts and preserves active KPI/status filter instead of resetting back to All Tickets

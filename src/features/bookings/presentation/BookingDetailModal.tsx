@@ -1,3 +1,4 @@
+/* global HTMLDivElement */
 import React, { useState, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -50,6 +51,7 @@ import { useAuthStore } from '../../../core/auth/authStore';
 import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
 import { BookingAttendanceSection } from './BookingAttendanceSection';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
+import { useDialogA11y } from '../../../shared/hooks/useDialogA11y';
 import { formatCancellationReason } from '../domain/cancellationReason';
 
 interface BookingDetailModalProps {
@@ -121,7 +123,12 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
   const [rescheduleDate, setRescheduleDate] = useState(() => new Date(Date.now() + 86400000).toISOString().split('T')[0]);
   const [rescheduleTime, setRescheduleTime] = useState('11:00');
 
+  const dialogRef = useRef<HTMLDivElement>(null);
   const overviewRef = useRef<React.ElementRef<'div'> | null>(null);
+  useDialogA11y(dialogRef, {
+    isOpen: isOpen && Boolean(booking),
+    onClose,
+  });
   const customerRef = useRef<React.ElementRef<'div'> | null>(null);
   const workerRef = useRef<React.ElementRef<'div'> | null>(null);
   const interviewsRef = useRef<React.ElementRef<'div'> | null>(null);
@@ -514,6 +521,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
       data-testid="booking-detail-modal"
     >
       <div
+        ref={dialogRef}
         className="modal-content"
         style={{
           backgroundColor: '#f8fafc',

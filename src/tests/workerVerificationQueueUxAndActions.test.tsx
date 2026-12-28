@@ -630,8 +630,9 @@ describe('Worker Verification Queue UX & Actions Suite', () => {
       expect(await screen.findByText('Sunita Devi')).toBeInTheDocument();
 
       // Filter by Cook category
-      const categorySelect = screen.getByRole('combobox', { name: /Filter by category/i });
-      await user.selectOptions(categorySelect, 'Cook');
+      const categoryCombobox = screen.getByRole('combobox', { name: /Filter by category/i });
+      await user.click(categoryCombobox);
+      await user.click(await screen.findByRole('option', { name: 'Cook' }));
 
       // Open Lakshmi Bai dossier via Review Corrections action
       const reviewCorrectionsBtn = await screen.findByRole('button', { name: /Review Corrections/i });
@@ -648,7 +649,7 @@ describe('Worker Verification Queue UX & Actions Suite', () => {
       });
 
       // Assert category filter is still 'Cook'
-      expect(categorySelect).toHaveValue('Cook');
+      expect(categoryCombobox).toHaveTextContent('Cook');
     });
 
     it('10. status-aware actions and RBAC restrictions remain unchanged with modal presentation', async () => {

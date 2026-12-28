@@ -1,3 +1,4 @@
+/* global HTMLDivElement */
 import React, { useState, useEffect, useRef } from 'react';
 import { X, AlertTriangle, ShieldCheck, RefreshCw, RotateCcw } from 'lucide-react';
 import { PaymentTransaction, ProcessRefundOptions, RefundDto } from '../domain/types';
@@ -14,6 +15,7 @@ import {
 } from '../../../core/errors/DomainError';
 import { formatCurrencyINR } from '../../../shared/formatters/currency';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
+import { useDialogA11y } from '../../../shared/hooks/useDialogA11y';
 
 interface RefundProcessingModalProps {
   transaction: PaymentTransaction | null;
@@ -82,8 +84,14 @@ export const RefundProcessingModal: React.FC<RefundProcessingModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset per modal open/transaction id so same-transaction retries retain idempotency key
   }, [transactionId, isOpen]);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
   // Global reference-counted modal scroll lock
   useBodyScrollLock(isOpen && Boolean(transaction));
+  useDialogA11y(dialogRef, {
+    isOpen: isOpen && Boolean(transaction),
+    onClose,
+    isBusy: isProcessing,
+  });
 
   if (!isOpen || !transaction) return null;
 
@@ -151,6 +159,7 @@ export const RefundProcessingModal: React.FC<RefundProcessingModalProps> = ({
       aria-labelledby="refund-modal-title"
     >
       <div
+        ref={dialogRef}
         className="modal-content"
         style={{
           backgroundColor: 'var(--color-surface)',

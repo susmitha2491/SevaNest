@@ -232,7 +232,7 @@ describe('Attendance KPI Interactions & Check-In/Check-Out Mapping', () => {
       expect(totalBtn).toHaveAttribute('data-selected', 'true');
       expect(presentBtn).toHaveAttribute('aria-pressed', 'false');
 
-      const statusSelect = screen.getByLabelText(/Filter by attendance status/i);
+      const statusSelect = screen.getByLabelText(/Filter by attendance status/i, { selector: 'select' });
       expect(within(totalBtn).getByText('5')).toBeInTheDocument();
       expect(within(presentBtn).getByText('2')).toBeInTheDocument();
       expect(statusSelect).toHaveValue('ALL');

@@ -318,8 +318,10 @@ describe('Operations Admin — Dashboard, Attendance & Daily Logs, Ratings & Rev
       expect(screen.queryByRole('button', { name: /^Correct$/i })).not.toBeInTheDocument();
 
       // Filter by status
-      const statusSelect = screen.getByRole('combobox', { name: 'Filter by attendance status' });
-      fireEvent.change(statusSelect, { target: { value: 'ABSENT' } });
+      const statusCombobox = screen.getByRole('combobox', { name: 'Filter by attendance status' });
+      const statusSelect = statusCombobox.closest('.custom-select-wrapper')?.querySelector('select');
+      expect(statusSelect).not.toBeNull();
+      fireEvent.change(statusSelect!, { target: { value: 'ABSENT' } });
       await waitFor(() => {
         expect(screen.getAllByRole('row').length).toBe(2); // Header + 1 ABSENT row
       });

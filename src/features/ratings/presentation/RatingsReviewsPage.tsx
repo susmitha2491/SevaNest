@@ -23,6 +23,7 @@ import { SearchInput } from '../../../components/common/SearchInput';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
+import { DialogA11yTrap } from '../../../components/modals/DialogA11yTrap';
 import { formatDateIST, formatDateTimeIST } from '../../../shared/formatters/dateTime';
 import { formatBookingReference, formatWorkerReference } from '../../attendance/utils/attendanceHelpers';
 import { useAuthStore } from '../../../core/auth/authStore';
@@ -666,7 +667,10 @@ export const RatingsReviewsPage: React.FC = () => {
                               style={{
                                 background: 'none',
                                 border: 'none',
-                                padding: 0,
+                                padding: '2px 0',
+                                minHeight: '24px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
                                 color: 'var(--color-primary)',
                                 fontFamily: 'monospace',
                                 fontWeight: 700,
@@ -841,10 +845,11 @@ export const RatingsReviewsPage: React.FC = () => {
 
       {/* D. Review Details Modal */}
       {detailRatingId && (
-        <div
+        <DialogA11yTrap
           role="dialog"
           aria-modal="true"
           aria-labelledby="rating-detail-title"
+          onClose={() => setDetailRatingId(null)}
           onClick={() => setDetailRatingId(null)}
           className="modal-backdrop"
           style={{
@@ -1036,7 +1041,7 @@ export const RatingsReviewsPage: React.FC = () => {
               )}
             </div>
           </div>
-        </div>
+        </DialogA11yTrap>
       )}
 
       {/* E. Moderation Confirmation Dialog */}

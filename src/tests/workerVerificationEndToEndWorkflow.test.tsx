@@ -260,7 +260,7 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
       renderWithProviders(<WorkersListPage />);
 
       // Switch to Active tab
-      const verifiedTab = await screen.findByRole('button', { name: /^Active$/i }, { timeout: 10000 });
+      const verifiedTab = await screen.findByRole('tab', { name: /^Active$/i }, { timeout: 10000 });
       await user.click(verifiedTab);
 
       // Sunita Devi is fully verified and active
@@ -275,7 +275,7 @@ describe('Worker Onboarding End-to-End Verification & Directory Workflow', () =>
       renderWithProviders(<WorkersListPage />);
 
       // Switch to Pending Verification tab
-      const pendingTab = await screen.findByRole('button', { name: /^Pending Verification$/i }, { timeout: 10000 });
+      const pendingTab = await screen.findByRole('tab', { name: /^Pending Verification$/i }, { timeout: 10000 });
       await user.click(pendingTab);
 
       // Meena Bai is pending verification

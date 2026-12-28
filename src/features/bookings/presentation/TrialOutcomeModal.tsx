@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+/* global HTMLDivElement */
+import React, { useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { X, CheckCircle, XCircle, AlertTriangle } from 'lucide-react';
 import { BookingDetail, TrialOutcome } from '../domain/types';
 import { bookingRepository } from '../data/bookingRepository';
 import { RequiredIndicator } from '../../../components/common/RequiredIndicator';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
+import { useDialogA11y } from '../../../shared/hooks/useDialogA11y';
 
 interface TrialOutcomeModalProps {
   booking: BookingDetail | null;
@@ -21,6 +23,8 @@ export const TrialOutcomeModal: React.FC<TrialOutcomeModalProps> = ({
 }) => {
   const queryClient = useQueryClient();
   const [outcome, setOutcome] = useState<'SUCCEEDED' | 'REJECTED' | 'NO_SHOW'>('SUCCEEDED');
+
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   // Global reference-counted modal scroll lock
   useBodyScrollLock(isOpen && Boolean(booking));
@@ -42,6 +46,12 @@ export const TrialOutcomeModal: React.FC<TrialOutcomeModalProps> = ({
       if (onOutcomeRecorded) onOutcomeRecorded();
       onClose();
     },
+  });
+
+  useDialogA11y(dialogRef, {
+    isOpen: isOpen && Boolean(booking),
+    onClose,
+    isBusy: outcomeMutation.isPending,
   });
 
   if (!isOpen || !booking) return null;
@@ -66,6 +76,7 @@ export const TrialOutcomeModal: React.FC<TrialOutcomeModalProps> = ({
       aria-labelledby="trial-outcome-modal-title"
     >
       <div
+        ref={dialogRef}
         className="modal-content"
         style={{
           backgroundColor: 'var(--color-surface)',

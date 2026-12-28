@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+/* global HTMLDivElement */
+import React, { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
+import { useDialogA11y } from '../../../shared/hooks/useDialogA11y';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -30,7 +32,12 @@ interface OperationalAlertsDrawerProps {
 }
 
 export const OperationalAlertsDrawer: React.FC<OperationalAlertsDrawerProps> = ({ isOpen, onClose }) => {
+  const drawerRef = useRef<HTMLDivElement>(null);
   useBodyScrollLock(isOpen);
+  useDialogA11y(drawerRef, {
+    isOpen,
+    onClose,
+  });
 
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -181,6 +188,7 @@ export const OperationalAlertsDrawer: React.FC<OperationalAlertsDrawerProps> = (
       onClick={onClose}
     >
       <div
+        ref={drawerRef}
         className="modal-content"
         style={{
           width: 'min(680px, 100vw)',

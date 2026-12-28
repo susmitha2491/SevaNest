@@ -941,6 +941,7 @@ export const NotificationsPage: React.FC = () => {
                         {isUnread && (
                           <span
                             data-testid={`notifications-page-unread-dot-${item.id}`}
+                            role="img"
                             aria-label="Unread notification"
                             title="Unread"
                             style={{

@@ -98,7 +98,7 @@
 
   --color-status-neutral-bg: #F1F5F9;
   --color-status-neutral-border: #E2E8F0;
-  --color-status-neutral-text: #64748B;
+  --color-status-neutral-text: #475569;
 
   /* Layout Dimensions */
   --sidebar-width: 216px;
@@ -281,17 +281,17 @@ body {
 }
 
 .login-input-wrapper:hover:not(.is-disabled):not(.has-error) {
-  border-color: var(--color-border-muted);
+  border-color: var(--color-text-muted);
 }
 
 .login-input-wrapper:focus-within:not(.is-disabled):not(.has-error) {
-  border-color: var(--color-border-muted) !important;
-  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05) !important;
-  outline: none !important;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.18);
+  outline: 2px solid transparent;
 }
 
 .login-input-wrapper:focus-within:not(.is-disabled) .login-input-icon {
-  color: var(--color-navy);
+  color: var(--color-primary);
 }
 
 .login-input-wrapper.has-error {
@@ -299,9 +299,9 @@ body {
 }
 
 .login-input-wrapper.has-error:focus-within {
-  border-color: var(--color-error) !important;
-  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05) !important;
-  outline: none !important;
+  border-color: var(--color-error);
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.18);
+  outline: 2px solid transparent;
 }
 
 .login-input-wrapper.is-disabled {
@@ -1163,6 +1163,57 @@ div:has(> table) {
   max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+}
+
+/* Skip to main content link (WCAG 2.4.1 Bypass Blocks) */
+.skip-to-main-link {
+  position: fixed;
+  top: -100px;
+  left: 16px;
+  z-index: 10000;
+  padding: 10px 16px;
+  border-radius: var(--radius-md);
+  background-color: var(--color-navy);
+  color: #ffffff;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: var(--shadow-lg);
+  transition: top 120ms ease;
+}
+
+.skip-to-main-link:focus,
+.skip-to-main-link:focus-visible {
+  top: 12px;
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* Mobile login input font-size prevents iOS Safari auto-zoom on focus */
+@media (max-width: 767px) {
+  .login-input-field {
+    font-size: 16px;
+  }
+}
+
+/* Tablet horizontal table usability: subtle sticky trailing actions column & scroll cue */
+@media (min-width: 768px) and (max-width: 1199px) {
+  .table-responsive-container table th:last-child,
+  .table-responsive-container table td:last-child,
+  .table-responsive table th:last-child,
+  .table-responsive table td:last-child {
+    position: sticky;
+    right: 0;
+    z-index: 2;
+    background-color: var(--color-bg-surface);
+    box-shadow: -6px 0 10px -8px rgba(15, 23, 42, 0.22);
+  }
+
+  .table-responsive-container table thead th:last-child,
+  .table-responsive table thead th:last-child {
+    z-index: 3;
+    background-color: var(--color-bg-subtle);
+  }
 }
 
 /* Global Responsive Zoom & Viewport Adaptations */

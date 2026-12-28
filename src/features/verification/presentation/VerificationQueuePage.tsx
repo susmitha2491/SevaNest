@@ -774,7 +774,12 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                   style={{
                     background: 'none',
                     border: 'none',
-                    padding: 0,
+                    padding: '4px',
+                    minWidth: '24px',
+                    minHeight: '24px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
                     color: 'inherit',
                     cursor: 'pointer',
                     fontWeight: 700,
@@ -980,7 +985,12 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                   style={{
                     background: 'none',
                     border: 'none',
-                    padding: 0,
+                    padding: '4px',
+                    minWidth: '24px',
+                    minHeight: '24px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
                     color: 'inherit',
                     cursor: 'pointer',
                     fontWeight: 700,
@@ -1030,9 +1040,6 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                   return (
                     <div
                       key={item.id}
-                      role="button"
-                      tabIndex={0}
-                      aria-label={`Open verification dossier for ${item.workerName}`}
                       className={`verification-queue-row ${isSelected ? 'selected' : ''}`}
                       onClick={(e) => {
                         const target = e.target as { closest?: (selector: string) => unknown };
@@ -1040,16 +1047,6 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
                           return;
                         }
                         handleSelectDossier(targetWorkerId);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          const target = e.target as { closest?: (selector: string) => unknown };
-                          if (target?.closest && target.closest('button, a') && target !== e.currentTarget) {
-                            return;
-                          }
-                          e.preventDefault();
-                          handleSelectDossier(targetWorkerId);
-                        }
                       }}
                       style={{
                         border: '1px solid var(--color-border)',

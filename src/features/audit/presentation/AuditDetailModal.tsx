@@ -1,5 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+/* global HTMLDivElement */
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useBodyScrollLock } from '../../../shared/hooks/useBodyScrollLock';
+import { useDialogA11y } from '../../../shared/hooks/useDialogA11y';
 import {
   X,
   ShieldCheck,
@@ -119,17 +121,12 @@ export const AuditDetailModal: React.FC<AuditDetailModalProps> = ({
   isOpen,
   onClose,
 }) => {
+  const dialogRef = useRef<HTMLDivElement>(null);
   useBodyScrollLock(isOpen && Boolean(auditLog));
-
-  // Handle ESC key to dismiss modal
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: { key: string }) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  useDialogA11y(dialogRef, {
+    isOpen: isOpen && Boolean(auditLog),
+    onClose,
+  });
 
   if (!isOpen || !auditLog) return null;
 
@@ -182,6 +179,7 @@ export const AuditDetailModal: React.FC<AuditDetailModalProps> = ({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         className="modal-content"
         style={{
           backgroundColor: 'var(--color-surface, #ffffff)',

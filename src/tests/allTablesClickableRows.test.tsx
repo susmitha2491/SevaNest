@@ -440,7 +440,7 @@ describe('Portal-Wide Table Row-Click Isolation & Explicit Action Controls', () 
     expect(document.activeElement).toBe(feeInput);
 
     // 2. Table WITH Actions column (Operational Areas) does NOT open modal on row click, only via Edit button
-    const areasTab = screen.getByRole('button', { name: /Operational Areas/i });
+    const areasTab = screen.getByRole('tab', { name: /Operational Areas/i });
     fireEvent.click(areasTab);
     const clusterCell = await screen.findByText('Madhapur Central');
     fireEvent.click(clusterCell);

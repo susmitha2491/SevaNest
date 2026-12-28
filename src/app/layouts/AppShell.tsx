@@ -110,6 +110,19 @@ export const AppShell: React.FC = () => {
         width: '100%',
       }}
     >
+      {/* Bypass Blocks Skip Link (WCAG 2.4.1) */}
+      <a
+        href="#main-content"
+        className="skip-to-main-link"
+        data-testid="skip-to-main-link"
+        onClick={(e) => {
+          e.preventDefault();
+          mainViewportRef.current?.focus();
+        }}
+      >
+        Skip to main content
+      </a>
+
       {/* Mobile Drawer Backdrop */}
       <div
         className={`mobile-sidebar-backdrop ${mobileMenuOpen ? 'active' : ''}`}
@@ -721,7 +734,9 @@ export const AppShell: React.FC = () => {
 
         {/* Main Viewport Content */}
         <main
+          id="main-content"
           ref={mainViewportRef}
+          tabIndex={-1}
           className="app-main-viewport"
           data-testid="app-main-viewport"
           style={{

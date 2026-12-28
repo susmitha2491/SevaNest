@@ -811,7 +811,7 @@ export const EmergencyContactRequestsPage: React.FC<
                                 padding: '5px 10px',
                                 borderRadius: '6px',
                                 border: 'none',
-                                backgroundColor: '#0284c7',
+                                backgroundColor: '#0369a1',
                                 color: '#ffffff',
                                 fontSize: '11.5px',
                                 fontWeight: 600,

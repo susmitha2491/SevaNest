@@ -495,7 +495,7 @@ describe('SevaNest Verification Dashboard Filter Audit and Correction Suite', ()
       });
 
       // Category selector
-      const catSelect = screen.getByLabelText(/Filter by category/i);
+      const catSelect = screen.getByLabelText(/Filter by category/i, { selector: 'select' });
       await user.selectOptions(catSelect, 'Cook');
 
       await waitFor(() => {

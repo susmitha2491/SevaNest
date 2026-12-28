@@ -235,7 +235,7 @@ describe('Customer Management — Continuous Scrollable Table & Infinite Loading
     });
 
     // Test status filter
-    const statusSelect = await screen.findByLabelText(/Filter by account status/i);
+    const statusSelect = await screen.findByLabelText(/Filter by account status/i, { selector: 'select' });
     fireEvent.change(statusSelect, { target: { value: 'ACTIVE' } });
 
     await waitFor(() => {

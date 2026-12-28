@@ -289,7 +289,7 @@ describe('Unified Directory Module Specification for Super Admin', () => {
       });
 
       // Filter category in Workers tab
-      const categorySelect = screen.getByLabelText(/Filter by skill category/i);
+      const categorySelect = screen.getByLabelText(/Filter by skill category/i, { selector: 'select' });
       fireEvent.change(categorySelect, { target: { value: 'COOK' } });
 
       await waitFor(() => {
@@ -316,7 +316,7 @@ describe('Unified Directory Module Specification for Super Admin', () => {
       });
 
       // Filter status in Customers tab
-      const statusSelect = screen.getByLabelText(/Filter by account status/i);
+      const statusSelect = screen.getByLabelText(/Filter by account status/i, { selector: 'select' });
       fireEvent.change(statusSelect, { target: { value: 'ACTIVE' } });
 
       await waitFor(() => {

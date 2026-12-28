@@ -366,7 +366,7 @@ describe('Operations Admin Bug Fixes Verification', () => {
       expect(screen.queryByTestId('alerts-page-reset-filters-btn')).not.toBeInTheDocument();
 
       // Change status filter to 'RESOLVED'
-      const statusSelect = screen.getByLabelText('Filter alerts by status');
+      const statusSelect = screen.getByLabelText('Filter alerts by status', { selector: 'select' });
       fireEvent.change(statusSelect, { target: { value: 'RESOLVED' } });
 
       // Reset Filters button should now be visible
@@ -388,7 +388,7 @@ describe('Operations Admin Bug Fixes Verification', () => {
       expect(screen.queryByTestId('alerts-drawer-reset-filters-btn')).not.toBeInTheDocument();
 
       // Change severity filter to 'CRITICAL'
-      const severitySelect = screen.getByLabelText('Filter alerts by severity');
+      const severitySelect = screen.getByLabelText('Filter alerts by severity', { selector: 'select' });
       fireEvent.change(severitySelect, { target: { value: 'CRITICAL' } });
 
       // Reset button should now be visible

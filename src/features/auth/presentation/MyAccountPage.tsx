@@ -1225,6 +1225,7 @@ export const MyAccountPage: React.FC = () => {
             {passwordError && (
               <div
                 data-testid="password-change-error"
+                role="alert"
                 style={{
                   padding: 'var(--space-3) var(--space-4)',
                   borderRadius: 'var(--radius-md)',
@@ -1288,15 +1289,21 @@ export const MyAccountPage: React.FC = () => {
                   onClick={() => setShowCurrentPassword(!showCurrentPassword)}
                   style={{
                     position: 'absolute',
-                    right: '10px',
+                    right: '6px',
                     top: '50%',
                     transform: 'translateY(-50%)',
+                    width: '28px',
+                    height: '28px',
+                    minWidth: '24px',
+                    minHeight: '24px',
+                    padding: 0,
                     background: 'none',
                     border: 'none',
                     color: 'var(--color-text-secondary)',
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
+                    justifyContent: 'center',
                   }}
                   aria-label={showCurrentPassword ? 'Hide current password' : 'Show current password'}
                 >
@@ -1305,6 +1312,7 @@ export const MyAccountPage: React.FC = () => {
               </div>
               {passwordErrors.currentPassword && (
                 <div
+                  role="alert"
                   style={{
                     fontSize: '11px',
                     color: 'var(--color-status-danger-text)',
@@ -1362,15 +1370,21 @@ export const MyAccountPage: React.FC = () => {
                   onClick={() => setShowNewPassword(!showNewPassword)}
                   style={{
                     position: 'absolute',
-                    right: '10px',
+                    right: '6px',
                     top: '50%',
                     transform: 'translateY(-50%)',
+                    width: '28px',
+                    height: '28px',
+                    minWidth: '24px',
+                    minHeight: '24px',
+                    padding: 0,
                     background: 'none',
                     border: 'none',
                     color: 'var(--color-text-secondary)',
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
+                    justifyContent: 'center',
                   }}
                   aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
                 >
@@ -1379,6 +1393,7 @@ export const MyAccountPage: React.FC = () => {
               </div>
               {passwordErrors.newPassword ? (
                 <div
+                  role="alert"
                   style={{
                     fontSize: '11px',
                     color: 'var(--color-status-danger-text)',
@@ -1440,15 +1455,21 @@ export const MyAccountPage: React.FC = () => {
                   onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                   style={{
                     position: 'absolute',
-                    right: '10px',
+                    right: '6px',
                     top: '50%',
                     transform: 'translateY(-50%)',
+                    width: '28px',
+                    height: '28px',
+                    minWidth: '24px',
+                    minHeight: '24px',
+                    padding: 0,
                     background: 'none',
                     border: 'none',
                     color: 'var(--color-text-secondary)',
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
+                    justifyContent: 'center',
                   }}
                   aria-label={showConfirmPassword ? 'Hide password confirmation' : 'Show password confirmation'}
                 >
@@ -1457,6 +1478,7 @@ export const MyAccountPage: React.FC = () => {
               </div>
               {passwordErrors.confirmPassword && (
                 <div
+                  role="alert"
                   style={{
                     fontSize: '11px',
                     color: 'var(--color-status-danger-text)',

@@ -192,7 +192,7 @@ describe('Support All Tickets Pagination & Failure Handling', () => {
     await user.click(screen.getByRole('button', { name: /Next/i }));
     expect(await screen.findByText('Page 2 of 3 (24 grievance cases)')).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Filter by priority'), { target: { value: 'HIGH' } });
+    fireEvent.change(screen.getByLabelText('Filter by priority', { selector: 'select' }), { target: { value: 'HIGH' } });
 
     expect(await screen.findByText('Page 1 of 2 (15 grievance cases)')).toBeInTheDocument();
     expect(screen.getByText('TKT-0001')).toBeInTheDocument();

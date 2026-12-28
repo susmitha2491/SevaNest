@@ -78,9 +78,9 @@ describe('Worker Application & Verification Complete Workflow', () => {
       renderWithProviders(<WorkersListPage />);
 
       // Filter tabs separating verified roster from pending applications
-      expect(await screen.findByRole('button', { name: /^All Workers$/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /^Active$/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /^Pending Verification$/i })).toBeInTheDocument();
+      expect(await screen.findByRole('tab', { name: /^All Workers$/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /^Active$/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /^Pending Verification$/i })).toBeInTheDocument();
 
       // Simplified table columns show Verification Status and Account Status instead of redundant Matching Eligibility column
       expect(screen.getByText('Verification Status')).toBeInTheDocument();
