@@ -866,7 +866,7 @@ function mapBackendSupportTicketToDomain(raw: Record<string, unknown>, etag?: st
     subject: typeof raw.subject === 'string' && raw.subject.trim() ? raw.subject.trim() : undefined,
     description: String(raw.description || raw.subject || 'Support Ticket'),
     bookingRef: raw.bookingId ? String(raw.bookingId) : raw.bookingRef ? String(raw.bookingRef) : undefined,
-    priority: (raw.priority as SupportTicketDetail['priority']) || 'MEDIUM',
+    priority: raw.priority ? (String(raw.priority).toUpperCase() as SupportTicketDetail['priority']) : null,
     slaStatus,
     slaRemainingText,
     assignedToStaffId: (raw.assignedToStaffId || raw.assigneeUserId) ? String(raw.assignedToStaffId || raw.assigneeUserId) : undefined,
@@ -1238,37 +1238,73 @@ export class RealSupportRepository implements ISupportRepository {
           allRawTickets = this.fullPopulationCache.rawTickets;
           hasFullPopulation = true;
         } else {
-          try {
+          const fetchFullPopulation = async (): Promise<Record<string, unknown>[] | null> => {
             const summaryRes = await httpClient.get<{
               success: boolean;
               data: Record<string, unknown>[];
               meta?: { total?: number; totalItems?: number };
             }>('/admin/support/tickets', { params: { limit: 100 } });
-            if (Array.isArray(summaryRes.data?.data)) {
-              allRawTickets = [...summaryRes.data.data];
-              const summaryTotal = Number(summaryRes.data.meta?.total ?? summaryRes.data.meta?.totalItems ?? allRawTickets.length);
-              if (Number.isFinite(summaryTotal) && summaryTotal > allRawTickets.length) {
-                const totalSummaryPages = Math.ceil(summaryTotal / 100);
-                for (let p = 2; p <= totalSummaryPages; p++) {
-                  const nextRes = await httpClient.get<{ data: Record<string, unknown>[] }>('/admin/support/tickets', {
-                    params: { limit: 100, page: p },
-                  }).catch(() => null);
-                  if (Array.isArray(nextRes?.data?.data) && nextRes.data.data.length > 0) {
-                    allRawTickets.push(...nextRes.data.data);
-                  } else {
-                    break;
-                  }
+            if (!Array.isArray(summaryRes.data?.data)) {
+              return null;
+            }
+            const collected = [...summaryRes.data.data];
+            const summaryTotal = Number(summaryRes.data.meta?.total ?? summaryRes.data.meta?.totalItems ?? collected.length);
+            if (Number.isFinite(summaryTotal) && summaryTotal > collected.length) {
+              const totalSummaryPages = Math.ceil(summaryTotal / 100);
+              for (let p = 2; p <= totalSummaryPages; p++) {
+                const nextRes = await httpClient.get<{ data: Record<string, unknown>[] }>('/admin/support/tickets', {
+                  params: { limit: 100, page: p },
+                }).catch(() => null);
+                if (Array.isArray(nextRes?.data?.data) && nextRes.data.data.length > 0) {
+                  collected.push(...nextRes.data.data);
+                } else {
+                  break;
                 }
               }
+            }
+            return collected;
+          };
+
+          try {
+            let collected = await fetchFullPopulation();
+            if (!collected && hasSlaFilter) {
+              collected = await fetchFullPopulation();
+            }
+            if (collected) {
+              allRawTickets = collected;
               hasFullPopulation = true;
               this.fullPopulationCache = {
                 rawTickets: allRawTickets,
                 fetchedAt: Date.now(),
               };
+            } else if (hasSlaFilter && this.fullPopulationCache) {
+              allRawTickets = this.fullPopulationCache.rawTickets;
+              hasFullPopulation = true;
             }
-          } catch {
-            allRawTickets = items;
-            hasFullPopulation = false;
+          } catch (err) {
+            if (hasSlaFilter) {
+              try {
+                const retryCollected = await fetchFullPopulation();
+                if (retryCollected) {
+                  allRawTickets = retryCollected;
+                  hasFullPopulation = true;
+                  this.fullPopulationCache = {
+                    rawTickets: allRawTickets,
+                    fetchedAt: Date.now(),
+                  };
+                }
+              } catch {
+                if (this.fullPopulationCache) {
+                  allRawTickets = this.fullPopulationCache.rawTickets;
+                  hasFullPopulation = true;
+                } else {
+                  throw mapHttpErrorToDomainError(err);
+                }
+              }
+            } else {
+              allRawTickets = items;
+              hasFullPopulation = false;
+            }
           }
         }
       } else {
@@ -1302,7 +1338,11 @@ export class RealSupportRepository implements ISupportRepository {
       const searchLower = filter?.searchTerm?.trim().toLowerCase() || '';
       const matchesActiveSubFilters = (raw: Record<string, unknown>): boolean => {
         const domain = getMapped(raw);
-        if (filter?.priority && filter.priority !== 'ALL' && String(domain.priority).toUpperCase() !== filter.priority.toUpperCase()) {
+        if (
+          filter?.priority &&
+          filter.priority !== 'ALL' &&
+          (!domain.priority || String(domain.priority).toUpperCase() !== filter.priority.toUpperCase())
+        ) {
           return false;
         }
         if (filter?.complainantType && filter.complainantType !== 'ALL' && domain.complainantType !== filter.complainantType) {

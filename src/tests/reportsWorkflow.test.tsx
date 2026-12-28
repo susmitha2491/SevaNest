@@ -190,7 +190,7 @@ describe('Operational Reports & Analytics Workflows', () => {
     renderWithProviders(<ReportsDashboardPage />);
 
     expect(await screen.findByText(/Access Restricted/i)).toBeInTheDocument();
-    expect(screen.getByText(/reports\.view/i)).toBeInTheDocument();
+    expect(screen.getByText(/report\.view/i)).toBeInTheDocument();
   });
 
   describe('Professional Excel & Clean CSV Export Generation Engine', () => {

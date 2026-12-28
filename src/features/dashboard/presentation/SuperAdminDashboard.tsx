@@ -372,7 +372,9 @@ export const SuperAdminDashboard: React.FC = () => {
           value={derivedActiveWorkforce !== null && derivedActiveWorkforce !== undefined ? derivedActiveWorkforce : '—'}
           subtitle={
             sections?.workers
-              ? `${derivedActiveWorkforce ?? sections.workers.verifiedAndActive} verified of ${sections.workers.registered} registered`
+              ? sections.workers.submitted !== undefined
+                ? `${derivedActiveWorkforce ?? sections.workers.verifiedAndActive} verified of ${sections.workers.submitted} submitted (${sections.workers.registered} total registered)`
+                : `${derivedActiveWorkforce ?? sections.workers.verifiedAndActive} verified of ${sections.workers.registered} registered`
               : (derivedActiveWorkforce !== null && derivedActiveWorkforce !== undefined
                 ? 'Fully verified & active staff'
                 : 'Metric unavailable in backend response')
@@ -709,6 +711,12 @@ export const SuperAdminDashboard: React.FC = () => {
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--font-size-sm)', padding: '4px 0', borderBottom: '1px dashed var(--color-border)' }}>
                       <span style={{ color: 'var(--color-text-secondary)' }}>Registered Domestic Staff</span>
                       <strong style={{ color: 'var(--color-navy)' }}>{sections.workers.registered}</strong>
+                    </div>
+                  )}
+                  {sections.workers?.submitted !== undefined && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--font-size-sm)', padding: '4px 0', borderBottom: '1px dashed var(--color-border)' }}>
+                      <span style={{ color: 'var(--color-text-secondary)' }}>Submitted Worker Applications</span>
+                      <strong style={{ color: 'var(--color-navy)' }}>{sections.workers.submitted}</strong>
                     </div>
                   )}
                   {sections.workers && (

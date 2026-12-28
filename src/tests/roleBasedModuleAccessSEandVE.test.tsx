@@ -415,7 +415,7 @@ describe('Role-Based Module Access Audit & Correction: Support Executive & Verif
       renderFullPortal('/payments');
 
       expect(await screen.findByText(/Access Restricted/i)).toBeInTheDocument();
-      expect(screen.getByText(/payments\.view/i)).toBeInTheDocument();
+      expect(screen.getByText(/payment\.view/i)).toBeInTheDocument();
       expect(paymentRepository.getTransactions).not.toHaveBeenCalled();
     });
 
@@ -585,7 +585,7 @@ describe('Role-Based Module Access Audit & Correction: Support Executive & Verif
       renderFullPortal('/bookings');
 
       expect(await screen.findByText(/Access Restricted/i)).toBeInTheDocument();
-      expect(screen.getByText(/bookings\.view/i)).toBeInTheDocument();
+      expect(screen.getByText(/booking\.view/i)).toBeInTheDocument();
       expect(bookingRepository.getBookings).not.toHaveBeenCalled();
     });
 
@@ -601,7 +601,7 @@ describe('Role-Based Module Access Audit & Correction: Support Executive & Verif
       renderFullPortal('/payments');
 
       expect(await screen.findByText(/Access Restricted/i)).toBeInTheDocument();
-      expect(screen.getByText(/payments\.view/i)).toBeInTheDocument();
+      expect(screen.getByText(/payment\.view/i)).toBeInTheDocument();
       expect(paymentRepository.getTransactions).not.toHaveBeenCalled();
     });
 

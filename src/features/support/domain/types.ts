@@ -97,7 +97,7 @@ export interface SupportTicketDetail {
   subject?: string;
   description: string;
   bookingRef?: string;
-  priority: TicketPriority;
+  priority: TicketPriority | null;
   slaStatus: SLAStatus;
   slaRemainingText?: string;
   assignedToStaffId?: string;

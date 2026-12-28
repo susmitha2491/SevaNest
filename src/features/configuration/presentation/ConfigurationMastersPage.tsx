@@ -570,7 +570,7 @@ export const ConfigurationMastersPage: React.FC = () => {
   const [isAreaPublishOpen, setIsAreaPublishOpen] = useState(false);
 
   // Template State
-  const [selectedChannel, setSelectedChannel] = useState<'ALL' | 'FCM_PUSH' | 'SMS' | 'WHATSAPP'>('ALL');
+  const [selectedChannel, setSelectedChannel] = useState<'ALL' | 'IN_APP' | 'PUSH' | 'SMS' | 'WHATSAPP' | 'EMAIL'>('ALL');
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
   const [templateDraft, setTemplateDraft] = useState<NotificationTemplateItem | null>(null);
   const [isTemplatePublishOpen, setIsTemplatePublishOpen] = useState(false);
@@ -713,8 +713,9 @@ export const ConfigurationMastersPage: React.FC = () => {
     if (selectedChannel === 'ALL') return templates;
     const chUpper = selectedChannel.toUpperCase();
     return templates.filter((tpl) => {
-      if (chUpper === 'FCM_PUSH') return tpl.channel === 'FCM_PUSH' || tpl.channel === 'PUSH';
-      return tpl.channel?.toUpperCase() === chUpper;
+      const tplCh = (tpl.channel || '').toUpperCase();
+      if (chUpper === 'PUSH') return tplCh === 'PUSH' || tplCh === 'FCM_PUSH';
+      return tplCh === chUpper;
     });
   }, [templates, selectedChannel]);
 
@@ -2178,12 +2179,17 @@ export const ConfigurationMastersPage: React.FC = () => {
                 System Notification Templates Registry
               </h2>
               <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                Configures transactional copy and dynamic variables for Push Notifications, SMS, and WhatsApp alerts.
+                Configures transactional copy and dynamic variables for In-App, Push, SMS, WhatsApp, and Email alerts.
+                {!loadingTemplates && (
+                  <span style={{ marginLeft: '6px', fontWeight: 600, color: 'var(--color-text-primary)' }}>
+                    ({displayedTemplates.length} {displayedTemplates.length === 1 ? 'template' : 'templates'})
+                  </span>
+                )}
               </p>
             </div>
             {/* Channel filter pills */}
-            <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
-              {(['ALL', 'FCM_PUSH', 'SMS', 'WHATSAPP'] as const).map((ch) => (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+              {(['ALL', 'IN_APP', 'PUSH', 'SMS', 'WHATSAPP', 'EMAIL'] as const).map((ch) => (
                 <button
                   key={ch}
                   onClick={() => setSelectedChannel(ch)}
@@ -2248,9 +2254,27 @@ export const ConfigurationMastersPage: React.FC = () => {
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                     <div>
-                      <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-brand-600)', fontFamily: 'monospace' }}>
-                        {tpl.eventTrigger}
-                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-brand-600)', fontFamily: 'monospace' }}>
+                          {tpl.eventTrigger}
+                        </span>
+                        <span
+                          data-testid={`template-channel-badge-${tpl.id}`}
+                          style={{
+                            fontSize: '10px',
+                            fontWeight: 700,
+                            padding: '1px 6px',
+                            borderRadius: 'var(--radius-full)',
+                            backgroundColor: 'var(--color-bg-subtle)',
+                            border: '1px solid var(--color-border)',
+                            color: 'var(--color-text-secondary)',
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.03em',
+                          }}
+                        >
+                          {(tpl.channel || '').toUpperCase() === 'FCM_PUSH' ? 'PUSH' : (tpl.channel || 'UNKNOWN').toUpperCase()}
+                        </span>
+                      </div>
                       <h3 style={{ fontSize: 'var(--font-size-sm)', fontWeight: 700, color: 'var(--color-text-primary)', marginTop: '2px' }}>
                         {tpl.titleTemplate}
                       </h3>

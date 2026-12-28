@@ -398,6 +398,8 @@ export const OperationsAdminDashboard: React.FC = () => {
               subtitle={
                 verifiedPoolCount !== null && operationsOverview?.workersWithActiveBooking != null
                   ? `${operationsOverview.workersWithActiveBooking} assigned of ${verifiedPoolCount} verified & active`
+                  : sections?.workers?.submitted !== undefined
+                  ? `${sections.workers.submitted} submitted (${registeredWorkersVal ?? 0} total registered)`
                   : `${registeredWorkersVal ?? 0} total registered`
               }
               icon={UserCheck}

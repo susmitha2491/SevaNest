@@ -85,15 +85,25 @@ export function matchesLocalityFilterValue(
   }
   const targetRaw = selectedLocality.toLowerCase().trim();
   const normTarget = normalizeLocalityKey(selectedLocality);
-  const locLower = (locality || '').toLowerCase();
-  const addrLower = (fullAddress || '').toLowerCase();
-  const normLoc = normalizeLocalityKey(locality);
-  const normAddr = normalizeLocalityKey(fullAddress);
+  const locTrimmed = (locality || '').trim();
+  if (locTrimmed) {
+    const locLower = locTrimmed.toLowerCase();
+    const normLoc = normalizeLocalityKey(locTrimmed);
+    if (locLower.includes(targetRaw)) {
+      return true;
+    }
+    if (normTarget && normLoc.includes(normTarget)) {
+      return true;
+    }
+    return false;
+  }
 
-  if (locLower.includes(targetRaw) || addrLower.includes(targetRaw)) {
+  const addrLower = (fullAddress || '').toLowerCase();
+  const normAddr = normalizeLocalityKey(fullAddress);
+  if (addrLower.includes(targetRaw)) {
     return true;
   }
-  if (normTarget && (normLoc.includes(normTarget) || normAddr.includes(normTarget))) {
+  if (normTarget && normAddr.includes(normTarget)) {
     return true;
   }
   return false;

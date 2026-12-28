@@ -933,6 +933,7 @@ export class RealAuditRepository implements IAuditRepository {
         .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
         .map(mapBackendAuditLogToItem);
 
+      const usedServerSearchFilter = Boolean(params.actorId || params.entityId);
       // Client-side text refinement for non-UUID searches
       if (trimmedSearch && !/^[0-9a-f-]{36}$/i.test(trimmedSearch)) {
         const q = trimmedSearch.toLowerCase();
@@ -948,9 +949,12 @@ export class RealAuditRepository implements IAuditRepository {
             (l.actionKey && l.actionKey.toLowerCase().includes(q)) ||
             (l.operationalRemarks && l.operationalRemarks.toLowerCase().includes(q))
         );
+        if (!usedServerSearchFilter && mappedItems.length === 0 && page === 1) {
+          totalCount = 0;
+        }
       }
 
-      const totalPages = Math.max(1, Math.ceil(totalCount / limit));
+      const totalPages = totalCount === 0 ? 1 : Math.max(1, Math.ceil(totalCount / limit));
 
       return {
         items: mappedItems,

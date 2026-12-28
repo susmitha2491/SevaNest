@@ -243,7 +243,7 @@ describe('SevaNest Admin Portal: Verification Executive Role Audit & Identity Ve
 
       renderApp('/bookings');
       expect(await screen.findByRole('heading', { name: /Access Restricted/i })).toBeInTheDocument();
-      expect(screen.getByText(/Required permission: bookings\.view/i)).toBeInTheDocument();
+      expect(screen.getByText(/Required permission: booking\.view/i)).toBeInTheDocument();
     });
 
     it('restricts direct URL access to /payments and renders Access Restricted', async () => {
@@ -263,7 +263,7 @@ describe('SevaNest Admin Portal: Verification Executive Role Audit & Identity Ve
 
       renderApp('/payments');
       expect(await screen.findByRole('heading', { name: /Access Restricted/i })).toBeInTheDocument();
-      expect(screen.getByText(/Required permission: payments\.view/i)).toBeInTheDocument();
+      expect(screen.getByText(/Required permission: payment\.view/i)).toBeInTheDocument();
     });
 
     it('restricts direct URL access to /configuration and renders Access Restricted', async () => {

@@ -444,7 +444,7 @@ describe('Support Executive Master Role & Operational Workflows', () => {
 
     it('blocks Support Executive from accessing Payments, Configuration, Verification, and Audit modules', async () => {
       const restrictedRoutes = [
-        { path: '/payments', required: 'payments.view' },
+        { path: '/payments', required: 'payment.view' },
         { path: '/configuration', required: 'configuration.manage' },
         { path: '/audit', required: 'audit.view' },
         { path: '/verification', required: 'verification.review' },

@@ -1099,7 +1099,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
                     <div>
                       <div className="mobile-record-label">Priority & SLA</div>
                       <div className="mobile-record-value">
-                        {tkt.priority} • {tkt.slaStatus}
+                        {tkt.priority || 'Not Set'} • {tkt.slaStatus}
                       </div>
                     </div>
                   </div>
@@ -1300,15 +1300,19 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
                           backgroundColor:
                             tkt.priority === 'CRITICAL' || tkt.priority === 'HIGH'
                               ? 'var(--color-error-bg)'
-                              : 'var(--color-brand-50)',
+                              : tkt.priority
+                              ? 'var(--color-brand-50)'
+                              : 'var(--color-bg-subtle)',
                           color:
                             tkt.priority === 'CRITICAL' || tkt.priority === 'HIGH'
                               ? 'var(--color-error-dark)'
-                              : 'var(--color-brand-700)',
+                              : tkt.priority
+                              ? 'var(--color-brand-700)'
+                              : 'var(--color-text-secondary)',
                           border: '1px solid var(--color-border)',
                         }}
                       >
-                        {tkt.priority}
+                        {tkt.priority || 'Not Set'}
                       </span>
                     </td>
 

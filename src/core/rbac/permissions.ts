@@ -35,7 +35,7 @@ export const PERMISSIONS = {
   DOCUMENTS_VIEW_RESTRICTED: 'verification.document.view', // Aliased to canonical verification.document.view
   VERIFICATION_CONFIGURE: 'verification.configure',
   BOOKING_VIEW: 'booking.view',
-  BOOKINGS_VIEW: 'bookings.view',
+  BOOKINGS_VIEW: 'booking.view',
   BOOKING_MANAGE: 'booking.manage',
   BOOKINGS_MANAGE: 'bookings.manage',
   MATCHING_RUN: 'matching.run',
@@ -46,7 +46,7 @@ export const PERMISSIONS = {
   RATING_VIEW: 'rating.view',
   RATING_MODERATE: 'rating.moderate',
   PAYMENT_VIEW: 'payment.view',
-  PAYMENTS_VIEW: 'payments.view',
+  PAYMENTS_VIEW: 'payment.view',
   PAYMENT_MANAGE: 'payment.manage',
   PAYMENT_REFUND: 'payment.refund',
   REFUNDS_MANAGE: 'refunds.manage',
@@ -57,7 +57,7 @@ export const PERMISSIONS = {
   EMERGENCY_CONTACT_REQUEST_REVIEW: 'emergency_contact_request.review',
   EMERGENCY_CONTACT_REQUEST_OVERRIDE: 'worker.emergency_contact.override', // Backward-compatible alias for canonical backend code
   REPORT_VIEW: 'report.view',
-  REPORTS_VIEW: 'reports.view',
+  REPORTS_VIEW: 'report.view',
   EXPORTS_GENERATE: 'exports.generate',
   CATEGORY_MANAGE: 'category.manage',
   AREA_MANAGE: 'area.manage',

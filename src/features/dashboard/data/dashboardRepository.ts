@@ -1138,7 +1138,8 @@ export class RealDashboardRepository implements IDashboardRepository {
             grossBookings,
           } : undefined,
           workers: workers ? {
-            registered: submittedWorkerCount !== null ? submittedWorkerCount : Number(workers.registered || 0),
+            registered: Number(workers.registered || 0),
+            ...(submittedWorkerCount !== null ? { submitted: submittedWorkerCount } : {}),
             verifiedAndActive: resolveReconciledVerifiedWorkforceCount(
               Number(workers.verifiedAndActive || 0),
               canonicalVerifiedActiveCount
@@ -1727,7 +1728,7 @@ export class RealDashboardRepository implements IDashboardRepository {
         if (sectionBreakdowns.workers && submittedWorkerCount !== null) {
           sectionBreakdowns.workers = {
             ...sectionBreakdowns.workers,
-            registered: submittedWorkerCount,
+            submitted: submittedWorkerCount,
           };
         }
 

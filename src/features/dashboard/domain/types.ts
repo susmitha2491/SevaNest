@@ -126,6 +126,7 @@ export interface BookingStatusCount {
 
 export interface WorkerSectionBreakdown {
   registered: number;
+  submitted?: number;
   verifiedAndActive: number;
 }
 

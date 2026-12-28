@@ -15,6 +15,7 @@ import { getDefaultPermissionsForRole } from '../../auth/data/authRepository';
 import { httpClient } from '../../../core/api/httpClient';
 import {
   clearSharedEntityKey,
+  fetchRemainingPagesParallel,
   loadWithSharedCache,
   mapWithConcurrency,
 } from '../../../core/api/paginatedFetch';
@@ -1117,39 +1118,110 @@ export class RealConfigurationRepository implements IConfigurationRepository {
 
   async getNotificationTemplates(channel?: string): Promise<NotificationTemplateItem[]> {
     try {
-      const params = channel && channel !== 'ALL' ? { channel } : undefined;
-      const response = await httpClient.get('/admin/notification-templates', { params });
-      const data = response.data;
-      let items: unknown[] = [];
-      if (Array.isArray(data)) {
-        items = data;
-      } else if (data && typeof data === 'object') {
-        const rec = data as Record<string, unknown>;
-        if (Array.isArray(rec.items)) items = rec.items;
-        else if (Array.isArray(rec.data)) items = rec.data;
-      }
-      let mapped = items.map((item, idx) => {
-        const t = item as Record<string, unknown>;
-        return {
-          id: String(t.id || `TMPL-${idx + 1}`),
-          channel: (t.channel as NotificationTemplateItem['channel']) || 'SMS',
-          eventTrigger: String(t.eventTrigger || t.triggerEvent || 'SYSTEM_EVENT'),
-          titleTemplate: String(t.titleTemplate || t.title || t.name || 'Notification Title'),
-          bodyTemplate: String(t.bodyTemplate || t.body || ''),
-          allowedPlaceholders: Array.isArray(t.allowedPlaceholders)
-            ? t.allowedPlaceholders.map(String)
-            : Array.isArray(t.variables)
-            ? t.variables.map(String)
-            : [],
-          status: (t.status === 'DRAFT' || t.isEnabled === false ? 'DRAFT' : 'ACTIVE') as NotificationTemplateItem['status'],
-        };
-      });
+      const normalizedQueryChannel =
+        channel && channel !== 'ALL'
+          ? channel.toUpperCase() === 'FCM_PUSH'
+            ? 'PUSH'
+            : channel.toUpperCase()
+          : undefined;
+      const pageSize = 100;
+      const baseParams: Record<string, unknown> = {
+        page: 1,
+        limit: pageSize,
+        ...(normalizedQueryChannel ? { channel: normalizedQueryChannel } : {}),
+      };
 
-      if (channel && channel !== 'ALL') {
-        const chUpper = channel.toUpperCase();
+      const extractPage = (payload: unknown): {
+        items: unknown[];
+        total?: number;
+        totalPages?: number;
+        effectiveLimit: number;
+      } => {
+        if (Array.isArray(payload)) {
+          return { items: payload, effectiveLimit: pageSize };
+        }
+        if (!payload || typeof payload !== 'object') {
+          return { items: [], effectiveLimit: pageSize };
+        }
+        const rec = payload as Record<string, unknown>;
+        const items = Array.isArray(rec.items)
+          ? rec.items
+          : Array.isArray(rec.data)
+          ? rec.data
+          : [];
+        const meta = rec.meta && typeof rec.meta === 'object' ? (rec.meta as Record<string, unknown>) : undefined;
+        const rawTotal = meta?.total ?? meta?.totalItems ?? rec.total ?? rec.totalCount;
+        const rawTotalPages = meta?.totalPages ?? rec.totalPages;
+        const rawLimit = meta?.limit ?? meta?.pageSize ?? rec.limit;
+        const total = typeof rawTotal === 'number' && Number.isFinite(rawTotal) ? rawTotal : undefined;
+        const totalPages =
+          typeof rawTotalPages === 'number' && Number.isFinite(rawTotalPages) ? rawTotalPages : undefined;
+        const effectiveLimit =
+          typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : pageSize;
+        return { items, total, totalPages, effectiveLimit };
+      };
+
+      const response = await httpClient.get('/admin/notification-templates', { params: baseParams });
+      const firstPage = extractPage(response.data);
+      const allItems: unknown[] = [...firstPage.items];
+
+      const resolvedTotalPages =
+        typeof firstPage.totalPages === 'number' && firstPage.totalPages > 1
+          ? firstPage.totalPages
+          : typeof firstPage.total === 'number' && firstPage.total > allItems.length
+          ? Math.ceil(firstPage.total / firstPage.effectiveLimit)
+          : 1;
+
+      if (resolvedTotalPages > 1) {
+        const remainingPages = await fetchRemainingPagesParallel(
+          resolvedTotalPages,
+          async (page) => {
+            const nextRes = await httpClient.get('/admin/notification-templates', {
+              params: { ...baseParams, page },
+            });
+            return extractPage(nextRes.data).items;
+          },
+          { maxPages: 25, concurrency: 6 }
+        );
+        for (const pageItems of remainingPages) {
+          if (pageItems.length === 0) break;
+          allItems.push(...pageItems);
+        }
+      }
+
+      const seenIds = new Set<string>();
+      let mapped = allItems
+        .map((item, idx) => {
+          const t = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+          return {
+            id: String(t.id || `TMPL-${idx + 1}`),
+            channel: (t.channel as NotificationTemplateItem['channel']) || 'SMS',
+            eventTrigger: String(t.eventTrigger || t.eventCode || t.triggerEvent || 'SYSTEM_EVENT'),
+            titleTemplate: String(t.titleTemplate || t.title || t.name || 'Notification Title'),
+            bodyTemplate: String(t.bodyTemplate || t.body || ''),
+            allowedPlaceholders: Array.isArray(t.allowedPlaceholders)
+              ? t.allowedPlaceholders.map(String)
+              : Array.isArray(t.variables)
+              ? t.variables.map(String)
+              : [],
+            status: (t.status === 'DRAFT' || t.isEnabled === false || t.isActive === false
+              ? 'DRAFT'
+              : 'ACTIVE') as NotificationTemplateItem['status'],
+          };
+        })
+        .filter((tpl) => {
+          if (seenIds.has(tpl.id)) return false;
+          seenIds.add(tpl.id);
+          return true;
+        });
+
+      if (normalizedQueryChannel) {
         mapped = mapped.filter((t) => {
-          if (chUpper === 'FCM_PUSH') return t.channel === 'FCM_PUSH' || t.channel === 'PUSH';
-          return t.channel?.toUpperCase() === chUpper;
+          const itemCh = (t.channel || '').toUpperCase();
+          if (normalizedQueryChannel === 'PUSH') {
+            return itemCh === 'PUSH' || itemCh === 'FCM_PUSH';
+          }
+          return itemCh === normalizedQueryChannel;
         });
       }
 

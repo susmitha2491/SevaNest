@@ -558,8 +558,11 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
             {!isClosed && canManage ? (
               <div style={{ display: 'inline-flex', alignItems: 'center' }}>
                 <CustomSelect
-                  value={ticket.priority || 'MEDIUM'}
-                  onChange={(val) => priorityMutation.mutate(val as 'LOW' | 'MEDIUM' | 'HIGH')}
+                  value={ticket.priority || ''}
+                  placeholder="Not Set"
+                  onChange={(val) => {
+                    if (val) priorityMutation.mutate(val as 'LOW' | 'MEDIUM' | 'HIGH');
+                  }}
                   options={[
                     { value: 'LOW', label: 'Low Priority' },
                     { value: 'MEDIUM', label: 'Medium Priority' },
@@ -580,7 +583,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
                   fontWeight: 600,
                 }}
               >
-                {ticket.priority} Priority
+                {ticket.priority ? `${ticket.priority} Priority` : 'Not Set'}
               </span>
             )}
 

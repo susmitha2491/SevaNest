@@ -214,6 +214,6 @@ describe('Booking & Service Management Workflows', () => {
     renderWithProviders(<BookingsListPage />);
 
     expect(await screen.findByText(/Access Restricted/i)).toBeInTheDocument();
-    expect(screen.getByText(/bookings\.view/i)).toBeInTheDocument();
+    expect(screen.getByText(/booking\.view/i)).toBeInTheDocument();
   });
 });

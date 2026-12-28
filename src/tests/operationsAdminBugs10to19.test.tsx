@@ -461,8 +461,8 @@ describe('Operations Admin Sheet Bugs (BUG-10 to BUG-19)', () => {
       expect(screen.getByText('Booking Confirmed SMS')).toBeInTheDocument();
       expect(screen.getByText('Worker Arrived WhatsApp')).toBeInTheDocument();
 
-      // Click FCM_PUSH: includes FCM_PUSH and PUSH alias only
-      await user.click(screen.getByRole('button', { name: /^FCM_PUSH$/i }));
+      // Click PUSH: includes FCM_PUSH and PUSH alias only
+      await user.click(screen.getByRole('button', { name: /^PUSH$/i }));
       await waitFor(() => {
         expect(screen.getByText('Booking Confirmed Push')).toBeInTheDocument();
         expect(screen.getByText('Trial Scheduled Alias Push')).toBeInTheDocument();
@@ -535,19 +535,19 @@ describe('Operations Admin Sheet Bugs (BUG-10 to BUG-19)', () => {
       const repo = new RealConfigurationRepository();
 
       const allRes = await repo.getNotificationTemplates('ALL');
-      expect(getSpy).toHaveBeenLastCalledWith('/admin/notification-templates', { params: undefined });
+      expect(getSpy).toHaveBeenLastCalledWith('/admin/notification-templates', { params: { page: 1, limit: 100 } });
       expect(allRes).toHaveLength(4);
 
       const fcmRes = await repo.getNotificationTemplates('FCM_PUSH');
-      expect(getSpy).toHaveBeenLastCalledWith('/admin/notification-templates', { params: { channel: 'FCM_PUSH' } });
+      expect(getSpy).toHaveBeenLastCalledWith('/admin/notification-templates', { params: { page: 1, limit: 100, channel: 'PUSH' } });
       expect(fcmRes.map((t) => t.id)).toEqual(['1', '2']);
 
       const smsRes = await repo.getNotificationTemplates('SMS');
-      expect(getSpy).toHaveBeenLastCalledWith('/admin/notification-templates', { params: { channel: 'SMS' } });
+      expect(getSpy).toHaveBeenLastCalledWith('/admin/notification-templates', { params: { page: 1, limit: 100, channel: 'SMS' } });
       expect(smsRes.map((t) => t.id)).toEqual(['3']);
 
       const waRes = await repo.getNotificationTemplates('WHATSAPP');
-      expect(getSpy).toHaveBeenLastCalledWith('/admin/notification-templates', { params: { channel: 'WHATSAPP' } });
+      expect(getSpy).toHaveBeenLastCalledWith('/admin/notification-templates', { params: { page: 1, limit: 100, channel: 'WHATSAPP' } });
       expect(waRes.map((t) => t.id)).toEqual(['4']);
     });
   });

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Eye, ChevronLeft, ChevronRight, Info, RefreshCw } from 'lucide-react';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import { auditRepository } from '../data/auditRepository';
@@ -43,7 +43,13 @@ export const AuditTrailPage: React.FC = () => {
         pageSize: 8,
       }),
     enabled: canViewAudit,
-    placeholderData: keepPreviousData,
+    placeholderData: (previousData, previousQuery) => {
+      const prevKey = previousQuery?.queryKey as unknown[] | undefined;
+      if (!prevKey) return undefined;
+      const sameFilters =
+        prevKey[2] === selectedActionType && prevKey[3] === debouncedSearchTerm;
+      return sameFilters ? previousData : undefined;
+    },
   });
 
   if (!canViewAudit) {
@@ -532,7 +538,7 @@ export const AuditTrailPage: React.FC = () => {
         )}
 
         {/* Pagination Bar */}
-        {auditData && auditData.totalPages > 1 && (
+        {auditData && auditData.items.length > 0 && auditData.totalPages > 1 && (
           <div
             style={{
               padding: 'var(--space-3) var(--space-4)',

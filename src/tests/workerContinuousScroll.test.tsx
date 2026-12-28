@@ -342,7 +342,8 @@ describe('Worker Management — Continuous Scrollable Table & Infinite Loading',
     expect(uniqueIds.has('worker-uuid-065')).toBe(true);
     expect(uniqueIds.has('worker-uuid-066')).toBe(false);
 
-    // 2. All role dashboards report the exact same registered-worker total (65, not 124)
+    // 2. Super Admin and Operations dashboards preserve total registered (124, matching GET /admin/dashboard)
+    //    while exposing submitted applications (65, matching Workers Management) separately.
     const [verifDash, opsDash, superDash] = await Promise.all([
       realDashRepo.getVerificationExecutiveDashboard(),
       realDashRepo.getOperationsAdminDashboard(),
@@ -350,8 +351,10 @@ describe('Worker Management — Continuous Scrollable Table & Infinite Loading',
     ]);
 
     expect(verifDash.kpis.registeredWorkers).toBe(65);
-    expect(opsDash.kpis.totalWorkers).toBe(65);
-    expect(superDash.sections?.workers?.registered).toBe(65);
+    expect(opsDash.kpis.totalWorkers).toBe(124);
+    expect(opsDash.sections?.workers?.submitted).toBe(65);
+    expect(superDash.sections?.workers?.registered).toBe(124);
+    expect(superDash.sections?.workers?.submitted).toBe(65);
   });
 
   it('renders empty state when no worker records match filters', async () => {

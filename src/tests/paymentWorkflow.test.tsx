@@ -103,6 +103,6 @@ describe('Financial Transactions Workflows', () => {
     renderWithProviders(<PaymentsListPage />);
 
     expect(await screen.findByText(/Access Restricted/i)).toBeInTheDocument();
-    expect(screen.getByText(/payments\.view/i)).toBeInTheDocument();
+    expect(screen.getByText(/payment\.view/i)).toBeInTheDocument();
   });
 });
