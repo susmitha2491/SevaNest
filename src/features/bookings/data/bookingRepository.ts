@@ -1074,9 +1074,12 @@ function mapBackendBookingToDomain(
       ? Number(raw.budgetMaxMinor) / 100
       : Number(raw.salaryBudgetMax || raw.budget || 0);
 
-  const custId = String(raw.customerId || customer?.id || raw.customerUserId || '');
+  const rawCustId = String(raw.customerId || customer?.id || '');
   const custUserKey = String(raw.customerUserId || '');
-  const custObj = (custUserKey ? customerMap?.get(custUserKey) : undefined) || (custId ? customerMap?.get(custId) : undefined);
+  const custObj =
+    (custUserKey ? customerMap?.get(custUserKey) : undefined) ||
+    (rawCustId ? customerMap?.get(rawCustId) : undefined);
+  const custId = String(rawCustId || custObj?.id || custUserKey || '');
 
   const cachedCustPhone = getCustomerPhone(custId) || getCustomerPhone(custUserKey);
   const rawCustPhone = custObj?.mobile || raw.customerPhone || raw.phone || (raw.customerPhoneMasked && !String(raw.customerPhoneMasked).includes('*') ? raw.customerPhoneMasked : undefined);

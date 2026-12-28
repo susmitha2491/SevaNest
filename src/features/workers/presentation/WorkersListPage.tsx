@@ -27,7 +27,7 @@ import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { SearchInput } from '../../../components/common/SearchInput';
 import { WorkerAvatar } from '../../../shared/components/WorkerAvatar';
-import { getWorkerPhone, fetchWorkerUnmaskedPhone } from '../../../core/utils/phoneDirectory';
+import { getWorkerPhone, fetchWorkerUnmaskedPhone, clearPhoneDirectoryLookupCache } from '../../../core/utils/phoneDirectory';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 import { formatExperienceShort } from '../../../shared/formatters/experience';
 import { useIsMobile } from '../../../shared/hooks/useIsMobile';
@@ -472,10 +472,12 @@ export const WorkersListPage: React.FC = () => {
   }, [allWorkers, categoryFilter, verificationFilter, sortOption]);
 
   const [resolvedWorkerPhones, setResolvedWorkerPhones] = useState<Record<string, string>>({});
+  const attemptedWorkerPhoneRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     let isCancelled = false;
     const unresolved = allWorkers.filter((w) => {
+      if (!w.id || attemptedWorkerPhoneRef.current.has(w.id)) return false;
       const existing =
         (w.phone && !w.phone.includes('*') ? w.phone : null) ||
         (w.mobile && !w.mobile.includes('*') ? w.mobile : null) ||
@@ -483,10 +485,11 @@ export const WorkersListPage: React.FC = () => {
         (w.userId ? getWorkerPhone(w.userId) : null) ||
         (w.phoneMasked && !w.phoneMasked.includes('*') ? w.phoneMasked : null) ||
         resolvedWorkerPhones[w.id];
-      return !existing && Boolean(w.id);
+      return !existing;
     });
 
     if (unresolved.length > 0) {
+      unresolved.forEach((w) => attemptedWorkerPhoneRef.current.add(w.id));
       (async () => {
         const batchSize = 5;
         for (let i = 0; i < unresolved.length; i += batchSize) {
@@ -517,7 +520,8 @@ export const WorkersListPage: React.FC = () => {
     return () => {
       isCancelled = true;
     };
-  }, [allWorkers, resolvedWorkerPhones]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allWorkers]);
 
   const currentLimit = Math.min(data?.limit || pageSize, pageSize);
   const totalCount =
@@ -633,6 +637,8 @@ export const WorkersListPage: React.FC = () => {
         <button
           type="button"
           onClick={async () => {
+            attemptedWorkerPhoneRef.current.clear();
+            clearPhoneDirectoryLookupCache();
             await refetch();
             setRefreshToast(true);
             setTimeout(() => setRefreshToast(false), 3000);

@@ -162,18 +162,28 @@ describe('Admin User Management & Audit Logs Backend Integration', () => {
   });
 
   describe('PUT /api/v1/admin/users/{userId}/role Contract', () => {
-    it('sends PUT /admin/users/{userId}/role with ChangeAdminRoleDto and optional audit reason', async () => {
-      const mockUpdated = {
+    it('fetches ETag and sends PUT /admin/users/{userId}/role with If-Match header and ChangeAdminRoleDto', async () => {
+      const mockCurrent = {
         id: 'user-002',
         email: 'vikram.ops@sevanest.internal',
         name: 'Vikram Joshi',
-        roleCode: 'SUPER_ADMIN',
+        roleCode: 'OPERATIONS_ADMIN',
         status: 'ACTIVE',
         createdAt: '2026-01-05T00:00:00.000Z',
       };
+      const mockUpdated = {
+        ...mockCurrent,
+        roleCode: 'SUPER_ADMIN',
+      };
 
+      const getSpy = vi.spyOn(httpClient, 'get').mockResolvedValueOnce({
+        data: mockCurrent,
+        headers: { etag: 'W/"user-002-v1"' },
+        status: 200,
+      } as never);
       const putSpy = vi.spyOn(httpClient, 'put').mockResolvedValueOnce({
         data: mockUpdated,
+        headers: { etag: 'W/"user-002-v2"' },
         status: 200,
       } as never);
 
@@ -182,12 +192,22 @@ describe('Admin User Management & Audit Logs Backend Integration', () => {
         reason: 'Promoted to Super Admin by Executive Board',
       });
 
-      expect(putSpy).toHaveBeenCalledWith('/admin/users/user-002/role', {
-        roleCode: 'SUPER_ADMIN',
-        reason: 'Promoted to Super Admin by Executive Board',
-      });
+      expect(getSpy).toHaveBeenCalledWith('/admin/users/user-002');
+      expect(putSpy).toHaveBeenCalledWith(
+        '/admin/users/user-002/role',
+        {
+          roleCode: 'SUPER_ADMIN',
+          reason: 'Promoted to Super Admin by Executive Board',
+        },
+        {
+          headers: {
+            'If-Match': 'W/"user-002-v1"',
+          },
+        }
+      );
 
       expect(updated.role).toBe('SUPER_ADMIN');
+      expect(updated.etag).toBe('W/"user-002-v2"');
     });
 
     it('rejects invalid roleCode or empty user ID', async () => {
@@ -211,18 +231,28 @@ describe('Admin User Management & Audit Logs Backend Integration', () => {
       ).rejects.toThrow(ValidationError);
     });
 
-    it('submits UpdateUserStatusDto to PATCH /admin/users/{userId}/status', async () => {
-      const mockSuspended = {
+    it('submits UpdateUserStatusDto with If-Match header to PATCH /admin/users/{userId}/status', async () => {
+      const mockCurrent = {
         id: 'user-002',
         email: 'vikram.ops@sevanest.internal',
         name: 'Vikram Joshi',
         roleCode: 'OPERATIONS_ADMIN',
-        status: 'SUSPENDED',
+        status: 'ACTIVE',
         createdAt: '2026-01-05T00:00:00.000Z',
       };
+      const mockSuspended = {
+        ...mockCurrent,
+        status: 'SUSPENDED',
+      };
 
+      const getSpy = vi.spyOn(httpClient, 'get').mockResolvedValueOnce({
+        data: mockCurrent,
+        headers: { ETag: '"user-002-v3"' },
+        status: 200,
+      } as never);
       const patchSpy = vi.spyOn(httpClient, 'patch').mockResolvedValueOnce({
         data: mockSuspended,
+        headers: { etag: '"user-002-v4"' },
         status: 200,
       } as never);
 
@@ -231,12 +261,22 @@ describe('Admin User Management & Audit Logs Backend Integration', () => {
         reason: 'Suspended pending security inquiry regarding audit log discrepancies',
       });
 
-      expect(patchSpy).toHaveBeenCalledWith('/admin/users/user-002/status', {
-        status: 'SUSPENDED',
-        reason: 'Suspended pending security inquiry regarding audit log discrepancies',
-      });
+      expect(getSpy).toHaveBeenCalledWith('/admin/users/user-002');
+      expect(patchSpy).toHaveBeenCalledWith(
+        '/admin/users/user-002/status',
+        {
+          status: 'SUSPENDED',
+          reason: 'Suspended pending security inquiry regarding audit log discrepancies',
+        },
+        {
+          headers: {
+            'If-Match': '"user-002-v3"',
+          },
+        }
+      );
 
       expect(result.status).toBe('SUSPENDED');
+      expect(result.etag).toBe('"user-002-v4"');
     });
   });
 

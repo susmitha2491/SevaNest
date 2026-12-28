@@ -1,8 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Eye, ChevronLeft, ChevronRight, Info, RefreshCw } from 'lucide-react';
+import { Eye, ChevronLeft, ChevronRight, Info, RefreshCw, Calendar } from 'lucide-react';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
-import { auditRepository } from '../data/auditRepository';
+import {
+  auditRepository,
+  getLastThreeDaysISTRange,
+  formatISTDateLabel,
+} from '../data/auditRepository';
 import { AuditLogItem, AuditActionType } from '../domain/types';
 import { AuditDetailModal } from './AuditDetailModal';
 import { useAuthStore } from '../../../core/auth/authStore';
@@ -23,6 +27,7 @@ export const AuditTrailPage: React.FC = () => {
 
   const [selectedActionType, setSelectedActionType] = useState<AuditActionType>('ALL');
   const [currentPage, setCurrentPage] = useState(1);
+  const [dateRange, setDateRange] = useState<{ from: string; to: string }>(() => getLastThreeDaysISTRange());
   const [selectedLog, setSelectedLog] = useState<AuditLogItem | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
 
@@ -34,11 +39,13 @@ export const AuditTrailPage: React.FC = () => {
   const canViewAudit = hasPermission(user?.permissions, PERMISSIONS.AUDIT_VIEW);
 
   const { data: auditData, isLoading, isFetching, refetch } = useQuery({
-    queryKey: ['audit', 'logs', selectedActionType, debouncedSearchTerm, currentPage],
+    queryKey: ['audit', 'logs', selectedActionType, debouncedSearchTerm, dateRange.from, dateRange.to, currentPage],
     queryFn: () =>
       auditRepository.getAuditLogs({
         actionType: selectedActionType,
         search: debouncedSearchTerm,
+        from: dateRange.from,
+        to: dateRange.to,
         page: currentPage,
         pageSize: 8,
       }),
@@ -47,10 +54,23 @@ export const AuditTrailPage: React.FC = () => {
       const prevKey = previousQuery?.queryKey as unknown[] | undefined;
       if (!prevKey) return undefined;
       const sameFilters =
-        prevKey[2] === selectedActionType && prevKey[3] === debouncedSearchTerm;
+        prevKey[2] === selectedActionType &&
+        prevKey[3] === debouncedSearchTerm &&
+        prevKey[4] === dateRange.from &&
+        prevKey[5] === dateRange.to;
       return sameFilters ? previousData : undefined;
     },
   });
+
+  const handleRefresh = () => {
+    const latestRange = getLastThreeDaysISTRange();
+    if (latestRange.from !== dateRange.from || latestRange.to !== dateRange.to) {
+      setDateRange(latestRange);
+      setCurrentPage(1);
+      return;
+    }
+    void refetch();
+  };
 
   if (!canViewAudit) {
     return (
@@ -100,7 +120,7 @@ export const AuditTrailPage: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
           <button
             type="button"
-            onClick={() => refetch()}
+            onClick={handleRefresh}
             disabled={isFetching}
             aria-label="Refresh"
             style={{
@@ -179,6 +199,29 @@ export const AuditTrailPage: React.FC = () => {
           ariaLabel="Filter by action type"
           minWidth="220px"
         />
+
+        <div
+          data-testid="audit-date-window-badge"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: '8px 12px',
+            borderRadius: 'var(--radius-md, 8px)',
+            backgroundColor: '#f8fafc',
+            border: '1px solid var(--color-border, #e2e8f0)',
+            fontSize: 'var(--font-size-xs, 12px)',
+            color: 'var(--color-text-secondary, #475569)',
+            fontWeight: 600,
+            whiteSpace: 'nowrap',
+          }}
+          title={`Showing inclusive IST range from ${dateRange.from} to ${dateRange.to}`}
+        >
+          <Calendar size={14} color="var(--color-primary, #0f766e)" />
+          <span>
+            Last 3 days: {formatISTDateLabel(dateRange.from)} – {formatISTDateLabel(dateRange.to)} (IST)
+          </span>
+        </div>
       </div>
 
       {/* Audit Log Table */}
@@ -594,6 +637,7 @@ export const AuditTrailPage: React.FC = () => {
 
       {/* Audit Detail Modal */}
       <AuditDetailModal
+        key={selectedLog?.id || 'closed'}
         auditLog={selectedLog}
         isOpen={isDetailOpen}
         onClose={() => {

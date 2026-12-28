@@ -260,20 +260,23 @@ export const CustomersListPage: React.FC = () => {
   }, [allCustomers, data?.availableLocalities, queryClient]);
 
   const [resolvedPhones, setResolvedPhones] = useState<Record<string, string>>({});
+  const attemptedPhoneFetchRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     let isCancelled = false;
     const unresolved = allCustomers.filter((c) => {
+      if (!c.id || attemptedPhoneFetchRef.current.has(c.id)) return false;
       const existing =
         (c.unmaskedPhone && !c.unmaskedPhone.includes('*') ? c.unmaskedPhone : null) ||
         (c.phone && !c.phone.includes('*') ? c.phone : null) ||
         getCustomerPhone(c.id) ||
         (c.userId ? getCustomerPhone(c.userId) : null) ||
         resolvedPhones[c.id];
-      return !existing && Boolean(c.id);
+      return !existing;
     });
 
     if (unresolved.length > 0) {
+      unresolved.forEach((c) => attemptedPhoneFetchRef.current.add(c.id));
       (async () => {
         const batchSize = 5;
         for (let i = 0; i < unresolved.length; i += batchSize) {
@@ -287,13 +290,15 @@ export const CustomersListPage: React.FC = () => {
           );
           if (isCancelled) break;
           setResolvedPhones((prev) => {
+            let changed = false;
             const next = { ...prev };
             results.forEach(({ id, phone }) => {
-              if (phone && !phone.includes('*')) {
+              if (phone && !phone.includes('*') && next[id] !== phone) {
                 next[id] = phone;
+                changed = true;
               }
             });
-            return next;
+            return changed ? next : prev;
           });
         }
       })();
@@ -302,7 +307,8 @@ export const CustomersListPage: React.FC = () => {
     return () => {
       isCancelled = true;
     };
-  }, [allCustomers, resolvedPhones]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allCustomers]);
 
   const [bookingCounts, setBookingCounts] = useState<Record<string, CustomerBookingCountState>>({});
   const bookingCountsRef = useRef<Record<string, CustomerBookingCountState>>({});
@@ -712,6 +718,7 @@ export const CustomersListPage: React.FC = () => {
           type="button"
           onClick={async () => {
             inFlightBookingCountsRef.current.clear();
+            attemptedPhoneFetchRef.current.clear();
             clearCustomerBookingCountCache();
             clearCustomerDetailAddressCache();
             bookingCountsRef.current = {};

@@ -6,7 +6,19 @@ import {
   mapWithConcurrency,
 } from '../../../core/api/paginatedFetch';
 import { findRecordInPaginatedList } from '../../../core/api/entityResolution';
-import { formatPhoneNumber, getCustomerPhone, setCustomerPhone, getCustomerEmail, setCustomerEmail, extractSearchMobileDigits, extractCanonicalMobileDigits, matchesPhoneDigits, fetchCustomerUnmaskedPhone } from '../../../core/utils/phoneDirectory';
+import {
+  formatPhoneNumber,
+  getCustomerPhone,
+  setCustomerPhone,
+  getCustomerEmail,
+  setCustomerEmail,
+  setCustomerName,
+  clearPhoneDirectoryLookupCache,
+  markCustomerDetailLookupAttempted,
+  extractSearchMobileDigits,
+  extractCanonicalMobileDigits,
+  matchesPhoneDigits,
+} from '../../../core/utils/phoneDirectory';
 
 import { env } from '../../../core/config/env';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
@@ -219,14 +231,75 @@ interface CachedCustomerAddressMeta {
 }
 
 const customerDetailAddressCache = new Map<string, CachedCustomerAddressMeta>();
+const customerDetailFetchedAtMap = new Map<string, number>();
 const cachedCustomerLocalityMap = new Map<string, string>();
 let unfilteredLocalityCatalogWarmed = false;
 
 export function clearCustomerDetailAddressCache(): void {
   customerDetailAddressCache.clear();
+  customerDetailFetchedAtMap.clear();
   cachedCustomerLocalityMap.clear();
   unfilteredLocalityCatalogWarmed = false;
   clearSharedEntityKey('customers:all');
+  clearPhoneDirectoryLookupCache();
+}
+
+function hasFreshDetailFetch(id: string, userId?: string): boolean {
+  const now = Date.now();
+  for (const key of [id, userId]) {
+    if (!key) continue;
+    const ts = customerDetailFetchedAtMap.get(key);
+    if (ts && now - ts < CUSTOMER_ADDRESS_CACHE_TTL_MS) {
+      return true;
+    }
+    if (ts) customerDetailFetchedAtMap.delete(key);
+  }
+  return false;
+}
+
+function cacheCustomerContactsFromDetail(target: Record<string, unknown>, fallbackId?: string): void {
+  const profileObj = (target.profile && typeof target.profile === 'object' ? target.profile : {}) as Record<string, unknown>;
+  const userObj = (target.user && typeof target.user === 'object' ? target.user : {}) as Record<string, unknown>;
+  const id = String(target.id || target.customerId || target._id || fallbackId || '');
+  const userId = String(target.userId || userObj.id || '') || undefined;
+  const keys = [fallbackId, id, userId].filter(Boolean) as string[];
+
+  const name = String(
+    target.name ||
+    target.fullName ||
+    profileObj.fullName ||
+    profileObj.name ||
+    userObj.fullName ||
+    userObj.name ||
+    ''
+  ).trim();
+  if (name && name.toLowerCase() !== 'customer' && name.toLowerCase() !== 'user') {
+    keys.forEach((k) => setCustomerName(k, name));
+  }
+
+  const rawMobile = extractPhoneString(
+    target.unmaskedPhone ||
+    target.mobile ||
+    target.phone ||
+    target.phoneNumber ||
+    profileObj.mobile ||
+    profileObj.phone ||
+    userObj.mobile ||
+    userObj.phone
+  ).trim();
+  if (rawMobile && !rawMobile.includes('*')) {
+    keys.forEach((k) => setCustomerPhone(k, rawMobile));
+  }
+
+  const rawEmail = extractEmailString(
+    target.unmaskedEmail ||
+    target.email ||
+    profileObj.email ||
+    userObj.email
+  ).trim();
+  if (rawEmail && !rawEmail.includes('*')) {
+    keys.forEach((k) => setCustomerEmail(k, rawEmail));
+  }
 }
 
 function cacheCustomerAddressesFromDetail(raw: Record<string, unknown>, fallbackId?: string): void {
@@ -849,10 +922,29 @@ export class RealCustomerRepository implements ICustomerRepository {
         ) as Record<string, unknown>;
         if (target && typeof target === 'object') {
           cacheCustomerAddressesFromDetail(target, id);
+          cacheCustomerContactsFromDetail(target, id);
+          const now = Date.now();
+          customerDetailFetchedAtMap.set(id, now);
+          if (target.id) customerDetailFetchedAtMap.set(String(target.id), now);
+          if (target.userId) customerDetailFetchedAtMap.set(String(target.userId), now);
+          const resolvedPhone = getCustomerPhone(id) || (target.id ? getCustomerPhone(String(target.id)) : undefined);
+          if (!resolvedPhone || resolvedPhone.includes('*')) {
+            markCustomerDetailLookupAttempted([
+              id,
+              target.id ? String(target.id) : undefined,
+              target.userId ? String(target.userId) : undefined,
+            ]);
+          }
           return target;
         }
         return null;
-      } catch {
+      } catch (err) {
+        const errObj = err as { statusCode?: number; response?: { status?: number } } | null | undefined;
+        const status = typeof errObj?.statusCode === 'number' ? errObj.statusCode : errObj?.response?.status;
+        if (status === 404) {
+          customerDetailFetchedAtMap.set(id, Date.now());
+          markCustomerDetailLookupAttempted([id]);
+        }
         return null;
       } finally {
         this.inFlightDetailFetches.delete(id);
@@ -868,6 +960,9 @@ export class RealCustomerRepository implements ICustomerRepository {
       const userId = String(item.userId || '') || undefined;
       if (!id) return false;
       this.applyCachedDetailsToRaw(item);
+      if (hasFreshDetailFetch(id, userId)) {
+        return false;
+      }
       const phone = getCustomerPhone(id);
       const hasAddressData =
         (Array.isArray(item.addresses) && item.addresses.length > 0) ||
@@ -884,10 +979,6 @@ export class RealCustomerRepository implements ICustomerRepository {
         const detailTarget = await this.fetchCustomerDetailRecord(id);
         if (detailTarget) {
           this.applyCachedDetailsToRaw(item);
-        }
-        const phone = getCustomerPhone(id);
-        if (!phone || phone.includes('*')) {
-          await fetchCustomerUnmaskedPhone(id);
         }
       } catch {
         // Ignore individual failure
@@ -1004,12 +1095,9 @@ export class RealCustomerRepository implements ICustomerRepository {
             return item;
           }
           let phone = getCustomerPhone(id);
-          if (!phone || phone.includes('*') || !getFreshCachedAddresses(id, userId)) {
+          if (!hasFreshDetailFetch(id, userId) && (!phone || phone.includes('*') || !getFreshCachedAddresses(id, userId))) {
             await this.fetchCustomerDetailRecord(id);
             phone = getCustomerPhone(id);
-          }
-          if (!phone || phone.includes('*')) {
-            phone = await fetchCustomerUnmaskedPhone(id);
           }
           this.applyCachedDetailsToRaw(item);
           const rawMobile = String(item.mobile || item.phone || '');

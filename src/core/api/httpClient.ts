@@ -210,11 +210,22 @@ httpClient.interceptors.response.use(
     }
 
     // Auto-retry on Render 502/503/504 hibernate-wake-error for idempotent GETs only (login has dedicated UI progress retry)
+    // Never retry Cloudflare challenge / mitigated / HTML gateway error pages as Render wake-ups
     const status = error.response?.status;
+    const responseHeaders = error.response?.headers;
+    const responseData = error.response?.data;
+    const hasCfRay = Boolean(readHeaderValue(responseHeaders, 'cf-ray'));
+    const isCfChallengeOrErrorPage =
+      readHeaderValue(responseHeaders, 'cf-mitigated')?.toLowerCase() === 'challenge' ||
+      (typeof responseData === 'string' &&
+        (/<title>\s*(Just a moment|Attention Required!)/i.test(responseData) ||
+          /challenges\.cloudflare\.com|\/cdn-cgi\/challenge-platform|cf-chl|cf-error-details|Enable JavaScript and cookies to continue/i.test(responseData) ||
+          (hasCfRay && /cloudflare/i.test(responseData))));
     const isWakeError =
+      !isCfChallengeOrErrorPage &&
       (status === 502 || status === 503 || status === 504) &&
-      (readHeaderValue(error.response?.headers, 'x-render-routing')?.toLowerCase() === 'hibernate-wake-error' ||
-       !error.response?.data?.message);
+      (readHeaderValue(responseHeaders, 'x-render-routing')?.toLowerCase() === 'hibernate-wake-error' ||
+       !responseData?.message);
 
     if (isWakeError && isGetRequest && originalRequest && !originalRequest.url?.includes('/auth/admin/login') && !isTestEnv) {
       const maxRetries = 3;

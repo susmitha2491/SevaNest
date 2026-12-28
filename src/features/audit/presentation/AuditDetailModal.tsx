@@ -36,6 +36,10 @@ const CopyableIdPill: React.FC<{
 }> = ({ value, label, emptyText = 'Not recorded' }) => {
   const [copied, setCopied] = useState(false);
 
+  useEffect(() => {
+    setCopied(false);
+  }, [value]);
+
   const handleCopy = useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation();
@@ -374,20 +378,38 @@ export const AuditDetailModal: React.FC<AuditDetailModalProps> = ({
                   <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-text-primary, #0f172a)' }}>
                     {auditLog.actorName}
                   </span>
-                  <span
-                    style={{
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      padding: '2px 8px',
-                      borderRadius: '4px',
-                      backgroundColor: '#eff6ff',
-                      color: '#1e40af',
-                      border: '1px solid #bfdbfe',
-                      fontFamily: 'ui-monospace, monospace',
-                    }}
-                  >
-                    {auditLog.actorRole || 'UNASSIGNED'}
-                  </span>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        padding: '2px 8px',
+                        borderRadius: '4px',
+                        backgroundColor: '#eff6ff',
+                        color: '#1e40af',
+                        border: '1px solid #bfdbfe',
+                        fontFamily: 'ui-monospace, monospace',
+                      }}
+                    >
+                      {auditLog.actorRole && auditLog.actorRole !== 'UNAVAILABLE' ? auditLog.actorRole : 'Not available'}
+                    </span>
+                    <span
+                      data-testid="audit-detail-actor-type"
+                      style={{
+                        fontSize: '10px',
+                        fontWeight: 600,
+                        padding: '2px 6px',
+                        borderRadius: '4px',
+                        backgroundColor: '#f1f5f9',
+                        color: '#475569',
+                        border: '1px solid #cbd5e1',
+                        fontFamily: 'ui-monospace, monospace',
+                      }}
+                      title="Actor Type"
+                    >
+                      {auditLog.actorType && auditLog.actorType !== 'UNKNOWN' ? auditLog.actorType : 'Not available'}
+                    </span>
+                  </div>
                 </div>
 
                 {auditLog.actorEmail && (
@@ -401,7 +423,7 @@ export const AuditDetailModal: React.FC<AuditDetailModalProps> = ({
                   <span style={{ fontSize: '11px', color: 'var(--color-text-secondary, #64748b)', display: 'block', marginBottom: '3px' }}>
                     Staff / Actor UUID:
                   </span>
-                  <CopyableIdPill value={auditLog.actorStaffId} label="Staff Actor UUID" emptyText="Identity UUID unavailable" />
+                  <CopyableIdPill value={auditLog.actorStaffId} label="Staff Actor UUID" emptyText="Not recorded" />
                 </div>
               </div>
             </div>

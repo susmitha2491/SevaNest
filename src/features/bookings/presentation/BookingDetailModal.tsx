@@ -281,7 +281,8 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
   if (!isOpen || !booking) return null;
 
   const isCustomerAvailable =
-    booking.customerName && booking.customerName !== 'Customer Details Unavailable';
+    (booking.customerName && booking.customerName !== 'Customer Details Unavailable') ||
+    Boolean(customerData?.name);
 
   const isCustomerExplicitUnavailable = booking.customerName === 'Customer Details Unavailable';
 

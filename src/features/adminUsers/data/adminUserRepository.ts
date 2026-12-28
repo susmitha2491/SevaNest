@@ -9,10 +9,11 @@ import {
 import { AdminRole } from '../../../core/auth/authTypes';
 import { httpClient } from '../../../core/api/httpClient';
 import { env } from '../../../core/config/env';
-import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
+import { mapHttpErrorToDomainError, readHeaderValue } from '../../../core/errors/errorMapper';
 import {
   ValidationError,
   ForbiddenError,
+  ConcurrencyConflictError,
   ServerFailureError,
 } from '../../../core/errors/DomainError';
 import { formatPhoneNumber } from '../../../core/utils/phoneDirectory';
@@ -25,7 +26,7 @@ const VALID_ADMIN_ROLES: AdminRole[] = [
   'SUPPORT_EXECUTIVE',
 ];
 
-export function mapBackendAccountToAdminItem(raw: Record<string, unknown>): AdminAccountItem {
+export function mapBackendAccountToAdminItem(raw: Record<string, unknown>, etag?: string): AdminAccountItem {
   const id = String(raw.id || raw.userId || '');
   const email = String(raw.email || '');
   const rawRole = String(raw.roleCode || raw.role || (Array.isArray(raw.roles) ? raw.roles[0] : '') || '');
@@ -50,6 +51,8 @@ export function mapBackendAccountToAdminItem(raw: Record<string, unknown>): Admi
   const name = String(raw.name || raw.fullName || email.split('@')[0] || 'Admin User');
   const createdAt = String(raw.createdAt || new Date().toISOString());
   const updatedAt = raw.updatedAt ? String(raw.updatedAt) : undefined;
+  const resolvedEtag =
+    etag?.trim() || (typeof raw.etag === 'string' && raw.etag.trim() ? raw.etag.trim() : undefined);
 
   return {
     id,
@@ -61,6 +64,7 @@ export function mapBackendAccountToAdminItem(raw: Record<string, unknown>): Admi
     role,
     createdAt,
     updatedAt,
+    ...(resolvedEtag ? { etag: resolvedEtag } : {}),
   };
 }
 
@@ -108,7 +112,7 @@ export class RealAdminUserRepository implements IAdminUserRepository {
 
       const mappedItems = items
         .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-        .map(mapBackendAccountToAdminItem);
+        .map((item) => mapBackendAccountToAdminItem(item));
 
       const totalPages = Math.max(1, Math.ceil(totalCount / limit));
 
@@ -134,10 +138,27 @@ export class RealAdminUserRepository implements IAdminUserRepository {
       if (!response.data || typeof response.data !== 'object') {
         throw new ServerFailureError(`Invalid response received for user ${userId}.`);
       }
-      return mapBackendAccountToAdminItem(response.data as Record<string, unknown>);
+      const etag = readHeaderValue(response.headers, 'etag');
+      return mapBackendAccountToAdminItem(response.data as Record<string, unknown>, etag);
     } catch (err: unknown) {
       throw mapHttpErrorToDomainError(err);
     }
+  }
+
+  private async resolveIfMatchHeader(userId: string, providedEtag?: string): Promise<string> {
+    const explicit = providedEtag?.trim();
+    if (explicit) {
+      return explicit;
+    }
+
+    const current = await this.getAdminUserById(userId);
+    const loadedEtag = current.etag?.trim();
+    if (!loadedEtag) {
+      throw new ValidationError(
+        'Unable to verify the current administrator record version (missing ETag). Please refresh the administrator list and try again.'
+      );
+    }
+    return loadedEtag;
   }
 
   async createAdminUser(dto: CreateAdminAccountDto): Promise<AdminAccountItem> {
@@ -174,7 +195,8 @@ export class RealAdminUserRepository implements IAdminUserRepository {
         throw new ServerFailureError('Unexpected response from administrator creation endpoint.');
       }
 
-      return mapBackendAccountToAdminItem(response.data as Record<string, unknown>);
+      const etag = readHeaderValue(response.headers, 'etag');
+      return mapBackendAccountToAdminItem(response.data as Record<string, unknown>, etag);
     } catch (err: unknown) {
       throw mapHttpErrorToDomainError(err);
     }
@@ -190,16 +212,26 @@ export class RealAdminUserRepository implements IAdminUserRepository {
     }
 
     try {
-      const response = await httpClient.put(`/admin/users/${encodeURIComponent(userId.trim())}/role`, {
-        roleCode: dto.roleCode,
-        reason: dto.reason?.trim() || undefined,
-      });
+      const ifMatch = await this.resolveIfMatchHeader(userId, dto.etag);
+      const response = await httpClient.put(
+        `/admin/users/${encodeURIComponent(userId.trim())}/role`,
+        {
+          roleCode: dto.roleCode,
+          reason: dto.reason?.trim() || undefined,
+        },
+        {
+          headers: {
+            'If-Match': ifMatch,
+          },
+        }
+      );
 
       if (!response.data || typeof response.data !== 'object') {
         throw new ServerFailureError('Unexpected response from role modification endpoint.');
       }
 
-      return mapBackendAccountToAdminItem(response.data as Record<string, unknown>);
+      const updatedEtag = readHeaderValue(response.headers, 'etag');
+      return mapBackendAccountToAdminItem(response.data as Record<string, unknown>, updatedEtag);
     } catch (err: unknown) {
       throw mapHttpErrorToDomainError(err);
     }
@@ -219,16 +251,26 @@ export class RealAdminUserRepository implements IAdminUserRepository {
     }
 
     try {
-      const response = await httpClient.patch(`/admin/users/${encodeURIComponent(userId.trim())}/status`, {
-        status: dto.status,
-        reason: dto.reason.trim(),
-      });
+      const ifMatch = await this.resolveIfMatchHeader(userId, dto.etag);
+      const response = await httpClient.patch(
+        `/admin/users/${encodeURIComponent(userId.trim())}/status`,
+        {
+          status: dto.status,
+          reason: dto.reason.trim(),
+        },
+        {
+          headers: {
+            'If-Match': ifMatch,
+          },
+        }
+      );
 
       if (!response.data || typeof response.data !== 'object') {
         throw new ServerFailureError('Unexpected response from status modification endpoint.');
       }
 
-      return mapBackendAccountToAdminItem(response.data as Record<string, unknown>);
+      const updatedEtag = readHeaderValue(response.headers, 'etag');
+      return mapBackendAccountToAdminItem(response.data as Record<string, unknown>, updatedEtag);
     } catch (err: unknown) {
       throw mapHttpErrorToDomainError(err);
     }
@@ -246,6 +288,7 @@ export class MockAdminUserRepository implements IAdminUserRepository {
       status: 'ACTIVE',
       role: 'SUPER_ADMIN',
       createdAt: '2026-01-15T09:00:00.000Z',
+      etag: 'W/"mock-adm-001-v1"',
     },
     {
       id: 'adm-002',
@@ -256,6 +299,7 @@ export class MockAdminUserRepository implements IAdminUserRepository {
       status: 'ACTIVE',
       role: 'OPERATIONS_ADMIN',
       createdAt: '2026-02-01T10:30:00.000Z',
+      etag: 'W/"mock-adm-002-v1"',
     },
     {
       id: 'adm-003',
@@ -266,6 +310,7 @@ export class MockAdminUserRepository implements IAdminUserRepository {
       status: 'ACTIVE',
       role: 'VERIFICATION_EXECUTIVE',
       createdAt: '2026-02-15T11:00:00.000Z',
+      etag: 'W/"mock-adm-003-v1"',
     },
     {
       id: 'adm-004',
@@ -276,6 +321,7 @@ export class MockAdminUserRepository implements IAdminUserRepository {
       status: 'ACTIVE',
       role: 'SUPPORT_EXECUTIVE',
       createdAt: '2026-03-01T08:45:00.000Z',
+      etag: 'W/"mock-adm-004-v1"',
     },
   ];
 
@@ -337,6 +383,7 @@ export class MockAdminUserRepository implements IAdminUserRepository {
       status: 'ACTIVE',
       role: dto.roleCode,
       createdAt: new Date().toISOString(),
+      etag: `W/"mock-adm-${Date.now()}-v1"`,
     };
 
     this.accounts.push(newAcc);
@@ -346,9 +393,18 @@ export class MockAdminUserRepository implements IAdminUserRepository {
   async changeAdminUserRole(userId: string, dto: ChangeAdminAccountRoleDto): Promise<AdminAccountItem> {
     const acc = this.accounts.find((a) => a.id === userId);
     if (!acc) throw new ServerFailureError(`Admin account ${userId} not found.`);
+    if (dto.etag?.trim() && acc.etag && dto.etag.trim() !== acc.etag) {
+      throw new ConcurrencyConflictError(
+        'STALE_VERSION: This administrator record was modified by another session. Please reload and retry.',
+        undefined,
+        412,
+        'STALE_VERSION'
+      );
+    }
 
     acc.role = dto.roleCode;
     acc.updatedAt = new Date().toISOString();
+    acc.etag = `W/"mock-${acc.id}-${Date.now()}"`;
     return JSON.parse(JSON.stringify(acc));
   }
 
@@ -358,18 +414,34 @@ export class MockAdminUserRepository implements IAdminUserRepository {
     }
     const acc = this.accounts.find((a) => a.id === userId);
     if (!acc) throw new ServerFailureError(`Admin account ${userId} not found.`);
+    if (dto.etag?.trim() && acc.etag && dto.etag.trim() !== acc.etag) {
+      throw new ConcurrencyConflictError(
+        'STALE_VERSION: This administrator record was modified by another session. Please reload and retry.',
+        undefined,
+        412,
+        'STALE_VERSION'
+      );
+    }
 
     acc.status = dto.status;
     acc.updatedAt = new Date().toISOString();
+    acc.etag = `W/"mock-${acc.id}-${Date.now()}"`;
     return JSON.parse(JSON.stringify(acc));
   }
 }
 
-export function createAdminUserRepository(): IAdminUserRepository {
-  if (env.VITE_USE_MOCK_AUTH) {
-    return new MockAdminUserRepository();
+/**
+ * Factory creating the active IAdminUserRepository instance based on application configuration.
+ * Always forces RealAdminUserRepository in production builds so mock accounts cannot be selected
+ * or bundled into production assets.
+ */
+export function createAdminUserRepository(
+  useMock: boolean = env.VITE_USE_MOCK_AUTH
+): IAdminUserRepository {
+  if (import.meta.env.PROD) {
+    return new RealAdminUserRepository();
   }
-  return new RealAdminUserRepository();
+  return useMock ? new MockAdminUserRepository() : new RealAdminUserRepository();
 }
 
 export const adminUserRepository = createAdminUserRepository();

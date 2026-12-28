@@ -607,11 +607,13 @@ export const ConfigurationMastersPage: React.FC = () => {
   const [targetAdminForRole, setTargetAdminForRole] = useState<AdminAccountItem | null>(null);
   const [newRoleCode, setNewRoleCode] = useState<AdminRole>('OPERATIONS_ADMIN');
   const [changeRoleReason, setChangeRoleReason] = useState('');
+  const [changeRoleError, setChangeRoleError] = useState<string | null>(null);
 
   const [isStatusModalOpen, setIsStatusModalOpen] = useState(false);
   const [targetAdminForStatus, setTargetAdminForStatus] = useState<AdminAccountItem | null>(null);
   const [newStatus, setNewStatus] = useState<'ACTIVE' | 'SUSPENDED'>('SUSPENDED');
   const [statusChangeReason, setStatusChangeReason] = useState('');
+  const [statusChangeError, setStatusChangeError] = useState<string | null>(null);
 
   const isAnyModalOpen = Boolean(
     isCreateCategoryModalOpen ||
@@ -1020,34 +1022,40 @@ export const ConfigurationMastersPage: React.FC = () => {
   });
 
   const changeRoleMutation = useMutation({
-    mutationFn: ({ userId, roleCode, reason }: { userId: string; roleCode: AdminRole; reason: string }) =>
-      adminUserRepository.changeAdminUserRole(userId, { roleCode, reason }),
+    mutationFn: ({ userId, roleCode, reason, etag }: { userId: string; roleCode: AdminRole; reason: string; etag?: string }) =>
+      adminUserRepository.changeAdminUserRole(userId, { roleCode, reason, etag }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['adminUsers'] });
       setIsChangeRoleModalOpen(false);
       setTargetAdminForRole(null);
       setChangeRoleReason('');
+      setChangeRoleError(null);
       setSuccessToast('Administrator role updated and recorded in audit trail.');
       setTimeout(() => setSuccessToast(null), 4000);
     },
     onError: (err: Error) => {
+      queryClient.invalidateQueries({ queryKey: ['adminUsers'] });
+      setChangeRoleError(err.message);
       setErrorToast(`Role update failed: ${err.message}`);
       setTimeout(() => setErrorToast(null), 5000);
     },
   });
 
   const updateStatusMutation = useMutation({
-    mutationFn: ({ userId, status, reason }: { userId: string; status: 'ACTIVE' | 'SUSPENDED'; reason: string }) =>
-      adminUserRepository.updateAdminUserStatus(userId, { status, reason }),
+    mutationFn: ({ userId, status, reason, etag }: { userId: string; status: 'ACTIVE' | 'SUSPENDED'; reason: string; etag?: string }) =>
+      adminUserRepository.updateAdminUserStatus(userId, { status, reason, etag }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['adminUsers'] });
       setIsStatusModalOpen(false);
       setTargetAdminForStatus(null);
       setStatusChangeReason('');
+      setStatusChangeError(null);
       setSuccessToast('Account status updated and recorded in audit trail.');
       setTimeout(() => setSuccessToast(null), 4000);
     },
     onError: (err: Error) => {
+      queryClient.invalidateQueries({ queryKey: ['adminUsers'] });
+      setStatusChangeError(err.message);
       setErrorToast(`Status update failed: ${err.message}`);
       setTimeout(() => setErrorToast(null), 5000);
     },
@@ -3100,6 +3108,7 @@ export const ConfigurationMastersPage: React.FC = () => {
                                 setTargetAdminForRole(acc);
                                 setNewRoleCode(acc.role);
                                 setChangeRoleReason('');
+                                setChangeRoleError(null);
                                 setIsChangeRoleModalOpen(true);
                               }}
                               style={{
@@ -3123,6 +3132,7 @@ export const ConfigurationMastersPage: React.FC = () => {
                                 setTargetAdminForStatus(acc);
                                 setNewStatus(acc.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE');
                                 setStatusChangeReason('');
+                                setStatusChangeError(null);
                                 setIsStatusModalOpen(true);
                               }}
                               style={{
@@ -5350,16 +5360,51 @@ export const ConfigurationMastersPage: React.FC = () => {
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
-              <label style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600 }}>Temporary Password (min 12 characters) <RequiredIndicator /></label>
+              <label htmlFor="admin-provision-password" style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600 }}>Temporary Password (min 12 characters) <RequiredIndicator /></label>
               <input
+                id="admin-provision-password"
                 type="password"
                 minLength={12}
                 maxLength={256}
                 placeholder="••••••••••••"
                 value={createAdminDraft.password}
-                onChange={(e) => setCreateAdminDraft({ ...createAdminDraft, password: e.target.value })}
-                style={{ padding: '8px', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)', fontSize: 'var(--font-size-sm)' }}
+                aria-invalid={createAdminDraft.password.length > 0 && (createAdminDraft.password.length < 12 || createAdminDraft.password.length > 256)}
+                aria-describedby="admin-provision-password-help"
+                onChange={(e) => {
+                  setCreateAdminDraft({ ...createAdminDraft, password: e.target.value });
+                  if (createAdminError) setCreateAdminError(null);
+                }}
+                style={{
+                  padding: '8px',
+                  borderRadius: 'var(--radius-md)',
+                  border: `1px solid ${createAdminDraft.password.length > 0 && (createAdminDraft.password.length < 12 || createAdminDraft.password.length > 256) ? 'var(--color-status-danger-border)' : 'var(--color-border)'}`,
+                  fontSize: 'var(--font-size-sm)',
+                }}
               />
+              {createAdminDraft.password.length > 0 && createAdminDraft.password.length < 12 ? (
+                <span
+                  id="admin-provision-password-help"
+                  role="alert"
+                  style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-status-danger-text)', fontWeight: 600 }}
+                >
+                  Password must be at least 12 characters long.
+                </span>
+              ) : createAdminDraft.password.length > 256 ? (
+                <span
+                  id="admin-provision-password-help"
+                  role="alert"
+                  style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-status-danger-text)', fontWeight: 600 }}
+                >
+                  Password must not exceed 256 characters.
+                </span>
+              ) : (
+                <span
+                  id="admin-provision-password-help"
+                  style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}
+                >
+                  Minimum 12 characters (up to 256 characters).
+                </span>
+              )}
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
@@ -5388,7 +5433,11 @@ export const ConfigurationMastersPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={createAdminMutation.isPending}
+                disabled={
+                  createAdminMutation.isPending ||
+                  (createAdminDraft.password.length > 0 &&
+                    (createAdminDraft.password.length < 12 || createAdminDraft.password.length > 256))
+                }
                 onClick={() => createAdminMutation.mutate(createAdminDraft)}
                 style={{
                   padding: '8px 16px',
@@ -5398,7 +5447,18 @@ export const ConfigurationMastersPage: React.FC = () => {
                   fontSize: 'var(--font-size-xs)',
                   fontWeight: 600,
                   border: 'none',
-                  cursor: createAdminMutation.isPending ? 'not-allowed' : 'pointer',
+                  opacity:
+                    createAdminMutation.isPending ||
+                    (createAdminDraft.password.length > 0 &&
+                      (createAdminDraft.password.length < 12 || createAdminDraft.password.length > 256))
+                      ? 0.6
+                      : 1,
+                  cursor:
+                    createAdminMutation.isPending ||
+                    (createAdminDraft.password.length > 0 &&
+                      (createAdminDraft.password.length < 12 || createAdminDraft.password.length > 256))
+                      ? 'not-allowed'
+                      : 'pointer',
                 }}
               >
                 {createAdminMutation.isPending ? 'Provisioning...' : 'Provision Administrator'}
@@ -5462,6 +5522,27 @@ export const ConfigurationMastersPage: React.FC = () => {
               </button>
             </div>
 
+            {changeRoleError && (
+              <div
+                role="alert"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 'var(--space-2)',
+                  backgroundColor: 'var(--color-status-danger-bg)',
+                  border: '1px solid var(--color-status-danger-border)',
+                  color: 'var(--color-status-danger-text)',
+                  padding: 'var(--space-3)',
+                  borderRadius: 'var(--radius-md)',
+                  fontSize: 'var(--font-size-xs)',
+                  fontWeight: 600,
+                }}
+              >
+                <AlertCircle size={16} />
+                <span>{changeRoleError}</span>
+              </div>
+            )}
+
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
               <label style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600 }}>New Role Persona <RequiredIndicator /></label>
               <CustomSelect
@@ -5505,6 +5586,7 @@ export const ConfigurationMastersPage: React.FC = () => {
                     userId: targetAdminForRole.id,
                     roleCode: newRoleCode,
                     reason: changeRoleReason,
+                    etag: targetAdminForRole.etag,
                   })
                 }
                 style={{
@@ -5581,6 +5663,27 @@ export const ConfigurationMastersPage: React.FC = () => {
               </button>
             </div>
 
+            {statusChangeError && (
+              <div
+                role="alert"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 'var(--space-2)',
+                  backgroundColor: 'var(--color-status-danger-bg)',
+                  border: '1px solid var(--color-status-danger-border)',
+                  color: 'var(--color-status-danger-text)',
+                  padding: 'var(--space-3)',
+                  borderRadius: 'var(--radius-md)',
+                  fontSize: 'var(--font-size-xs)',
+                  fontWeight: 600,
+                }}
+              >
+                <AlertCircle size={16} />
+                <span>{statusChangeError}</span>
+              </div>
+            )}
+
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
               <label style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600 }}>
                 Operational Justification Remarks <RequiredIndicator />
@@ -5610,6 +5713,7 @@ export const ConfigurationMastersPage: React.FC = () => {
                     userId: targetAdminForStatus.id,
                     status: newStatus,
                     reason: statusChangeReason,
+                    etag: targetAdminForStatus.etag,
                   })
                 }
                 style={{

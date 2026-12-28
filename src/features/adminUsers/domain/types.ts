@@ -10,6 +10,7 @@ export interface AdminAccountItem {
   role: AdminRole;
   createdAt: string;
   updatedAt?: string;
+  etag?: string;
 }
 
 export interface CreateAdminAccountDto {
@@ -21,11 +22,13 @@ export interface CreateAdminAccountDto {
 export interface ChangeAdminAccountRoleDto {
   roleCode: AdminRole;
   reason?: string;
+  etag?: string;
 }
 
 export interface UpdateAdminAccountStatusDto {
   status: 'ACTIVE' | 'SUSPENDED';
   reason: string;
+  etag?: string;
 }
 
 export interface PaginatedAdminAccounts {

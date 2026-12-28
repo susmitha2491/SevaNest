@@ -6,8 +6,55 @@ import {
   AuditActionType,
 } from '../domain/types';
 import { httpClient } from '../../../core/api/httpClient';
+import { useAuthStore } from '../../../core/auth/authStore';
 import { env } from '../../../core/config/env';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
+
+const IST_TIMEZONE = 'Asia/Kolkata';
+
+/**
+ * Formats a date/timestamp into an India Standard Time calendar date string (`YYYY-MM-DD`).
+ */
+export function getISTDateString(dateInput: Date | string | number = new Date()): string {
+  try {
+    const date = dateInput instanceof Date ? dateInput : new Date(dateInput);
+    if (isNaN(date.getTime())) return '';
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: IST_TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(date);
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Returns the inclusive 3-day IST date range covering today and the prior 2 calendar days.
+ * IST is fixed UTC+05:30 (no DST), matching the backend `from`/`to` India-calendar contract.
+ */
+export function getLastThreeDaysISTRange(now: Date = new Date()): { from: string; to: string } {
+  const to = getISTDateString(now);
+  const twoDaysAgo = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000);
+  const from = getISTDateString(twoDaysAgo);
+  return { from, to };
+}
+
+/**
+ * Formats an IST `YYYY-MM-DD` date string for concise UI display (e.g. "28 Dec 2026").
+ */
+export function formatISTDateLabel(istDateStr: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(istDateStr)) return istDateStr;
+  const parsed = new Date(`${istDateStr}T00:00:00+05:30`);
+  if (isNaN(parsed.getTime())) return istDateStr;
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: IST_TIMEZONE,
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  }).format(parsed);
+}
 
 /**
  * Authoritative SevaNest Administrative Account Personas
@@ -61,6 +108,78 @@ const PLACEHOLDER_SYNC_NAMES = new Set([
 ]);
 
 let lastSuccessfulAdminSyncAt = 0;
+let inFlightAdminSyncPromise: Promise<void> | null = null;
+
+function extractAdminUsersList(payload: unknown): {
+  list: Array<Record<string, unknown>>;
+  total: number;
+} {
+  if (Array.isArray(payload)) {
+    return { list: payload as Array<Record<string, unknown>>, total: payload.length };
+  }
+  if (payload && typeof payload === 'object') {
+    const rec = payload as Record<string, unknown>;
+    const list = Array.isArray(rec.data)
+      ? (rec.data as Array<Record<string, unknown>>)
+      : Array.isArray(rec.items)
+      ? (rec.items as Array<Record<string, unknown>>)
+      : Array.isArray(rec.users)
+      ? (rec.users as Array<Record<string, unknown>>)
+      : [];
+    const meta = rec.meta as Record<string, unknown> | undefined;
+    const total =
+      typeof meta?.total === 'number'
+        ? meta.total
+        : typeof meta?.totalCount === 'number'
+        ? meta.totalCount
+        : list.length;
+    return { list, total };
+  }
+  return { list: [], total: 0 };
+}
+
+function cacheAdminUserRecord(u: Record<string, unknown>): void {
+  const ids = [u.id, u.userId, u.staffId]
+    .filter((v): v is string => typeof v === 'string' && Boolean(v.trim()))
+    .map((v) => v.trim());
+  if (ids.length === 0) return;
+
+  const email = String(u.email || '').trim();
+  const rawRole = String(
+    (Array.isArray(u.roles) ? u.roles[0] : u.role || u.primaryRole) || 'ADMIN'
+  )
+    .trim()
+    .toUpperCase();
+  const combinedNames = [u.firstName, u.lastName]
+    .filter((v): v is string => typeof v === 'string' && Boolean(v.trim()))
+    .join(' ')
+    .trim();
+  const candidatePersonalName =
+    (typeof u.fullName === 'string' && u.fullName.trim()) ||
+    (typeof u.name === 'string' && u.name.trim()) ||
+    (typeof u.displayName === 'string' && u.displayName.trim()) ||
+    combinedNames ||
+    '';
+  const normalizedCandidate = candidatePersonalName.trim().toLowerCase();
+  const realPersonalName =
+    candidatePersonalName && !PLACEHOLDER_SYNC_NAMES.has(normalizedCandidate)
+      ? candidatePersonalName.trim()
+      : '';
+  const name =
+    realPersonalName ||
+    ROLE_DISPLAY_NAMES[rawRole] ||
+    (email ? email.split('@')[0] : 'Administrator');
+
+  for (const id of ids) {
+    dynamicAdminAccountsCache.set(id, { name, email, role: rawRole });
+  }
+}
+
+export function resetAdminAccountsSyncState(): void {
+  lastSuccessfulAdminSyncAt = 0;
+  inFlightAdminSyncPromise = null;
+  dynamicAdminAccountsCache.clear();
+}
 
 export async function syncAdminAccountsCache(): Promise<void> {
   if (
@@ -69,52 +188,35 @@ export async function syncAdminAccountsCache(): Promise<void> {
   ) {
     return;
   }
-  try {
-    const res = await httpClient.get<{ data?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>(
-      '/admin/users',
-      { params: { type: 'ADMIN', limit: 100 } }
-    );
-    const list = Array.isArray(res.data)
-      ? res.data
-      : Array.isArray((res.data as Record<string, unknown>)?.data)
-      ? ((res.data as Record<string, unknown>).data as Array<Record<string, unknown>>)
-      : [];
-
-    list.forEach((u) => {
-      const id = String(u.id || u.userId || '').trim();
-      const email = String(u.email || '').trim();
-      const rawRole = String(
-        (Array.isArray(u.roles) ? u.roles[0] : u.role || u.primaryRole) || 'ADMIN'
-      )
-        .trim()
-        .toUpperCase();
-      const combinedNames = [u.firstName, u.lastName]
-        .filter((v): v is string => typeof v === 'string' && Boolean(v.trim()))
-        .join(' ')
-        .trim();
-      const candidatePersonalName =
-        (typeof u.fullName === 'string' && u.fullName.trim()) ||
-        (typeof u.name === 'string' && u.name.trim()) ||
-        (typeof u.displayName === 'string' && u.displayName.trim()) ||
-        combinedNames ||
-        '';
-      const normalizedCandidate = candidatePersonalName.trim().toLowerCase();
-      const realPersonalName =
-        candidatePersonalName && !PLACEHOLDER_SYNC_NAMES.has(normalizedCandidate)
-          ? candidatePersonalName.trim()
-          : '';
-      const name =
-        realPersonalName ||
-        ROLE_DISPLAY_NAMES[rawRole] ||
-        (email ? email.split('@')[0] : 'Administrator');
-      if (id) {
-        dynamicAdminAccountsCache.set(id, { name, email, role: rawRole });
-      }
-    });
-    lastSuccessfulAdminSyncAt = Date.now();
-  } catch {
-    // Non-blocking: preserves ability to retry when an authorized session signs in
+  if (inFlightAdminSyncPromise) {
+    return inFlightAdminSyncPromise;
   }
+  inFlightAdminSyncPromise = (async () => {
+    try {
+      const firstRes = await httpClient.get<unknown>('/admin/users', {
+        params: { type: 'ADMIN', page: 1, limit: 100 },
+      });
+      const first = extractAdminUsersList(firstRes.data);
+      first.list.forEach(cacheAdminUserRecord);
+
+      const totalPages = Math.min(Math.max(1, Math.ceil(first.total / 100)), 5);
+      for (let page = 2; page <= totalPages; page++) {
+        const nextRes = await httpClient.get<unknown>('/admin/users', {
+          params: { type: 'ADMIN', page, limit: 100 },
+        });
+        const next = extractAdminUsersList(nextRes.data);
+        if (next.list.length === 0) break;
+        next.list.forEach(cacheAdminUserRecord);
+      }
+
+      lastSuccessfulAdminSyncAt = Date.now();
+    } catch {
+      // Non-blocking: preserves ability to retry when an authorized session signs in
+    } finally {
+      inFlightAdminSyncPromise = null;
+    }
+  })();
+  return inFlightAdminSyncPromise;
 }
 
 /**
@@ -126,7 +228,8 @@ export function resolveActorIdentity(
   actorRole?: string | null,
   metadata?: Record<string, unknown> | null,
   rawActorName?: string | null,
-  rawActorEmail?: string | null
+  rawActorEmail?: string | null,
+  rawActorType?: string | null
 ): {
   name: string;
   email?: string;
@@ -134,25 +237,61 @@ export function resolveActorIdentity(
   type: string;
 } {
   const cleanId = String(actorId || '').trim();
-  const cleanRole = String(actorRole || '').trim();
+  const rawRoleText = String(
+    actorRole ||
+      (typeof metadata?.actorRole === 'string' ? metadata.actorRole : '') ||
+      (typeof metadata?.role === 'string' ? metadata.role : '') ||
+      ''
+  ).trim();
+  const cleanRole = rawRoleText.toUpperCase();
+  const cleanActorName = String(
+    rawActorName ||
+      (typeof metadata?.actorName === 'string' ? metadata.actorName : '') ||
+      ''
+  ).trim();
+  const cleanActorEmail = String(
+    rawActorEmail ||
+      (typeof metadata?.actorEmail === 'string' ? metadata.actorEmail : '') ||
+      (typeof metadata?.email === 'string' ? metadata.email : '') ||
+      ''
+  ).trim();
+  const explicitType = String(
+    rawActorType ||
+      (typeof metadata?.actorType === 'string' ? metadata.actorType : '') ||
+      (typeof metadata?.actorKind === 'string' ? metadata.actorKind : '') ||
+      ''
+  )
+    .trim()
+    .toUpperCase();
 
-  // If specific non-generic actor name is already passed (e.g. from mock fixtures or enriched payload)
-  if (rawActorName && rawActorName !== 'System Operator' && rawActorName !== 'STAFF' && rawActorName !== 'ADMIN') {
+  const resolvedType =
+    explicitType === 'CUSTOMER' || explicitType === 'WORKER' || explicitType === 'SYSTEM' || explicitType === 'ADMIN'
+      ? explicitType
+      : 'ADMIN';
+
+  // If specific non-generic actor name is already passed (e.g. from enriched payload or fixtures)
+  if (
+    cleanActorName &&
+    cleanActorName !== 'System Operator' &&
+    cleanActorName !== 'STAFF' &&
+    cleanActorName !== 'ADMIN' &&
+    cleanActorName.toLowerCase() !== 'actor identity unavailable'
+  ) {
     return {
-      name: rawActorName,
-      email: rawActorEmail || undefined,
-      role: cleanRole || 'ADMIN',
-      type: 'ADMIN',
+      name: cleanActorName,
+      email: cleanActorEmail || undefined,
+      role: cleanRole || (resolvedType === 'CUSTOMER' || resolvedType === 'WORKER' || resolvedType === 'SYSTEM' ? resolvedType : 'ADMIN'),
+      type: resolvedType,
     };
   }
 
   // If specific actor email is passed
-  if (rawActorEmail && rawActorEmail.trim()) {
+  if (cleanActorEmail) {
     return {
-      name: rawActorEmail.trim(),
-      email: rawActorEmail.trim(),
-      role: cleanRole || 'ADMIN',
-      type: 'ADMIN',
+      name: cleanActorEmail,
+      email: cleanActorEmail,
+      role: cleanRole || (resolvedType === 'CUSTOMER' || resolvedType === 'WORKER' || resolvedType === 'SYSTEM' ? resolvedType : 'ADMIN'),
+      type: resolvedType,
     };
   }
 
@@ -167,7 +306,7 @@ export function resolveActorIdentity(
     };
   }
 
-  // Check dynamic admin cache
+  // Check dynamic admin cache populated from GET /admin/users?type=ADMIN
   if (cleanId && dynamicAdminAccountsCache.has(cleanId)) {
     const cached = dynamicAdminAccountsCache.get(cleanId)!;
     return {
@@ -178,13 +317,40 @@ export function resolveActorIdentity(
     };
   }
 
-  // If role is known (e.g. from backend actorRole)
+  // Check already-authenticated staff session user if actor UUID matches directly
+  if (cleanId) {
+    const currentUser = useAuthStore.getState?.()?.user;
+    if (
+      currentUser &&
+      (currentUser.id === cleanId || (currentUser.staffId && currentUser.staffId === cleanId))
+    ) {
+      const normalizedUserRole = String(currentUser.role || '').trim().toUpperCase();
+      const userName =
+        (currentUser.name && !PLACEHOLDER_SYNC_NAMES.has(currentUser.name.trim().toLowerCase())
+          ? currentUser.name.trim()
+          : '') ||
+        ROLE_DISPLAY_NAMES[normalizedUserRole] ||
+        currentUser.email;
+      if (userName) {
+        return {
+          name: userName,
+          email: currentUser.email || undefined,
+          role: cleanRole || normalizedUserRole || 'ADMIN',
+          type: 'ADMIN',
+        };
+      }
+    }
+  }
+
+  // If role is known (case-insensitive, e.g. from backend actorRole)
   if (cleanRole) {
     const roleLabels: Record<string, string> = {
       SUPER_ADMIN: 'Super Admin',
       OPERATIONS_ADMIN: 'Operations Admin',
       VERIFICATION_EXECUTIVE: 'Verification Executive',
+      VERIFICATION_SUPERVISOR: 'Verification Supervisor',
       SUPPORT_EXECUTIVE: 'Support Executive',
+      ADMIN: 'Administrator',
       SYSTEM: 'System Automated Process',
     };
     if (roleLabels[cleanRole]) {
@@ -198,12 +364,13 @@ export function resolveActorIdentity(
 
   // Check if this event was generated by a Customer or Domestic Worker
   const userType = String(
-    metadata?.userType ||
-    metadata?.type ||
-    metadata?.creatorKind ||
-    metadata?.authorKind ||
-    metadata?.appType ||
-    ''
+    explicitType ||
+      metadata?.userType ||
+      metadata?.type ||
+      metadata?.creatorKind ||
+      metadata?.authorKind ||
+      metadata?.appType ||
+      ''
   ).toUpperCase();
   if (cleanRole === 'CUSTOMER' || userType === 'CUSTOMER') {
     return {
@@ -221,11 +388,20 @@ export function resolveActorIdentity(
   }
 
   // System-generated action with explicit SYSTEM indicator
-  if (cleanId.toUpperCase() === 'SYSTEM' || cleanRole.toUpperCase() === 'SYSTEM') {
+  if (cleanId.toUpperCase() === 'SYSTEM' || cleanRole === 'SYSTEM' || explicitType === 'SYSTEM') {
     return {
       name: 'System Automated Process',
       role: 'SYSTEM',
       type: 'SYSTEM',
+    };
+  }
+
+  // Explicit ADMIN type without resolved name/email/role
+  if (explicitType === 'ADMIN') {
+    return {
+      name: cleanId ? `Administrator (${cleanId.slice(0, 8)}…)` : 'Administrator',
+      role: cleanRole || 'ADMIN',
+      type: 'ADMIN',
     };
   }
 
@@ -351,18 +527,64 @@ export function formatAuditTimestampIST(dateInput: string | number | Date | unde
  */
 export function mapBackendAuditLogToItem(raw: Record<string, unknown>): AuditLogItem {
   const id = String(raw.id || raw.auditId || 'AUD-0');
-  const rawActorId = raw.actorId !== undefined ? (raw.actorId ? String(raw.actorId) : '') : String(raw.actorStaffId || '');
-  const rawActorRole = raw.actorRole !== undefined && raw.actorRole !== null ? String(raw.actorRole) : undefined;
+  const actorObj =
+    raw.actor && typeof raw.actor === 'object' && !Array.isArray(raw.actor)
+      ? (raw.actor as Record<string, unknown>)
+      : null;
+  const rawActorId = String(
+    raw.actorId ||
+      raw.actorStaffId ||
+      raw.actorUserId ||
+      raw.actor_id ||
+      actorObj?.id ||
+      actorObj?.userId ||
+      ''
+  ).trim();
+  const rawActorRole =
+    raw.actorRole !== undefined && raw.actorRole !== null
+      ? String(raw.actorRole)
+      : typeof actorObj?.role === 'string'
+      ? actorObj.role
+      : typeof actorObj?.primaryRole === 'string'
+      ? actorObj.primaryRole
+      : undefined;
+  const rawActorType =
+    typeof raw.actorType === 'string'
+      ? raw.actorType
+      : typeof raw.actorKind === 'string'
+      ? raw.actorKind
+      : typeof raw.actor_type === 'string'
+      ? raw.actor_type
+      : typeof actorObj?.type === 'string'
+      ? actorObj.type
+      : typeof actorObj?.kind === 'string'
+      ? actorObj.kind
+      : null;
+  const rawActorName =
+    typeof raw.actorName === 'string'
+      ? raw.actorName
+      : typeof actorObj?.fullName === 'string'
+      ? actorObj.fullName
+      : typeof actorObj?.name === 'string'
+      ? actorObj.name
+      : null;
+  const rawActorEmail =
+    typeof raw.actorEmail === 'string'
+      ? raw.actorEmail
+      : typeof actorObj?.email === 'string'
+      ? actorObj.email
+      : null;
   const rawAction = String(raw.action || raw.actionType || 'system.event');
   const metadata = (raw.metadata && typeof raw.metadata === 'object' ? (raw.metadata as Record<string, unknown>) : null);
 
-  // 1. Truthful Actor Identity Resolution
+  // 1. Truthful Actor Identity Resolution (never confuses actor UUID with target entityId)
   const actor = resolveActorIdentity(
     rawActorId,
     rawActorRole,
     metadata,
-    typeof raw.actorName === 'string' ? raw.actorName : null,
-    typeof raw.actorEmail === 'string' ? raw.actorEmail : null
+    rawActorName,
+    rawActorEmail,
+    rawActorType
   );
 
   // 2. Action and Outcome Details
@@ -452,8 +674,8 @@ export function mapBackendAuditLogToItem(raw: Record<string, unknown>): AuditLog
   }
 
   // 6. Before vs After State Snapshots
-  let preMutationState = (raw.preMutationState || raw.before || undefined) as Record<string, unknown> | undefined;
-  let postMutationState = (raw.postMutationState || raw.after || undefined) as Record<string, unknown> | undefined;
+  let preMutationState = (raw.preMutationState || raw.before || raw.previousState || raw.oldValue || undefined) as Record<string, unknown> | undefined;
+  let postMutationState = (raw.postMutationState || raw.after || raw.newState || raw.newValue || undefined) as Record<string, unknown> | undefined;
   let changedFields: string[] = [];
 
   if (raw.changedFields && Array.isArray(raw.changedFields)) {
@@ -498,16 +720,28 @@ export function mapBackendAuditLogToItem(raw: Record<string, unknown>): AuditLog
     ipAddress = raw.ipAddress.trim();
   } else if (typeof raw.ip === 'string' && raw.ip.trim() && raw.ip.trim() !== '10.0.0.1') {
     ipAddress = raw.ip.trim();
-  } else if (typeof metadata?.ipAddress === 'string' && metadata.ipAddress.trim()) {
+  } else if (typeof metadata?.ipAddress === 'string' && metadata.ipAddress.trim() && metadata.ipAddress.trim() !== '10.0.0.1') {
     ipAddress = metadata.ipAddress.trim();
+  } else if (typeof metadata?.ip === 'string' && metadata.ip.trim() && metadata.ip.trim() !== '10.0.0.1') {
+    ipAddress = metadata.ip.trim();
+  } else if (typeof metadata?.clientIp === 'string' && metadata.clientIp.trim() && metadata.clientIp.trim() !== '10.0.0.1') {
+    ipAddress = metadata.clientIp.trim();
   }
 
-  const requestId = raw.requestId ? String(raw.requestId) : undefined;
-  const sessionId = rawEntityType === 'session' && targetRecordId ? targetRecordId : undefined;
+  const requestId =
+    (typeof raw.requestId === 'string' && raw.requestId.trim()) ||
+    (typeof raw.correlationId === 'string' && raw.correlationId.trim()) ||
+    (typeof metadata?.requestId === 'string' && metadata.requestId.trim()) ||
+    (typeof metadata?.correlationId === 'string' && metadata.correlationId.trim()) ||
+    undefined;
+  const sessionId =
+    (typeof raw.sessionId === 'string' && raw.sessionId.trim()) ||
+    (typeof metadata?.sessionId === 'string' && metadata.sessionId.trim()) ||
+    (rawEntityType === 'session' && targetRecordId ? targetRecordId : undefined);
 
   return {
     id,
-    actorStaffId: rawActorId || 'SYSTEM',
+    actorStaffId: rawActorId || (actor.type === 'SYSTEM' ? 'SYSTEM' : ''),
     actorName: actor.name,
     actorEmail: actor.email,
     actorRole: actor.role,
@@ -532,6 +766,14 @@ export function mapBackendAuditLogToItem(raw: Record<string, unknown>): AuditLog
   };
 }
 
+function buildMockTimestamp(daysAgo: number, hoursOffset = 0): { timestamp: string; recordedAtUtc: string } {
+  const dt = new Date(Date.now() - (daysAgo * 24 + hoursOffset) * 60 * 60 * 1000);
+  return {
+    timestamp: formatAuditTimestampIST(dt),
+    recordedAtUtc: dt.toISOString(),
+  };
+}
+
 export class MockAuditRepository implements IAuditRepository {
   private auditLogs: AuditLogItem[] = [
     {
@@ -548,8 +790,7 @@ export class MockAuditRepository implements IAuditRepository {
       targetEntityDisplay: 'Worker Profile',
       summary: 'Approved Aadhaar Identity & Address Proof',
       ipAddress: '10.0.4.12',
-      timestamp: '16 Nov 2026, 10:15:00 AM IST',
-      recordedAtUtc: '2026-11-16T04:45:00.000Z',
+      ...buildMockTimestamp(0, 1),
       preMutationState: {
         workerId: 'W-10482',
         verificationStatus: 'UNDER_REVIEW',
@@ -578,8 +819,7 @@ export class MockAuditRepository implements IAuditRepository {
       targetEntityDisplay: 'System Configuration',
       summary: 'Updated Commercial Maid Booking Fee from ₹399 to ₹499',
       ipAddress: '10.0.1.2',
-      timestamp: '16 Nov 2026, 09:30:00 AM IST',
-      recordedAtUtc: '2026-11-16T04:00:00.000Z',
+      ...buildMockTimestamp(0, 2),
       preMutationState: {
         maidBookingFeeINR: 399,
         version: 'V1.4',
@@ -606,8 +846,7 @@ export class MockAuditRepository implements IAuditRepository {
       targetEntityDisplay: 'Payment Transaction',
       summary: 'Authorized 100% Refund (₹499.00) for Unsatisfactory Trial',
       ipAddress: '10.0.2.18',
-      timestamp: '16 Nov 2026, 08:45:00 AM IST',
-      recordedAtUtc: '2026-11-16T03:15:00.000Z',
+      ...buildMockTimestamp(0, 3),
       preMutationState: {
         transactionId: 'TXN-892104',
         paymentStatus: 'REFUND_PENDING',
@@ -636,8 +875,7 @@ export class MockAuditRepository implements IAuditRepository {
       targetEntityDisplay: 'Worker Profile',
       summary: 'Suspended Worker: Unannounced absence and dispute escalation',
       ipAddress: '10.0.2.18',
-      timestamp: '15 Nov 2026, 04:20:00 PM IST',
-      recordedAtUtc: '2026-11-15T10:50:00.000Z',
+      ...buildMockTimestamp(1, 1),
       preMutationState: {
         workerId: 'W-3819',
         status: 'ACTIVE',
@@ -666,8 +904,7 @@ export class MockAuditRepository implements IAuditRepository {
       targetEntityDisplay: 'Customer Profile',
       summary: 'Revealed Customer Phone Number for Mediation in Ticket TKT-4921',
       ipAddress: '10.0.3.45',
-      timestamp: '15 Nov 2026, 02:10:00 PM IST',
-      recordedAtUtc: '2026-11-15T08:40:00.000Z',
+      ...buildMockTimestamp(1, 3),
       preMutationState: {
         maskedPhone: '+91 98765 43210',
       },
@@ -692,8 +929,7 @@ export class MockAuditRepository implements IAuditRepository {
       targetEntityDisplay: 'Household Booking',
       summary: 'Cancelled Booking B-84920 upon Customer Relocation',
       ipAddress: '10.0.2.18',
-      timestamp: '15 Nov 2026, 11:30:00 AM IST',
-      recordedAtUtc: '2026-11-15T06:00:00.000Z',
+      ...buildMockTimestamp(1, 5),
       preMutationState: {
         bookingId: 'B-84920',
         status: 'INTERVIEW_SCHEDULED',
@@ -720,8 +956,7 @@ export class MockAuditRepository implements IAuditRepository {
       targetEntityDisplay: 'System Configuration',
       summary: 'Delegated refunds.manage privilege to Operations Admin role',
       ipAddress: '10.0.1.2',
-      timestamp: '14 Nov 2026, 05:00:00 PM IST',
-      recordedAtUtc: '2026-11-14T11:30:00.000Z',
+      ...buildMockTimestamp(2, 0),
       preMutationState: {
         role: 'OPERATIONS_ADMIN',
         permissionsCount: 15,
@@ -748,8 +983,7 @@ export class MockAuditRepository implements IAuditRepository {
       targetEntityDisplay: 'Support Ticket',
       summary: 'Escalated Grievance TKT-4902 to Operations for Replacement Rematch',
       ipAddress: '10.0.3.45',
-      timestamp: '14 Nov 2026, 01:15:00 PM IST',
-      recordedAtUtc: '2026-11-14T07:45:00.000Z',
+      ...buildMockTimestamp(2, 0),
       preMutationState: {
         ticketId: 'TKT-4902',
         status: 'INVESTIGATION_PENDING',
@@ -766,6 +1000,19 @@ export class MockAuditRepository implements IAuditRepository {
 
   async getAuditLogs(criteria?: AuditFilterCriteria): Promise<PaginatedAuditLogs> {
     let filtered = this.auditLogs;
+
+    const rangeFrom = criteria?.from?.trim();
+    const rangeTo = criteria?.to?.trim();
+    if (rangeFrom || rangeTo) {
+      filtered = filtered.filter((l) => {
+        if (!l.recordedAtUtc) return false;
+        const itemDate = getISTDateString(l.recordedAtUtc);
+        if (!itemDate) return false;
+        if (rangeFrom && itemDate < rangeFrom) return false;
+        if (rangeTo && itemDate > rangeTo) return false;
+        return true;
+      });
+    }
 
     if (criteria?.actionType && criteria.actionType !== 'ALL') {
       const selected = criteria.actionType.toLowerCase();
@@ -843,15 +1090,20 @@ export class MockAuditRepository implements IAuditRepository {
 export class RealAuditRepository implements IAuditRepository {
   async getAuditLogs(criteria?: AuditFilterCriteria): Promise<PaginatedAuditLogs> {
     try {
-      // Lazy background synchronization of dynamic admin accounts
-      syncAdminAccountsCache().catch(() => {});
+      // Ensure admin accounts cache is synced before resolving actor identities (non-blocking on errors)
+      await syncAdminAccountsCache();
 
       const page = criteria?.page || 1;
       const limit = criteria?.pageSize || 20;
+      const defaultRange = getLastThreeDaysISTRange();
+      const effectiveFrom = criteria?.from?.trim() || defaultRange.from;
+      const effectiveTo = criteria?.to?.trim() || defaultRange.to;
 
       const params: Record<string, unknown> = {
         page,
         limit,
+        from: effectiveFrom,
+        to: effectiveTo,
       };
 
       if (criteria?.actionType && criteria.actionType !== 'ALL') {
@@ -875,12 +1127,6 @@ export class RealAuditRepository implements IAuditRepository {
       if (criteria?.targetRecordId?.trim()) {
         params.entityId = criteria.targetRecordId.trim();
       }
-      if (criteria?.from?.trim()) {
-        params.from = criteria.from.trim();
-      }
-      if (criteria?.to?.trim()) {
-        params.to = criteria.to.trim();
-      }
 
       const trimmedSearch = criteria?.search?.trim();
       if (trimmedSearch) {
@@ -890,12 +1136,20 @@ export class RealAuditRepository implements IAuditRepository {
             params.entityId = trimmedSearch;
           }
         } else {
-          // If search matches a known administrative staff name or email, filter by actorId
+          // If search matches a known or synced administrative staff name or email, filter by actorId
           const lower = trimmedSearch.toLowerCase();
           for (const [id, acc] of Object.entries(KNOWN_ADMIN_ACTORS)) {
             if (acc.name.toLowerCase().includes(lower) || acc.email.toLowerCase().includes(lower)) {
               params.actorId = id;
               break;
+            }
+          }
+          if (!params.actorId) {
+            for (const [id, acc] of dynamicAdminAccountsCache.entries()) {
+              if (acc.name.toLowerCase().includes(lower) || acc.email.toLowerCase().includes(lower)) {
+                params.actorId = id;
+                break;
+              }
             }
           }
         }
@@ -932,6 +1186,22 @@ export class RealAuditRepository implements IAuditRepository {
       let mappedItems = items
         .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
         .map(mapBackendAuditLogToItem);
+
+      // Defensive IST date guard: exclude any event outside [effectiveFrom, effectiveTo] if the server ignores date filters
+      const preDateFilterCount = mappedItems.length;
+      mappedItems = mappedItems.filter((item) => {
+        if (!item.recordedAtUtc) return true;
+        const itemDateIST = getISTDateString(item.recordedAtUtc);
+        if (!itemDateIST) return true;
+        return itemDateIST >= effectiveFrom && itemDateIST <= effectiveTo;
+      });
+      if (mappedItems.length < preDateFilterCount) {
+        if (mappedItems.length === 0 && page === 1) {
+          totalCount = 0;
+        } else {
+          totalCount = Math.min(totalCount, (page - 1) * limit + mappedItems.length);
+        }
+      }
 
       const usedServerSearchFilter = Boolean(params.actorId || params.entityId);
       // Client-side text refinement for non-UUID searches
