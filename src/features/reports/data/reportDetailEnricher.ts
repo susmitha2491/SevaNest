@@ -4,6 +4,7 @@ import { formatCurrencyINR } from '../../../shared/formatters/currency';
 import { formatExportDateTimeIST } from '../../../shared/formatters/dateTime';
 import {
   formatPhoneNumber,
+  maskPhoneNumber,
   getCustomerPhone,
   getWorkerPhone,
   setCustomerName,
@@ -311,10 +312,11 @@ function resolveBestPhone(
       if (id) setWorkerPhone(id, unmasked);
       if (userId) setWorkerPhone(userId, unmasked);
     }
-    return unmasked;
+    return maskPhoneNumber(unmasked);
   }
 
-  return listStr || dirCached || 'Unavailable';
+  const fallback = listStr || dirCached;
+  return fallback ? maskPhoneNumber(fallback) : 'Unavailable';
 }
 
 function buildCustomerLookup(
@@ -668,7 +670,7 @@ export async function enrichReportWithBackendRecords(
           if (matchedProfile) {
             const pid = String(matchedProfile.id || matchedProfile.customerId || uid);
             const entry = customerMap.get(pid);
-            const fallbackMobile = u.mobile ? formatPhoneNumber(String(u.mobile)) : 'Unavailable';
+            const fallbackMobile = u.mobile ? maskPhoneNumber(String(u.mobile)) : 'Unavailable';
             return {
               'Customer ID': pid,
               'Customer Name': entry?.name || String(matchedProfile.name || matchedProfile.fullName || 'Unnamed Customer'),
@@ -684,7 +686,7 @@ export async function enrichReportWithBackendRecords(
           return {
             'Customer ID': uid,
             'Customer Name': 'Profile Not Created',
-            'Mobile Number': u.mobile ? formatPhoneNumber(String(u.mobile)) : 'Unavailable',
+            'Mobile Number': u.mobile ? maskPhoneNumber(String(u.mobile)) : 'Unavailable',
             Locality: 'Not Available',
             'Account Status': String(u.status || 'ACTIVE'),
             'Verification Status': 'Not Available',
@@ -712,7 +714,7 @@ export async function enrichReportWithBackendRecords(
           return {
             'Customer ID': id,
             'Customer Name': entry?.name || String(c.name || c.fullName || 'Unnamed Customer'),
-            'Mobile Number': entry?.mobile || String(c.mobile || c.phone || 'Unavailable'),
+            'Mobile Number': entry?.mobile || (c.mobile || c.phone ? maskPhoneNumber(String(c.mobile || c.phone)) : 'Unavailable'),
             Locality: entry?.locality || 'No Address Added',
             'Account Status': entry?.accountStatus || String(c.accountStatus || c.status || 'ACTIVE'),
             'Verification Status': entry?.verificationStatus || String(c.verificationStatus || 'PENDING'),
@@ -772,7 +774,7 @@ export async function enrichReportWithBackendRecords(
           'Worker ID': wid,
           'Application Ref': entry?.applicationReference || String(w.applicationReference || ''),
           'Worker Name': entry?.name || String(w.name || w.fullName || 'Unnamed Worker'),
-          'Mobile Number': entry?.mobile || String(w.mobile || w.phone || 'Unavailable'),
+          'Mobile Number': entry?.mobile || (w.mobile || w.phone ? maskPhoneNumber(String(w.mobile || w.phone)) : 'Unavailable'),
           'Service Categories': entry?.categories || extractWorkerCategories(w) || 'Not Specified',
           Location: entry?.location || 'Not Specified',
           'Onboarding Status': String(w.onboardingStatus || ''),

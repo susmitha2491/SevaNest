@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import type { Workbook as ExcelWorkbook } from 'exceljs';
 import { ReportDetailDataset, ReportFilterCriteria, ReportItem } from '../domain/types';
 import { formatExportDateTimeIST } from '../../../shared/formatters/dateTime';
+import { maskPhoneNumber } from '../../../core/utils/phoneDirectory';
 
 export const CANONICAL_REPORT_NAMES: Record<string, string> = {
   'FR-RPT-001': 'New_Customer_Acquisition',
@@ -111,9 +112,12 @@ export function parseCellValue(
     return { value: s, alignment: 'center' };
   }
 
-  // Phone / mobile / contact numbers MUST remain formatted text cells (preserve country code, spaces, and leading zeros)
+  // Phone / mobile / contact numbers MUST remain masked formatted text cells (FR-SEC-006 / DEF-002)
   if (hLower.includes('mobile') || hLower.includes('phone') || hLower.includes('contact')) {
-    return { value: s, numFmt: '@', alignment: 'left' };
+    const digitsCount = s.replace(/\D/g, '').length;
+    const safePhone =
+      digitsCount >= 7 && !s.includes('*') ? maskPhoneNumber(s) : s;
+    return { value: safePhone, numFmt: '@', alignment: 'left' };
   }
 
   // Integer count (e.g. "20", "120") but avoid IDs or code columns
@@ -179,7 +183,18 @@ export function generateCleanCsv(
   const renderSection = (cols: string[], dataRows: Array<Record<string, string | number>>): string[] => {
     const headerLine = cols.map(escapeCell).join(',');
     const rowLines = dataRows.map((row) =>
-      cols.map((col) => escapeCell(row[col] ?? '')).join(',')
+      cols
+        .map((col) => {
+          const rawVal = row[col] ?? '';
+          const hLower = col.toLowerCase();
+          if (hLower.includes('mobile') || hLower.includes('phone') || hLower.includes('contact')) {
+            const s = String(rawVal);
+            const digitsCount = s.replace(/\D/g, '').length;
+            return escapeCell(digitsCount >= 7 && !s.includes('*') ? maskPhoneNumber(s) : s);
+          }
+          return escapeCell(rawVal);
+        })
+        .join(',')
     );
     return [headerLine, ...rowLines];
   };

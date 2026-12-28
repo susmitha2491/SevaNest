@@ -7,6 +7,7 @@ import {
 } from '../domain/types';
 import { httpClient } from '../../../core/api/httpClient';
 import { useAuthStore } from '../../../core/auth/authStore';
+import { PERMISSIONS, hasPermission } from '../../../core/rbac/permissions';
 import { env } from '../../../core/config/env';
 import { mapHttpErrorToDomainError } from '../../../core/errors/errorMapper';
 
@@ -441,7 +442,7 @@ export const ACTION_DESCRIPTIONS: Record<string, { label: string; outcome: strin
   'worker.status_change': { label: 'Worker Account Status Modified', outcome: 'MUTATED' },
   'customer.profile_create': { label: 'Customer Account Profile Created', outcome: 'CREATED' },
   'user.register': { label: 'User Account Registered', outcome: 'REGISTERED' },
-  'user.status_change': { label: 'Admin User Account Status Changed', outcome: 'MUTATED' },
+  'user.status_change': { label: 'Account Status Changed (Suspend / Reactivate)', outcome: 'MUTATED' },
   'user.role_change': { label: 'Admin User Role Modified', outcome: 'MUTATED' },
   'security.access_denied': { label: 'Attempted Access Denied (Unauthorized)', outcome: 'DENIED' },
   'security.access_denied_repeated': { label: 'Repeated Unauthorized Access Blocked', outcome: 'BLOCKED' },
@@ -1016,7 +1017,15 @@ export class MockAuditRepository implements IAuditRepository {
 
     if (criteria?.actionType && criteria.actionType !== 'ALL') {
       const selected = criteria.actionType.toLowerCase();
-      if (!selected.includes('.') || selected.endsWith('.')) {
+      if (selected === 'customer_suspend' || selected === 'worker_suspend') {
+        filtered = filtered.filter(
+          (l) =>
+            l.actionType === criteria.actionType ||
+            l.actionKey === 'user.status_change' ||
+            l.actionType.toLowerCase() === 'user.status_change' ||
+            (selected === 'worker_suspend' && l.actionKey === 'worker.status_change')
+        );
+      } else if (!selected.includes('.') || selected.endsWith('.')) {
         const cleanPrefix = selected.endsWith('.') ? selected.slice(0, -1) : selected;
         filtered = filtered.filter(
           (l) =>
@@ -1107,7 +1116,9 @@ export class RealAuditRepository implements IAuditRepository {
       };
 
       if (criteria?.actionType && criteria.actionType !== 'ALL') {
-        if (!criteria.actionType.includes('.') || criteria.actionType.endsWith('.')) {
+        if (criteria.actionType === 'CUSTOMER_SUSPEND' || criteria.actionType === 'WORKER_SUSPEND') {
+          params.action = 'user.status_change';
+        } else if (!criteria.actionType.includes('.') || criteria.actionType.endsWith('.')) {
           params.actionPrefix = criteria.actionType.endsWith('.')
             ? criteria.actionType.slice(0, -1)
             : criteria.actionType;
@@ -1155,8 +1166,52 @@ export class RealAuditRepository implements IAuditRepository {
         }
       }
 
-      const response = await httpClient.get('/admin/audit-logs', { params });
-      const data = response.data;
+      let response = await httpClient.get('/admin/audit-logs', { params });
+      let data = response.data;
+
+      // DEF-005: Backend records customer suspend/reactivate events under user.status_change
+      // against userId rather than customer profile id. When searching by UUID yields no rows,
+      // resolve customerId -> userId via authorized GET /admin/customers/{id} and re-query.
+      const extractRawItems = (payload: unknown): unknown[] => {
+        if (Array.isArray(payload)) return payload;
+        if (payload && typeof payload === 'object') {
+          const rec = payload as Record<string, unknown>;
+          if (Array.isArray(rec.data)) return rec.data;
+          if (Array.isArray(rec.items)) return rec.items;
+          if (Array.isArray(rec.logs)) return rec.logs;
+        }
+        return [];
+      };
+
+      if (
+        trimmedSearch &&
+        /^[0-9a-f-]{36}$/i.test(trimmedSearch) &&
+        !criteria?.targetRecordId &&
+        extractRawItems(data).length === 0 &&
+        hasPermission(useAuthStore.getState().user?.permissions, PERMISSIONS.CUSTOMER_VIEW)
+      ) {
+        try {
+          const custRes = await httpClient.get<Record<string, unknown>>(
+            `/admin/customers/${encodeURIComponent(trimmedSearch)}`
+          );
+          const custPayload =
+            custRes?.data && typeof custRes.data === 'object' && 'data' in custRes.data && custRes.data.data && typeof custRes.data.data === 'object'
+              ? (custRes.data.data as Record<string, unknown>)
+              : (custRes?.data as Record<string, unknown> | undefined);
+          const resolvedUserId =
+            typeof custPayload?.userId === 'string' && custPayload.userId.trim()
+              ? custPayload.userId.trim()
+              : undefined;
+          if (resolvedUserId && resolvedUserId.toLowerCase() !== trimmedSearch.toLowerCase()) {
+            response = await httpClient.get('/admin/audit-logs', {
+              params: { ...params, entityId: resolvedUserId },
+            });
+            data = response.data;
+          }
+        } catch {
+          // Non-customer UUID or unauthorized lookup: keep original empty result safely.
+        }
+      }
 
       let items: unknown[] = [];
       let totalCount = 0;

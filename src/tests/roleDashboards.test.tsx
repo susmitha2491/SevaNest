@@ -61,7 +61,7 @@ describe('Role-Based Operational Dashboards', () => {
       expect(await screen.findByText('Verification Queue')).toBeInTheDocument();
       expect(await screen.findByText('Active Grievances')).toBeInTheDocument();
       expect(await screen.findByText('Replacement Volume')).toBeInTheDocument();
-      expect(await screen.findByText('Gross Collections')).toBeInTheDocument();
+      expect(await screen.findByText('Gross Collections (MTD)')).toBeInTheDocument();
       expect(await screen.findByText('Scheduled Trials')).toBeInTheDocument();
       expect(await screen.findByText('Police Verif Due')).toBeInTheDocument();
     });

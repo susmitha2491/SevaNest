@@ -1186,19 +1186,21 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, flexWrap: 'wrap' }}>
-                      <Lock size={12} color="#15803d" />
+                      {entry.isPrivate && <Lock size={12} color="#15803d" aria-hidden="true" />}
                       <span>{entry.title}</span>
                       <span
                         style={{
                           fontSize: '10px',
                           padding: '1px 6px',
                           borderRadius: '4px',
-                          backgroundColor: '#dcfce7',
-                          color: '#166534',
+                          backgroundColor: entry.isPrivate ? '#dcfce7' : '#e0f2fe',
+                          color: entry.isPrivate ? '#166534' : '#075985',
                           fontWeight: 600,
                         }}
                       >
-                        Private • Staff-Only
+                        {entry.isPrivate
+                          ? entry.badgeLabel || 'Private • Staff-Only'
+                          : entry.badgeLabel || 'Visible to Customer'}
                       </span>
                     </div>
                     <span>{formatDateTimeIST(entry.createdAt)}</span>

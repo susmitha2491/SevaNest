@@ -133,8 +133,8 @@ describe('Dashboard Module Audit & Validation (PRD Section 7 & Section 3 Complia
       expect(screen.getByText('Replacement Volume')).toBeInTheDocument();
       expect(screen.getByText('10 requested, 4 approved')).toBeInTheDocument();
 
-      // 6. Collections
-      const grossCollectionsLabel = screen.getByText('Gross Collections');
+      // 6. Collections (UAT DEF-008: explicit MTD period label)
+      const grossCollectionsLabel = screen.getByText('Gross Collections (MTD)');
       expect(grossCollectionsLabel).toBeInTheDocument();
       expect(screen.getByText(formatCurrencyINR(485200))).toBeInTheDocument();
       const grossCollectionsCard = grossCollectionsLabel.closest('.card, div[style]')?.parentElement;

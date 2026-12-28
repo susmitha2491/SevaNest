@@ -506,7 +506,7 @@ export const SuperAdminDashboard: React.FC = () => {
           onClick={() => navigate('/bookings?status=REPLACEMENT_REQUESTED')}
         />
         <KPICard
-          title="Gross Collections"
+          title={sections?.collections?.[0] ? 'Gross Collections (MTD)' : 'Gross Collections'}
           value={
             derivedRevenueINR !== null && derivedRevenueINR !== undefined
               ? formatCurrencyINR(derivedRevenueINR)

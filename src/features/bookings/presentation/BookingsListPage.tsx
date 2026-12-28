@@ -22,6 +22,13 @@ import { canProcessReplacement } from '../domain/replacementStatus';
 import { deduplicateLocalityOptions } from '../domain/localitySearch';
 import { formatBookingSecondaryServiceDetails } from '../domain/serviceDetails';
 import { formatCancellationReason } from '../domain/cancellationReason';
+import { formatBookingReference } from '../../payments/data/paymentRepository';
+
+const BOOKING_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function formatDisplayBookingRef(id: string): string {
+  return BOOKING_UUID_REGEX.test(id.trim()) ? formatBookingReference(id) : id;
+}
 import {
   bookingRepository,
   clearBookingDetailCache,
@@ -625,8 +632,11 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
                   >
                     <div className="mobile-record-card-header">
                       <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ fontWeight: 700, color: 'var(--color-brand-600)', fontFamily: 'monospace', fontSize: 'var(--font-size-xs)', overflowWrap: 'anywhere' }}>
-                          {booking.id}
+                        <div
+                          title={booking.id}
+                          style={{ fontWeight: 700, color: 'var(--color-brand-600)', fontFamily: 'monospace', fontSize: 'var(--font-size-xs)', overflowWrap: 'anywhere' }}
+                        >
+                          {formatDisplayBookingRef(booking.id)}
                         </div>
                         <div style={{ fontWeight: 700, color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)', marginTop: '2px' }}>
                           {booking.customerName}
@@ -843,17 +853,26 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
                     >
                       {/* Booking ID */}
                       <td style={{ padding: 'var(--space-4)' }}>
-                        <span style={{ fontWeight: 700, color: 'var(--color-brand-600)', fontFamily: 'monospace' }}>
-                          {booking.id}
+                        <span
+                          title={booking.id}
+                          style={{ fontWeight: 700, color: 'var(--color-brand-600)', fontFamily: 'monospace' }}
+                        >
+                          {formatDisplayBookingRef(booking.id)}
                         </span>
                         {booking.replacesBookingId && (
-                          <div style={{ fontSize: '10px', color: '#1e40af', backgroundColor: '#eff6ff', padding: '1px 5px', borderRadius: '4px', marginTop: '3px', display: 'inline-flex', alignItems: 'center', gap: '3px', border: '1px solid #bfdbfe' }}>
-                            <RefreshCw size={9} /> Replaces: {booking.replacesBookingId}
+                          <div
+                            title={booking.replacesBookingId}
+                            style={{ fontSize: '10px', color: '#1e40af', backgroundColor: '#eff6ff', padding: '1px 5px', borderRadius: '4px', marginTop: '3px', display: 'inline-flex', alignItems: 'center', gap: '3px', border: '1px solid #bfdbfe' }}
+                          >
+                            <RefreshCw size={9} /> Replaces: {formatDisplayBookingRef(booking.replacesBookingId)}
                           </div>
                         )}
                         {booking.replacement?.replacementBookingId && (
-                          <div style={{ fontSize: '10px', color: '#0f766e', backgroundColor: '#f0fdfa', padding: '1px 5px', borderRadius: '4px', marginTop: '3px', display: 'inline-flex', alignItems: 'center', gap: '3px', border: '1px solid #99f6e4' }}>
-                            <RefreshCw size={9} /> Replaced: {booking.replacement.replacementBookingId}
+                          <div
+                            title={booking.replacement.replacementBookingId}
+                            style={{ fontSize: '10px', color: '#0f766e', backgroundColor: '#f0fdfa', padding: '1px 5px', borderRadius: '4px', marginTop: '3px', display: 'inline-flex', alignItems: 'center', gap: '3px', border: '1px solid #99f6e4' }}
+                          >
+                            <RefreshCw size={9} /> Replaced: {formatDisplayBookingRef(booking.replacement.replacementBookingId)}
                           </div>
                         )}
                         {isReplacementTab && booking.replacement?.id && (

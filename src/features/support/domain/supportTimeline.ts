@@ -540,11 +540,21 @@ function formatHistoryEventEntry(
   }
 
   if (typeUpper === 'CLOSED') {
+    const hasInternalHistoryNote = Boolean(cleanNote);
+    const hasCustomerVisibleResolution = Boolean(ticket.resolution?.trim());
     return {
       id: event.id,
       kind: 'RESOLUTION_EVENT',
-      title: 'Resolution Record (Internal)',
-      badgeLabel: 'Private • Staff-Only',
+      title: hasInternalHistoryNote
+        ? 'Resolution Record (Internal)'
+        : hasCustomerVisibleResolution
+          ? 'Resolution Summary'
+          : 'Ticket Closed',
+      badgeLabel: hasInternalHistoryNote
+        ? 'Private • Staff-Only'
+        : hasCustomerVisibleResolution
+          ? 'Visible to Customer'
+          : 'Status Update',
       body: cleanNote || ticket.resolution || 'Support ticket resolved and closed.',
       secondaryText:
         fromLabel && fromLabel !== 'Resolved'
@@ -553,7 +563,7 @@ function formatHistoryEventEntry(
       actorName: actor.name,
       actorRole: actor.role,
       createdAt: event.createdAt,
-      isPrivate: true,
+      isPrivate: hasInternalHistoryNote,
     };
   }
 

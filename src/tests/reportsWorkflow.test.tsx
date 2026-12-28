@@ -564,9 +564,9 @@ describe('Operational Reports & Analytics Workflows', () => {
 
       expect(detailed?.detailDataset?.title).toBe('Customer Registrations');
       expect(detailed?.detailDataset?.rows).toHaveLength(2);
-      expect(detailed?.detailDataset?.rows[0]['Mobile Number']).toBe('+91 96385 27410');
+      expect(detailed?.detailDataset?.rows[0]['Mobile Number']).toBe('+91 ******7410');
       expect(detailed?.detailDataset?.rows[0].Locality).toBe('Banjara Hills, Hyderabad');
-      expect(detailed?.detailDataset?.rows[1]['Mobile Number']).toBe('+91 98480 55555');
+      expect(detailed?.detailDataset?.rows[1]['Mobile Number']).toBe('+91 ******5555');
       expect(detailed?.detailDataset?.rows[1].Locality).toBe('No Address Added');
 
       const xlsx = await repo.generateExport('new-customers', 'XLSX', {
@@ -584,11 +584,12 @@ describe('Operational Reports & Analytics Workflows', () => {
       const detailWs = verifyWb.getWorksheet('Customer Registrations');
       expect(detailWs).toBeDefined();
 
-      // Verify phone column is stored strictly as Excel Text ('@') with unmasked '+91 96385 27410' and width >= 18
+      // Verify phone column is stored strictly as Excel Text ('@') with masked '+91 ******7410' (UAT DEF-002)
       let foundTextPhone = false;
       detailWs?.eachRow((row) => {
         row.eachCell((cell) => {
-          if (cell.value === '+91 96385 27410') {
+          expect(cell.value).not.toBe('+91 96385 27410');
+          if (cell.value === '+91 ******7410') {
             expect(typeof cell.value).toBe('string');
             expect(cell.numFmt).toBe('@');
             foundTextPhone = true;

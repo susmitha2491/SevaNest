@@ -733,7 +733,7 @@ export const PaymentsListPage: React.FC = () => {
               {isError ? '—' : formatCurrencyINR(grossSettledCollectionsINR)}
             </div>
             <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: '2px' }}>
-              All paid receipts incl. refunded (excl. failed)
+              All-time paid receipts incl. refunded (excl. failed)
             </div>
           </div>
         </div>

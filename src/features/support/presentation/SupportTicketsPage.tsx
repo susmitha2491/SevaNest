@@ -1169,10 +1169,28 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
                     <div>
                       <div className="mobile-record-label">Issue / Category</div>
                       <div className="mobile-record-value">
-                        {(tkt.disputeCategory || (tkt as { category?: string }).category || 'DISPUTE').replace(/_/g, ' ')}
+                        {(() => {
+                          const rawDispute = (tkt.disputeCategory || (tkt as { category?: string }).category || '').replace(/_/g, ' ').trim();
+                          const svc = (tkt.serviceCategory || '').trim();
+                          if ((!rawDispute || rawDispute.toUpperCase() === 'OTHER') && svc && svc !== 'Domestic Service') {
+                            return svc;
+                          }
+                          return rawDispute || svc || 'DISPUTE';
+                        })()}
                       </div>
                       <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>
-                        {tkt.serviceCategory || 'Domestic Service'} {tkt.bookingRef ? `• ${tkt.bookingRef}` : ''}
+                        {(() => {
+                          const rawDispute = (tkt.disputeCategory || (tkt as { category?: string }).category || '').replace(/_/g, ' ').trim();
+                          const svc = (tkt.serviceCategory || '').trim();
+                          const primary = ((!rawDispute || rawDispute.toUpperCase() === 'OTHER') && svc && svc !== 'Domestic Service') ? svc : (rawDispute || svc || 'DISPUTE');
+                          const showSub = svc && svc.toLowerCase() !== primary.toLowerCase();
+                          return (
+                            <>
+                              {showSub ? svc : null}
+                              {tkt.bookingRef ? `${showSub ? ' • ' : ''}${tkt.bookingRef}` : null}
+                            </>
+                          );
+                        })()}
                       </div>
                     </div>
                     <div>
@@ -1360,12 +1378,29 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
 
                     {/* Issue Category */}
                     <td style={{ padding: 'var(--space-4)' }}>
-                      <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)' }}>
-                        {(tkt.disputeCategory || (tkt as { category?: string }).category || 'DISPUTE').replace(/_/g, ' ')}
-                      </div>
-                      <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                        {tkt.serviceCategory || 'Domestic Service'} {tkt.bookingRef ? `• ${tkt.bookingRef}` : ''}
-                      </div>
+                      {(() => {
+                        const rawDispute = (tkt.disputeCategory || (tkt as { category?: string }).category || '').replace(/_/g, ' ').trim();
+                        const svc = (tkt.serviceCategory || '').trim();
+                        const isGenericOther = !rawDispute || rawDispute.toUpperCase() === 'OTHER';
+                        const primaryLabel =
+                          isGenericOther && svc && svc !== 'Domestic Service'
+                            ? svc
+                            : rawDispute || svc || 'DISPUTE';
+                        const showSecondarySvc = svc && svc.toLowerCase() !== primaryLabel.toLowerCase();
+                        return (
+                          <>
+                            <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)' }}>
+                              {primaryLabel}
+                            </div>
+                            {(showSecondarySvc || tkt.bookingRef) && (
+                              <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
+                                {showSecondarySvc ? svc : ''}
+                                {tkt.bookingRef ? `${showSecondarySvc ? ' • ' : ''}${tkt.bookingRef}` : ''}
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
                     </td>
 
                     {/* Priority */}
@@ -1594,7 +1629,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
         confirmLabel="Confirm & Close Ticket"
         remarksLabel="Resolution Summary"
         requireRemarks={true}
-        remarksPlaceholder="Enter resolution summary notes (e.g., Worker arrived with customer consent, mediation successful)..."
+        remarksPlaceholder="Enter resolution summary notes shown to the customer or worker (do not include private staff-only remarks)..."
         isLoading={resolveMutation.isPending}
         errorMessage={resolveError}
         onConfirm={(remarks) => {

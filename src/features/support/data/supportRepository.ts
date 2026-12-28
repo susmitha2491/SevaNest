@@ -862,7 +862,7 @@ function mapBackendSupportTicketToDomain(raw: Record<string, unknown>, etag?: st
     subjectWorkerId: raw.subjectWorkerId ? String(raw.subjectWorkerId) : undefined,
     subjectWorkerName: raw.subjectWorkerName ? String(raw.subjectWorkerName) : undefined,
     serviceCategory: categoryLabel,
-    disputeCategory: (raw.disputeCategory as DisputeCategory) || 'OTHER',
+    disputeCategory: (raw.disputeCategory as DisputeCategory) || (raw.category ? (String(raw.category).toUpperCase().replace(/\s+/g, '_') as DisputeCategory) : 'OTHER'),
     subject: typeof raw.subject === 'string' && raw.subject.trim() ? raw.subject.trim() : undefined,
     description: String(raw.description || raw.subject || 'Support Ticket'),
     bookingRef: raw.bookingId ? String(raw.bookingId) : raw.bookingRef ? String(raw.bookingRef) : undefined,
