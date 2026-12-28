@@ -31,6 +31,7 @@ import { getWorkerPhone, fetchWorkerUnmaskedPhone, clearPhoneDirectoryLookupCach
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 import { formatExperienceShort } from '../../../shared/formatters/experience';
 import { useIsMobile } from '../../../shared/hooks/useIsMobile';
+import { parsePositivePageParam, setPageQueryParam } from '../../../shared/utils/paginationUrl';
 
 
 type VerificationFilterValue = 'ALL' | 'VERIFIED' | 'PENDING' | 'IN_REVIEW' | 'REJECTED' | 'RECHECK_DUE';
@@ -188,7 +189,9 @@ export const WorkersListPage: React.FC = () => {
   const lastUrlVerifRef = useRef<string | null>(searchParams.get('verificationStatus'));
   const [sortOption, setSortOption] = useState<WorkerSortOption>('recently_added');
   const [isSortMenuOpen, setIsSortMenuOpen] = useState(false);
-  const [page, setPage] = useState<number>(1);
+  const [page, setPage] = useState<number>(() => parsePositivePageParam(searchParams.get('page')));
+  const lastUrlPageRef = useRef<number>(page);
+  const prevResetDepsRef = useRef<string>(`${debouncedSearchTerm}|${categoryFilter}|${verificationFilter}|${sortOption}`);
 
   const [detailModalId, setDetailModalId] = useState<string | null>(
     () => searchParams.get('workerId') || searchParams.get('applicationId') || null
@@ -259,8 +262,11 @@ export const WorkersListPage: React.FC = () => {
     }
   }, [searchParams]);
 
-  // Reset to page 1 when search, filters, or sorting changes
+  // Reset to page 1 only when search, filters, or sorting actually change (not on initial mount)
   useEffect(() => {
+    const nextDeps = `${debouncedSearchTerm}|${categoryFilter}|${verificationFilter}|${sortOption}`;
+    if (prevResetDepsRef.current === nextDeps) return;
+    prevResetDepsRef.current = nextDeps;
     setPage(1);
     if (tableContainerRef.current) {
       try {
@@ -270,6 +276,26 @@ export const WorkersListPage: React.FC = () => {
       }
     }
   }, [debouncedSearchTerm, categoryFilter, verificationFilter, sortOption]);
+
+  // Sync page state -> URL ?page= (preserving existing filters/search)
+  useEffect(() => {
+    const urlPage = parsePositivePageParam(searchParams.get('page'));
+    if (page !== lastUrlPageRef.current) {
+      lastUrlPageRef.current = page;
+      if (urlPage !== page) {
+        setSearchParams((prev) => setPageQueryParam(prev, page), { replace: true });
+      }
+    }
+  }, [page, searchParams, setSearchParams]);
+
+  // Sync external URL ?page= changes (e.g. Back/Forward navigation) -> state
+  useEffect(() => {
+    const urlPage = parsePositivePageParam(searchParams.get('page'));
+    if (urlPage !== lastUrlPageRef.current) {
+      lastUrlPageRef.current = urlPage;
+      setPage(urlPage);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     if (tableContainerRef.current) {

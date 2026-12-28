@@ -1,3 +1,4 @@
+/* global IntersectionObserver */
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
+  clearDashboardWorkerCountCache,
   dashboardRepository,
   resolveReconciledVerifiedWorkforceCount,
 } from '../data/dashboardRepository';
@@ -29,10 +31,31 @@ import { StatusBadge } from '../../../shared/components/StatusBadge/StatusBadge'
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import { formatCurrencyINR } from '../../../shared/formatters/currency';
 import { formatDateTimeIST } from '../../../shared/formatters/dateTime';
-import { AnalyticsChartsSection } from './analytics/AnalyticsChartsSection';
 import { httpClient } from '../../../core/api/httpClient';
 import { env } from '../../../core/config/env';
-import { workerRepository } from '../../workers/data/workerRepository';
+import { clearWorkerSummaryCache, workerRepository } from '../../workers/data/workerRepository';
+
+const AnalyticsChartsSection = React.lazy(() =>
+  import('./analytics/AnalyticsChartsSection').then((m) => ({ default: m.AnalyticsChartsSection }))
+);
+
+const AnalyticsLoadingFallback: React.FC = () => (
+  <div
+    style={{
+      backgroundColor: 'var(--color-bg-surface)',
+      border: '1px solid var(--color-border)',
+      borderRadius: 'var(--radius-lg)',
+      padding: 'var(--space-6)',
+      textAlign: 'center',
+      boxShadow: 'var(--shadow-sm)',
+    }}
+  >
+    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)', color: 'var(--color-primary)' }}>
+      <RefreshCw size={16} className="animate-spin" />
+      <span style={{ fontSize: 'var(--font-size-sm)', fontWeight: 600 }}>Loading Business Analytics & Trends...</span>
+    </div>
+  </div>
+);
 
 function formatStatusLabel(status: string): string {
   return status
@@ -97,11 +120,52 @@ const handleHoverLeave = (e: React.MouseEvent) => {
 
 export const SuperAdminDashboard: React.FC = () => {
   const navigate = useNavigate();
+  const isTestEnv = import.meta.env.MODE === 'test';
+  const [analyticsActivated, setAnalyticsActivated] = React.useState(isTestEnv);
+  const analyticsAnchorRef = React.useRef<React.ComponentRef<'div'> | null>(null);
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ['dashboard', 'super-admin'],
     queryFn: () => dashboardRepository.getSuperAdminDashboard(),
   });
+
+  // Defer the 12 below-the-fold analytics report requests until primary KPIs paint
+  // and either the analytics section nears the viewport or the browser reaches idle.
+  React.useEffect(() => {
+    if (isTestEnv || analyticsActivated || !data) return;
+    let cancelled = false;
+    const activate = () => {
+      if (!cancelled) setAnalyticsActivated(true);
+    };
+
+    let observer: IntersectionObserver | null = null;
+    if (typeof window !== 'undefined' && 'IntersectionObserver' in window && analyticsAnchorRef.current) {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((e) => e.isIntersecting)) {
+            activate();
+            observer?.disconnect();
+          }
+        },
+        { rootMargin: '200px' }
+      );
+      observer.observe(analyticsAnchorRef.current);
+    }
+
+    const win = typeof window !== 'undefined' ? (window as typeof window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    }) : null;
+    const idleId = win?.requestIdleCallback ? win.requestIdleCallback(activate, { timeout: 1500 }) : null;
+    const fallbackTimer = !idleId ? setTimeout(activate, 1200) : null;
+
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+      if (idleId && win?.cancelIdleCallback) win.cancelIdleCallback(idleId);
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+    };
+  }, [isTestEnv, analyticsActivated, data]);
 
   const {
     data: analyticsData,
@@ -113,7 +177,7 @@ export const SuperAdminDashboard: React.FC = () => {
   } = useQuery({
     queryKey: ['dashboard', 'super-admin-analytics'],
     queryFn: () => dashboardRepository.getSuperAdminAnalytics(),
-    enabled: import.meta.env.MODE === 'test' || Boolean(data),
+    enabled: isTestEnv || (Boolean(data) && analyticsActivated),
   });
 
   const {
@@ -167,7 +231,7 @@ export const SuperAdminDashboard: React.FC = () => {
     staleTime: 1000 * 60 * 2,
   });
 
-  // Align Dashboard Active Workforce / Verified count with the exact canonical filter shown in Worker Directory (?verificationStatus=VERIFIED)
+  // Only fetch canonical verified worker count directly if /admin/dashboard did not already reconcile it
   const {
     data: canonicalVerifiedWorkersCount,
     refetch: refetchVerifiedWorkers,
@@ -187,22 +251,31 @@ export const SuperAdminDashboard: React.FC = () => {
         return null;
       }
     },
-    enabled: import.meta.env.MODE !== 'test' && !env.VITE_USE_MOCK_AUTH,
+    enabled:
+      !isTestEnv &&
+      !env.VITE_USE_MOCK_AUTH &&
+      Boolean(data) &&
+      data?.sections?.workers?.verifiedAndActive === undefined,
     staleTime: 1000 * 60 * 2,
   });
 
   const isAnyFetching =
     isFetching ||
     isAnalyticsFetching ||
-    (import.meta.env.MODE !== 'test' && (isPoliceFetching || isCustomersFetching || isVerifiedWorkersFetching));
+    (!isTestEnv && (isPoliceFetching || isCustomersFetching || isVerifiedWorkersFetching));
 
   const handleRefreshAll = () => {
+    clearDashboardWorkerCountCache();
+    clearWorkerSummaryCache();
+    setAnalyticsActivated(true);
     refetch();
     refetchAnalytics();
-    if (import.meta.env.MODE !== 'test') {
+    if (!isTestEnv) {
       refetchPolice();
       refetchCustomers();
-      refetchVerifiedWorkers();
+      if (data?.sections?.workers?.verifiedAndActive === undefined) {
+        refetchVerifiedWorkers();
+      }
     }
   };
 
@@ -987,14 +1060,22 @@ export const SuperAdminDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* Business Analytics Visualizations */}
-      <AnalyticsChartsSection
-        analytics={analyticsData}
-        isLoading={isAnalyticsLoading}
-        isError={isAnalyticsError}
-        errorMessage={analyticsError instanceof Error ? analyticsError.message : undefined}
-        onRetry={() => refetchAnalytics()}
-      />
+      {/* Business Analytics Visualizations (lazy-loaded & deferred below the fold) */}
+      <div ref={analyticsAnchorRef}>
+        {analyticsActivated ? (
+          <React.Suspense fallback={<AnalyticsLoadingFallback />}>
+            <AnalyticsChartsSection
+              analytics={analyticsData}
+              isLoading={isAnalyticsLoading}
+              isError={isAnalyticsError}
+              errorMessage={analyticsError instanceof Error ? analyticsError.message : undefined}
+              onRetry={() => refetchAnalytics()}
+            />
+          </React.Suspense>
+        ) : (
+          <AnalyticsLoadingFallback />
+        )}
+      </div>
 
       {/* Executive Queues and Quick Governance Actions */}
       <div className="dashboard-split-grid">

@@ -20,6 +20,7 @@ import { httpClient } from '../../../core/api/httpClient';
 import {
   clearSharedEntityKey,
   fetchRemainingPagesParallel,
+  getSharedCacheEpoch,
   mapWithConcurrency,
 } from '../../../core/api/paginatedFetch';
 import { findRecordInPaginatedList } from '../../../core/api/entityResolution';
@@ -54,6 +55,10 @@ import { fetchAllVerificationQueueChecks } from '../../verification/data/verific
 
 async function enrichWorkersWithCanonicalStatus(workers: Worker[]): Promise<Worker[]> {
   if (workers.length === 0) return workers;
+  const activeUser = useAuthStore.getState().user;
+  if (activeUser && !hasPermission(activeUser.permissions, PERMISSIONS.VERIFICATION_REVIEW)) {
+    return workers;
+  }
   const queueSnapshot = await fetchAllVerificationQueueChecks().catch(() => ({
     rawChecks: [] as Record<string, unknown>[],
     checksByWorkerId: new Map<string, Record<string, unknown>[]>(),
@@ -249,22 +254,57 @@ async function hasWorkerListShape(): Promise<boolean> {
   }
 }
 
+const VERIFIED_ACTIVE_COUNT_TTL_MS = 60_000;
+let cachedVerifiedActiveCount: { value: number; fetchedAt: number; epoch: number } | null = null;
+let inFlightVerifiedActiveCount: { promise: Promise<number | null>; epoch: number } | null = null;
+
+export function clearVerifiedActiveWorkerCountCache(): void {
+  cachedVerifiedActiveCount = null;
+  inFlightVerifiedActiveCount = null;
+}
+
 export async function fetchVerifiedActiveWorkerCount(): Promise<number | null> {
-  try {
-    // Always read the backend-authoritative list; the dashboard summary may disagree and
-    // must never be trusted over canonical per-worker status.
-    const repository = new RealWorkerRepository();
-    const res = await repository.getWorkersPage(VERIFIED_ACTIVE_WORKER_FILTER, 1, 1);
-    if (!res || typeof res.total !== 'number' || !Number.isFinite(res.total) || res.total < 0) {
-      return null;
-    }
-    // A zero is only authoritative when the endpoint really returned a worker list;
-    // malformed or unavailable payloads must fall back to the backend summary.
-    if (res.total === 0 && !(await hasWorkerListShape())) return null;
-    return res.total;
-  } catch {
-    return null;
+  const isTestEnv = import.meta.env.MODE === 'test';
+  const currentEpoch = getSharedCacheEpoch();
+  if (
+    !isTestEnv &&
+    cachedVerifiedActiveCount &&
+    cachedVerifiedActiveCount.epoch === currentEpoch &&
+    Date.now() - cachedVerifiedActiveCount.fetchedAt < VERIFIED_ACTIVE_COUNT_TTL_MS
+  ) {
+    return cachedVerifiedActiveCount.value;
   }
+  if (inFlightVerifiedActiveCount && inFlightVerifiedActiveCount.epoch === currentEpoch) {
+    return inFlightVerifiedActiveCount.promise;
+  }
+
+  const promise = (async (): Promise<number | null> => {
+    try {
+      // Always read the backend-authoritative list; the dashboard summary may disagree and
+      // must never be trusted over canonical per-worker status.
+      const repository = new RealWorkerRepository();
+      const res = await repository.getWorkersPage(VERIFIED_ACTIVE_WORKER_FILTER, 1, 1);
+      if (!res || typeof res.total !== 'number' || !Number.isFinite(res.total) || res.total < 0) {
+        return null;
+      }
+      // A zero is only authoritative when the endpoint really returned a worker list;
+      // malformed or unavailable payloads must fall back to the backend summary.
+      if (res.total === 0 && !(await hasWorkerListShape())) return null;
+      if (!isTestEnv && currentEpoch === getSharedCacheEpoch()) {
+        cachedVerifiedActiveCount = { value: res.total, fetchedAt: Date.now(), epoch: currentEpoch };
+      }
+      return res.total;
+    } catch {
+      return null;
+    } finally {
+      if (inFlightVerifiedActiveCount?.epoch === currentEpoch) {
+        inFlightVerifiedActiveCount = null;
+      }
+    }
+  })();
+
+  inFlightVerifiedActiveCount = { promise, epoch: currentEpoch };
+  return promise;
 }
 
 const MOCK_WORKERS: WorkerDetail[] = [
@@ -1893,6 +1933,7 @@ const workerSummaryCache = new Map<string, Record<string, unknown>>();
 
 export function clearWorkerSummaryCache(): void {
   workerSummaryCache.clear();
+  clearVerifiedActiveWorkerCountCache();
   clearSharedEntityKey('workers:all');
 }
 

@@ -18,6 +18,7 @@ import { getRoleLabel, getDefaultLandingRoute } from '../../core/rbac/permission
 import { getAccessibleNavigation } from '../../core/rbac/navigationRegistry';
 import { SessionInactivityGuard } from '../../core/auth/SessionInactivityGuard';
 import { NotificationBell } from '../../features/notifications/presentation/NotificationBell';
+import { resolveDocumentTitle, useDocumentTitle } from '../../shared/hooks/useDocumentTitle';
 
 export const AppShell: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -30,6 +31,7 @@ export const AppShell: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
+  useDocumentTitle(resolveDocumentTitle(location.pathname));
 
   const accessibleModules = getAccessibleNavigation(user);
   const isDrawerExpanded = sidebarOpen || mobileMenuOpen;

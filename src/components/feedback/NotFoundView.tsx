@@ -3,8 +3,10 @@ import { HelpCircle, Home } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuthStore } from '../../core/auth/authStore';
 import { getDefaultLandingRoute } from '../../core/rbac/permissions';
+import { useDocumentTitle } from '../../shared/hooks/useDocumentTitle';
 
 export const NotFoundView: React.FC = () => {
+  useDocumentTitle('Page Not Found | SevaNest Admin');
   const user = useAuthStore((state) => state.user);
   const landingRoute = getDefaultLandingRoute(user);
   return (

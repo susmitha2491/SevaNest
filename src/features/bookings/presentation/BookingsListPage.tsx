@@ -41,6 +41,7 @@ import { RequiredIndicator } from '../../../components/common/RequiredIndicator'
 import { SearchInput } from '../../../components/common/SearchInput';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 import { useIsMobile } from '../../../shared/hooks/useIsMobile';
+import { parsePositivePageParam, setPageQueryParam } from '../../../shared/utils/paginationUrl';
 
 export interface BookingsListPageProps {
   defaultStatus?: string;
@@ -91,12 +92,36 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
   );
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [selectedLocality, setSelectedLocality] = useState('ALL');
-  const [currentPage, setCurrentPage] = useState(1);
+  const [currentPage, setCurrentPage] = useState<number>(() => parsePositivePageParam(searchParams.get('page')));
+  const prevDebouncedSearchRef = useRef<string>(debouncedSearchTerm);
+  const lastUrlPageRef = useRef<number>(currentPage);
 
-  // Reset page when debounced search term changes
+  // Reset page only when debounced search term actually changes (preserves URL ?page= on mount)
   useEffect(() => {
+    if (prevDebouncedSearchRef.current === debouncedSearchTerm) return;
+    prevDebouncedSearchRef.current = debouncedSearchTerm;
     setCurrentPage(1);
   }, [debouncedSearchTerm]);
+
+  // Sync currentPage -> URL ?page=
+  useEffect(() => {
+    const urlPage = parsePositivePageParam(searchParams.get('page'));
+    if (currentPage !== lastUrlPageRef.current) {
+      lastUrlPageRef.current = currentPage;
+      if (urlPage !== currentPage) {
+        setSearchParams((prev) => setPageQueryParam(prev, currentPage), { replace: true });
+      }
+    }
+  }, [currentPage, searchParams, setSearchParams]);
+
+  // Sync external URL ?page= changes (e.g. Back/Forward) -> state
+  useEffect(() => {
+    const urlPage = parsePositivePageParam(searchParams.get('page'));
+    if (urlPage !== lastUrlPageRef.current) {
+      lastUrlPageRef.current = urlPage;
+      setCurrentPage(urlPage);
+    }
+  }, [searchParams]);
 
   // Sync debounced search to URL without reloading or thrashing
   useEffect(() => {
@@ -232,6 +257,13 @@ export const BookingsListPage: React.FC<BookingsListPageProps> = ({ defaultStatu
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,
   });
+
+  useEffect(() => {
+    const maxPage = bookingsData?.totalPages;
+    if (!isLoading && !isFetching && !isError && typeof maxPage === 'number' && maxPage > 0 && currentPage > maxPage) {
+      setCurrentPage(maxPage);
+    }
+  }, [bookingsData?.totalPages, isLoading, isFetching, isError, currentPage]);
 
   // Confirm worker mutation (INTERVIEW_TRIAL_COMPLETED -> CONFIRMED)
   const confirmBookingMutation = useMutation({

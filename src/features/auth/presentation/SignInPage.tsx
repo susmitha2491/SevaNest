@@ -322,6 +322,10 @@ export const SignInPage: React.FC = () => {
       setAuthError(null);
       setIsRetryableError(false);
 
+      // Warm authenticated shell & dashboard chunks in parallel with login network call
+      void import('../../../app/layouts/AppShell').catch(() => {});
+      void import('../../dashboard/presentation/DashboardPage').catch(() => {});
+
       const { user: loggedInUser, accessToken, refreshToken } = await authRepository.login(values);
       if (!isMountedRef.current || activeSubmissionIdRef.current !== submissionId) {
         return;

@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
+  clearDashboardQueueCache,
+  clearDashboardWorkerCountCache,
   dashboardRepository,
   sortRecentAttentionBySubmissionDesc,
   VERIFICATION_RECENT_APPLICATIONS_LIMIT,
@@ -51,6 +53,8 @@ export const VerificationExecutiveDashboard: React.FC = () => {
     if (isFetching || refreshInFlightRef.current) return;
     refreshInFlightRef.current = true;
     setRefreshFeedback(null);
+    clearDashboardQueueCache();
+    clearDashboardWorkerCountCache();
     clearWorkerEnrichmentCache();
     try {
       const [result] = await Promise.all([

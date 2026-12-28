@@ -38,7 +38,11 @@ import {
   RepeatCustomerItem,
 } from '../domain/types';
 import { httpClient } from '../../../core/api/httpClient';
-import { fetchAllRegistryRecords, fetchRemainingPagesParallel } from '../../../core/api/paginatedFetch';
+import {
+  fetchAllRegistryRecords,
+  fetchRemainingPagesParallel,
+  getSharedCacheEpoch,
+} from '../../../core/api/paginatedFetch';
 import { getWorkerName, getCustomerName } from '../../../core/utils/phoneDirectory';
 import { deriveCanonicalApplicationStatus, isRecheckCheck } from '../../verification/domain/statusDerivation';
 import { enrichInReviewChecksWithDossierHistory } from '../../verification/data/verificationQueueClient';
@@ -204,6 +208,30 @@ export function resolveReconciledVerifiedWorkforceCount(
   return backendVerifiedAndActive ?? null;
 }
 
+const SUBMITTED_WORKER_COUNT_TTL_MS = 60_000;
+let cachedSubmittedWorkerCount: { value: number; fetchedAt: number; epoch: number } | null = null;
+let inFlightSubmittedWorkerCount: { promise: Promise<number | null>; epoch: number } | null = null;
+
+const DASHBOARD_QUEUE_BUCKET_TTL_MS = 30_000;
+interface DashboardQueueBucketPayload {
+  data: {
+    data: Record<string, unknown>[];
+    meta: { total: number; totalItems: number };
+  };
+}
+const dashboardQueueBucketCache = new Map<string, { value: DashboardQueueBucketPayload; fetchedAt: number; epoch: number }>();
+const inFlightDashboardQueueBuckets = new Map<string, { promise: Promise<DashboardQueueBucketPayload | null>; epoch: number }>();
+
+export function clearDashboardWorkerCountCache(): void {
+  cachedSubmittedWorkerCount = null;
+  inFlightSubmittedWorkerCount = null;
+}
+
+export function clearDashboardQueueCache(): void {
+  dashboardQueueBucketCache.clear();
+  inFlightDashboardQueueBuckets.clear();
+}
+
 /**
  * Fetches the authoritative count of submitted (non-DRAFT) registered workers from /admin/workers.
  * Returns null if the endpoint is unavailable or permission-gated so callers keep backend summary defaults.
@@ -213,30 +241,57 @@ async function fetchSubmittedWorkerCountSafe(): Promise<number | null> {
   if (user && !hasPermission(user.permissions, PERMISSIONS.WORKER_VIEW)) {
     return null;
   }
-  try {
-    const res = await httpClient.get<Record<string, unknown> | Record<string, unknown>[]>(
-      '/admin/workers',
-      { params: { page: 1, limit: 1, onboardingStatus: 'SUBMITTED' } }
-    );
-    const payload = res?.data;
-    if (!payload || Array.isArray(payload) || typeof payload !== 'object') {
-      return null;
-    }
-    const rec = payload as Record<string, unknown>;
-    const inner = rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data)
-      ? (rec.data as Record<string, unknown>)
-      : undefined;
-    const meta = (rec.meta && typeof rec.meta === 'object'
-      ? rec.meta
-      : inner?.meta && typeof inner.meta === 'object'
-        ? inner.meta
-        : undefined) as Record<string, unknown> | undefined;
-    const rawTotal = meta?.total ?? meta?.totalItems ?? meta?.count ?? rec.totalCount;
-    const parsed = Number(rawTotal);
-    return rawTotal !== undefined && rawTotal !== null && Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
-  } catch {
-    return null;
+  const isTestEnv = import.meta.env.MODE === 'test';
+  const currentEpoch = getSharedCacheEpoch();
+  if (
+    !isTestEnv &&
+    cachedSubmittedWorkerCount &&
+    cachedSubmittedWorkerCount.epoch === currentEpoch &&
+    Date.now() - cachedSubmittedWorkerCount.fetchedAt < SUBMITTED_WORKER_COUNT_TTL_MS
+  ) {
+    return cachedSubmittedWorkerCount.value;
   }
+  if (inFlightSubmittedWorkerCount && inFlightSubmittedWorkerCount.epoch === currentEpoch) {
+    return inFlightSubmittedWorkerCount.promise;
+  }
+
+  const promise = (async (): Promise<number | null> => {
+    try {
+      const res = await httpClient.get<Record<string, unknown> | Record<string, unknown>[]>(
+        '/admin/workers',
+        { params: { page: 1, limit: 1, onboardingStatus: 'SUBMITTED' } }
+      );
+      const payload = res?.data;
+      if (!payload || Array.isArray(payload) || typeof payload !== 'object') {
+        return null;
+      }
+      const rec = payload as Record<string, unknown>;
+      const inner = rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data)
+        ? (rec.data as Record<string, unknown>)
+        : undefined;
+      const meta = (rec.meta && typeof rec.meta === 'object'
+        ? rec.meta
+        : inner?.meta && typeof inner.meta === 'object'
+          ? inner.meta
+          : undefined) as Record<string, unknown> | undefined;
+      const rawTotal = meta?.total ?? meta?.totalItems ?? meta?.count ?? rec.totalCount;
+      const parsed = Number(rawTotal);
+      const result = rawTotal !== undefined && rawTotal !== null && Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+      if (result !== null && !isTestEnv && currentEpoch === getSharedCacheEpoch()) {
+        cachedSubmittedWorkerCount = { value: result, fetchedAt: Date.now(), epoch: currentEpoch };
+      }
+      return result;
+    } catch {
+      return null;
+    } finally {
+      if (inFlightSubmittedWorkerCount?.epoch === currentEpoch) {
+        inFlightSubmittedWorkerCount = null;
+      }
+    }
+  })();
+
+  inFlightSubmittedWorkerCount = { promise, epoch: currentEpoch };
+  return promise;
 }
 
 function parseOperationsDashboardSections(sections: Record<string, unknown>): SuperAdminDashboardSections {
@@ -1942,8 +1997,23 @@ export class RealDashboardRepository implements IDashboardRepository {
 
     try {
       // Run /admin/dashboard concurrently with verification queue & worker directory requests
-      const fetchQueueSafe = async (primaryStatus: string, fallbackStatus?: string) => {
-        const fetchStatusPages = async (st: string) => {
+      const fetchQueueSafe = async (primaryStatus: string, fallbackStatus?: string): Promise<DashboardQueueBucketPayload | null> => {
+        const isTestEnv = import.meta.env.MODE === 'test';
+        const currentEpoch = getSharedCacheEpoch();
+        const cacheKey = `${primaryStatus}:${fallbackStatus ?? ''}`;
+
+        if (!isTestEnv) {
+          const cached = dashboardQueueBucketCache.get(cacheKey);
+          if (cached && cached.epoch === currentEpoch && Date.now() - cached.fetchedAt < DASHBOARD_QUEUE_BUCKET_TTL_MS) {
+            return cached.value;
+          }
+        }
+        const existingInFlight = inFlightDashboardQueueBuckets.get(cacheKey);
+        if (existingInFlight && existingInFlight.epoch === currentEpoch) {
+          return existingInFlight.promise;
+        }
+
+        const fetchStatusPages = async (st: string): Promise<DashboardQueueBucketPayload> => {
           const { items, metaTotal } = await fetchAllPaginatedEndpoint('/admin/verification/queue', { status: st });
           return {
             data: {
@@ -1953,20 +2023,37 @@ export class RealDashboardRepository implements IDashboardRepository {
           };
         };
 
-        try {
-          return await fetchStatusPages(primaryStatus);
-        } catch (err: unknown) {
-          const status = (err as { response?: { status?: number } })?.response?.status;
-          const shouldTryFallback = Boolean(fallbackStatus) && (status === 400 || status === 404 || status === 422);
-          if (shouldTryFallback && fallbackStatus) {
-            try {
-              return await fetchStatusPages(fallbackStatus);
-            } catch {
-              return null;
+        const promise = (async (): Promise<DashboardQueueBucketPayload | null> => {
+          try {
+            const payload = await fetchStatusPages(primaryStatus);
+            if (!isTestEnv && currentEpoch === getSharedCacheEpoch()) {
+              dashboardQueueBucketCache.set(cacheKey, { value: payload, fetchedAt: Date.now(), epoch: currentEpoch });
+            }
+            return payload;
+          } catch (err: unknown) {
+            const status = (err as { response?: { status?: number } })?.response?.status;
+            const shouldTryFallback = Boolean(fallbackStatus) && (status === 400 || status === 404 || status === 422);
+            if (shouldTryFallback && fallbackStatus) {
+              try {
+                const payload = await fetchStatusPages(fallbackStatus);
+                if (!isTestEnv && currentEpoch === getSharedCacheEpoch()) {
+                  dashboardQueueBucketCache.set(cacheKey, { value: payload, fetchedAt: Date.now(), epoch: currentEpoch });
+                }
+                return payload;
+              } catch {
+                return null;
+              }
+            }
+            return null;
+          } finally {
+            if (inFlightDashboardQueueBuckets.get(cacheKey)?.epoch === currentEpoch) {
+              inFlightDashboardQueueBuckets.delete(cacheKey);
             }
           }
-          return null;
-        }
+        })();
+
+        inFlightDashboardQueueBuckets.set(cacheKey, { promise, epoch: currentEpoch });
+        return promise;
       };
 
       const fetchWorkersSafe = async () => {
@@ -2119,6 +2206,19 @@ export class RealDashboardRepository implements IDashboardRepository {
         }
       } else if (dashboardRes.error instanceof ServerFailureError) {
         // Strict contract validation failures must propagate
+        throw dashboardRes.error;
+      }
+
+      // If every upstream dashboard data source failed, surface the error rather than fabricating zeros
+      if (
+        !dashboardRes.ok &&
+        !pendingRes &&
+        !inReviewRes &&
+        !rejectedRes &&
+        !approvedRes &&
+        !notSubmittedRes &&
+        !workersRes
+      ) {
         throw dashboardRes.error;
       }
 

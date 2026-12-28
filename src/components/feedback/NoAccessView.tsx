@@ -3,6 +3,7 @@ import { ShieldAlert, ArrowLeft } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuthStore } from '../../core/auth/authStore';
 import { getDefaultLandingRoute, PERMISSIONS, hasPermission } from '../../core/rbac/permissions';
+import { useDocumentTitle } from '../../shared/hooks/useDocumentTitle';
 
 interface NoAccessViewProps {
   requiredPermission?: string;
@@ -10,6 +11,7 @@ interface NoAccessViewProps {
 }
 
 export const NoAccessView: React.FC<NoAccessViewProps> = ({ requiredPermission, moduleName }) => {
+  useDocumentTitle('Access Restricted | SevaNest Admin');
   const user = useAuthStore((state) => state.user);
   let landingRoute = getDefaultLandingRoute(user);
 

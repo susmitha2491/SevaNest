@@ -805,6 +805,7 @@ export function clearBookingRegistryCaches(): void {
   clearSharedEntityKey('workers:all');
   clearSharedEntityKey('service-areas:all');
   clearSharedEntityKey('bookings:all');
+  clearSharedEntityKey('bookings:replacement-requests:list');
   clearSharedEntityKey('admin-users:all');
 }
 
@@ -1391,25 +1392,30 @@ export class RealBookingRepository implements IBookingRepository {
         hasPermission(perms, PERMISSIONS.BOOKINGS_MANAGE);
 
       // Concurrently fetch customer registry, worker registry, service areas, replacement requests, and status bookings list
-      const [customerMap, workerMap, areaMap, replRes, rawBookingsList] = await Promise.all([
+      const [customerMap, workerMap, areaMap, replList, rawBookingsList] = await Promise.all([
         getCustomerRegistry(),
         getWorkerRegistry(),
         getServiceAreaRegistry(),
         canViewReplacements
-          ? httpClient.get<{
-              data?: Array<Record<string, unknown>>;
-            }>('/admin/replacement-requests', {
-              params: { limit: 100 },
-            }).catch(() => null)
-          : Promise.resolve(null),
+          ? loadWithSharedCache(
+              'bookings:replacement-requests:list',
+              async () => {
+                const res = await httpClient.get<{
+                  data?: Array<Record<string, unknown>>;
+                }>('/admin/replacement-requests', {
+                  params: { limit: 100 },
+                });
+                return Array.isArray(res?.data?.data)
+                  ? res.data.data
+                  : Array.isArray(res?.data)
+                    ? (res.data as Record<string, unknown>[])
+                    : [];
+              },
+              30_000
+            ).catch(() => [] as Array<Record<string, unknown>>)
+          : Promise.resolve([] as Array<Record<string, unknown>>),
         fetchRawBookings(filterStatus),
       ]);
-
-      const replList = Array.isArray(replRes?.data?.data)
-        ? replRes.data.data
-        : Array.isArray(replRes?.data)
-          ? (replRes.data as Record<string, unknown>[])
-          : [];
       const replMap = new Map<string, Record<string, unknown>>();
       for (const r of replList) {
         if (!r.bookingId) continue;
@@ -2241,32 +2247,39 @@ export class RealBookingRepository implements IBookingRepository {
       let failedBookingsCount = 0;
 
       const fetchAllPagesForBooking = async (bookingId: string): Promise<BookingAttendanceEntry[]> => {
-        const firstAtt = await this.getBookingAttendancePage(bookingId, {
-          from: params?.from,
-          to: params?.to,
-          page: 1,
-          limit: 100,
-        });
-        const rows = [...firstAtt.items];
-        if (firstAtt.meta.totalPages > 1) {
-          const restAttPages = await Promise.all(
-            Array.from({ length: firstAtt.meta.totalPages - 1 }, (_, idx) =>
-              this.getBookingAttendancePage(bookingId, {
-                from: params?.from,
-                to: params?.to,
-                page: idx + 2,
-                limit: 100,
-              })
-            )
-          );
-          for (const p of restAttPages) {
-            rows.push(...p.items);
-          }
-        }
-        return rows;
+        const cacheKey = `attendance:${bookingId}:${params?.from || ''}:${params?.to || ''}`;
+        return loadWithSharedCache(
+          cacheKey,
+          async () => {
+            const firstAtt = await this.getBookingAttendancePage(bookingId, {
+              from: params?.from,
+              to: params?.to,
+              page: 1,
+              limit: 100,
+            });
+            const rows = [...firstAtt.items];
+            if (firstAtt.meta.totalPages > 1) {
+              const restAttPages = await Promise.all(
+                Array.from({ length: firstAtt.meta.totalPages - 1 }, (_, idx) =>
+                  this.getBookingAttendancePage(bookingId, {
+                    from: params?.from,
+                    to: params?.to,
+                    page: idx + 2,
+                    limit: 100,
+                  })
+                )
+              );
+              for (const p of restAttPages) {
+                rows.push(...p.items);
+              }
+            }
+            return rows;
+          },
+          30_000
+        );
       };
 
-      const BATCH_SIZE = 10;
+      const BATCH_SIZE = 6;
       for (let i = 0; i < candidates.length; i += BATCH_SIZE) {
         const batch = candidates.slice(i, i + BATCH_SIZE);
         const settled = await Promise.allSettled(
@@ -2536,6 +2549,7 @@ export class RealBookingRepository implements IBookingRepository {
         await httpClient.post(`/admin/replacement-requests/${activeReq.id}/select`, {
           workerId: replacementWorkerId,
         });
+        clearSharedEntityKey('bookings:replacement-requests:list');
         // Replacement selection complete: backend transitions original booking to REPLACED and creates successor booking.
         return;
       }
@@ -2592,6 +2606,7 @@ export class RealBookingRepository implements IBookingRepository {
     try {
       await this.assertReplacementActionAllowed(requestId, ['REQUESTED'], 'approve replacement request');
       bookingDetailCache.clear();
+      clearSharedEntityKey('bookings:replacement-requests:list');
       await httpClient.post(`/admin/replacement-requests/${requestId}/approve`, {
         remarks: remarks || undefined,
         message: message || undefined,
@@ -2605,6 +2620,7 @@ export class RealBookingRepository implements IBookingRepository {
     try {
       await this.assertReplacementActionAllowed(requestId, ['REQUESTED'], 'reject replacement request');
       bookingDetailCache.clear();
+      clearSharedEntityKey('bookings:replacement-requests:list');
       await httpClient.post(`/admin/replacement-requests/${requestId}/reject`, {
         remarks,
         message: message || undefined,
@@ -2658,6 +2674,7 @@ export class RealBookingRepository implements IBookingRepository {
     try {
       await this.assertReplacementActionAllowed(requestId, ['APPROVED'], 'select replacement worker');
       bookingDetailCache.clear();
+      clearSharedEntityKey('bookings:replacement-requests:list');
       await httpClient.post(`/admin/replacement-requests/${requestId}/select`, {
         workerId,
       });

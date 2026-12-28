@@ -630,13 +630,25 @@ export const ConfigurationMastersPage: React.FC = () => {
 
 
   // Queries scoped per active tab so unvisited sections don't fire redundant API waterfalls on mount
-  const { data: categories, isLoading: loadingCats } = useQuery({
+  const {
+    data: categories,
+    isLoading: loadingCats,
+    isError: isCatsError,
+    error: catsError,
+    refetch: refetchCats,
+  } = useQuery({
     queryKey: ['config', 'categories'],
     queryFn: () => configurationRepository.getServiceCategories(),
     enabled: canManageCategories && activeTab === 'categories',
   });
 
-  const { data: operationalAreas, isLoading: loadingAreas } = useQuery({
+  const {
+    data: operationalAreas,
+    isLoading: loadingAreas,
+    isError: isAreasError,
+    error: areasError,
+    refetch: refetchAreas,
+  } = useQuery({
     queryKey: ['config', 'areas'],
     queryFn: () => configurationRepository.getOperationalAreas(),
     enabled: canManageAreas && activeTab === 'areas',
@@ -694,7 +706,12 @@ export const ConfigurationMastersPage: React.FC = () => {
     });
   }, [operationalAreas, workersForDensity]);
 
-  const { isLoading: loadingFees } = useQuery({
+  const {
+    isLoading: loadingFees,
+    isError: isFeesError,
+    error: feesError,
+    refetch: refetchFees,
+  } = useQuery({
     queryKey: ['config', 'fees'],
     queryFn: async () => {
       const fees = await configurationRepository.getFeePlans();
@@ -704,7 +721,13 @@ export const ConfigurationMastersPage: React.FC = () => {
     enabled: canManageFees && activeTab === 'fees',
   });
 
-  const { data: templates, isLoading: loadingTemplates } = useQuery({
+  const {
+    data: templates,
+    isLoading: loadingTemplates,
+    isError: isTemplatesError,
+    error: templatesError,
+    refetch: refetchTemplates,
+  } = useQuery({
     queryKey: ['config', 'templates', selectedChannel],
     queryFn: () => configurationRepository.getNotificationTemplates(selectedChannel),
     enabled: canManageTemplates && activeTab === 'templates',
@@ -996,7 +1019,13 @@ export const ConfigurationMastersPage: React.FC = () => {
   });
 
   // Admin Users Queries & Mutations
-  const { data: adminAccountsData, isLoading: loadingAdminUsers } = useQuery({
+  const {
+    data: adminAccountsData,
+    isLoading: loadingAdminUsers,
+    isError: isAdminUsersError,
+    error: adminUsersError,
+    refetch: refetchAdminUsers,
+  } = useQuery({
     queryKey: ['adminUsers', adminUserFilter],
     queryFn: () =>
       adminUserRepository.getAdminUsers({
@@ -1269,6 +1298,68 @@ export const ConfigurationMastersPage: React.FC = () => {
           <span>{errorToast}</span>
         </div>
       )}
+
+      {/* Active tab API error banner (distinguishes failed requests from genuine empty state) */}
+      {(() => {
+        const activeTabError =
+          activeTab === 'fees' && isFeesError
+            ? { label: 'fee plans', err: feesError, retry: refetchFees }
+            : activeTab === 'categories' && isCatsError
+              ? { label: 'service categories', err: catsError, retry: refetchCats }
+              : activeTab === 'areas' && isAreasError
+                ? { label: 'operational areas', err: areasError, retry: refetchAreas }
+                : activeTab === 'templates' && isTemplatesError
+                  ? { label: 'notification templates', err: templatesError, retry: refetchTemplates }
+                  : activeTab === 'adminUsers' && isAdminUsersError
+                    ? { label: 'administrator accounts', err: adminUsersError, retry: refetchAdminUsers }
+                    : null;
+        if (!activeTabError) return null;
+        return (
+          <div
+            role="alert"
+            data-testid="config-tab-error-banner"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 'var(--space-3)',
+              flexWrap: 'wrap',
+              backgroundColor: 'var(--color-danger-bg)',
+              border: '1px solid var(--color-danger-border)',
+              color: 'var(--color-danger-dark)',
+              padding: 'var(--space-3) var(--space-4)',
+              borderRadius: 'var(--radius-md)',
+              fontSize: 'var(--font-size-sm)',
+              fontWeight: 600,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+              <AlertCircle size={16} />
+              <span>
+                {activeTabError.err instanceof Error && activeTabError.err.message
+                  ? `Failed to load ${activeTabError.label}: ${activeTabError.err.message}`
+                  : `Failed to load ${activeTabError.label}. Please retry.`}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void activeTabError.retry()}
+              style={{
+                padding: '4px 12px',
+                borderRadius: 'var(--radius-sm)',
+                backgroundColor: 'var(--color-primary)',
+                color: '#fff',
+                border: 'none',
+                fontSize: 'var(--font-size-xs)',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Retry
+            </button>
+          </div>
+        );
+      })()}
 
       {/* Configuration Section Selector (Responsive Button Cards) */}
       <div

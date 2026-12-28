@@ -35,6 +35,7 @@ import { CustomSelect } from '../../../components/common/CustomSelect';
 import { SearchInput } from '../../../components/common/SearchInput';
 import { MaskedPhoneText } from '../../../shared/components/MaskedPhoneText';
 import { useIsMobile } from '../../../shared/hooks/useIsMobile';
+import { parsePositivePageParam, setPageQueryParam } from '../../../shared/utils/paginationUrl';
 
 
 export interface SupportTicketsPageProps {
@@ -82,12 +83,36 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
   const [selectedSlaStatus, setSelectedSlaStatus] = useState<string>(() => searchParams.get('slaStatus') || 'ALL');
   const [selectedPriority, setSelectedPriority] = useState('ALL');
   const [selectedComplainantRole, setSelectedComplainantRole] = useState('ALL');
-  const [currentPage, setCurrentPage] = useState(1);
+  const [currentPage, setCurrentPage] = useState<number>(() => parsePositivePageParam(searchParams.get('page')));
+  const prevDebouncedSearchRef = useRef<string>(debouncedSearchTerm);
+  const lastUrlPageRef = useRef<number>(currentPage);
 
-  // Reset pagination when debounced search term changes
+  // Reset pagination only when debounced search term actually changes (preserves URL ?page= on mount)
   useEffect(() => {
+    if (prevDebouncedSearchRef.current === debouncedSearchTerm) return;
+    prevDebouncedSearchRef.current = debouncedSearchTerm;
     setCurrentPage(1);
   }, [debouncedSearchTerm]);
+
+  // Sync currentPage -> URL ?page=
+  useEffect(() => {
+    const urlPage = parsePositivePageParam(searchParams.get('page'));
+    if (currentPage !== lastUrlPageRef.current) {
+      lastUrlPageRef.current = currentPage;
+      if (urlPage !== currentPage) {
+        setSearchParams((prev) => setPageQueryParam(prev, currentPage), { replace: true });
+      }
+    }
+  }, [currentPage, searchParams, setSearchParams]);
+
+  // Sync external URL ?page= changes (e.g. Back/Forward) -> state
+  useEffect(() => {
+    const urlPage = parsePositivePageParam(searchParams.get('page'));
+    if (urlPage !== lastUrlPageRef.current) {
+      lastUrlPageRef.current = urlPage;
+      setCurrentPage(urlPage);
+    }
+  }, [searchParams]);
 
   // Sync debounced search to URL without reloading or thrashing
   useEffect(() => {
@@ -486,7 +511,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
     const rawItems = supportData?.items || [];
     type SupportMetricCard = {
       label: string;
-      value: number;
+      value: number | string;
       icon: typeof Clock;
       color: string;
       bg: string;
@@ -494,28 +519,29 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
       ariaLabel?: string;
       onSelect?: () => void;
     };
+    const metricVal = (v: number): number | string => (isError ? '—' : v);
     if (effectiveViewMode === 'escalated') {
       return [
-        { label: 'Escalated to Operations', value: supportData?.escalatedCount ?? rawItems.filter((t) => t.status === 'ESCALATED').length, icon: ShieldAlert, color: 'var(--color-error-dark)', bg: 'var(--color-error-bg)' },
-        { label: 'Replacement Handoffs', value: supportData?.escalatedBreakdown?.replacementHandoffs ?? rawItems.filter((t) => t.status === 'REPLACEMENT_INITIATED').length, icon: ArrowUpRight, color: 'var(--color-brand-700)', bg: 'var(--color-brand-50)' },
-        { label: 'Critical Escalations', value: supportData?.escalatedBreakdown?.criticalEscalations ?? rawItems.filter((t) => (t.status === 'ESCALATED' || t.status === 'REPLACEMENT_INITIATED') && t.priority === 'CRITICAL').length, icon: AlertTriangle, color: 'var(--color-error-dark)', bg: 'var(--color-error-bg)' },
-        { label: 'Resolved Escalations', value: supportData?.escalatedBreakdown?.resolvedEscalations ?? rawItems.filter((t) => t.status === 'RESOLVED' && t.caseNotes.some((n) => n.noteType === 'ESCALATION_SUMMARY')).length, icon: CheckCircle, color: 'var(--color-success-dark)', bg: 'var(--color-success-bg)' },
+        { label: 'Escalated to Operations', value: metricVal(supportData?.escalatedCount ?? rawItems.filter((t) => t.status === 'ESCALATED').length), icon: ShieldAlert, color: 'var(--color-error-dark)', bg: 'var(--color-error-bg)' },
+        { label: 'Replacement Handoffs', value: metricVal(supportData?.escalatedBreakdown?.replacementHandoffs ?? rawItems.filter((t) => t.status === 'REPLACEMENT_INITIATED').length), icon: ArrowUpRight, color: 'var(--color-brand-700)', bg: 'var(--color-brand-50)' },
+        { label: 'Critical Escalations', value: metricVal(supportData?.escalatedBreakdown?.criticalEscalations ?? rawItems.filter((t) => (t.status === 'ESCALATED' || t.status === 'REPLACEMENT_INITIATED') && t.priority === 'CRITICAL').length), icon: AlertTriangle, color: 'var(--color-error-dark)', bg: 'var(--color-error-bg)' },
+        { label: 'Resolved Escalations', value: metricVal(supportData?.escalatedBreakdown?.resolvedEscalations ?? rawItems.filter((t) => t.status === 'RESOLVED' && t.caseNotes.some((n) => n.noteType === 'ESCALATION_SUMMARY')).length), icon: CheckCircle, color: 'var(--color-success-dark)', bg: 'var(--color-success-bg)' },
       ] as SupportMetricCard[];
     }
     if (effectiveViewMode === 'resolved') {
       const resolved = rawItems.filter((t) => t.status === 'RESOLVED' || t.status === 'CLOSED');
       return [
-        { label: 'Total Resolved Grievances', value: supportData?.resolvedTodayCount ?? resolved.length, icon: CheckCircle, color: 'var(--color-success-dark)', bg: 'var(--color-success-bg)' },
-        { label: 'Customer Settlements', value: supportData?.resolvedBreakdown?.customerSettlements ?? resolved.filter((t) => t.complainantType === 'CUSTOMER').length, icon: Users, color: 'var(--color-brand-700)', bg: 'var(--color-brand-50)' },
-        { label: 'Worker Inquiries Closed', value: supportData?.resolvedBreakdown?.workerInquiriesClosed ?? resolved.filter((t) => t.complainantType === 'WORKER').length, icon: Briefcase, color: 'var(--color-navy)', bg: 'var(--color-bg-subtle)' },
-        { label: 'SLA Compliant Mediations', value: supportData?.resolvedBreakdown?.slaCompliantMediations ?? resolved.filter((t) => t.slaStatus === 'NORMAL').length, icon: Clock, color: 'var(--color-success-dark)', bg: 'var(--color-success-bg)' },
+        { label: 'Total Resolved Grievances', value: metricVal(supportData?.resolvedTodayCount ?? resolved.length), icon: CheckCircle, color: 'var(--color-success-dark)', bg: 'var(--color-success-bg)' },
+        { label: 'Customer Settlements', value: metricVal(supportData?.resolvedBreakdown?.customerSettlements ?? resolved.filter((t) => t.complainantType === 'CUSTOMER').length), icon: Users, color: 'var(--color-brand-700)', bg: 'var(--color-brand-50)' },
+        { label: 'Worker Inquiries Closed', value: metricVal(supportData?.resolvedBreakdown?.workerInquiriesClosed ?? resolved.filter((t) => t.complainantType === 'WORKER').length), icon: Briefcase, color: 'var(--color-navy)', bg: 'var(--color-bg-subtle)' },
+        { label: 'SLA Compliant Mediations', value: metricVal(supportData?.resolvedBreakdown?.slaCompliantMediations ?? resolved.filter((t) => t.slaStatus === 'NORMAL').length), icon: Clock, color: 'var(--color-success-dark)', bg: 'var(--color-success-bg)' },
       ] as SupportMetricCard[];
     }
     // Default 'all' view (and collective support queue)
     return [
       {
         label: 'SLA Impending Breach',
-        value: supportData?.slaAtRiskCount || 0,
+        value: metricVal(supportData?.slaAtRiskCount || 0),
         icon: Clock,
         color: 'var(--color-warning-dark)',
         bg: 'var(--color-warning-bg)',
@@ -525,7 +551,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
       },
       {
         label: 'Open Inquiries',
-        value: supportData?.unassignedCount || 0,
+        value: metricVal(supportData?.unassignedCount || 0),
         icon: Inbox,
         color: 'var(--color-brand-600)',
         bg: 'var(--color-brand-50)',
@@ -535,7 +561,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
       },
       {
         label: 'Escalated to Operations',
-        value: supportData?.escalatedCount || 0,
+        value: metricVal(supportData?.escalatedCount || 0),
         icon: ShieldAlert,
         color: 'var(--color-error-dark)',
         bg: 'var(--color-error-bg)',
@@ -545,7 +571,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
       },
       {
         label: 'Resolved Cases',
-        value: supportData?.resolvedTodayCount || 0,
+        value: metricVal(supportData?.resolvedTodayCount || 0),
         icon: CheckCircle,
         color: 'var(--color-success-dark)',
         bg: 'var(--color-success-bg)',
@@ -554,7 +580,7 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
         onSelect: () => applyQueueFilter('RESOLVED', 'ALL'),
       },
     ] as SupportMetricCard[];
-  }, [supportData, effectiveViewMode, selectedStatus, selectedSlaStatus, applyQueueFilter]);
+  }, [supportData, isError, effectiveViewMode, selectedStatus, selectedSlaStatus, applyQueueFilter]);
 
   const lastPaginationMetaRef = useRef<{ filterKey: string; totalPages: number; totalCount: number } | null>(null);
   const activeFilterKey = `${effectiveViewMode}|${debouncedSearchTerm}|${selectedStatus}|${selectedSlaStatus}|${selectedPriority}|${selectedComplainantRole}`;
@@ -571,8 +597,15 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
       ? { totalPages: lastPaginationMetaRef.current.totalPages, totalCount: lastPaginationMetaRef.current.totalCount }
       : null;
 
+  const hasPaginationMeta = Boolean(paginationMeta);
   const totalPages = paginationMeta?.totalPages ?? 1;
   const effectivePage = !isPlaceholderData && !isError && supportData ? supportData.page : currentPage;
+
+  useEffect(() => {
+    if (!isLoading && !isFetching && !isError && !isPlaceholderData && hasPaginationMeta && currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [isLoading, isFetching, isError, isPlaceholderData, hasPaginationMeta, currentPage, totalPages]);
 
   const renderLoadErrorState = () => (
     <div style={{ color: 'var(--color-error-dark)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', padding: 'var(--space-4)' }}>
@@ -841,6 +874,52 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
             }}
           >
             Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* API Failure Banner */}
+      {isError && (
+        <div
+          role="alert"
+          data-testid="support-error-banner"
+          style={{
+            padding: 'var(--space-3) var(--space-4)',
+            backgroundColor: 'var(--color-error-bg)',
+            border: '1px solid var(--color-error-dark)',
+            borderRadius: 'var(--radius-md)',
+            color: 'var(--color-error-dark)',
+            fontSize: 'var(--font-size-sm)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 'var(--space-2)',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+            <AlertTriangle size={18} />
+            <span>
+              {error instanceof Error && error.message
+                ? `Failed to load support tickets: ${error.message}`
+                : 'Failed to load support tickets. Please retry.'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => refetch()}
+            style={{
+              padding: '4px 12px',
+              borderRadius: 'var(--radius-sm)',
+              backgroundColor: 'var(--color-brand-600)',
+              color: '#fff',
+              border: 'none',
+              fontSize: 'var(--font-size-xs)',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Retry
           </button>
         </div>
       )}

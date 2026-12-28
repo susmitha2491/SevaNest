@@ -1,7 +1,6 @@
 import React from 'react';
 import { createBrowserRouter, Navigate, RouteObject } from 'react-router-dom';
 import { PublicLayout } from '../layouts/PublicLayout';
-import { AppShell } from '../layouts/AppShell';
 import { ProtectedRoute } from './ProtectedRoute';
 import { LazyRoute } from './LazyRoute';
 import { IndexRedirect } from './IndexRedirect';
@@ -9,6 +8,9 @@ import { PERMISSIONS } from '../../core/rbac/permissions';
 import { NotFoundView } from '../../shared/components/NotFoundView/NotFoundView';
 
 // Route-based code-splitting via React.lazy for optimized bundle performance
+const AppShell = React.lazy(() =>
+  import('../layouts/AppShell').then((m) => ({ default: m.AppShell }))
+);
 const SignInPage = React.lazy(() =>
   import('../../features/auth/presentation/SignInPage').then((m) => ({ default: m.SignInPage }))
 );
@@ -94,7 +96,9 @@ export const routes: RouteObject[] = [
     path: '/',
     element: (
       <ProtectedRoute>
-        <AppShell />
+        <LazyRoute label="Loading workspace...">
+          <AppShell />
+        </LazyRoute>
       </ProtectedRoute>
     ),
     children: [

@@ -1,12 +1,15 @@
 import React, { useEffect } from 'react';
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../core/auth/authStore';
 import { restoreSession } from '../../core/auth/sessionRestoration';
 import { getStoredRefreshToken } from '../../core/auth/tokenStorage';
 import { getDefaultLandingRoute } from '../../core/rbac/permissions';
 import { isPopStateNavigation } from '../router/popstateTracker';
+import { resolveDocumentTitle, useDocumentTitle } from '../../shared/hooks/useDocumentTitle';
 
 export const PublicLayout: React.FC = () => {
+  const location = useLocation();
+  useDocumentTitle(resolveDocumentTitle(location.pathname));
   const isInitialized = useAuthStore((state) => state.isInitialized);
   const isRestoring = useAuthStore((state) => state.isRestoring);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
@@ -68,18 +71,25 @@ export const PublicLayout: React.FC = () => {
             flexShrink: 0,
           }}
         >
-          <img
-            src="/SevaNest_logo-removebg-preview.png"
-            alt="SevaNest logo"
-            style={{
-              height: '88px',
-              maxHeight: '96px',
-              maxWidth: '200px',
-              width: 'auto',
-              objectFit: 'contain',
-              display: 'block',
-            }}
-          />
+          <picture>
+            <source srcSet="/SevaNest_logo-login.png" type="image/png" />
+            <img
+              src="/SevaNest_logo-removebg-preview.png"
+              alt="SevaNest logo"
+              width={97}
+              height={88}
+              decoding="sync"
+              {...({ fetchpriority: 'high' } as React.ImgHTMLAttributes<React.ComponentRef<'img'>>)}
+              style={{
+                height: '88px',
+                maxHeight: '96px',
+                maxWidth: '200px',
+                width: 'auto',
+                objectFit: 'contain',
+                display: 'block',
+              }}
+            />
+          </picture>
           <span
             style={{
               fontSize: 'var(--font-size-xs)',

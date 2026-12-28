@@ -33,6 +33,7 @@ import { CustomSelect } from '../../../components/common/CustomSelect';
 import { SearchInput } from '../../../components/common/SearchInput';
 import { WorkerAvatar } from '../../../shared/components/WorkerAvatar';
 import { useIsMobile } from '../../../shared/hooks/useIsMobile';
+import { parsePositivePageParam, setPageQueryParam } from '../../../shared/utils/paginationUrl';
 
 export interface VerificationQueuePageProps {
   viewMode?: 'all' | 'my-reviews' | 'rechecks' | 'corrections' | 'history';
@@ -97,10 +98,9 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
   };
   const [selectedCheckType, setSelectedCheckType] = useState<string>(() => normalizeUrlCheckType(searchParams.get('checkType')));
   const lastUrlCheckTypeRef = useRef<string | null>(searchParams.get('checkType'));
-  const [currentPage, setCurrentPage] = useState<number>(() => {
-    const p = searchParams.get('page');
-    return p ? parseInt(p, 10) || 1 : 1;
-  });
+  const [currentPage, setCurrentPage] = useState<number>(() => parsePositivePageParam(searchParams.get('page')));
+  const prevDebouncedSearchRef = useRef<string>(debouncedSearchTerm);
+  const lastUrlPageRef = useRef<number>(currentPage);
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>(() => {
     const s = searchParams.get('sortOrder');
     return s === 'asc' ? 'asc' : 'desc';
@@ -122,10 +122,21 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
     }, { replace: true });
   }, [setSearchParams, defaultStatusForMode]);
 
-  // Reset page when debounced search term changes
+  // Reset page only when debounced search term actually changes (preserves URL ?page= on mount)
   useEffect(() => {
+    if (prevDebouncedSearchRef.current === debouncedSearchTerm) return;
+    prevDebouncedSearchRef.current = debouncedSearchTerm;
     setCurrentPage(1);
   }, [debouncedSearchTerm]);
+
+  // Sync external URL ?page= changes (e.g. browser Back/Forward) into state
+  useEffect(() => {
+    const urlPage = parsePositivePageParam(searchParams.get('page'));
+    if (urlPage !== lastUrlPageRef.current) {
+      lastUrlPageRef.current = urlPage;
+      setCurrentPage(urlPage);
+    }
+  }, [searchParams]);
 
   // Sync debounced search to URL without thrashing
   useEffect(() => {
@@ -303,6 +314,24 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({
       return undefined;
     },
   });
+
+  // Sync currentPage -> URL ?page= and clamp out-of-range pages to last available page
+  useEffect(() => {
+    const rawTotalPages = queueData?.totalPages;
+    if (!isLoading && !isFetching && typeof rawTotalPages === 'number' && rawTotalPages > 0 && currentPage > rawTotalPages) {
+      lastUrlPageRef.current = rawTotalPages;
+      setCurrentPage(rawTotalPages);
+      setSearchParams((prev) => setPageQueryParam(prev, rawTotalPages), { replace: true });
+      return;
+    }
+    const urlPage = parsePositivePageParam(searchParams.get('page'));
+    if (currentPage !== lastUrlPageRef.current) {
+      lastUrlPageRef.current = currentPage;
+      if (urlPage !== currentPage) {
+        setSearchParams((prev) => setPageQueryParam(prev, currentPage), { replace: true });
+      }
+    }
+  }, [currentPage, isLoading, isFetching, queueData?.totalPages, searchParams, setSearchParams]);
 
   // Auto-select dossier if search parameter matches workerId or dossierId (at most once per search value)
   const handledSearchAutoSelectRef = useRef<string | null>(null);

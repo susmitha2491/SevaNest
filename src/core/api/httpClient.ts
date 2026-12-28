@@ -221,11 +221,15 @@ httpClient.interceptors.response.use(
         (/<title>\s*(Just a moment|Attention Required!)/i.test(responseData) ||
           /challenges\.cloudflare\.com|\/cdn-cgi\/challenge-platform|cf-chl|cf-error-details|Enable JavaScript and cookies to continue/i.test(responseData) ||
           (hasCfRay && /cloudflare/i.test(responseData))));
+    const hasEmptyBody =
+      responseData === undefined ||
+      responseData === null ||
+      (typeof responseData === 'string' && responseData.trim() === '');
     const isWakeError =
       !isCfChallengeOrErrorPage &&
       (status === 502 || status === 503 || status === 504) &&
       (readHeaderValue(responseHeaders, 'x-render-routing')?.toLowerCase() === 'hibernate-wake-error' ||
-       !responseData?.message);
+        hasEmptyBody);
 
     if (isWakeError && isGetRequest && originalRequest && !originalRequest.url?.includes('/auth/admin/login') && !isTestEnv) {
       const maxRetries = 3;

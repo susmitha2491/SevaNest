@@ -67,6 +67,14 @@ const registryInFlight = new Map<string, Promise<unknown>>();
 let cacheEpoch = 0;
 
 /**
+ * Current invalidation epoch for shared cross-module caches.
+ * Module-local caches can track this value to reset automatically on sign-out.
+ */
+export function getSharedCacheEpoch(): number {
+  return cacheEpoch;
+}
+
+/**
  * Clear all cross-module shared entity caches and abort reuse of pre-clear in-flight entries.
  * Called on sign-out / session invalidation and from test cache-reset helpers.
  */

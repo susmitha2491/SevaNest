@@ -8,6 +8,7 @@ import {
   clearCustomerBookingCountCache,
   clearCustomerDetailAddressCache,
   fetchCustomerBookingCount,
+  getCustomerBookingCountFromCache,
 } from '../data/customerRepository';
 import { Customer, CustomerPageResult } from '../domain/types';
 import {
@@ -318,10 +319,23 @@ export const CustomersListPage: React.FC = () => {
 
   useEffect(() => {
     let isMounted = true;
+    const preseeded: Record<string, CustomerBookingCountState> = {};
     const unresolved = allCustomers.filter((c) => {
       const state = bookingCountsRef.current[c.id];
-      return !state && !inFlightBookingCountsRef.current.has(c.id) && Boolean(c.id);
+      if (state || inFlightBookingCountsRef.current.has(c.id) || !c.id) return false;
+      const cachedCount =
+        getCustomerBookingCountFromCache(c.id) ??
+        (c.userId ? getCustomerBookingCountFromCache(c.userId) : undefined);
+      if (cachedCount !== undefined) {
+        preseeded[c.id] = { count: cachedCount, isLoading: false, isError: false };
+        return false;
+      }
+      return true;
     });
+
+    if (Object.keys(preseeded).length > 0) {
+      setBookingCounts((prev) => ({ ...preseeded, ...prev }));
+    }
 
     if (unresolved.length === 0) return;
 

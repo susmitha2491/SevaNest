@@ -487,14 +487,30 @@ export function mapBackendCustomerToCustomer(item: Record<string, unknown>): Cus
     ''
   ).trim();
 
-  const totalBookings = Number(
+  const rawExplicitBookingCount =
     item.totalBookings ??
     item.bookingsCount ??
-    item.bookingCount ??
-    (userId ? customerBookingCountCache.get(userId) : undefined) ??
-    customerBookingCountCache.get(id) ??
-    (Array.isArray(item.bookings) ? item.bookings.length : 0)
+    item.bookingCount;
+  const hasExplicitBookingCount =
+    rawExplicitBookingCount !== undefined &&
+    rawExplicitBookingCount !== null &&
+    rawExplicitBookingCount !== '' &&
+    Number.isFinite(Number(rawExplicitBookingCount)) &&
+    Number(rawExplicitBookingCount) >= 0;
+
+  const totalBookings = Number(
+    hasExplicitBookingCount
+      ? rawExplicitBookingCount
+      : (userId ? customerBookingCountCache.get(userId) : undefined) ??
+        customerBookingCountCache.get(id) ??
+        (Array.isArray(item.bookings) ? item.bookings.length : 0)
   );
+
+  // Seed booking-count cache from batched list API fields so CustomersListPage skips per-row N+1 calls
+  if (hasExplicitBookingCount) {
+    if (id) customerBookingCountCache.set(id, totalBookings);
+    if (userId) customerBookingCountCache.set(userId, totalBookings);
+  }
 
   const registeredDate = String(
     item.registeredDate ||
@@ -973,7 +989,7 @@ export class RealCustomerRepository implements ICustomerRepository {
     });
     if (uncachedItems.length === 0) return;
 
-    await mapWithConcurrency(uncachedItems, 12, async (item) => {
+    await mapWithConcurrency(uncachedItems, 4, async (item) => {
       const id = String(item.id || item.customerId || '');
       try {
         const detailTarget = await this.fetchCustomerDetailRecord(id);

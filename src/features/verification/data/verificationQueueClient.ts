@@ -1,5 +1,9 @@
 import { httpClient } from '../../../core/api/httpClient';
-import { fetchRemainingPagesParallel } from '../../../core/api/paginatedFetch';
+import {
+  fetchRemainingPagesParallel,
+  getSharedCacheEpoch,
+  mapWithConcurrency,
+} from '../../../core/api/paginatedFetch';
 import { dedupeChecksById, groupChecksByWorkerId } from '../domain/statusDerivation';
 
 export interface VerificationQueueSnapshot {
@@ -10,14 +14,48 @@ export interface VerificationQueueSnapshot {
 
 const QUEUE_CACHE_TTL_MS = 15000;
 const PROD_QUEUE_CACHE_TTL_MS = 30000;
+const DOSSIER_CACHE_TTL_MS = 30000;
+const DOSSIER_CONCURRENCY = 4;
 let cachedQueueSnapshot: VerificationQueueSnapshot | null = null;
 let lastQueueFetchAt = 0;
 let inFlightQueueSnapshot: Promise<VerificationQueueSnapshot> | null = null;
+let queueCacheEpoch = getSharedCacheEpoch();
+
+interface DossierCacheEntry {
+  verif: Record<string, unknown>;
+  fetchedAt: number;
+}
+const dossierEnrichmentCache = new Map<string, DossierCacheEntry>();
+const inFlightDossierFetches = new Map<string, Promise<Record<string, unknown> | null>>();
+let dossierCacheEpoch = getSharedCacheEpoch();
+
+function syncQueueCacheEpoch(): void {
+  const current = getSharedCacheEpoch();
+  if (current !== queueCacheEpoch) {
+    queueCacheEpoch = current;
+    cachedQueueSnapshot = null;
+    lastQueueFetchAt = 0;
+    inFlightQueueSnapshot = null;
+  }
+  if (current !== dossierCacheEpoch) {
+    dossierCacheEpoch = current;
+    dossierEnrichmentCache.clear();
+    inFlightDossierFetches.clear();
+  }
+}
+
+export function clearDossierEnrichmentCache(): void {
+  dossierCacheEpoch = getSharedCacheEpoch();
+  dossierEnrichmentCache.clear();
+  inFlightDossierFetches.clear();
+}
 
 export function clearVerificationQueueCache(): void {
+  queueCacheEpoch = getSharedCacheEpoch();
   cachedQueueSnapshot = null;
   lastQueueFetchAt = 0;
   inFlightQueueSnapshot = null;
+  clearDossierEnrichmentCache();
 }
 
 function extractQueuePagination(payload: unknown, firstPageCount: number): {
@@ -115,6 +153,7 @@ export async function fetchAllVerificationQueueChecks(
   extraParams?: Record<string, unknown>,
   bypassCache = false
 ): Promise<VerificationQueueSnapshot> {
+  syncQueueCacheEpoch();
   const hasExtraParams = Boolean(extraParams && Object.keys(extraParams).length > 0);
   const now = Date.now();
   const ttlMs = import.meta.env.MODE === 'test' ? QUEUE_CACHE_TTL_MS : PROD_QUEUE_CACHE_TTL_MS;
@@ -176,6 +215,7 @@ export async function enrichInReviewChecksWithDossierHistory(
   rawChecks: Record<string, unknown>[]
 ): Promise<void> {
   if (!Array.isArray(rawChecks) || rawChecks.length === 0) return;
+  syncQueueCacheEpoch();
 
   const candidateWorkerIds = new Set<string>();
   for (const c of rawChecks) {
@@ -197,8 +237,23 @@ export async function enrichInReviewChecksWithDossierHistory(
 
   if (candidateWorkerIds.size === 0) return;
 
-  await Promise.all(
-    Array.from(candidateWorkerIds).map(async (workerId) => {
+  const isTestEnv = import.meta.env.MODE === 'test';
+  const epochAtStart = dossierCacheEpoch;
+
+  const loadWorkerDossier = async (workerId: string): Promise<Record<string, unknown> | null> => {
+    if (!isTestEnv) {
+      const cached = dossierEnrichmentCache.get(workerId);
+      if (cached && Date.now() - cached.fetchedAt < DOSSIER_CACHE_TTL_MS) {
+        return cached.verif;
+      }
+    }
+
+    const existing = inFlightDossierFetches.get(workerId);
+    if (existing) {
+      return existing;
+    }
+
+    const promise = (async () => {
       try {
         const res = await httpClient.get<Record<string, unknown>>(
           `/admin/workers/${encodeURIComponent(workerId)}/verification`
@@ -207,51 +262,74 @@ export async function enrichInReviewChecksWithDossierHistory(
         const verif = (
           payload?.data && typeof payload.data === 'object' ? payload.data : payload
         ) as Record<string, unknown> | undefined;
-        if (!verif || typeof verif !== 'object' || !Array.isArray(verif.checks)) return;
-
-        const byId = new Map<string, Record<string, unknown>>();
-        const byType = new Map<string, Record<string, unknown>>();
-        for (const vc of verif.checks as Array<Record<string, unknown>>) {
-          if (vc?.checkId) byId.set(String(vc.checkId), vc);
-          if (vc?.checkType) byType.set(String(vc.checkType).toUpperCase(), vc);
+        if (!verif || typeof verif !== 'object' || !Array.isArray(verif.checks)) {
+          return null;
         }
-
-        for (const row of rawChecks) {
-          const worker = (row.worker || row.workerProfile || row.applicant) as Record<string, unknown> | undefined;
-          const rwId = row.workerId || worker?.id || row.userId;
-          if (!rwId || String(rwId) !== workerId) continue;
-
-          const rowCheckId = row.checkId || (row.check as Record<string, unknown> | undefined)?.id;
-          const match =
-            (rowCheckId ? byId.get(String(rowCheckId)) : undefined) ||
-            (row.checkType ? byType.get(String(row.checkType).toUpperCase()) : undefined);
-          if (!match) continue;
-
-          if (Array.isArray(match.history) && !Array.isArray(row.history)) {
-            row.history = match.history;
-          }
-          if (match.recheckAt !== undefined && row.recheckAt === undefined) {
-            row.recheckAt = match.recheckAt;
-          }
-          if (Array.isArray(match.documents) && !Array.isArray(row.documents)) {
-            row.documents = match.documents;
-          }
-          if (match.claimedAt !== undefined && row.claimedAt === undefined) {
-            row.claimedAt = match.claimedAt;
-          }
-          if (match.reviewerUserId !== undefined && row.reviewerUserId === undefined) {
-            row.reviewerUserId = match.reviewerUserId;
-          }
-          if (verif.applicationStatus && !row.applicationStatus) {
-            row.applicationStatus = verif.applicationStatus;
-          }
-          if (verif.level && !row.level) {
-            row.level = verif.level;
-          }
+        if (!isTestEnv && epochAtStart === getSharedCacheEpoch()) {
+          dossierEnrichmentCache.set(workerId, { verif, fetchedAt: Date.now() });
         }
+        return verif;
       } catch {
         // Gracefully ignore when worker verification endpoint is unavailable in mocked unit tests
+        return null;
+      } finally {
+        if (epochAtStart === getSharedCacheEpoch()) {
+          inFlightDossierFetches.delete(workerId);
+        }
       }
-    })
+    })();
+
+    inFlightDossierFetches.set(workerId, promise);
+    return promise;
+  };
+
+  await mapWithConcurrency(
+    Array.from(candidateWorkerIds),
+    DOSSIER_CONCURRENCY,
+    async (workerId) => {
+      const verif = await loadWorkerDossier(workerId);
+      if (!verif || !Array.isArray(verif.checks)) return;
+
+      const byId = new Map<string, Record<string, unknown>>();
+      const byType = new Map<string, Record<string, unknown>>();
+      for (const vc of verif.checks as Array<Record<string, unknown>>) {
+        if (vc?.checkId) byId.set(String(vc.checkId), vc);
+        if (vc?.checkType) byType.set(String(vc.checkType).toUpperCase(), vc);
+      }
+
+      for (const row of rawChecks) {
+        const worker = (row.worker || row.workerProfile || row.applicant) as Record<string, unknown> | undefined;
+        const rwId = row.workerId || worker?.id || row.userId;
+        if (!rwId || String(rwId) !== workerId) continue;
+
+        const rowCheckId = row.checkId || (row.check as Record<string, unknown> | undefined)?.id;
+        const match =
+          (rowCheckId ? byId.get(String(rowCheckId)) : undefined) ||
+          (row.checkType ? byType.get(String(row.checkType).toUpperCase()) : undefined);
+        if (!match) continue;
+
+        if (Array.isArray(match.history) && !Array.isArray(row.history)) {
+          row.history = match.history;
+        }
+        if (match.recheckAt !== undefined && row.recheckAt === undefined) {
+          row.recheckAt = match.recheckAt;
+        }
+        if (Array.isArray(match.documents) && !Array.isArray(row.documents)) {
+          row.documents = match.documents;
+        }
+        if (match.claimedAt !== undefined && row.claimedAt === undefined) {
+          row.claimedAt = match.claimedAt;
+        }
+        if (match.reviewerUserId !== undefined && row.reviewerUserId === undefined) {
+          row.reviewerUserId = match.reviewerUserId;
+        }
+        if (verif.applicationStatus && !row.applicationStatus) {
+          row.applicationStatus = verif.applicationStatus;
+        }
+        if (verif.level && !row.level) {
+          row.level = verif.level;
+        }
+      }
+    }
   );
 }

@@ -147,8 +147,8 @@ export function normalizeAuthError(error: unknown): NormalizedAuthError {
     };
   }
 
-  // 3. Cloudflare / Bot Protection Challenge
-  if (isCloudflareChallengeResponse(error)) {
+  // 3. Cloudflare / Bot Protection Challenge (HTTP 429 falls through to explicit rate-limit UX)
+  if (status !== 429 && isCloudflareChallengeResponse(error)) {
     const cfCooldown =
       error instanceof RateLimitExceededError && error.retryAfterSeconds
         ? error.retryAfterSeconds
@@ -232,8 +232,8 @@ export function normalizeAuthError(error: unknown): NormalizedAuthError {
       isAccountLockout
         ? rawMessage
         : effectiveCooldown > 0
-        ? `Too many login attempts. Authentication service is temporarily unavailable. Try again in ${effectiveCooldown}s.`
-        : 'Too many login attempts. Authentication service is temporarily unavailable. Please wait a moment before trying again.';
+        ? `Too many login attempts. Please try again in ${effectiveCooldown}s.`
+        : 'Too many login attempts. Please wait a moment before trying again.';
 
     return {
       userMessage: rateLimitMessage,

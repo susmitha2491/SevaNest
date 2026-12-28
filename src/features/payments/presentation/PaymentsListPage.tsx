@@ -361,7 +361,7 @@ export const PaymentsListPage: React.FC = () => {
   };
 
   // Query transactions with debounced search and keepPreviousData
-  const { data: paymentsData, isLoading, isFetching, isError, refetch } = useQuery({
+  const { data: paymentsData, isLoading, isFetching, isError, error, refetch } = useQuery({
     queryKey: [
       'payments',
       'transactions',
@@ -661,6 +661,53 @@ export const PaymentsListPage: React.FC = () => {
         </div>
       )}
 
+      {/* API Failure Banner */}
+      {isError && (
+        <div
+          role="alert"
+          data-testid="payments-error-banner"
+          style={{
+            padding: 'var(--space-3) var(--space-4)',
+            backgroundColor: 'var(--color-status-danger-bg)',
+            border: '1px solid var(--color-status-danger-border)',
+            borderRadius: 'var(--radius-md)',
+            color: 'var(--color-status-danger-text)',
+            fontSize: 'var(--font-size-xs)',
+            fontWeight: 600,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <AlertTriangle size={16} />
+            <span>
+              {error instanceof Error && error.message
+                ? `Failed to load payment records: ${error.message}`
+                : 'Failed to load payment records. Please retry.'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => refetch()}
+            style={{
+              padding: '4px 12px',
+              borderRadius: 'var(--radius-sm)',
+              backgroundColor: 'var(--color-brand-600)',
+              color: '#fff',
+              border: 'none',
+              fontSize: 'var(--font-size-xs)',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Metric Summary Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 'var(--space-4)' }}>
         <div
@@ -683,7 +730,7 @@ export const PaymentsListPage: React.FC = () => {
               Gross Settled Collections
             </div>
             <div style={{ fontSize: 'var(--font-size-xl)', fontWeight: 800, color: 'var(--color-text-primary)' }}>
-              {formatCurrencyINR(grossSettledCollectionsINR)}
+              {isError ? '—' : formatCurrencyINR(grossSettledCollectionsINR)}
             </div>
             <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: '2px' }}>
               All paid receipts incl. refunded (excl. failed)
@@ -711,7 +758,7 @@ export const PaymentsListPage: React.FC = () => {
               Total Settled Refunds
             </div>
             <div style={{ fontSize: 'var(--font-size-xl)', fontWeight: 800, color: 'var(--color-text-primary)' }}>
-              {formatCurrencyINR(totalRefundedINR)}
+              {isError ? '—' : formatCurrencyINR(totalRefundedINR)}
             </div>
             <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: '2px' }}>
               Completed REFUNDED only (excl. REFUND_PENDING)
@@ -739,7 +786,7 @@ export const PaymentsListPage: React.FC = () => {
               Net Collections
             </div>
             <div style={{ fontSize: 'var(--font-size-xl)', fontWeight: 800, color: 'var(--color-text-primary)' }}>
-              {formatCurrencyINR(netCollectionsINR)}
+              {isError ? '—' : formatCurrencyINR(netCollectionsINR)}
             </div>
             <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: '2px' }}>
               Gross paid minus settled refunds
@@ -767,7 +814,7 @@ export const PaymentsListPage: React.FC = () => {
               Total Ledger Records
             </div>
             <div style={{ fontSize: 'var(--font-size-xl)', fontWeight: 800, color: 'var(--color-text-primary)' }}>
-              {totalLedgerRecords}
+              {isError ? '—' : totalLedgerRecords}
             </div>
             <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: '2px' }}>
               All entries (paid, pending refund, refunded, failed)

@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { Eye, ChevronLeft, ChevronRight, Info, RefreshCw, Calendar } from 'lucide-react';
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner/LoadingSpinner';
 import {
@@ -17,24 +18,50 @@ import { useDebounce } from '../../../shared/hooks/useDebounce';
 import { CustomSelect } from '../../../components/common/CustomSelect';
 import { SearchInput } from '../../../components/common/SearchInput';
 import { useIsMobile } from '../../../shared/hooks/useIsMobile';
+import { parsePositivePageParam, setPageQueryParam } from '../../../shared/utils/paginationUrl';
 
 export const AuditTrailPage: React.FC = () => {
   const user = useAuthStore((s) => s.user);
   const isMobile = useIsMobile(767);
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [searchTerm, setSearchTerm] = useState('');
   const debouncedSearchTerm = useDebounce(searchTerm, 400);
 
   const [selectedActionType, setSelectedActionType] = useState<AuditActionType>('ALL');
-  const [currentPage, setCurrentPage] = useState(1);
+  const [currentPage, setCurrentPage] = useState<number>(() => parsePositivePageParam(searchParams.get('page')));
+  const prevDebouncedSearchRef = useRef<string>(debouncedSearchTerm);
+  const lastUrlPageRef = useRef<number>(currentPage);
   const [dateRange, setDateRange] = useState<{ from: string; to: string }>(() => getLastThreeDaysISTRange());
   const [selectedLog, setSelectedLog] = useState<AuditLogItem | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
 
-  // Reset page when debounced search term changes
+  // Reset page only when debounced search term actually changes (preserves URL ?page= on mount)
   useEffect(() => {
+    if (prevDebouncedSearchRef.current === debouncedSearchTerm) return;
+    prevDebouncedSearchRef.current = debouncedSearchTerm;
     setCurrentPage(1);
   }, [debouncedSearchTerm]);
+
+  // Sync currentPage -> URL ?page=
+  useEffect(() => {
+    const urlPage = parsePositivePageParam(searchParams.get('page'));
+    if (currentPage !== lastUrlPageRef.current) {
+      lastUrlPageRef.current = currentPage;
+      if (urlPage !== currentPage) {
+        setSearchParams((prev) => setPageQueryParam(prev, currentPage), { replace: true });
+      }
+    }
+  }, [currentPage, searchParams, setSearchParams]);
+
+  // Sync external URL ?page= changes (e.g. Back/Forward) -> state
+  useEffect(() => {
+    const urlPage = parsePositivePageParam(searchParams.get('page'));
+    if (urlPage !== lastUrlPageRef.current) {
+      lastUrlPageRef.current = urlPage;
+      setCurrentPage(urlPage);
+    }
+  }, [searchParams]);
 
   const canViewAudit = hasPermission(user?.permissions, PERMISSIONS.AUDIT_VIEW);
 
@@ -61,6 +88,13 @@ export const AuditTrailPage: React.FC = () => {
       return sameFilters ? previousData : undefined;
     },
   });
+
+  useEffect(() => {
+    const maxPage = auditData?.totalPages;
+    if (!isLoading && !isFetching && typeof maxPage === 'number' && maxPage > 0 && currentPage > maxPage) {
+      setCurrentPage(maxPage);
+    }
+  }, [auditData?.totalPages, isLoading, isFetching, currentPage]);
 
   const handleRefresh = () => {
     const latestRange = getLastThreeDaysISTRange();
