@@ -15,6 +15,7 @@ import {
   normalizeLocalityKey,
 } from '../features/bookings/domain/localitySearch';
 import { workerRepository } from '../features/workers/data/workerRepository';
+import { formatBookingReference } from '../features/payments/data/paymentRepository';
 import { httpClient } from '../core/api/httpClient';
 import { useAuthStore } from '../core/auth/authStore';
 
@@ -334,12 +335,16 @@ describe('Booking Management — Locality Search & Dropdown Deduplication', () =
     expect(localityLabels.filter((l) => /madhapur/i.test(l || ''))).toEqual(['Madhapur']);
 
     // Search by "  hitech city  "
+    const hitecDisplayRef = formatBookingReference(HITEC_BOOKING_ID);
+    const madhapurDisplayRef = formatBookingReference(MADHAPUR_BOOKING_ID);
     const searchInput = screen.getByLabelText('Search bookings');
     await user.type(searchInput, '  hitech city  ');
 
     await waitFor(() => {
-      expect(screen.getAllByText(HITEC_BOOKING_ID).length).toBeGreaterThan(0);
-      expect(screen.queryByText(MADHAPUR_BOOKING_ID)).not.toBeInTheDocument();
+      const hitecMatches = screen.getAllByText(hitecDisplayRef);
+      expect(hitecMatches.length).toBeGreaterThan(0);
+      expect(hitecMatches.some((el) => el.getAttribute('title') === HITEC_BOOKING_ID)).toBe(true);
+      expect(screen.queryByText(madhapurDisplayRef)).not.toBeInTheDocument();
     });
 
     // Clear search -> restores 12 total bookings across 2 pages
@@ -355,8 +360,10 @@ describe('Booking Management — Locality Search & Dropdown Deduplication', () =
     await user.type(searchInput, 'Madhapur');
 
     await waitFor(() => {
-      expect(screen.getAllByText(MADHAPUR_BOOKING_ID).length).toBeGreaterThan(0);
-      expect(screen.queryByText(HITEC_BOOKING_ID)).not.toBeInTheDocument();
+      const madhapurMatches = screen.getAllByText(madhapurDisplayRef);
+      expect(madhapurMatches.length).toBeGreaterThan(0);
+      expect(madhapurMatches.some((el) => el.getAttribute('title') === MADHAPUR_BOOKING_ID)).toBe(true);
+      expect(screen.queryByText(hitecDisplayRef)).not.toBeInTheDocument();
     });
   });
 });

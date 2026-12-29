@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import {
   RealPaymentRepository,
   isIdLike,
@@ -14,6 +14,11 @@ import { PERMISSIONS } from '../core/rbac/permissions';
 import { httpClient } from '../core/api/httpClient';
 
 describe('Payment Management Module — Enterprise Verification', () => {
+  // Pre-warm exceljs module cache so cold bind-mount import (~10s+) does not distort per-test export timings.
+  beforeAll(async () => {
+    await import('exceljs');
+  }, 60000);
+
   beforeEach(() => {
     vi.restoreAllMocks();
     clearCustomerRegistryCache();

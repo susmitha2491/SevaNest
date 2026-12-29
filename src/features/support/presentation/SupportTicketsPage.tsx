@@ -616,22 +616,6 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
           ? error.message
           : 'An error occurred while fetching support grievances.'}
       </p>
-      <button
-        type="button"
-        onClick={() => refetch()}
-        style={{
-          marginTop: 'var(--space-2)',
-          padding: '6px 16px',
-          backgroundColor: 'var(--color-brand-600)',
-          color: '#fff',
-          borderRadius: 'var(--radius-md)',
-          border: 'none',
-          fontWeight: 600,
-          cursor: 'pointer',
-        }}
-      >
-        Retry
-      </button>
     </div>
   );
 

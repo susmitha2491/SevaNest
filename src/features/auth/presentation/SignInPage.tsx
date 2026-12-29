@@ -86,7 +86,7 @@ export const SignInPage: React.FC = () => {
   const [initialLoginCooldown] = useState<number>(getInitialLoginCooldownSeconds);
   const [authError, setAuthError] = useState<string | null>(() =>
     initialLoginCooldown > 0
-      ? `Too many login attempts. Authentication service is temporarily unavailable. Try again in ${initialLoginCooldown}s.`
+      ? `Too many login attempts. Please try again in ${initialLoginCooldown}s.`
       : null
   );
   const [isSubmitting, setIsSubmitting] = useState(false);

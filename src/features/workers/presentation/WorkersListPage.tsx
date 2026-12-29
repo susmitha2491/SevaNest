@@ -191,6 +191,7 @@ export const WorkersListPage: React.FC = () => {
   const [isSortMenuOpen, setIsSortMenuOpen] = useState(false);
   const [page, setPage] = useState<number>(() => parsePositivePageParam(searchParams.get('page')));
   const lastUrlPageRef = useRef<number>(page);
+  const prevUrlPageRef = useRef<number>(page);
   const prevResetDepsRef = useRef<string>(`${debouncedSearchTerm}|${categoryFilter}|${verificationFilter}|${sortOption}`);
 
   const [detailModalId, setDetailModalId] = useState<string | null>(
@@ -289,11 +290,16 @@ export const WorkersListPage: React.FC = () => {
   }, [page, searchParams, setSearchParams]);
 
   // Sync external URL ?page= changes (e.g. Back/Forward navigation) -> state
+  // Only reacts when the URL's ?page= value actually changed from the prior render,
+  // preventing stale in-flight searchParams from bouncing a filter/tab page reset back to page 2+.
   useEffect(() => {
     const urlPage = parsePositivePageParam(searchParams.get('page'));
-    if (urlPage !== lastUrlPageRef.current) {
-      lastUrlPageRef.current = urlPage;
-      setPage(urlPage);
+    if (urlPage !== prevUrlPageRef.current) {
+      prevUrlPageRef.current = urlPage;
+      if (urlPage !== lastUrlPageRef.current) {
+        lastUrlPageRef.current = urlPage;
+        setPage(urlPage);
+      }
     }
   }, [searchParams]);
 
@@ -308,11 +314,12 @@ export const WorkersListPage: React.FC = () => {
   }, [page]);
 
   const handleVerificationFilterChange = (nextVal: VerificationFilterValue) => {
+    lastUrlPageRef.current = 1;
     setPage(1);
     setVerificationFilter(nextVal);
     lastUrlVerifRef.current = nextVal !== 'ALL' ? nextVal : null;
     setSearchParams((prev) => {
-      const next = new window.URLSearchParams(prev);
+      const next = setPageQueryParam(prev, 1);
       if (nextVal !== 'ALL') {
         next.set('verificationStatus', nextVal);
       } else {
@@ -323,6 +330,7 @@ export const WorkersListPage: React.FC = () => {
   };
 
   const handleResetFilters = () => {
+    lastUrlPageRef.current = 1;
     setPage(1);
     setSearchTerm('');
     lastSyncedSearchRef.current = '';
@@ -331,7 +339,7 @@ export const WorkersListPage: React.FC = () => {
     setVerificationFilter('ALL');
     lastUrlVerifRef.current = null;
     setSearchParams((prev) => {
-      const next = new window.URLSearchParams(prev);
+      const next = setPageQueryParam(prev, 1);
       next.delete('search');
       next.delete('category');
       next.delete('verificationStatus');

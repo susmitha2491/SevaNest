@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
@@ -39,6 +39,11 @@ function renderWithProviders(ui: React.ReactElement) {
 }
 
 describe('Payments Module — PRD Compliance & Backend Contract Verification', () => {
+  // Pre-warm exceljs module cache so cold bind-mount import (~10s+) does not distort per-test export timings.
+  beforeAll(async () => {
+    await import('exceljs');
+  }, 60000);
+
   beforeEach(() => {
     vi.restoreAllMocks();
     clearCustomerRegistryCache();

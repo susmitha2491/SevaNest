@@ -7,6 +7,7 @@ import {
 import {
   RealAuditRepository,
   mapBackendAuditLogToItem,
+  getLastThreeDaysISTRange,
 } from '../features/audit/data/auditRepository';
 import { httpClient } from '../core/api/httpClient';
 import { useAuthStore } from '../core/auth/authStore';
@@ -293,7 +294,7 @@ describe('Admin User Management & Audit Logs Backend Integration', () => {
           entityId: 'user-002',
           summary: 'Suspended administrative account user-002',
           ipAddress: '192.168.1.10',
-          createdAt: '2026-10-12T11:00:00.000Z',
+          createdAt: new Date().toISOString(),
           before: { status: 'ACTIVE' },
           after: { status: 'SUSPENDED' },
           reason: 'Suspended pending security inquiry',
@@ -316,6 +317,7 @@ describe('Admin User Management & Audit Logs Backend Integration', () => {
         pageSize: 10,
       });
 
+      const expectedRange = getLastThreeDaysISTRange();
       expect(getSpy).toHaveBeenCalledWith('/admin/audit-logs', {
         params: {
           page: 1,
@@ -323,6 +325,8 @@ describe('Admin User Management & Audit Logs Backend Integration', () => {
           action: 'user.status_change',
           actorId: 'STAFF-SUPER-01',
           entityId: 'user-002',
+          from: expectedRange.from,
+          to: expectedRange.to,
         },
       });
 

@@ -418,8 +418,8 @@ describe('Login Offline Detection, Error Classification & Render Wake-Up Handlin
       fireEvent.click(submitBtn);
     });
 
-    // Displays sanitized unavailable error per Section 5 contract
-    expect(screen.getByText(/Authentication service is temporarily unavailable/i)).toBeInTheDocument();
+    // Displays sanitized rate-limit message with Retry-After countdown per D-04 contract
+    expect(screen.getByText(/Too many login attempts\. Please try again in 10s/i)).toBeInTheDocument();
     // Does NOT display Render wake-up banner
     expect(screen.queryByText(/Backend server is waking up on Render/i)).toBeNull();
     // Retry and submit buttons are disabled with cooldown message

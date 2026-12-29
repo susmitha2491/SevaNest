@@ -457,13 +457,13 @@ describe('Bug 33 — Payments API Optimization & Auth Rate-Limit Handling', () =
         createHttp429Error({ 'x-ratelimit-reset': String(resetEpoch) })
       );
       expect(withResetHeader.cooldownSeconds).toBe(75);
-      expect(withResetHeader.userMessage).toContain('Try again in 75s');
+      expect(withResetHeader.userMessage).toContain('Please try again in 75s');
 
       const withoutHeaders = normalizeAuthError(
         new RateLimitExceededError('Too many requests', 'req-1', 'RATE_LIMIT_EXCEEDED')
       );
       expect(withoutHeaders.cooldownSeconds).toBe(30);
-      expect(withoutHeaders.userMessage).toContain('Try again in 30s');
+      expect(withoutHeaders.userMessage).toContain('Please try again in 30s');
     });
 
     it('blocks repeated login submissions during fallback 429 cooldown and restores button at zero', async () => {
