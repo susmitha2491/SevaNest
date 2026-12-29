@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -48,6 +48,14 @@ const INITIAL_VERIF_EXEC: AdminUser = {
 };
 
 describe('BUG 008 — Account / Profile Information: Profile Changes Not Reflected After Save', () => {
+  // Pre-warm lazy route/layout modules so cold dynamic import cannot exceed findByTestId timeout under parallel load.
+  beforeAll(async () => {
+    await Promise.all([
+      import('../app/layouts/AppShell'),
+      import('../features/auth/presentation/MyAccountPage'),
+    ]);
+  }, 30000);
+
   beforeEach(() => {
     cleanup();
     useAuthStore.getState().clearSession(false);
@@ -62,6 +70,46 @@ describe('BUG 008 — Account / Profile Information: Profile Changes Not Reflect
     cleanup();
     useAuthStore.getState().clearSession(false);
     vi.restoreAllMocks();
+  });
+
+  it('does NOT overwrite unsaved edits when background profile refresh resolves', async () => {
+    let resolveProfile!: (u: AdminUser) => void;
+    const delayedProfile = new Promise<AdminUser>((resolve) => {
+      resolveProfile = resolve;
+    });
+    const updatedUser: AdminUser = {
+      ...INITIAL_VERIF_EXEC,
+      name: 'Verification Executive Updated',
+    };
+
+    const getProfileSpy = vi
+      .spyOn(authRepository as any, 'getAdminProfile')
+      .mockReturnValueOnce(delayedProfile)
+      .mockResolvedValue(updatedUser);
+    const updateSpy = vi.spyOn(authRepository, 'updateProfile').mockResolvedValue(updatedUser);
+
+    renderApp('/account?mode=edit');
+
+    const nameInput = await screen.findByTestId('edit-name-input', undefined, { timeout: 5000 });
+    fireEvent.change(nameInput, { target: { value: 'Verification Executive Updated' } });
+
+    // Background fetch finishes with the stale server name while user is editing
+    resolveProfile(INITIAL_VERIF_EXEC);
+    await waitFor(() => {
+      expect(getProfileSpy).toHaveBeenCalledTimes(1);
+    });
+
+    // Unsaved edit must still be preserved and submitted
+    expect(nameInput).toHaveValue('Verification Executive Updated');
+    fireEvent.click(screen.getByTestId('save-profile-button'));
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Verification Executive Updated',
+        })
+      );
+    });
   });
 
   it('updates Full Name and displays it immediately in both header banner and Profile Information', async () => {

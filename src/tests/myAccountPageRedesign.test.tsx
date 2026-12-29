@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -50,6 +50,14 @@ const TEST_SUPPORT_EXEC: AdminUser = {
 };
 
 describe('My Account & Staff Profile Redesign', () => {
+  // Pre-warm lazy route/layout modules so cold dynamic import cannot exceed findByRole timeout under load.
+  beforeAll(async () => {
+    await Promise.all([
+      import('../app/layouts/AppShell'),
+      import('../features/auth/presentation/MyAccountPage'),
+    ]);
+  }, 30000);
+
   beforeEach(() => {
     useAuthStore.getState().clearSession(false);
     window.localStorage.clear();

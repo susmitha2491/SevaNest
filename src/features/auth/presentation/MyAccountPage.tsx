@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   User,
@@ -32,6 +32,7 @@ export const MyAccountPage: React.FC = () => {
 
   // Edit mode state
   const [isEditing, setIsEditing] = useState(modeParam === 'edit' && isProfileEditSupported);
+  const isFormDirtyRef = useRef(false);
   const [formData, setFormData] = useState({
     name: user?.name || '',
     email: user?.email || '',
@@ -75,7 +76,7 @@ export const MyAccountPage: React.FC = () => {
   }, [setUser]);
 
   useEffect(() => {
-    if (user) {
+    if (user && !isFormDirtyRef.current) {
       setFormData({
         name: user.name || '',
         email: user.email || '',
@@ -136,6 +137,7 @@ export const MyAccountPage: React.FC = () => {
       if (formData.phone.trim()) updatePayload.phone = formData.phone.trim();
 
       const updatedUser = await authRepository.updateProfile(updatePayload);
+      isFormDirtyRef.current = false;
       setUser(updatedUser);
       setFormData({
         name: updatedUser.name || '',
@@ -190,6 +192,7 @@ export const MyAccountPage: React.FC = () => {
   };
 
   const handleCancelEdit = () => {
+    isFormDirtyRef.current = false;
     setFormData({
       name: user?.name || '',
       email: user?.email || '',
@@ -596,7 +599,10 @@ export const MyAccountPage: React.FC = () => {
               <button
                 type="button"
                 data-testid="edit-profile-button"
-                onClick={() => setIsEditing(true)}
+                onClick={() => {
+                  isFormDirtyRef.current = false;
+                  setIsEditing(true);
+                }}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -711,6 +717,7 @@ export const MyAccountPage: React.FC = () => {
                   value={formData.name}
                   onChange={(e) => {
                     const val = e.target.value;
+                    isFormDirtyRef.current = true;
                     setFormData((prev) => ({ ...prev, name: val }));
                     setFormErrors((prev) => ({ ...prev, name: '' }));
                   }}
@@ -757,6 +764,7 @@ export const MyAccountPage: React.FC = () => {
                   value={formData.email}
                   onChange={(e) => {
                     const val = e.target.value;
+                    isFormDirtyRef.current = true;
                     setFormData((prev) => ({ ...prev, email: val }));
                     setFormErrors((prev) => ({ ...prev, email: '' }));
                   }}
@@ -803,6 +811,7 @@ export const MyAccountPage: React.FC = () => {
                   value={formData.phone}
                   onChange={(e) => {
                     const val = e.target.value;
+                    isFormDirtyRef.current = true;
                     setFormData((prev) => ({ ...prev, phone: val }));
                     setFormErrors((prev) => ({ ...prev, phone: '' }));
                   }}
