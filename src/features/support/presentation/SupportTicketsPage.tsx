@@ -43,6 +43,55 @@ export interface SupportTicketsPageProps {
   defaultStatus?: string;
 }
 
+function sanitizeTicketLabel(value: unknown): string {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.toLowerCase() === '[object object]' ? '' : trimmed;
+  }
+  if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    for (const candidate of [obj.label, obj.name, obj.title, obj.code, obj.slug]) {
+      if (typeof candidate === 'string') {
+        const trimmed = candidate.trim();
+        if (trimmed && trimmed.toLowerCase() !== '[object object]') {
+          return trimmed;
+        }
+      }
+    }
+  }
+  return '';
+}
+
+function getTicketIssueDisplay(tkt: SupportTicketDetail): {
+  primaryLabel: string;
+  secondaryCategory: string;
+} {
+  const subject = sanitizeTicketLabel(tkt.subject);
+  const rawDispute = sanitizeTicketLabel(
+    tkt.disputeCategory || (tkt as { category?: unknown }).category
+  )
+    .replace(/_/g, ' ')
+    .trim();
+  const svc = sanitizeTicketLabel(tkt.serviceCategory);
+  const isGenericOther = !rawDispute || rawDispute.toUpperCase() === 'OTHER';
+
+  let primaryLabel: string;
+  if (subject) {
+    primaryLabel = subject;
+  } else if (svc && rawDispute && svc.toLowerCase() === rawDispute.toLowerCase()) {
+    primaryLabel = svc;
+  } else if (isGenericOther && svc && svc !== 'Domestic Service') {
+    primaryLabel = svc;
+  } else {
+    primaryLabel = rawDispute || svc || 'DISPUTE';
+  }
+
+  const secondaryCategory =
+    svc && svc.toLowerCase() !== primaryLabel.toLowerCase() ? svc : '';
+
+  return { primaryLabel, secondaryCategory };
+}
+
 export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
   viewMode: propViewMode,
   defaultStatus: propDefaultStatus,
@@ -1152,30 +1201,20 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
                     </div>
                     <div>
                       <div className="mobile-record-label">Issue / Category</div>
-                      <div className="mobile-record-value">
-                        {(() => {
-                          const rawDispute = (tkt.disputeCategory || (tkt as { category?: string }).category || '').replace(/_/g, ' ').trim();
-                          const svc = (tkt.serviceCategory || '').trim();
-                          if ((!rawDispute || rawDispute.toUpperCase() === 'OTHER') && svc && svc !== 'Domestic Service') {
-                            return svc;
-                          }
-                          return rawDispute || svc || 'DISPUTE';
-                        })()}
-                      </div>
-                      <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>
-                        {(() => {
-                          const rawDispute = (tkt.disputeCategory || (tkt as { category?: string }).category || '').replace(/_/g, ' ').trim();
-                          const svc = (tkt.serviceCategory || '').trim();
-                          const primary = ((!rawDispute || rawDispute.toUpperCase() === 'OTHER') && svc && svc !== 'Domestic Service') ? svc : (rawDispute || svc || 'DISPUTE');
-                          const showSub = svc && svc.toLowerCase() !== primary.toLowerCase();
-                          return (
-                            <>
-                              {showSub ? svc : null}
-                              {tkt.bookingRef ? `${showSub ? ' • ' : ''}${tkt.bookingRef}` : null}
-                            </>
-                          );
-                        })()}
-                      </div>
+                      {(() => {
+                        const { primaryLabel, secondaryCategory } = getTicketIssueDisplay(tkt);
+                        return (
+                          <>
+                            <div className="mobile-record-value">{primaryLabel}</div>
+                            {(secondaryCategory || tkt.bookingRef) && (
+                              <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>
+                                {secondaryCategory}
+                                {tkt.bookingRef ? `${secondaryCategory ? ' • ' : ''}${tkt.bookingRef}` : ''}
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
                     <div>
                       <div className="mobile-record-label">Priority & SLA</div>
@@ -1363,23 +1402,16 @@ export const SupportTicketsPage: React.FC<SupportTicketsPageProps> = ({
                     {/* Issue Category */}
                     <td style={{ padding: 'var(--space-4)' }}>
                       {(() => {
-                        const rawDispute = (tkt.disputeCategory || (tkt as { category?: string }).category || '').replace(/_/g, ' ').trim();
-                        const svc = (tkt.serviceCategory || '').trim();
-                        const isGenericOther = !rawDispute || rawDispute.toUpperCase() === 'OTHER';
-                        const primaryLabel =
-                          isGenericOther && svc && svc !== 'Domestic Service'
-                            ? svc
-                            : rawDispute || svc || 'DISPUTE';
-                        const showSecondarySvc = svc && svc.toLowerCase() !== primaryLabel.toLowerCase();
+                        const { primaryLabel, secondaryCategory } = getTicketIssueDisplay(tkt);
                         return (
                           <>
                             <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)' }}>
                               {primaryLabel}
                             </div>
-                            {(showSecondarySvc || tkt.bookingRef) && (
+                            {(secondaryCategory || tkt.bookingRef) && (
                               <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
-                                {showSecondarySvc ? svc : ''}
-                                {tkt.bookingRef ? `${showSecondarySvc ? ' • ' : ''}${tkt.bookingRef}` : ''}
+                                {secondaryCategory}
+                                {tkt.bookingRef ? `${secondaryCategory ? ' • ' : ''}${tkt.bookingRef}` : ''}
                               </div>
                             )}
                           </>

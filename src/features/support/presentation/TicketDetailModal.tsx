@@ -526,9 +526,26 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
                     textOverflow: 'ellipsis',
                   }}
                 >
-                  <span>{ticket.serviceCategory || 'Support'}</span>
-                  <span style={{ margin: '0 5px' }}>•</span>
-                  <span>{(ticket.disputeCategory || 'Grievance').replace(/_/g, ' ')}</span>
+                  {(() => {
+                    const svc = (ticket.serviceCategory || '').trim();
+                    const cleanSvc = svc.toLowerCase() === '[object object]' ? '' : svc;
+                    const rawDispute = typeof ticket.disputeCategory === 'string'
+                      ? ticket.disputeCategory.replace(/_/g, ' ').trim()
+                      : '';
+                    const cleanDispute = rawDispute.toLowerCase() === '[object object]' ? '' : rawDispute;
+                    const showDispute = Boolean(cleanDispute) && cleanDispute.toLowerCase() !== cleanSvc.toLowerCase();
+                    return (
+                      <>
+                        <span>{cleanSvc || cleanDispute || 'Support'}</span>
+                        {showDispute && (
+                          <>
+                            <span style={{ margin: '0 5px' }}>•</span>
+                            <span>{cleanDispute}</span>
+                          </>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             </div>

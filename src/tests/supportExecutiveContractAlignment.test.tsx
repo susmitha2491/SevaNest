@@ -419,5 +419,51 @@ describe('Support Executive Contract Alignment & Backend Verifications', () => {
       expect(closedRes.resolvedTodayCount).toBe(1);
       expect(closedRes.items[0].slaStatus).toBe('NORMAL');
     });
+
+    it('unwraps object category payloads without producing [OBJECT OBJECT] for disputeCategory', async () => {
+      vi.spyOn(httpClient, 'get').mockImplementation(async (url: string) => {
+        if (url === '/admin/support/tickets') {
+          return {
+            data: {
+              success: true,
+              data: [
+                {
+                  id: 'TKT-OBJ-CAT-1',
+                  status: 'OPEN',
+                  subject: 'App crashes on launch',
+                  description: 'Screen goes blank after login',
+                  creatorKind: 'CUSTOMER',
+                  creatorUserId: 'u-101',
+                  category: { id: 'cat-app', name: 'App problem' },
+                  createdAt: '2026-12-28T15:32:00.000Z',
+                },
+                {
+                  id: 'TKT-OBJ-CAT-2',
+                  status: 'OPEN',
+                  description: 'Unable to complete payment',
+                  creatorKind: 'CUSTOMER',
+                  creatorUserId: 'u-102',
+                  category: { id: 'cat-empty' },
+                  createdAt: '2026-12-28T15:40:00.000Z',
+                },
+              ],
+              meta: { total: 2, page: 1, limit: 100 },
+            },
+          } as any;
+        }
+        return { data: { data: [] } } as any;
+      });
+
+      const repo = new RealSupportRepository();
+      const res = await repo.getTickets({ page: 1, pageSize: 10 });
+
+      expect(res.items[0].serviceCategory).toBe('App problem');
+      expect(res.items[0].disputeCategory).toBe('APP_PROBLEM');
+      expect(res.items[0].subject).toBe('App crashes on launch');
+      expect(res.items[0].disputeCategory).not.toMatch(/OBJECT OBJECT/i);
+
+      expect(res.items[1].serviceCategory).toBe('General Support');
+      expect(res.items[1].disputeCategory).toBe('OTHER');
+    });
   });
 });

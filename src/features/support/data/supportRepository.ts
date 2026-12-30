@@ -649,6 +649,26 @@ function mapSupportTicketToDomain_ExtractActorFromObject(
   return { actorName, actorRole };
 }
 
+function extractCategoryText(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.toLowerCase() === '[object object]') return undefined;
+    return trimmed;
+  }
+  if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    for (const candidate of [obj.label, obj.name, obj.title, obj.code, obj.slug]) {
+      if (typeof candidate === 'string') {
+        const trimmed = candidate.trim();
+        if (trimmed && trimmed.toLowerCase() !== '[object object]') {
+          return trimmed;
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
 function mapBackendSupportTicketToDomain(raw: Record<string, unknown>, etag?: string): SupportTicketDetail {
   const creator = raw.creator as Record<string, unknown> | undefined;
   const assignee = raw.assignee as Record<string, unknown> | undefined;
@@ -669,8 +689,14 @@ function mapBackendSupportTicketToDomain(raw: Record<string, unknown>, etag?: st
     }
   }
 
-  const categoryObj = typeof raw.category === 'object' && raw.category !== null ? (raw.category as Record<string, unknown>) : null;
-  const categoryLabel = String(categoryObj?.label || categoryObj?.name || (typeof raw.category === 'string' ? raw.category : raw.serviceCategory || 'General Support'));
+  const categoryText = extractCategoryText(raw.category);
+  const categoryLabel = categoryText || extractCategoryText(raw.serviceCategory) || 'General Support';
+  const rawDisputeText = extractCategoryText(raw.disputeCategory) || categoryText;
+  const resolvedDisputeCategory = (
+    rawDisputeText
+      ? rawDisputeText.toUpperCase().replace(/\s+/g, '_')
+      : 'OTHER'
+  ) as DisputeCategory;
 
   const rawStatusUpper = String(raw.status || '').toUpperCase();
   const isClosedOrResolved = rawStatusUpper === 'CLOSED' || rawStatusUpper === 'RESOLVED' || Boolean(raw.closedAt);
@@ -862,7 +888,7 @@ function mapBackendSupportTicketToDomain(raw: Record<string, unknown>, etag?: st
     subjectWorkerId: raw.subjectWorkerId ? String(raw.subjectWorkerId) : undefined,
     subjectWorkerName: raw.subjectWorkerName ? String(raw.subjectWorkerName) : undefined,
     serviceCategory: categoryLabel,
-    disputeCategory: (raw.disputeCategory as DisputeCategory) || (raw.category ? (String(raw.category).toUpperCase().replace(/\s+/g, '_') as DisputeCategory) : 'OTHER'),
+    disputeCategory: resolvedDisputeCategory,
     subject: typeof raw.subject === 'string' && raw.subject.trim() ? raw.subject.trim() : undefined,
     description: String(raw.description || raw.subject || 'Support Ticket'),
     bookingRef: raw.bookingId ? String(raw.bookingId) : raw.bookingRef ? String(raw.bookingRef) : undefined,
